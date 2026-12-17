@@ -17,7 +17,7 @@ Companion Masters: [0. 项目管理](project_plan.md) · [2. 芯片与硬件总�
 
 | 阶段 / Phase | 核心目标 / Objective | 关键交付物 / Deliverables | 运行环境 | 放行门禁 / Exit Gate |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 1: ISA 冻结与并行开发** | 冻结 64-bit `ISA v1.0` 契约，解耦硬件与编译器/模拟器并行开发 | `isa_v1_draft.md` → `npu_isa_v1.jsonc`、Golden Simulator、模块级 RTL 设计文档 | macOS (本地) | ISA 位域、同步事件与软硬件边界签字冻结 |
+| **Phase 1: ISA 冻结与并行开发** | 冻结 64-bit `ISA v1.0` 契约，解耦硬件与编译器/模拟器并行开发 | `npu_isa_v1.md` → `npu_isa_v1.jsonc`、Golden Simulator、模块级 RTL 设计文档 | macOS (本地) | ISA 位域、同步事件与软硬件边界签字冻结 |
 | **Phase 2: 本地 95% 仿真闭环** | 在 Mac 本地覆盖 95% 以上逻辑与周期级性能 Bug | `iverilog`/`verilator` 回归、`cocotb` + `pytest`（含 AXI 随机反压） | macOS (本地) | 算子单测与端到端 Block 与 Python Golden 逐位对齐 |
 | **Phase 3: 开源综合与资源门控** | 在不依赖 Vivado 的前提下预估 LUT/FF/DSP/SRAM 并裁剪宽总线 | Yosys 综合面积报告、8×8 vs 16×16 资源预算表、板卡定型 | macOS (本地) | 估算资源处于安全水位（LUT ≤ 70%，DSP ≤ 80%，RAM ≤ 75%） |
 | **Phase 4: Vivado 综合出流** | 在 x86 环境完成目标芯片综合、布局布线、时序收敛与比特流打包 | `.bit`、`.hwh`、时序报告（WNS ≥ 0）与实际资源报告 | x86 Linux / 云主机 | 目标主频无 Setup/Hold 违例 |

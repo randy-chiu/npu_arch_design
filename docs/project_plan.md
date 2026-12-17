@@ -70,12 +70,12 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | **1. `ISA v1.0` 指令编码 / 位域 / `rsvd(0)` / 预留槽** | `arch/configs/npu_isa_v1.jsonc` | `1.2 芯片微架构 & ISA 架构师` | **全栈联动**：`2.1` 译码与执行 RTL、`2.2` SoC 顶层、`3.1` 算子模板、`3.2` 编译器后端编码、`4.1` PV Model & ISG、`4.3` 汇编往返测试、`1.4` CA Model | `gen_ssot_headers.py` 一致性通过 + `PV == RTL` 回归 |
 | **2. MMIO / IRQ / 48-bit DDR 地址映射** | `arch/configs/npu_isa_v1.jsonc` + `soc_addr_map.jsonc` | `1.2 芯片微架构 & ISA 架构师` | `2.1 Global CSU`、`2.2 SoC 集成`、`2.3 FPGA BD/.xdc`、`3.3 Host 驱动 & .dts`、`4.1 cocotbext-axi`、`4.4 Sys QA` | 48-bit 高位寻址 + 中断锁存/软复位用例通过 |
 | **3. L1 Bank 交织映射 & `pp_xor` 对齐规则** | `arch/configs/npu_sku_params.jsonc` | `1.2`（与 `2.1 L1 Crossbar` 联签） | `2.1 L1 Crossbar / Core Frontend`、`3.2 编译器调度(l1_allocator)`、`1.4 CA Model`（冲突建模）、`4.3 静态越界/冲突检查` | L1 并发无冲突测试 + `CA` 冲突率偏差达标 |
-| **4. 数值契约（W4A8 解包 / 舍入 / 饱和 / SFU LUT / 容差）** | `arch/specs/transformer/v1/attention_numerical_v1.md` | `1.1 AI 算法分析师` + `1.2` | `2.1 MXU / PPU / VPU`、`3.1 算子库`、`3.2 编译器量化`、`4.1 PV Model`、`4.2 Kernel QA`（FP64 交叉校验） | `PV == RTL` 0 ULP + 独立 FP64 误差在规范内 |
+| **4. 数值契约（W4A8 解包 / 舍入 / 饱和 / SFU LUT / 容差）** | `arch/specs/numerical_v1.md` | `1.1 AI 算法分析师` + `1.2` | `2.1 MXU / PPU / VPU`、`3.1 算子库`、`3.2 编译器量化`、`4.1 PV Model`、`4.2 Kernel QA`（FP64 交叉校验） | `PV == RTL` 0 ULP + 独立 FP64 误差在规范内 |
 | **5. 算子 `TileSpec` 调用契约** | `sw/tools/npu_compiler/ir/tile_spec.py` | `1.3 软件与编译器架构师` | `3.1 NPU 算子库`、`3.2 编译器调度/代码生成`、`4.2 Kernel QA`、`4.3 Compiler QA` | 单算子模板展开与编译器集成单测通过 |
 | **6. `.npub` 二进制容器格式** | `sw/tools/npu_compiler/ir/npub_format.py` | `1.3 软件与编译器架构师` | `3.2 编译器打包`、`3.3 Host Runtime 加载器`、`4.1/4.4 Test Bundle 加载器` | Header 哈希/CRC32C/偏移对齐自动化回归 |
 | **7. 用户态 `NpuHal` / Runtime C API / DPI-C ABI** | `sw/runtime/include/npu_hal.h` | `1.3`（`4.1` 联签 DPI-C） | `3.3 Host 驱动(3 后端)`、`4.1 HW DV (SimBackend)`、`4.4 Sys QA`、未来推理框架 Adapter | Mac 仿真包与 KV260 真机包双编译通过 |
 | **8. FPGA 折叠参数 `PHYS_K0`（`2 / 4 / 8`）** | `rtl/include/npu_params.svh`（由 SSOT 派生） | `2.3 FPGA`（`1.2` 审批） | `2.1 MXU` 时分状态机、`2.2 Verilator 双配置`、`1.4 CA Model` 周期折算系数、`5. FPGA 文档台账` | `PHYS_K0=2/4/8` 三配置仿真结果逐比特一致 |
-| **9. Gen-2 `Shared L2` 与多核 `BARRIER` 协议** | `arch/specs/transformer/v1/cluster_spec.md`（Iter-0 预留槽位） | `1.2 芯片微架构 & ISA 架构师` | `2.1 Global CSU`、`2.2 Cluster NoC/L2`、`3.2 TP4/DP4 切分`、`3.3 多核提交`、`4.1` 集群 L2 压力测试 | 4 核一致性 + 防慢核死锁测试通过 |
+| **9. Gen-2 `Shared L2` 与多核 `BARRIER` 协议** | `arch/specs/cluster_spec.md`（Iter-0 预留槽位） | `1.2 芯片微架构 & ISA 架构师` | `2.1 Global CSU`、`2.2 Cluster NoC/L2`、`3.2 TP4/DP4 切分`、`3.3 多核提交`、`4.1` 集群 L2 压力测试 | 4 核一致性 + 防慢核死锁测试通过 |
 
 ### 受控变更流程（`G1.5 ECO`）
 - **允许范围**：`Iter-0` 冻结后，**禁止静默修改已冻结的 64-bit 指令编码**。仅允许向后兼容的参数级微调（如 FIFO 深度、AXI Burst 长度、Bank 映射调整）。

@@ -856,7 +856,7 @@ def build_page(title: str, body_html: str, headings: list[tuple[int, str, str]],
       <span class="brand">Edge-AI NPU Docs</span>
       <a{_cls("docs/project_plan.md")} href="{prefix}docs/project_plan.html">0. 项目管理</a>
       <a{_cls("docs/architecture_rationale_4t_20t.md")} href="{prefix}docs/architecture_rationale_4t_20t.html">1. 架构设计</a>
-      <a{_cls("arch/specs/transformer/v1/isa_v1_draft.md", "sub-link")} href="{prefix}arch/specs/transformer/v1/isa_v1_draft.html">ISA v1.0</a>
+      <a{_cls("arch/specs/npu_isa_v1.md", "sub-link")} href="{prefix}arch/specs/npu_isa_v1.html">ISA v1.0</a>
       <a{_cls("docs/chip_design_master.md")} href="{prefix}docs/chip_design_master.html">2. 芯片设计</a>
       <a{_cls("docs/software_design_master.md")} href="{prefix}docs/software_design_master.html">3. 软件设计</a>
       <a{_cls("docs/test_design_master.md")} href="{prefix}docs/test_design_master.html">4. 测试设计</a>

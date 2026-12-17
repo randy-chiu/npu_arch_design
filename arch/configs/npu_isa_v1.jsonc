@@ -1,5 +1,5 @@
 // Edge-AI NPU ISA v1.0 Single Source of Truth (SSOT)
-// Frozen Gate: G1 (Iter-0) | Authority: arch/specs/transformer/v1/isa_v1_draft.md
+// Frozen Gate: G1 (Iter-0) | Authority: arch/specs/npu_isa_v1.md
 // DO NOT hand-edit derived headers (.svh / .h / .py); run scripts/gen_ssot_headers.py instead.
 {
   "isa_version": {

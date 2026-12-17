@@ -6,7 +6,7 @@
 
 | 真源文件 | 唯一 Owner | 覆盖范围 | G1 冻结 SHA-256 |
 | :--- | :---: | :--- | :--- |
-| `arch/configs/npu_isa_v1.jsonc` | `1.2` | 39 条 64-bit 指令、32 槽+预留 6-bit CSR、Global CSU MMIO `0x0000..0x0198`、全量枚举与 16-bit 统一片上地址空间 | `c75124e3a9255a73476f5672b5f7db94d6d89c8e08dfdfafd72c8d270cd4dd89` |
+| `arch/configs/npu_isa_v1.jsonc` | `1.2` | 39 条 64-bit 指令、32 槽+预留 6-bit CSR、Global CSU MMIO `0x0000..0x0198`、全量枚举与 16-bit 统一片上地址空间 | `8c353a80f6c30c89ff53974710ad3943b8170d0e67466220f875bdd66bc85220` |
 | `arch/configs/npu_sku_params.jsonc` | `1.2` | Gen-1 4T 默认基线（`16×8×16`, `L1 256 KB`, `Vector 16-lane`, `IBUF 2 KB`, `ACC 2×16 KB`, `LUT 4 KB`）、Gen-2 20T 与 KV260（`PHYS_K0=2/4`） | `8fd5f61f0c09539e087eaef2b5a76bbe43269e55a6fd6b9f98c66e6dee18a0ad` |
 
 ## 2. 一键生成与漂移检查命令

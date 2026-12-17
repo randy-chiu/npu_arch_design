@@ -1,11 +1,11 @@
 """AUTO-GENERATED FILE — DO NOT EDIT MANUALLY.
-Source: arch/configs/npu_isa_v1.jsonc (sha256: c75124e3a9255a73)
+Source: arch/configs/npu_isa_v1.jsonc (sha256: 8c353a80f6c30c89)
 """
 from enum import IntEnum
 from typing import Dict, Tuple
 
 ISA_VERSION = {'family': 1, 'major': 1, 'minor': 0, 'silicon_rev': 0, 'insn_bits': 64, 'num_instructions': 39}
-ISA_SHA256 = 'c75124e3a9255a73476f5672b5f7db94d6d89c8e08dfdfafd72c8d270cd4dd89'
+ISA_SHA256 = '8c353a80f6c30c89ff53974710ad3943b8170d0e67466220f875bdd66bc85220'
 
 class InsnClass(IntEnum):
     SYS = 0x0

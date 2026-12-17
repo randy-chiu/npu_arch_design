@@ -3,9 +3,9 @@
 [TOC]
 
 Status: **Stage 2 Hardware Master / 芯片团队总入口（承接架构规格总表 · 按 `2.1 ~ 2.3` 三类 9 席分章 · 统一四段式闭环）**
-Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](architecture_rationale_4t_20t.md) · [ISA v1.0 规范（架构 1.2 产出）](../arch/specs/transformer/v1/isa_v1_draft.md) · **2. 芯片设计（本页）** · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
+Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](architecture_rationale_4t_20t.md) · [ISA v1.0 规范（架构 1.2 产出）](../arch/specs/npu_isa_v1.md) · **2. 芯片设计（本页）** · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
-> **阅读与写作规范**：本文档严格以 **`1.2 芯片微架构 & ISA 架构师` 的三大输出结论（① 微架构框图、② [表 2-5 4T/20T 芯片架构规格总表](architecture_rationale_4t_20t.md#24-核心结论三大权威产出微架构框图--4t20t-芯片规格总表--isa-v10)、③ [64-bit `ISA v1.0` 完整规范](../arch/specs/transformer/v1/isa_v1_draft.md)）** 作为唯一锁定输入，按 **芯片团队 3 类（9 个专职 Agent 席位，`2.1 ~ 2.3`）** 独立成章。每个子模块 Agent 拿着这三项上游锁定目标去完成自己的模块详设、RTL 与实现，均遵循统一的 **四段式闭环（① 职责与目标 → ② 微架构/实现分析与风险 → ③ 核心结论与设计基线 → ④ 下一步工作计划）**。
+> **阅读与写作规范**：本文档严格以 **`1.2 芯片微架构 & ISA 架构师` 的三大输出结论（① 微架构框图、② [表 2-5 4T/20T 芯片架构规格总表](architecture_rationale_4t_20t.md#24-核心结论三大权威产出微架构框图--4t20t-芯片规格总表--isa-v10)、③ [64-bit `ISA v1.0` 完整规范](../arch/specs/npu_isa_v1.md)）** 作为唯一锁定输入，按 **芯片团队 3 类（9 个专职 Agent 席位，`2.1 ~ 2.3`）** 独立成章。每个子模块 Agent 拿着这三项上游锁定目标去完成自己的模块详设、RTL 与实现，均遵循统一的 **四段式闭环（① 职责与目标 → ② 微架构/实现分析与风险 → ③ 核心结论与设计基线 → ④ 下一步工作计划）**。
 
 ---
 
@@ -21,7 +21,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 ### 0.1 锁定上游输入：承接 `1.2` 微架构师三大成果
 
-芯片团队不重新定义架构，而是直接承接 **`1.2 芯片微架构 & ISA 架构师` 输出的三项权威基线**——① 顶层微架构框图、② [4T/20T/KV260 芯片架构规格总表（架构文档表 2-5）](architecture_rationale_4t_20t.md#24-核心结论三大权威产出微架构框图--4t20t-芯片规格总表--isa-v10)、③ [64-bit `ISA v1.0` 完整规范](../arch/specs/transformer/v1/isa_v1_draft.md) 与 `arch/configs/` 硬件 `SSOT`；任何规格偏离均须走 `G1.5 ECO` 门禁。
+芯片团队不重新定义架构，而是直接承接 **`1.2 芯片微架构 & ISA 架构师` 输出的三项权威基线**——① 顶层微架构框图、② [4T/20T/KV260 芯片架构规格总表（架构文档表 2-5）](architecture_rationale_4t_20t.md#24-核心结论三大权威产出微架构框图--4t20t-芯片规格总表--isa-v10)、③ [64-bit `ISA v1.0` 完整规范](../arch/specs/npu_isa_v1.md) 与 `arch/configs/` 硬件 `SSOT`；任何规格偏离均须走 `G1.5 ECO` 门禁。
 
 ![图 0-1：Edge-AI NPU Level 1 顶层芯片架构图（1× Global CSU + 1×~4× NPU Core）](assets/npu_core_l1_arch.svg)
 

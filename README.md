@@ -23,7 +23,7 @@ npu_arch_design/
 │   └── red_team/                  # 5.1 独立对抗审查 Agent
 ├── arch/                          # 架构单一真源（SSOT）与正式规范
 │   ├── configs/                   # [1.2 维护] Iter-0 冻结 npu_isa_v1.jsonc / npu_sku_params.jsonc
-│   └── specs/                     # [1.2 / 1.1] ISA v1.0 完整规范（isa_v1_draft.md）与数值容差
+│   └── specs/                     # [1.2 / 1.1] ISA v1.0 完整规范（npu_isa_v1.md）与数值容差
 ├── docs/                          # 六大主干设计文档 + 术语表 + 矢量架构图资产
 │   ├── project_plan.md            # 0. 项目管理总规划（团队分工、协议联动、迭代与复盘）
 │   ├── architecture_rationale_4t_20t.md  # 1. 顶层架构设计（含表 5-1 芯片架构规格输出总表）
@@ -90,7 +90,7 @@ python3 scripts/check_workflow.py
 | [0. 项目管理总规划](docs/project_plan.md) | 22 席团队分工、协议变更联动矩阵、Iter-0~3B 分阶段闭环路线、PM 复盘与双轨架构演进机制 |
 | [1. 顶层架构设计](docs/architecture_rationale_4t_20t.md) | 架构 4 席（`1.1~1.4`）独立分析与结论，含 **表 5-1 芯片架构规格输出总表（→ 芯片设计输入）** |
 | [2. 芯片与硬件总设计](docs/chip_design_master.md) | 芯片 3 类 9 席（`2.1~2.3`）分章框架：7 大子模块 MAS 骨架、SoC/Yosys PPA 综合与 20T 集群 |
-| [ISA v1.0 完整规范](arch/specs/transformer/v1/isa_v1_draft.md) | 64-bit 39 条正交指令逐位域编码、四层寄存器与 6-bit 分组 Shadow CSR |
+| [ISA v1.0 完整规范](arch/specs/npu_isa_v1.md) | 64-bit 39 条正交指令逐位域编码、四层寄存器与 6-bit 分组 Shadow CSR |
 | [3. 软件与编译器总设计](docs/software_design_master.md) | 软件 3 大块 5 席（`3.1~3.3`）：算子库、Coding-Ready 6-Pass 编译器与用户态 HAL 三后端 |
 | [4. 全栈测试与验证总设计](docs/test_design_master.md) | 测试 4 席（`4.1~4.4`）：6 大开源组件选型、L1/L2/L3 用例矩阵与三端 Bit-Exact 验收 |
 | [5. FPGA 仿真与上板指南](docs/fpga_bringup.md) | AMD Kria KV260 `PHYS_K0=2/4` 折叠实现、Vivado 时序收敛与 `LinuxUioBackend` 上板手册 |

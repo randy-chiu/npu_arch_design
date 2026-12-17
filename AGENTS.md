@@ -5,7 +5,7 @@
 ## 1. 启动必读顺序（任何修改前必须完成）
 1. 阅读本文件与 [项目管理总规划](docs/project_plan.md)（确认当前所处迭代 `Iter-0 ~ Iter-3B`、协议变更联动矩阵与双轨门禁）；
 2. 根据 PM 派发的席位编号，阅读对应的角色手册：[agents/README.md](agents/README.md) → `agents/<team>/<seat>.md`；
-3. 阅读本席位归属的主干设计文档与上游锁定输入（如 `docs/architecture_rationale_4t_20t.md` 表 5-1 芯片架构规格总表、`arch/specs/transformer/v1/isa_v1_draft.md`、`arch/configs/` 硬件 `SSOT`）；
+3. 阅读本席位归属的主干设计文档与上游锁定输入（如 `docs/architecture_rationale_4t_20t.md` 表 5-1 芯片架构规格总表、`arch/specs/npu_isa_v1.md`、`arch/configs/` 硬件 `SSOT`）；
 4. 检查 `git status`，严禁破坏他人未提交变更，严禁修改 `archive/v0_legacy/` 下的只读历史归档。
 
 ## 2. 六条全局硬铁律

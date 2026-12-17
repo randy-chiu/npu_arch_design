@@ -3,7 +3,7 @@
 [TOC]
 
 Status: **Stage 3 Software Master / 软件团队总入口（按 `3.1 ~ 3.3` 三大块 5 席分章 · 全员 Coding-Ready 详设 + 前置业界竞分 · 统一四段式闭环）**
-Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](architecture_rationale_4t_20t.md) · [ISA v1.0 规范（架构 1.2 产出）](../arch/specs/transformer/v1/isa_v1_draft.md) · [2. 芯片设计](chip_design_master.md) · **3. 软件设计（本页）** · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
+Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](architecture_rationale_4t_20t.md) · [ISA v1.0 规范（架构 1.2 产出）](../arch/specs/npu_isa_v1.md) · [2. 芯片设计](chip_design_master.md) · **3. 软件设计（本页）** · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
 > **阅读与写作规范**：本文档承接架构团队 **`1.3 软件与编译器架构师`** 冻结的全套软件接口契约（`.npub` / Graph IR / Schedule IR / `TileSpec` / 用户态 `NpuHal` / Host Runtime C API），并按 **软件团队 3 大块（5 个专职 Agent 席位：`3.1`、`3.2` 三子 Agent、`3.3`）** 独立成章。每一章均遵循全项目统一的 **四段式闭环结构**：**① 职责与目标 → ② 设计分析与竞分/风险 → ③ 核心结论与代码/契约基线 → ④ 下一步工作计划**。
 

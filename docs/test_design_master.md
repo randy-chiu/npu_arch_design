@@ -3,7 +3,7 @@
 [TOC]
 
 Status: **Stage 4 Verification Master / 测试团队总入口（按 `4.1 ~ 4.4` 四席分章 · 统一四段式闭环）**
-Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](architecture_rationale_4t_20t.md) · [ISA v1.0 规范（架构 1.2 产出）](../arch/specs/transformer/v1/isa_v1_draft.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · **4. 测试设计（本页）** · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
+Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](architecture_rationale_4t_20t.md) · [ISA v1.0 规范（架构 1.2 产出）](../arch/specs/npu_isa_v1.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · **4. 测试设计（本页）** · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
 > **阅读与写作规范**：本文档由 **测试团队 4 个专职 Agent 席位（`4.1 ~ 4.4`）** 按职责各自独立成章。每一章均遵循全项目统一的 **四段式闭环结构**：**① 职责与目标 → ② 验证分析、竞品取舍与核心风险 → ③ 核心结论与用例/门禁矩阵 → ④ 下一步工作计划**。所有专业术语在 HTML 站内均支持悬停释义与点击跳转至 [附录：术语表](glossary.md)。
 

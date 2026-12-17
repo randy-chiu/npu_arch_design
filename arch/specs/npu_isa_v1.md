@@ -3,7 +3,7 @@
 [TOC]
 
 Status: **v1.0 Freeze Candidate（`1.2` 芯片微架构架构师核心交付物 · 经独立对抗评审重构 · RTL 译码 & `npu_isa_v1.jsonc` 唯一规格真源）**
-Companion Docs: [1. 架构设计](../../../../docs/architecture_rationale_4t_20t.md) · [2. 芯片设计](../../../../docs/chip_design_master.md) · [3. 软件设计](../../../../docs/software_design_master.md) · [4. 测试设计](../../../../docs/test_design_master.md) · [项目管理](../../../../docs/project_plan.md)
+Companion Docs: [1. 架构设计](../../docs/architecture_rationale_4t_20t.md) · [2. 芯片设计](../../docs/chip_design_master.md) · [3. 软件设计](../../docs/software_design_master.md) · [4. 测试设计](../../docs/test_design_master.md) · [项目管理](../../docs/project_plan.md)
 
 ---
 

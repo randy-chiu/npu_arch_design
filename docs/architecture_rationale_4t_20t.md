@@ -16,7 +16,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · **1. 架构设计（本
 | 架构团队席位 | 核心工程职责与持续演进要求 | 本文档独立归属章节 | 当前完成度 |
 | :--- | :--- | :--- | :---: |
 | **1.1 AI 算法分析师** | 持续跟踪行业主流及前沿 AI 算法模型，提前做理论 PPA 评估并定位软硬件瓶颈；站在客户视角主动暴露软硬件不足，提出架构/特性/规格演进建议（含目标模型拆解与 MXFP8/Q19 评估） | **[第一章](#一-11-ai-算法分析师行业主流算法洞察目标负载画像与客户视角瓶颈)** + [algo_to_arch_optimization.md](algo_to_arch_optimization.md) | 负载画像与约束已定稿；持续追踪与量化红线台账 `待填充` |
-| **1.2 芯片微架构 & ISA 架构师** | 顶层微架构、4T/20T 共架构与 39 条 `ISA v1.0` 冻结（维护 `arch/configs/` 硬件 `SSOT` 与 `G1.5 ECO`）；**主动持续开展业界友商芯片竞分**，协同 `1.1` 与 `1.3` 研判友商行为与自身架构优劣势 | **[第二章](#二-12-芯片微架构--isa-架构师竞品剖析微架构取舍目标架构与-isa-结论)** + [isa_v1_draft.md](../arch/specs/transformer/v1/isa_v1_draft.md) | 竞分/取舍/架构图/ISA 总览已定稿；SSOT 哈希与持续竞分台账 `待填充` |
+| **1.2 芯片微架构 & ISA 架构师** | 顶层微架构、4T/20T 共架构与 39 条 `ISA v1.0` 冻结（维护 `arch/configs/` 硬件 `SSOT` 与 `G1.5 ECO`）；**主动持续开展业界友商芯片竞分**，协同 `1.1` 与 `1.3` 研判友商行为与自身架构优劣势 | **[第二章](#二-12-芯片微架构--isa-架构师竞品剖析微架构取舍目标架构与-isa-结论)** + [npu_isa_v1.md](../arch/specs/npu_isa_v1.md) | 竞分/取舍/架构图/ISA 总览已定稿；SSOT 哈希与持续竞分台账 `待填充` |
 | **1.3 软件与编译器架构师** | 冻结 `.npub` / Graph IR / Schedule IR / `TileSpec` / 用户态 HAL / Host Runtime C API 契约；承接 `1.1` 软件瓶颈并与 `1.2` 协同评审适配代价；**主动持续开展编译器/运行时/推理框架与驱动生态竞分** | **[第三章](#三-13-软件与编译器架构师软件栈分层核心契约与生态竞分)** + [3. 软件与编译器总设计](software_design_master.md) | 软件分层图/竞分要点/契约总览已定稿；契约冻结哈希与持续生态台账 `待填充` |
 | **1.4 PPA 量化守护者** | 设定 `Iter-0` 量化 PPA 预算（面积/SRAM/主频/功耗/MFU/带宽）、维护周期精确 **`CA Model`**、每轮复盘“实测 vs. 目标”差距并执掌 `G1.5 ECO` 提案的 PPA 门禁 | **[第四章](#四-14-ppa-量化守护者roofline-推导ppa-预算基线与迭代闭环台账)** + `CA Model` | Roofline 推导已定稿；7 模块预算拆解与实测复盘台账 `待填充` |
 
@@ -65,7 +65,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · **1. 架构设计（本
 - **当前已锁定的量化精度红线**：视觉 INT8（mAP/Top-1 掉点 `< 1.0%`）；LLM W4A8（`group_size=32/64/128`，Perplexity 漂移 `< 0.3`）。
 
 ### 1.4 下一步工作计划（`1.1 AI 算法分析师`）
-- **`Iter-0`（当前下一步）**：完成 `ALGO-01`、`ALGO-02` 基准网络逐层算子占比、访存统计与量化敏感度清单，联合 `1.2` 冻结 `arch/specs/transformer/v1/attention_numerical_v1.md` 数值契约。
+- **`Iter-0`（当前下一步）**：完成 `ALGO-01`、`ALGO-02` 基准网络逐层算子占比、访存统计与量化敏感度清单，联合 `1.2` 冻结 `arch/specs/numerical_v1.md` 数值契约。
 - **`Iter-1 ~ Iter-3`（每轮 Iter Gate 滚动）**：持续更新 `ALGO-03`（前沿模型如 VLM/MoE/语音/线性注意力）与 `ALGO-04`（MXFP8/Q19），从客户落地视角主动暴露软硬件短板并沉淀至 [algo_to_arch_optimization.md](algo_to_arch_optimization.md)。
 
 ---
@@ -259,7 +259,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · **1. 架构设计（本
 *(注：上述 Gen-1 默认基线为芯片团队 `2.1/2.2` 的唯一 RTL 综合与验证默认配置；括号内“可配上限”由架构师 `1.1/1.2/1.4` 在 `Iter-0/2B` 结合 Yosys 面积与 CA Model 实测做 PPA 量化权衡或用于高配衍生 SKU。完整参数公式推导见 [芯片参数化规格指南](chip_parameterized_spec.md)。)*
 
 #### （3）成果三：64-bit `ISA v1.0`（39 条正交指令）与硬件 `SSOT` 冻结结论
-微架构分析的最终法律契约落盘为 **64-bit 定长正交原语 `ISA v1.0`（共 39 条指令，分 P1/P2/P3 三阶段实现）**，完整逐位域编码见 [isa_v1_draft.md](../arch/specs/transformer/v1/isa_v1_draft.md)：
+微架构分析的最终法律契约落盘为 **64-bit 定长正交原语 `ISA v1.0`（共 39 条指令，分 P1/P2/P3 三阶段实现）**，完整逐位域编码见 [npu_isa_v1.md](../arch/specs/npu_isa_v1.md)：
 - **四层寄存器模型**：① 张量数据层（`L1 0x0000–0xBFFF` 32B/Line + 双 Bank `ACC 0xC000/0xC800` + `LUT_SRAM 0xE000–0xEEFF`）；② 通用标量层（`S0..S255` 1 KB RF 宏，`S0=ZERO, S1=CORE_ID, S2=NUM_CORES, S3=CYCLE_LO`）；③ 地址生成层（`@AGU0..7` 支持 `EXT_32b`/`L1_16b` 与单拍 `pp_xor` 乒乓）；④ 流水线配置层（6-bit 分组 48-bit Shadow CSR，发射拍按值快照入 5 管道 FIFO）。
 - **8 大指令家族总览（39 条）**：
 
@@ -414,7 +414,7 @@ $$P_{\text{eff}} = \min\Big(P_{\text{peak}} \times \eta_{\mu\text{arch}},\;\; I_
 ## 五、 架构团队下游交付基线与原始资料来源附录
 
 ### 5.1 架构团队 4 席向下游三大执行团队的锁定交接清单
-1. **交付 [2. 芯片与硬件总设计](chip_design_master.md)**：直接承接 **`1.2` 微架构师三大成果（[2.4 节](#24-核心结论三大权威产出微架构框图--4t20t-芯片规格总表--isa-v10)）**——① 微架构框图、② **表 2-5 芯片架构规格总表**、③ [64-bit `ISA v1.0` 完整规范](../arch/specs/transformer/v1/isa_v1_draft.md) 与 `arch/configs/` 硬件 `SSOT`——加上 `1.4` 的模块级 PPA 预算，作为 `2.1` 七模块、`2.2` SoC/PPA 与 `2.3` FPGA 的唯一锁定输入；
+1. **交付 [2. 芯片与硬件总设计](chip_design_master.md)**：直接承接 **`1.2` 微架构师三大成果（[2.4 节](#24-核心结论三大权威产出微架构框图--4t20t-芯片规格总表--isa-v10)）**——① 微架构框图、② **表 2-5 芯片架构规格总表**、③ [64-bit `ISA v1.0` 完整规范](../arch/specs/npu_isa_v1.md) 与 `arch/configs/` 硬件 `SSOT`——加上 `1.4` 的模块级 PPA 预算，作为 `2.1` 七模块、`2.2` SoC/PPA 与 `2.3` FPGA 的唯一锁定输入；
 2. **交付 [3. 软件与编译器总设计](software_design_master.md)**：承接 **`1.3` 冻结的全套软件契约（3.3 节）**（`.npub` / `GraphIR` / `ScheduleIR` / `TileSpec` / 用户态 `NpuHal` 三后端 / Runtime C API）；
 3. **交付 [4. 全栈测试总设计](test_design_master.md)**：承接 **`1.1` 量化精度红线、`1.2` `ISA v1.0` 真源与 `1.4` `CA/PV` 解耦边界**，独立搭建 L1/L2/L3 Bit-Exact 验证闭环。
 

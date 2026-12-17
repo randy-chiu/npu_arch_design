@@ -1,5 +1,5 @@
 // AUTO-GENERATED FILE — DO NOT EDIT MANUALLY.
-// Source: arch/configs/npu_isa_v1.jsonc (sha256: c75124e3a9255a73)
+// Source: arch/configs/npu_isa_v1.jsonc (sha256: 8c353a80f6c30c89)
 `ifndef NPU_ISA_V1_SVH
 `define NPU_ISA_V1_SVH
 
