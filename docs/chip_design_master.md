@@ -1,0 +1,186 @@
+# 芯片与硬件总设计文档：芯片团队 3 类（9 席）Agent 分章设计框架
+
+[TOC]
+
+Status: **Stage 2 Hardware Master / 芯片团队总入口（承接架构规格总表 · 按 `2.1 ~ 2.3` 三类 9 席分章 · 统一四段式闭环）**
+Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](architecture_rationale_4t_20t.md) · [ISA v1.0 规范（架构 1.2 产出）](../arch/specs/transformer/v1/isa_v1_draft.md) · **2. 芯片设计（本页）** · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
+
+> **阅读与写作规范**：本文档严格以 **`1.2 芯片微架构 & ISA 架构师` 的三大输出结论（① 微架构框图、② [表 2-5 4T/20T 芯片架构规格总表](architecture_rationale_4t_20t.md#24-核心结论三大权威产出微架构框图--4t20t-芯片规格总表--isa-v10)、③ [64-bit `ISA v1.0` 完整规范](../arch/specs/transformer/v1/isa_v1_draft.md)）** 作为唯一锁定输入，按 **芯片团队 3 类（9 个专职 Agent 席位，`2.1 ~ 2.3`）** 独立成章。每个子模块 Agent 拿着这三项上游锁定目标去完成自己的模块详设、RTL 与实现，均遵循统一的 **四段式闭环（① 职责与目标 → ② 微架构/实现分析与风险 → ③ 核心结论与设计基线 → ④ 下一步工作计划）**。
+
+---
+
+## 零、 芯片团队编队、上游架构输入承接与章节归属（3 类 · 9 席）
+
+**表 0-1：芯片团队 3 类（9 个专职席位）分工、代码仓目录与本文档章节归属总表**
+
+| 芯片团队席位 | 负责硬件对象与核心职责 | 源码仓归属目录 | 本文档归属章节 | 当前状态 |
+| :--- | :--- | :--- | :--- | :---: |
+| **2.1 七模块并行 RTL（7 席）** | 分别独立承接 `1.2` 锁定的规格与 ISA，完成 `Global CSU`、`Core Frontend`、`TMA_LD/ST`、`MXU`、`PPU`、`Vector/SFU`、`L1 Crossbar` 的 Level 2 MAS 详设、可综合 RTL 与模块自测 | `rtl/global_csu/`、`rtl/core_frontend/`、`rtl/tma/`、`rtl/mxu/`、`rtl/ppu/`、`rtl/vector/`、`rtl/l1_xbar/` | **[第一章](#一-21-七模块并行-rtl7-席各子模块-mas-设计框架与接口契约)** | 接口与骨架锁定（`待 Iter-1/2 并行填充`） |
+| **2.2 SoC 集成 & ASIC PPA 综合（1 席）** | `npu_top` / 20T Cluster 顶层集成、AXI4 互联与 CDC 异步桥、**Yosys 4T 完整规格（`16×8×16`）ASIC 门数/SRAM PPA 综合**，向 `1.4` 闭环回填 | `rtl/soc_top/`、`ppa/` | **[第二章](#二-22-soc-集成--asic-ppa-综合1-席顶层集成4t-yosys-综合与-20t-集群扩展)** | 集成基线锁定（`待 Iter-1/2B/3B 填充`） |
+| **2.3 FPGA 物理实现与上板（1 席）** | 同一份 RTL 传入 `PHYS_K0=2/4` 折叠参数，完成 Kria KV260 Vivado 综合/布局布线/时序收敛（WNS ≥ 0）、Bitstream 打包及实板 Bring-up | `fpga/kv260/` | **[第三章](#三-23-fpga-物理实现与上板1-席kv260-参数化折叠实现与实板入口)** + [5. FPGA 上板](fpga_bringup.md) | 选型与折叠方案定稿；实测 `待 Iter-1/3A 填充` |
+
+### 0.1 锁定上游输入：承接 `1.2` 微架构师三大成果
+
+芯片团队不重新定义架构，而是直接承接 **`1.2 芯片微架构 & ISA 架构师` 输出的三项权威基线**——① 顶层微架构框图、② [4T/20T/KV260 芯片架构规格总表（架构文档表 2-5）](architecture_rationale_4t_20t.md#24-核心结论三大权威产出微架构框图--4t20t-芯片规格总表--isa-v10)、③ [64-bit `ISA v1.0` 完整规范](../arch/specs/transformer/v1/isa_v1_draft.md) 与 `arch/configs/` 硬件 `SSOT`；任何规格偏离均须走 `G1.5 ECO` 门禁。
+
+![图 0-1：Edge-AI NPU Level 1 顶层芯片架构图（1× Global CSU + 1×~4× NPU Core）](assets/npu_core_l1_arch.svg)
+
+**表 0-2：芯片设计核心输入参数速查（完整规格见架构文档表 5-1）**
+
+| 硬件规格域 | Gen-1（4T 单核）锁定输入 | Gen-2（20T 四核）锁定输入 | 硬件实现强约束 |
+| :--- | :--- | :--- | :--- |
+| **顶层与阵列** | `1× Global CSU + 1× NPU Core`；`M0×K0×N0 = 16×8×16`（2,048 INT8 MAC @ 1.0 GHz） | `1× Global CSU + 4× NPU Core`（8,192 INT8 MAC @ 1.25 GHz） | 单核 RTL 100% 复用；支持 `PHYS_K0=2/4/8` 参数化折叠与 `gemv_fold_en=1` |
+| **片上存储** | `L1`: **默认 `256 KB`**（可配 `512 KB`，32B/Line, 16 Banks = 4×4 BG, 聚合带宽 ≥1024 b/cyc）；`IBUF_A/B`: **默认各 `2 KB`**（可配 `4 KB`）；双 Bank `ACC`: `32 KB`（`0xC000/0xC800`, 512b） | 每核 `L1 512 KB` + **默认 `Shared L2 2 MB`**（可配 `4 MB`，8–16 Banks）+ 广播 NoC | 核内数据通路全部按 32B L1 Line 整倍对齐；`S0..S255`（1 KB）用 Compiled RF 宏 |
+| **控制与 ISA** | 64-bit `ISA v1.0`（39 条正交原语，无核内 SU）；4 级 HW Loop、`@AGU0..7`、6-bit 分组 48b Shadow CSR、5 管道按值快照 FIFO、16×4b Event Scoreboard | 每核独立前端 + `Global CSU` 4 核 `BARRIER` 汇聚 | 全部 Opcode/CSR/位域由 `arch/configs/npu_isa_v1.jsonc` 自动生成 `.svh` |
+| **总线与时钟** | **默认双 256b AXI4**（`Outstanding=16`）+ 32b AXI4-Lite + 48-bit 寻址；核内单时钟域 `clk_core` + AXI 异步 FIFO | 256b/核 AXI4（总 Outstanding=64）+ 128b LPDDR5X | 异步复位、同步释放；严禁跨时钟域无同步直连 |
+
+---
+
+## 一、 `2.1 七模块并行 RTL（7 席）`：各子模块 MAS 设计框架与接口契约
+
+### 1.1 职责与目标
+- **核心目标**：按“**先冻结 Level 2 MAS Pinlist 详设 → 再并进编码可综合 RTL → 与 4.1 HW DV 并行完成 L1 模块 UT**”的铁律，由 7 个专职 RTL 席位并行交付核内全部 7 大硬件子模块，确保与 `ISA v1.0`、`PV Model` 逐比特一致（Bit-Exact），且满足 `1.4` 设定的模块级面积/时序预算。
+- **权责边界**：每个席位仅在自己的 `rtl/<module>/` 目录内开发；跨模块接口变更必须经 `1.2` 与 `2.2` 联合评审，严禁私自改接口位宽或握手语义。
+
+### 1.2 微架构关键分析与并行边界风险
+
+**表 1-1：7 大硬件子模块并行开发的核心微架构风险与防呆约束**
+
+| 风险类别 | 涉及模块席位 | 核心微架构风险点 | 强制防呆与设计约束 |
+| :--- | :--- | :--- | :--- |
+| **控制面冒险与异常排空** | `Global CSU` + `Core Frontend` | 跨管道改写 Shadow CSR 引发 WAR 错乱；异常发生时 AXI 仍有在途读写直接断链挂死总线 | 发射拍强制将依赖的 Shadow CSR 与解析后 `@AGU` 地址**按值快照入 5 管道 FIFO**；异常必须先等在途 `R/BRESP` 排空再置位 IRQ |
+| **非对齐尾块与 AXI 违规** | `TMA_LD/ST` | 非 16 对齐尾块 `WSTRB` 错误；单笔 AXI Burst 跨越 4KB 物理边界导致 KV260 PS 端口挂死 | 硬件强制 4KB 拆包状态机；L1 越界精确触发 `IRQ_L1_OOB`；接入 `faxi` 协议检查器零违例 |
+| **阵列折叠与 W4A8 解包** | `MXU` | `PHYS_K0=2/4` 折叠时分复用导致控制状态机与满血 `PHYS_K0=8` 语义漂移；W4 极值 Scale 溢出 | `ARCH_K0=8` 逻辑节拍与 `PHYS_K0` 物理子拍严格解耦，对外接口零差异；`ACC` 双 Bank 乒乓与 `acc_en=0` 首块清零逐拍对齐 |
+| **同 Bank 冲突与反压死锁** | `L1 Crossbar` + 全部 5 管道 | 5 管道并发访问同一 Bank Group 时丢数或循环依赖反压死锁 | Crossbar 固定/轮询公平仲裁 + 标准 `valid/ready` 反压（`valid` 拉高后不得撤销）；Bank 映射位与编译器 `l1_allocator.py` 100% 一致 |
+| **数值精度与超越函数误差** | `PPU` + `Vector/SFU` | 定点舍入（RNE/RTZ）饱和偏差、大向量归约溢出、SFU 分段多项式 ULP 超限 | `VEC_REDUCE(SUM/SQSUM)` 内部强制 FP32 累加；SFU 严格对齐 `attention_numerical_v1.md`（`< 1–2 ULP`） |
+
+### 1.3 核心结论：39 条 ISA 归属映射与 7 大子模块 MAS 骨架
+
+#### （1）四层寄存器模型与 39 条 ISA → 7 模块归属映射
+
+**表 1-2：39 条 `ISA v1.0` 指令家族与 7 大硬件子模块归属映射总表**
+
+| `CLASS` | 指令家族与数量 | 阶段（P1/P2/P3） | 归属硬件子模块（对应下文 7 席 MAS 骨架） |
+| :---: | :--- | :---: | :--- |
+| `0x0` | **`SYS`（5 条）**：`NOP`、`SET_EVENT`、`WAIT_EVENT`、`BARRIER`、`HALT` | P1: 4 / P3: +1 | 席位 1 `Global CSU` & 席位 2 `Core Frontend` |
+| `0x1` | **`LOOP`（4 条）**：`LOOP_BEGIN`、`LOOP_END`、`AGU_INIT`、`AGU_STEP` | P1: 4 | 席位 2 `Core Frontend` |
+| `0x2` | **`CFG`（3 条）**：`CFG_SETI`、`CFG_SET`、`MOVI` | P1: 2 / P2: +1 | 席位 2 `Core Frontend` |
+| `0x4` | **`TMA_LD`（4 条）**：`TMA_LOAD_2D`、`TMA_LOAD_IM2COL`、`TMA_RESIZE`、`TMA_GATHER` | P1: 1 / P2: +2 / P3: +1 | 席位 3 `TMA_LD & TMA_ST` |
+| `0x5` | **`TMA_ST`（5 条）**：`TMA_STORE_2D`、`TMA_KV_APPEND`、`TMA_COPY_L1`、`TMA_TRANSPOSE`、`TMA_SCATTER` | P1: 2 / P2: +2 / P3: +1 | 席位 3 `TMA_LD & TMA_ST` |
+| `0x6` | **`MXU`（1 条）**：`MXU_GEMM` | P1: 1 | 席位 4 `MXU` |
+| `0x7` | **`PPU`（2 条）**：`PPU_STORE`、`ACC_RESCALE` | P1: 1 / P2: +1 | 席位 5 `PPU` |
+| `0x8–0x9` | **`VEC / VEC_EXT`（15 条）**：算术/比较选择/转换量化/重排 + `VEC_REDUCE`/`VEC_TOPK`/`VEC_SFU` | P1: 8 / P2: +6 / P3: +1 | 席位 6 `Vector & SFU` |
+| — | **片上存储与互连底座（四层寄存器 L1/ACC/LUT/S/AGU/CSR）** | P1–P3 | 席位 7 `L1 Crossbar` & 席位 2 `Core Frontend` |
+
+#### （2）7 大硬件子模块 Level 2 MAS 骨架（`待 Iter-1 冻结 Pinlist 并填充详设`）
+
+1. **席位 1 · `Global CSU`（`rtl/global_csu/`）**：
+   - *职责与接口*：唯一对外控制面桥梁（AXI4-Lite Slave + 1-bit `irq_out`）；维护 48-bit DDR 基址表与只读自发现寄存器（`CSU_ISA_VER / CSU_CAP_MASK / CSU_SKU_GEOM`）；向 1×~4× 核分发命令流、汇聚 `BARRIER` 与 `HALT`、实现异常排空与看门狗。
+   - *待补齐 MAS 项*：MMIO 精确偏移表、多核 `sync_group_id` 派发 FSM、WDT 与异常排空时序、PERF 快照机制。
+2. **席位 2 · `Core Frontend`（`rtl/core_frontend/`）**：
+   - *职责与接口*：**默认 4 KB**（可配 8 KB）取指 FIFO + 64-bit 定长译码（非法/保留位非零触发 `IRQ_ILLEGAL_INSN`）；4 级 HW Loop（`cnt==0` 硬件跳过）；`S0..S255`（1 KB Compiled RF 宏）、`@AGU0..7`（`eff_addr = base_acc ^ (pp_phase ? pp_xor : 0)`）、6-bit 分组 48b Shadow CSR；5 管道按值快照 FIFO；16×4b Event Scoreboard（满 15 反压置位 `EVENT_OVF`）。
+   - *待补齐 MAS 项*：5 管道快照 FIFO 精确位宽/深度、`PIPE_ISSUE(7)` 写回 `S` 寄存器 Hazard 互锁、4 级 Loop 栈溢出保护 FSM。
+3. **席位 3 · `TMA_LD` & `TMA_ST`（`rtl/tma/`）**：
+   - *职责与接口*：全双工独立读写通道 + AXI4 Outstanding=16 追踪；随路 `TMA_LOAD_IM2COL`（无除法器 `(oh, ow)` 滚动地址 + 自动 `pad_val`）；`TMA_KV_APPEND`（发射拍同步自增 `S[seq_pos]` 消 RAW）；`TMA_COPY_L1` / `TMA_TRANSPOSE` / `TMA_RESIZE`。
+   - *待补齐 MAS 项*：AXI4 4KB 拆包与非对齐拼接引擎、Im2Col 坐标滚动 FSM、`IRQ_L1_OOB` 越界检测与 LUT 路由。
+4. **席位 4 · `MXU`（`rtl/mxu/`）**：
+   - *职责与接口*：参数化 `M0×K0×N0 = 16×8×16`（支持 `PHYS_K0=2/4/8`）脉动阵列 + **默认各 2 KB**（可配 4 KB）`IBUF_A/B` Skew FIFO；入口随路 W4A8 分组反量化（`g=32/64/128`）；原生 `M=1` 折叠 GEMV（`gemv_fold_en=1`）；双 Bank `ACC`（`0xC000/0xC800`, 512b, `acc_en=0` 自动清零）。
+   - *待补齐 MAS 项*：W4A8 解包与 Scale/ZP 时序对齐、`gemv_fold_en` 复用 Mux、双 Bank `ACC` 读写仲裁与 FP32/INT32 累加流水划分。
+5. **席位 5 · `PPU`（`rtl/ppu/`）**：
+   - *职责与接口*：紧接 `ACC` 的单遍 3 级融合流水（`PPU_STORE`：Bias → Per-Tensor/Ch/Grp 量化 → 激活/截断 → 可选 L1 残差累加 → 写回 L1）与 FlashAttention 原地缩放（`ACC_RESCALE`）。
+   - *待补齐 MAS 项*：RNE/RTZ 舍入与饱和截断电路、残差源 L1 读端口反压 FIFO、`ACC_RESCALE` 原地读写节拍图。
+6. **席位 6 · `Vector & SFU`（`rtl/vector/`）**：
+   - *职责与接口*：**默认 16-lane**（参数化可配 32-lane）SIMD ALU（操作数落入 `S0..S255` 自动退化 1-lane 标量）；专用谓词 `V_MASK`（仅 `VEC_CMP` 写、`VEC_SEL` 读）；FP32 树形归约 `VEC_REDUCE`；PWL 超越函数 `VEC_SFU` + 8 组 `LUT_SRAM`（`0xE000–0xEEFF`）。
+   - *待补齐 MAS 项*：FP16/FP32/INT8 共享算术数据通路、`VEC_PERM` 奇偶交叉开关、SFU 分段多项式系数与 ULP 误差表。
+7. **席位 7 · `L1 Crossbar`（`rtl/l1_xbar/`）**：
+   - *职责与接口*：**默认 256 KB**（参数化可配 512 KB，ISA 上限 1.5 MB）32B/Line 统一多 Bank 存储（16 Banks = 4×4 Bank Groups，聚合带宽 ≥1024 b/cyc）；5 管道并发 Crossbar 仲裁与公平反压；预留 `0xD000–0xDFFF` 供 Gen-2 Shared L2/NoC 扩展。
+   - *待补齐 MAS 项*：Bank 交织映射位（与编译器 `l1_allocator.py` 严格一致）、Crossbar 端口优先级表、SRAM 宏封装接口。
+
+> **存储搬运硬件实现边界**：`DDR ↔ L1`（显式 `TMA_LD/ST`）、`L1 → IBUF_A/B → 阵列`（`MXU` 内部硬件自动预取，不暴露 ISA 指令）与 `ACC → L1`（显式 `PPU_STORE` 融合写回）的权威微架构契约定义见 [架构总设计 2.4 节](architecture_rationale_4t_20t.md#24-核心结论三大权威产出微架构框图--4t20t-芯片规格总表--isa-v10)，7 席 RTL 必须严格遵循。
+
+### 1.4 下一步工作计划（`2.1 七模块并行 RTL`）
+- **`Iter-0`**：全员评审签核 `ISA v1.0` 与 `arch/configs/` 硬件 `SSOT`。
+- **`Iter-1`（MLP 闭环）**：7 席并行冻结 P1 **MAS Pinlist**（经独立红队审查）→ 并行交付 P1（~14 条指令）RTL 与自测。
+- **`Iter-2A / 2B`（视觉 + LLM）**：依次补齐 P2 视觉（Im2Col/Resize/DWConv）与 LLM（W4A8/GEMV 折叠/FlashAttn/SFU/KV_APPEND）全量 35 条 RTL。
+
+---
+
+## 二、 `2.2 SoC 集成 & ASIC PPA 综合（1 席）`：顶层集成、4T Yosys 综合与 20T 集群扩展
+
+### 2.1 职责与目标
+- **核心目标**：将 7 大核内子模块集成为标准 `npu_core_top` 与 `npu_soc_top`，统一 AXI4/AXI4-Lite 互联、时钟复位树与跨时钟域（CDC）异步桥；独立产出 **4T 完整规格（`16×8×16`）Yosys ASIC PPA 综合报告** 回填 `1.4` 闭环；并在 `Iter-3B` 主导 Gen-2（20T）四核集群与 `Shared L2 / Broadcast NoC` 物理集成。
+- **权责边界**：`rtl/soc_top/` 与 `ppa/` 综合脚本唯一 Owner；对任何子模块的顶层接口违例、Lint 警告或面积超标拥有集成退回权。
+
+### 2.2 顶层互联、CDC 与 ASIC PPA 综合关键风险分析
+1. **跨时钟域（CDC）与异步复位风险**：核内坚持单时钟域 `clk_core`，所有外部 AXI4/AXI-Lite 接口在 `soc_top` 边界统一过标准格雷码异步 FIFO，消除核内多时钟域 STA 灾难。
+2. **KV260 折叠态 vs. ASIC 满血态混淆风险**：KV260 上板采用 `PHYS_K0=2/4` 折叠网表，**绝不能拿折叠态 FPGA 资源去反推 ASIC 4T 面积**；必须由 `2.2` 独立运行 Yosys 4T 满血（`PHYS_K0=8`）综合与 Verilator 双配置（`PHYS_K0=8` 与 `PHYS_K0=2/4`）互验。
+3. **20T 四核广播死锁风险**：Gen-2 权重多播广播至 4 核时，若某核 L1 反压停顿可能拖垮全局 NoC，必须在 NoC 入口为每核设置独立信用缓冲或超时解耦机制。
+
+### 2.3 核心结论：4T 单核集成基线、20T 集群骨架与 ASIC PPA 综合台账
+
+#### （1）4T 单核 `npu_soc_top` 集成基线（`rtl/soc_top/`）
+- **顶层端口**：32-bit AXI4-Lite Slave（接 `Global CSU`）、双 256-bit（或单 512-bit）AXI4 Master（48-bit 地址、`Outstanding=16`）、1-bit `irq_out`、`clk_core / clk_axi / rst_n`。
+- **双模式构建契约**：同一份 `npu_soc_top.sv` 仅通过顶层参数 `PHYS_K0 ∈ {8, 4, 2}` 分别服务 **4T 满血仿真/Yosys 综合** 与 **KV260 FPGA 折叠上板**。
+
+#### （2）Gen-2（20T）四核集群与 `Shared L2` / 广播 NoC 骨架（`待 Iter-3B 填充`）
+- 100% 复用 `npu_core_top` RTL 复制 4 份，核外新增 4 项组件：① `2–4 MB` 多 Bank `Shared L2`；② 读合并（Read Coalescing）与权重多播广播 Cluster NoC；③ `Global CSU` 4 核 `BARRIER` 硬件汇聚矩阵；④ 128-bit LPDDR5X 适配与每核独立时钟门控。
+
+#### （3）4T 满血版 Yosys ASIC PPA 分模块综合台账骨架（`待 2.2 按迭代回填`）
+
+**表 2-1：4T 完整规格（`16×8×16`, `PHYS_K0=8`）Yosys ASIC PPA 综合与 Lint/CDC 审计台账（`待填充`）**
+
+| 模块名称 | `1.4` 预算门数（kGE，不含 SRAM） | Yosys 实测门数（kGE） | SRAM 宏容量（KB） | 关键路径与估算主频 | Lint / CDC / Latch 审计 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `Global CSU` + `Core Frontend` | **160 kGE**（140–180） | `待 Iter-1/2B` | `InstFIFO 4 KB + 1 KB RF` | `待实测` | `0 Latch / 0 Error` |
+| `TMA_LD & TMA_ST` | **275 kGE**（240–310） | `待 Iter-1/2B` | `AXI/Im2Col FIFO` | `待实测` | `0 Latch / 0 Error` |
+| `MXU`（`16×8×16` + W4A8） | **1,400 kGE**（1,250–1,550） | `待 Iter-1/2B` | `IBUF 2×2 KB + ACC 32 KB` | `待实测` | `0 Latch / 0 Error` |
+| `PPU` + `Vector/SFU`（16-lane） | **450 kGE**（380–520） | `待 Iter-1/2B` | `LUT_SRAM 4 KB` | `待实测` | `0 Latch / 0 Error` |
+| `L1 Crossbar` + `soc_top` | **250 kGE**（210–290） | `待 Iter-1/2B` | `L1 256 KB（默认）` | `待实测` | `0 Latch / 0 Error` |
+| **4T 单核总计** | **2,535 kGE（2.22–2.85 MGE）** | `待 Iter-2B` | **301 KB（精确基线）** | **目标 1.0 GHz** | **全部清零** |
+
+### 2.4 下一步工作计划（`2.2 SoC 集成 & ASIC PPA 综合`）
+- **`Iter-1`**：完成 4T 单核 `npu_soc_top.sv` 顶层集成、时钟/复位树、Lint/CDC 流水线，以及 Verilator 双配置（`PHYS_K0=8` 与 `PHYS_K0=2`）冒烟综合。
+- **`Iter-2B`**：交付完整 4T（`16×8×16`）Yosys ASIC PPA 综合报告（填充表 2-1），联动 `1.4` 完成 4T PPA 闭环复盘。
+- **`Iter-3B`**：完成 20T 四核集群 + Shared L2 / Broadcast NoC 集成与集群级综合评估。
+
+---
+
+## 三、 `2.3 FPGA 物理实现与上板（1 席）`：KV260 参数化折叠实现与实板入口
+
+### 3.1 职责与目标
+- **核心目标**：基于同一份 RTL 代码仓，通过顶层编译期参数 `PHYS_K0=2/4` 在 **AMD Kria KV260（XCK26）** 上完成 Vivado 综合、布局布线、时序收敛（`WNS ≥ 0`）、Bitstream 与设备树（`.dts`）打包，配合 `3.3` 与 `4.4` 完成 `LinuxUioBackend` 实板 Bit-Exact Bring-up。
+- **权责边界**：`fpga/kv260/` 唯一 Owner；严禁为过 FPGA 时序而修改架构指令语义或破坏 `.npub` 二进制兼容性。
+
+### 3.2 KV260 资源容量与时序收敛风险分析
+1. **DSP48E2 与 LUT 资源天花板**：XCK26 拥有 `1,248` 颗 DSP48E2 与 `117K` LUT；若强塞满血 2,048 MAC（`PHYS_K0=8`）必爆仓。通过 `PHYS_K0=2`（Iter-1 冒烟，512 MAC）→ `PHYS_K0=4`（Iter-3A 终验，1,024 MAC）静态折叠，同时保持 **L1（256 KB 满血）与双 Bank `ACC`（32 KB）100% 映射至 URAM/BRAM**，既保资源余量又保证 `.npub` 零修改通用。
+2. **PS–PL 真实系统坑早暴露**：不在最终阶段才首次上板；锁定 **Iter-1 末尾即以 `PHYS_K0=2 @ 100 MHz` 首次 KV260 上板冒烟**，尽早扫雷 Vivado Block Design、AXI4 跨 4KB、UIO 中断与 ARM Cache 一致性。
+
+### 3.3 核心结论：KV260 折叠基线与完整上板手册入口
+- 完整的 KV260 硬件资源拆解、ZynqMP PS–PL 互联框图、Vivado 流程、`LinuxUioBackend` 协同及实测台账详见专项主文档：**[5. FPGA 仿真与上板指南（Kria KV260）](fpga_bringup.md)**。
+
+### 3.4 下一步工作计划（`2.3 FPGA 物理实现与上板`）
+- **`Iter-1 末尾`**：拉通 `PHYS_K0=2 @ 100 MHz` Vivado 综合/布线（WNS ≥ 0），交付首个 Bitstream 与 `.dts` 完成实板 MLP 冒烟。
+- **`Iter-3A`**：切换 `PHYS_K0=4 @ 150–200 MHz` 完成时序收敛与资源审计，配合 `4.4` 完成视觉（YOLOv8s）+ 3B LLM 实板 Bit-Exact 终验。
+
+---
+
+## 四、 算法→架构优化活文档与历史归档索引
+
+### 4.1 算法/场景分解到架构优化活文档摘要
+完整评审记录持续维护于 **[algo_to_arch_optimization.md](algo_to_arch_optimization.md)**：
+
+**表 4-1：算法/场景分解到架构优化活文档摘要（与硬件实现状态对照）**
+
+| 编号 | 业务场景 / 算法算子 | 架构优化 / 微架构机制 | 决策状态 |
+| :--- | :--- | :--- | :---: |
+| **OPT-01** | FlashAttention | `PPU → Vector` 硬旁路 vs. `PPU → L1` Ping-Pong 解耦 | **`Defer`**（待 CA 实测 >10% 再开） |
+| **OPT-02** | LLM Decode 带宽墙 | 随路 **W4A8** 权重在线反量化 | **`Adopt`** |
+| **OPT-03** | 视觉 CNN Conv2D | **`TMA_LOAD_IM2COL`** 3D/4D Stride AGU 复用 MXU | **`Adopt`** |
+| **OPT-04** | 4T→20T 面积收敛 | `1× Global CSU` + 4 级 HW Loop + `@AGU`（去核内 SU） | **`Adopt`** |
+| **OPT-05** | 多模态混合访存 | **L1 统一多 Bank 池** + Crossbar 仲裁兜底 | **`Adopt`** |
+| **OPT-06** | 大矩阵持续吞吐 | **双缓冲 `ACC` + 轻量 `IBUF_A/B` Skew FIFO** | **`Adopt`** |
+| **OPT-07** | LLM 长上下文 KV-Cache | **`TMA_KV_APPEND`** 同步自增追加写回原语 | **`Adopt`** |
+| **OPT-08** | 跨 SKU 与 FPGA 适配 | 全模块参数化规格体系（见 [参数化规格指南](chip_parameterized_spec.md)） | **`Adopt`** |
+
+### 4.2 历史 Phase-0 / v0 原型归档说明
+早期 `npu_v0` / Transformer v0 原型 RTL 与旧文档已统一只读归档至仓库根目录 **`archive/v0_legacy/`**，不再参与新主线编译与文档站渲染；芯片团队正式 `Iter-0/1` 开发一律在全新干净目录 **`rtl/`**、`ppa/` 与 `fpga/kv260/` 中展开。

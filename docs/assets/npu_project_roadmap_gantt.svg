@@ -1,0 +1,234 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 570" width="1280" height="570">
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .bg { fill: #ffffff; }
+      .hdr-box { fill: #f1f5f9; stroke: #cbd5e1; stroke-width: 1; }
+      .lane-bg-even { fill: #ffffff; }
+      .lane-bg-odd { fill: #f8fafc; }
+      .grid-line { stroke: #e2e8f0; stroke-width: 1; }
+      .gate-line { stroke: #2563eb; stroke-width: 1.4; stroke-dasharray: 5 4; }
+      .gate-pill { fill: #eff6ff; stroke: #2563eb; stroke-width: 1.2; }
+      .bar-arch { fill: #dbeafe; stroke: #2563eb; stroke-width: 1.2; }
+      .bar-hw { fill: #f3e8ff; stroke: #7c3aed; stroke-width: 1.2; }
+      .bar-fpga { fill: #2563eb; stroke: #1e40af; stroke-width: 1.2; }
+      .bar-sw { fill: #dcfce7; stroke: #15803d; stroke-width: 1.2; }
+      .bar-qa { fill: #fef3c7; stroke: #b45309; stroke-width: 1.2; }
+      .bar-ppa { fill: #ffedd5; stroke: #c2410c; stroke-width: 1.2; }
+    </style>
+  </defs>
+
+  <!-- Layer 1: Backgrounds & Grid -->
+  <g id="layer-bg">
+    <rect class="bg" x="0" y="0" width="1280" height="570" rx="8"/>
+
+    <!-- Header boxes: Col0(20..180,160) Col1(180..370,190) Col2(370..600,230) Col3(600..810,210) Col4(810..1040,230) Col5(1040..1260,220) -->
+    <rect class="hdr-box" x="20" y="64" width="160" height="46"/>
+    <rect class="hdr-box" x="180" y="64" width="190" height="46"/>
+    <rect class="hdr-box" x="370" y="64" width="230" height="46"/>
+    <rect class="hdr-box" x="600" y="64" width="210" height="46"/>
+    <rect class="hdr-box" x="810" y="64" width="230" height="46"/>
+    <rect class="hdr-box" x="1040" y="64" width="220" height="46"/>
+
+    <!-- Swimlane backgrounds -->
+    <rect class="lane-bg-even" x="20" y="110" width="1240" height="88"/>
+    <rect class="lane-bg-odd" x="20" y="198" width="1240" height="114"/>
+    <rect class="lane-bg-even" x="20" y="312" width="1240" height="88"/>
+    <rect class="lane-bg-odd" x="20" y="400" width="1240" height="92"/>
+
+    <!-- Grid borders -->
+    <rect fill="none" stroke="#cbd5e1" stroke-width="1" x="20" y="110" width="1240" height="382"/>
+    <line class="grid-line" x1="20" y1="198" x2="1260" y2="198"/>
+    <line class="grid-line" x1="20" y1="312" x2="1260" y2="312"/>
+    <line class="grid-line" x1="20" y1="400" x2="1260" y2="400"/>
+    <line class="grid-line" x1="180" y1="110" x2="180" y2="492"/>
+    <line class="grid-line" x1="810" y1="110" x2="810" y2="492"/>
+
+    <!-- Gate vertical dashed lines -->
+    <line class="gate-line" x1="370" y1="110" x2="370" y2="508"/>
+    <line class="gate-line" x1="600" y1="110" x2="600" y2="508"/>
+    <line class="gate-line" x1="1040" y1="110" x2="1040" y2="508"/>
+    <line class="gate-line" x1="1260" y1="110" x2="1260" y2="508"/>
+  </g>
+
+  <!-- Layer 2: Task Bars & Gate Pills -->
+  <g id="layer-bars">
+    <!-- Lane 1: Architecture & PPA Guardian -->
+    <rect class="bar-arch" x="188" y="122" width="174" height="64" rx="6"/>
+    <rect class="bar-ppa" x="480" y="126" width="112" height="56" rx="6"/>
+    <rect class="bar-ppa" x="692" y="126" width="110" height="56" rx="6"/>
+    <rect class="bar-ppa" x="920" y="126" width="112" height="56" rx="6"/>
+    <rect class="bar-ppa" x="1050" y="126" width="200" height="56" rx="6"/>
+
+    <!-- Lane 2: Silicon / Chip -->
+    <rect class="bar-hw" x="378" y="208" width="128" height="44" rx="5"/>
+    <rect class="bar-fpga" x="512" y="258" width="80" height="44" rx="5"/>
+    <rect class="bar-hw" x="608" y="208" width="194" height="44" rx="5"/>
+    <rect class="bar-hw" x="818" y="208" width="214" height="44" rx="5"/>
+    <rect class="bar-hw" x="818" y="258" width="214" height="44" rx="5"/>
+    <rect class="bar-fpga" x="1048" y="208" width="204" height="44" rx="5"/>
+    <rect class="bar-hw" x="1048" y="258" width="204" height="44" rx="5"/>
+
+    <!-- Lane 3: Software -->
+    <rect class="bar-sw" x="188" y="322" width="174" height="68" rx="6" stroke-dasharray="5 3"/>
+    <rect class="bar-sw" x="378" y="322" width="214" height="68" rx="6"/>
+    <rect class="bar-sw" x="608" y="322" width="194" height="68" rx="6"/>
+    <rect class="bar-sw" x="818" y="322" width="214" height="68" rx="6"/>
+    <rect class="bar-sw" x="1048" y="322" width="204" height="68" rx="6"/>
+
+    <!-- Lane 4: Test / QA -->
+    <rect class="bar-qa" x="378" y="410" width="214" height="72" rx="6"/>
+    <rect class="bar-qa" x="608" y="410" width="194" height="72" rx="6"/>
+    <rect class="bar-qa" x="818" y="410" width="214" height="72" rx="6"/>
+    <rect class="bar-qa" x="1048" y="410" width="204" height="72" rx="6"/>
+
+    <!-- Gate Pills (y=504..526) -->
+    <rect class="gate-pill" x="322" y="504" width="96" height="22" rx="11"/>
+    <rect class="gate-pill" x="546" y="504" width="108" height="22" rx="11"/>
+    <rect class="gate-pill" x="990" y="504" width="100" height="22" rx="11"/>
+    <rect class="gate-pill" x="1180" y="504" width="80" height="22" rx="11"/>
+
+    <!-- Legend Swatches (y=542..554) -->
+    <rect class="bar-arch" x="24" y="542" width="14" height="12" rx="2"/>
+    <rect class="bar-ppa" x="128" y="542" width="14" height="12" rx="2"/>
+    <rect class="bar-hw" x="260" y="542" width="14" height="12" rx="2"/>
+    <rect class="bar-fpga" x="380" y="542" width="14" height="12" rx="2"/>
+    <rect class="bar-sw" x="510" y="542" width="14" height="12" rx="2"/>
+    <rect class="bar-qa" x="654" y="542" width="14" height="12" rx="2"/>
+  </g>
+
+  <!-- Layer 3: All Text Labels (Rendered Last -> Guaranteed Zero Occlusion) -->
+  <g id="layer-text">
+    <!-- Title -->
+    <text x="24" y="29" font-size="16.5" font-weight="700" fill="#0f172a">图 3-1：四团队（22 个专职席位）协同与分阶段端到端闭环甘特图</text>
+    <text x="24" y="48" font-size="11.5" fill="#475569">Iter-0 契约冻结（ISA 解耦软件并行先行）→ Iter-1 最小网络闭环 + 首次 KV260 冒烟 → Iter-2A/2B 双模态 + 4T PPA → Iter-3A/3B 收敛与 20T</text>
+
+    <!-- Header Labels -->
+    <text x="100" y="83" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">团队泳道 / 角色</text>
+    <text x="100" y="99" text-anchor="middle" font-size="10" fill="#64748b">4 大团队 + 红队/PPA</text>
+
+    <text x="275" y="83" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Iter-0（冻结 + 软件先行）</text>
+    <text x="275" y="99" text-anchor="middle" font-size="10" fill="#64748b">39 ISA + 解耦软件详设并行</text>
+
+    <text x="485" y="83" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Iter-1（MVP + 首次冒烟）</text>
+    <text x="485" y="99" text-anchor="middle" font-size="10" fill="#64748b">2-Layer INT8 MLP · ~14 指令</text>
+
+    <text x="705" y="83" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Iter-2A（视觉完备）</text>
+    <text x="705" y="99" text-anchor="middle" font-size="10" fill="#64748b">YOLOv8s INT8 · ~22 指令</text>
+
+    <text x="925" y="83" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Iter-2B（LLM 完备）</text>
+    <text x="925" y="99" text-anchor="middle" font-size="10" fill="#64748b">Qwen2.5-3B · 35 指令全量</text>
+
+    <text x="1150" y="83" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Iter-3A &amp; Iter-3B</text>
+    <text x="1150" y="99" text-anchor="middle" font-size="10" fill="#64748b">KV260 收敛 / 20T 四核</text>
+
+    <!-- Lane Titles -->
+    <text x="32" y="144" font-size="13" font-weight="700" fill="#0f172a">1. 架构团队（4）</text>
+    <text x="32" y="162" font-size="10.5" fill="#64748b">算法 / 芯片 / 软件</text>
+    <text x="32" y="178" font-size="10.5" fill="#64748b">+ PPA 量化守护者</text>
+
+    <text x="32" y="238" font-size="13" font-weight="700" fill="#0f172a">2. 芯片团队（9）</text>
+    <text x="32" y="256" font-size="10.5" fill="#64748b">7 模块并行 RTL</text>
+    <text x="32" y="272" font-size="10.5" fill="#64748b">SoC / ASIC 综合</text>
+    <text x="32" y="288" font-size="10.5" fill="#64748b">FPGA KV260 上板</text>
+
+    <text x="32" y="346" font-size="13" font-weight="700" fill="#0f172a">3. 软件团队（5）</text>
+    <text x="32" y="364" font-size="10.5" fill="#64748b">算子库 / 3 段编译</text>
+    <text x="32" y="380" font-size="10.5" fill="#64748b">Host 驱动 &amp; HAL</text>
+
+    <text x="32" y="436" font-size="13" font-weight="700" fill="#0f172a">4. 测试团队（4）</text>
+    <text x="32" y="454" font-size="10.5" fill="#64748b">HW DV（PV/ISG）</text>
+    <text x="32" y="470" font-size="10.5" fill="#64748b">算子 / 编译 / 系统</text>
+
+    <!-- Lane 1 Texts -->
+    <text x="275" y="142" text-anchor="middle" font-size="11" font-weight="600" fill="#0f172a">WP-01~04 契约冻结</text>
+    <text x="275" y="159" text-anchor="middle" font-size="9.5" fill="#334155">39 ISA · SSOT · IR/HAL</text>
+    <text x="275" y="175" text-anchor="middle" font-size="9.5" fill="#334155">PPA 预算 + CA 骨架</text>
+
+    <text x="536" y="149" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">Iter-1 PPA</text>
+    <text x="536" y="166" text-anchor="middle" font-size="9.5" fill="#334155">CA 对齐 + G1.5</text>
+
+    <text x="747" y="149" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">Iter-2A PPA</text>
+    <text x="747" y="166" text-anchor="middle" font-size="9.5" fill="#334155">视觉 MFU/Bank</text>
+
+    <text x="976" y="149" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">Iter-2B PPA</text>
+    <text x="976" y="166" text-anchor="middle" font-size="9.5" fill="#334155">3B MFU+4T 面积</text>
+
+    <text x="1150" y="149" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">Gen-1 终版 PPA + 扩展评估</text>
+    <text x="1150" y="166" text-anchor="middle" font-size="9.5" fill="#334155">MXFP8/Q19 · 20T 扩展效率</text>
+
+    <!-- Lane 2 Texts -->
+    <text x="442" y="227" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">7 模块 P1 RTL</text>
+    <text x="442" y="243" text-anchor="middle" font-size="9.5" fill="#334155">MAS + npu_top</text>
+
+    <text x="552" y="277" text-anchor="middle" font-size="10" font-weight="600" fill="#ffffff">KV260 冒烟</text>
+    <text x="552" y="293" text-anchor="middle" font-size="9" fill="#dbeafe">16×2×16</text>
+
+    <text x="705" y="227" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">WP-21 视觉硬件通路</text>
+    <text x="705" y="243" text-anchor="middle" font-size="9.5" fill="#334155">IM2COL / RESIZE / FMA</text>
+
+    <text x="925" y="227" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">WP-23 P2 全量 35 指令 RTL</text>
+    <text x="925" y="243" text-anchor="middle" font-size="9.5" fill="#334155">W4A8 / M=1 折叠 / 软复位</text>
+
+    <text x="925" y="277" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">满配 4T（16×8×16）Yosys</text>
+    <text x="925" y="293" text-anchor="middle" font-size="9.5" fill="#334155">ASIC 标准单元库面积/深度</text>
+
+    <text x="1150" y="227" text-anchor="middle" font-size="10.5" font-weight="600" fill="#ffffff">Iter-3A: KV260 时序收敛</text>
+    <text x="1150" y="243" text-anchor="middle" font-size="9.5" fill="#dbeafe">16×4×16 · 150-200 MHz</text>
+
+    <text x="1150" y="277" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">Iter-3B: Gen-2 20T 四核</text>
+    <text x="1150" y="293" text-anchor="middle" font-size="9.5" fill="#334155">Shared L2 + Broadcast NoC</text>
+
+    <!-- Lane 3 Texts -->
+    <text x="275" y="342" text-anchor="middle" font-size="10" font-weight="600" fill="#0f172a">WP-03b ISA 解耦软件先行</text>
+    <text x="275" y="359" text-anchor="middle" font-size="9" fill="#334155">3.1 算子详设 · 3.3 Runtime/HAL</text>
+    <text x="275" y="376" text-anchor="middle" font-size="9" fill="#334155">3.2 前端/调度（G1 后接 Codegen）</text>
+
+    <text x="485" y="342" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">WP-14/15 G1 后接 64b 编码</text>
+    <text x="485" y="359" text-anchor="middle" font-size="9.5" fill="#334155">4 算子 · Codegen · .npub 联调</text>
+    <text x="485" y="376" text-anchor="middle" font-size="9.5" fill="#334155">用户态 HAL（PV/Sim/UIO）</text>
+
+    <text x="705" y="342" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">视觉算子与编译器</text>
+    <text x="705" y="359" text-anchor="middle" font-size="9.5" fill="#334155">Conv2D/DWConv 融合</text>
+    <text x="705" y="376" text-anchor="middle" font-size="9.5" fill="#334155">Roofline Tiling · INT8</text>
+
+    <text x="925" y="342" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">WP-24 LLM 算子与全段编译</text>
+    <text x="925" y="359" text-anchor="middle" font-size="9.5" fill="#334155">FlashAttn / RoPE / W4A8</text>
+    <text x="925" y="376" text-anchor="middle" font-size="9.5" fill="#334155">动态 seq_pos · L1 防死锁</text>
+
+    <text x="1150" y="342" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">KV260 调优 &amp; 20T 编译器</text>
+    <text x="1150" y="359" text-anchor="middle" font-size="9.5" fill="#334155">TP4 / DP4 切分 · L2 归约</text>
+    <text x="1150" y="376" text-anchor="middle" font-size="9.5" fill="#334155">预留 llama.cpp / vLLM</text>
+
+    <!-- Lane 4 Texts -->
+    <text x="485" y="431" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">WP-16/17 P1 双轨验证闭环</text>
+    <text x="485" y="448" text-anchor="middle" font-size="9.5" fill="#334155">PV Model · L1 UT · 小 ISG</text>
+    <text x="485" y="465" text-anchor="middle" font-size="9.5" fill="#334155">MLP 三端（PV=Sim=KV260）</text>
+
+    <text x="705" y="431" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">WP-22 视觉全栈回归</text>
+    <text x="705" y="448" text-anchor="middle" font-size="9.5" fill="#334155">视觉 L1 UT · 精度 (&lt;1%)</text>
+    <text x="705" y="465" text-anchor="middle" font-size="9.5" fill="#334155">YOLOv8s SimBackend 对拍</text>
+
+    <text x="925" y="431" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">WP-25 全量 L2/L3 + xsim</text>
+    <text x="925" y="448" text-anchor="middle" font-size="9.5" fill="#334155">万级 Seed · 覆率≥95% · xsim</text>
+    <text x="925" y="465" text-anchor="middle" font-size="9.5" fill="#334155">纯 C++ Verilator 双模态整网</text>
+
+    <text x="1150" y="431" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">实板验收 &amp; 20T 集群回归</text>
+    <text x="1150" y="448" text-anchor="middle" font-size="9.5" fill="#334155">KV260 双模态 Bit-Exact</text>
+    <text x="1150" y="465" text-anchor="middle" font-size="9.5" fill="#334155">4 核 L2 一致性与 TP4/DP4</text>
+
+    <!-- Gate Pill Texts -->
+    <text x="370" y="519" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1d4ed8">G1 契约冻结</text>
+    <text x="600" y="519" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1d4ed8">G2-P1 首次上板</text>
+    <text x="1040" y="519" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1d4ed8">G3 仿真签核</text>
+    <text x="1220" y="519" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1d4ed8">G4 终验</text>
+
+    <!-- Legend Texts -->
+    <text x="44" y="552" font-size="11" fill="#334155">架构契约</text>
+    <text x="148" y="552" font-size="11" fill="#334155">PPA 守护复盘</text>
+    <text x="280" y="552" font-size="11" fill="#334155">RTL / ASIC</text>
+    <text x="400" y="552" font-size="11" fill="#334155">KV260 上板</text>
+    <text x="530" y="552" font-size="11" fill="#334155">软件 / 编译 / HAL</text>
+    <text x="674" y="552" font-size="11" fill="#334155">四类 QA 验证</text>
+  </g>
+</svg>

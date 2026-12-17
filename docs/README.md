@@ -1,50 +1,21 @@
-# Docs Map
+# Edge-AI NPU 设计文档总索引（v1.0）
 
-[TOC]
+本目录仅保留 **v1.0 主线活跃设计文档与矢量图资产**；早期 Phase-0 / v0 原型文档已统一只读归档至 [`../archive/v0_legacy/docs/`](../archive/v0_legacy/docs/)。
 
-本文档说明 `docs/` 目录下各文件的当前定位。
+## 主干文档因果阅读顺序
 
-## Current Entry Points
+| 序号 | 文档 | 维护团队（席位） | 核心定位 |
+| :---: | :--- | :--- | :--- |
+| **0** | [项目管理总规划](project_plan.md) | PM（主调度 Agent） | 4 支团队 22 席分工、协议变更联动矩阵、Iter-0~3B 路线、双轨演进与迭代复盘台账 |
+| **1** | [顶层架构设计](architecture_rationale_4t_20t.md) | 架构团队（`1.1 ~ 1.4`） | 算法负载画像、7 大竞品剖析、微架构取舍、Roofline 与 `1.2` 三大成果（框图 + 4T/20T 规格总表 + ISA） |
+| **1a** | [64-bit ISA v1.0 完整规范](../arch/specs/transformer/v1/isa_v1_draft.md) | 芯片微架构 & ISA（`1.2`） | 架构 `1.2` 核心输出：39 条正交指令逐位域编码、四层寄存器与 6-bit 分组 48-bit Shadow CSR 契约 |
+| **2** | [芯片与硬件总设计](chip_design_master.md) | 芯片团队（`2.1 ~ 2.3`） | 承接架构 `1.2` 三大输出，按 7 模块 MAS 骨架、SoC/Yosys PPA 综合与 20T 集群展开 |
+| **3** | [软件与编译器总设计](software_design_master.md) | 软件团队（`3.1 ~ 3.3`） | 算子库 `TileSpec`、Coding-Ready 6-Pass 编译器详设与用户态 `NpuHal` 三后端 |
+| **4** | [全栈测试与验证总设计](test_design_master.md) | 测试团队（`4.1 ~ 4.4`） | 6 大开源组件选型、L1/L2/L3 用例矩阵、负面注入门禁与三端 Bit-Exact 验收 |
+| **5** | [FPGA 仿真与上板指南](fpga_bringup.md) | FPGA 工程师（`2.3`） | Kria KV260 `PHYS_K0=2/4` 折叠实现、Vivado 时序收敛与实板 Bring-up 实测台账 |
 
-| Document | Purpose |
-| --- | --- |
-| `architecture.md` | 当前 NPU SoC 架构、计算逻辑、CPU/NPU 软件硬件交互协议 |
-| `design/README.md` | 当前活跃模块级设计文档索引 |
-| `design/soc_architecture.md` | SoC 顶层、memory map、bus、ROM/SRAM、NPU 接入方式的详细设计 |
-| `design/soc_dma.md` | SoC ROM-to-SRAM DMA/preload engine 设计 |
-| `design/npu_wrapper.md` | NPU wrapper、descriptor FSM、core host window、A2 data mover 的详细设计 |
-| `design/npu_subsystem.md` | PPA 主要综合边界：wrapper/data mover/core 与外部 memory 接口 |
-| `design/npu_core.md` | NPU core、内部 memory、uop 执行、matmul array、softmax 路径的详细设计 |
-| `design/npu_core_module_status.md` | NPU core 各模块的设计源、RTL 集成状态、counter 状态、测试入口和 blocker 矩阵 |
-| `design/software_hardware_flow.md` | compiler/assembler/firmware/descriptor/wrapper/core 的软硬件交互流程 |
-| `design/performance_instrumentation.md` | cycle 级 perf 计数、PERF_JOB、HTML timeline、counter 下沉策略 |
-| `design/verification_strategy.md` | 当前测试层级、验证入口、coverage 边界和下一步测试计划 |
-| `design/ppa_methodology.md` | 面向 ASIC 的 PPA 边界、公开工艺评估目标、功耗/面积/能耗结果合同 |
-| `design/transformer/` | Transformer-oriented NPU v1 架构、attention sequence、workload/PPA、集成说明和下一步计划 |
-| `design/v0_cnn/` | V0/CNN 专属 MNIST `fc1` K-streaming、ping-pong 和 selected-layer quantization 文档 |
-| `digits_classifier_workload.md` | 下一阶段真实 workload：8x8 手写数字分类闭环 |
-| `real_mnist_cnn_workload.md` | 真实开源 MNIST CNN：外部 safetensors 权重、MNIST 图片、`fc1` tile 和 `fc2` SoC RTL 验证 |
-| `target_architecture.md` | 业界架构资料提炼、长期目标 NPU 架构、分阶段扩展计划 |
-| `matmul_array_a1.md` | A1 matmul array 的接口、时序、性能目标和验证标准 |
-| `data_mover_a2.md` | A2 data mover、scratchpad banking、program streaming 的临时约束和下一步计划 |
-| `work_rules.md` | 协作规则、source-of-truth 规则、spec change protocol |
-| `collaboration_journal.md` | 每次重要讨论和实现决策的纪要 |
-| `bugfix_list.md` | 代表性 bug、定位过程、根因和修复经验 |
-
-## Planning And Bring-Up Notes
-
-| Document | Status |
-| --- | --- |
-| `project_plan.md` | 里程碑和模块 ownership，低频更新 |
-| `fpga_bringup.md` | FPGA 方向说明，当前不是日常入口 |
-
-## Process Notes
-
-| Document | Purpose |
-| --- | --- |
-| `process/github_publish.md` | 发布到 GitHub 的流程说明 |
-
-## Archived Notes
-
-`docs/archive/` 下是历史设计草案，不是当前入口。需要了解演进背景时可以看，
-但实现和 review 应优先参考 Current Entry Points。
+## 专项支撑文档与角色手册
+- [算法→架构优化活文档](algo_to_arch_optimization.md)（`OPT-01 ~ OPT-08` 持续评审记录）
+- [芯片参数化规格指南](chip_parameterized_spec.md)（Little's Law 队列深度与 4T/20T/KV260 参数化公式）
+- [附录：专业术语表](glossary.md)（全站 HTML 自动悬停释义与跳转锚点）
+- [团队角色工作手册索引](../agents/README.md)（15 份岗位级 Playbook）

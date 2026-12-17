@@ -7,5 +7,7 @@ __pycache__/
 dist/
 *.egg-info/
 .local/
+.DS_Store
+build/
 /thirdparty/
 /test/external/

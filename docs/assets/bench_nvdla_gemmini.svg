@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 440" width="1160" height="440" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <filter id="sh" x="-2%" y="-2%" width="104%" height="104%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arr-b" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="6.5" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0.5 L 10 4 L 0 7.5 z" fill="#0284C7"/>
+    </marker>
+    <marker id="arr-i" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="6.5" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0.5 L 10 4 L 0 7.5 z" fill="#4F46E5"/>
+    </marker>
+    <marker id="arr-a" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="6.5" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0.5 L 10 4 L 0 7.5 z" fill="#D97706"/>
+    </marker>
+    <marker id="arr-g" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="6.5" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0.5 L 10 4 L 0 7.5 z" fill="#059669"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1160" height="440" rx="12" fill="#F8FAFC"/>
+  <rect x="16" y="14" width="1128" height="52" rx="9" fill="#0F172A"/>
+  <text x="34" y="37" fill="#FFFFFF" font-size="16" font-weight="700">竞品架构剖析 6：开源参考架构（NVDLA 工业参考 vs. Gemmini 学术参考）</text>
+  <text x="34" y="55" fill="#94A3B8" font-size="11">配置解耦与双 Bank 累加器极具启发，但二者均缺独立的 LLM 5 管道异步与多核扩展能力</text>
+  <rect x="950" y="25" width="178" height="28" rx="6" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+  <text x="1039" y="43" fill="#38BDF8" font-size="11" font-weight="600" text-anchor="middle">0.5–8 TOPS</text>
+
+  <!-- Left Panel: NVDLA -->
+  <rect x="20" y="84" width="548" height="284" rx="10" fill="#FFFFFF" stroke="#64748B" stroke-width="1.8"/>
+  <rect x="20" y="84" width="548" height="28" rx="10" fill="#475569"/>
+  <text x="38" y="102" fill="#FFFFFF" font-size="11.8" font-weight="700">A. NVDLA（工业开源：CSB Ping-Pong 寄存器 + 固定 CNN 管线）</text>
+
+  <rect x="38" y="126" width="512" height="48" rx="6" fill="#ECFDF5" stroke="#059669" stroke-width="1.3"/>
+  <text x="294" y="146" fill="#065F46" font-size="11" font-weight="700" text-anchor="middle">Host CPU 经 CSB 总线写 Ping-Pong 寄存器组（无核内 SU）</text>
+  <text x="294" y="164" fill="#047857" font-size="9.6" text-anchor="middle">借鉴：配置与执行解耦（写下一组配置的同时硬件执行当前组）</text>
+
+  <rect x="38" y="194" width="112" height="92" rx="6" fill="#F1F5F9" stroke="#64748B"/>
+  <text x="94" y="226" fill="#0F172A" font-size="10.8" font-weight="700" text-anchor="middle">CDMA → CBUF</text>
+  <text x="94" y="248" fill="#475569" font-size="9.5" text-anchor="middle">固定卷积</text>
+  <text x="94" y="264" fill="#475569" font-size="9.5" text-anchor="middle">专用缓冲</text>
+
+  <rect x="174" y="194" width="166" height="92" rx="6" fill="#EFF6FF" stroke="#2563EB"/>
+  <text x="257" y="224" fill="#1E40AF" font-size="11" font-weight="700" text-anchor="middle">CSC → CMAC → CACC</text>
+  <text x="257" y="246" fill="#475569" font-size="9.5" text-anchor="middle">纯 CNN 硬化卷积阵列</text>
+  <text x="257" y="266" fill="#DC2626" font-size="9.5" font-weight="700" text-anchor="middle">无 LLM W4A8/Attention</text>
+
+  <rect x="364" y="194" width="186" height="92" rx="6" fill="#FEF2F2" stroke="#DC2626"/>
+  <text x="457" y="224" fill="#991B1B" font-size="11" font-weight="700" text-anchor="middle">SDP / PDP / CDP</text>
+  <text x="457" y="246" fill="#7F1D1D" font-size="9.5" text-anchor="middle">固定 ReLU / Pooling / LRN</text>
+  <text x="457" y="266" fill="#DC2626" font-size="9.5" font-weight="700" text-anchor="middle">缺可编程 Vector 引擎</text>
+
+  <line x1="150" y1="240" x2="173" y2="240" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arr-b)"/>
+  <line x1="340" y1="240" x2="363" y2="240" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arr-b)"/>
+  <line x1="294" y1="174" x2="294" y2="193" stroke="#4F46E5" stroke-width="1.6" stroke-dasharray="3,2" marker-end="url(#arr-i)"/>
+
+  <rect x="38" y="302" width="512" height="52" rx="6" fill="#FEF2F2" stroke="#FCA5A5"/>
+  <text x="294" y="324" fill="#991B1B" font-size="10.2" font-weight="700" text-anchor="middle">局限：架构停留在 2017 年纯 CNN 时代，无法支撑 Transformer / LLM</text>
+  <text x="294" y="342" fill="#7F1D1D" font-size="9.6" text-anchor="middle">且每层均需 Host 写寄存器触发，缺独立指令流与硬件循环</text>
+
+  <!-- Right Panel: Gemmini -->
+  <rect x="592" y="84" width="548" height="284" rx="10" fill="#FFFFFF" stroke="#4F46E5" stroke-width="1.8"/>
+  <rect x="592" y="84" width="548" height="28" rx="10" fill="#4F46E5"/>
+  <text x="610" y="102" fill="#FFFFFF" font-size="11.8" font-weight="700">B. UC Berkeley Gemmini（学术开源：RISC-V RoCC 协处理器）</text>
+
+  <rect x="610" y="126" width="512" height="48" rx="6" fill="#FEF3C7" stroke="#D97706" stroke-width="1.4"/>
+  <text x="866" y="146" fill="#92400E" font-size="11" font-weight="700" text-anchor="middle">宿主 RISC-V 经 RoCC 逐条发射张量宏指令（内部解耦队列流水）</text>
+  <text x="866" y="164" fill="#78350F" font-size="9.6" text-anchor="middle">config_ld / config_ex + mvin / mvout / compute（短板：强绑宿主标量核）</text>
+
+  <rect x="610" y="194" width="146" height="92" rx="6" fill="#ECFDF5" stroke="#059669"/>
+  <text x="683" y="224" fill="#065F46" font-size="11" font-weight="700" text-anchor="middle">Scratchpad</text>
+  <text x="683" y="246" fill="#047857" font-size="9.6" text-anchor="middle">软件显式管理</text>
+  <text x="683" y="264" fill="#047857" font-size="9.6" text-anchor="middle">片上 SRAM</text>
+
+  <rect x="782" y="194" width="156" height="92" rx="6" fill="#EFF6FF" stroke="#2563EB"/>
+  <text x="860" y="224" fill="#1E40AF" font-size="11" font-weight="700" text-anchor="middle">Systolic Array</text>
+  <text x="860" y="246" fill="#475569" font-size="9.6" text-anchor="middle">16×16 脉动矩阵</text>
+  <text x="860" y="264" fill="#475569" font-size="9.6" text-anchor="middle">OS / WS 数据流</text>
+
+  <rect x="964" y="194" width="158" height="92" rx="6" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="1043" y="224" fill="#065F46" font-size="11" font-weight="700" text-anchor="middle">Dual-Bank Acc</text>
+  <text x="1043" y="246" fill="#047857" font-size="9.6" text-anchor="middle">双 Bank 累加器</text>
+  <text x="1043" y="264" fill="#059669" font-size="9.5" font-weight="700" text-anchor="middle">借鉴为本芯片 L0C</text>
+
+  <line x1="756" y1="240" x2="781" y2="240" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arr-b)"/>
+  <line x1="938" y1="240" x2="963" y2="240" stroke="#0284C7" stroke-width="1.8" marker-end="url(#arr-b)"/>
+  <line x1="866" y1="174" x2="866" y2="193" stroke="#4F46E5" stroke-width="1.6" stroke-dasharray="3,2" marker-end="url(#arr-i)"/>
+
+  <rect x="610" y="302" width="512" height="52" rx="6" fill="#EEF2FF" stroke="#818CF8"/>
+  <text x="866" y="324" fill="#312E81" font-size="10.2" font-weight="700" text-anchor="middle">局限：缺独立 5 管道异步并发、硬件循环与完整 LLM Vector/SFU 管道</text>
+  <text x="866" y="342" fill="#4338CA" font-size="9.6" text-anchor="middle">多核扩展受限于紧耦合 CPU RoCC 接口，无法独立跑长图命令流</text>
+
+  <!-- Bottom Takeaway Bar -->
+  <rect x="20" y="384" width="1120" height="40" rx="7" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.2"/>
+  <text x="36" y="409" fill="#312E81" font-size="11" font-weight="700">对我们的启示：</text>
+  <text x="132" y="409" fill="#065F46" font-size="10.8" font-weight="600">吸收配置-执行解耦（分组 Shadow CSR）与双 Bank 累加器（L0C）；</text>
+  <text x="530" y="409" fill="#991B1B" font-size="10.8" font-weight="600">升级为独立 Global CSU + 5 管道异步 + 4 级 HW Loop 脱离宿主长图独立跑。</text>
+
+</svg>

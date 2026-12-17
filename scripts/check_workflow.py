@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that architecture-facing edits carry design and verification changes."""
+"""Check that architecture/RTL/compiler/PPA edits carry owning design and verification updates."""
 
 from __future__ import annotations
 
@@ -26,10 +26,15 @@ def changed_files() -> set[str]:
         capture_output=True,
         text=True,
     )
-    return {
+    raw = {
         line.strip()
         for line in (tracked.stdout + untracked.stdout).splitlines()
         if line.strip()
+    }
+    # Ignore read-only legacy archive and pure directory placeholder .gitkeep files
+    return {
+        p for p in raw
+        if not p.startswith("archive/") and not p.endswith(".gitkeep")
     }
 
 
@@ -37,11 +42,7 @@ def has_prefix(files: set[str], prefixes: tuple[str, ...]) -> bool:
     return any(path.startswith(prefixes) for path in files)
 
 
-def require(
-    condition: bool,
-    message: str,
-    errors: list[str],
-) -> None:
+def require(condition: bool, message: str, errors: list[str]) -> None:
     if not condition:
         errors.append(message)
 
@@ -53,98 +54,89 @@ def main() -> int:
         return 0
 
     errors: list[str] = []
-    design_changed = has_prefix(files, ("docs/design/", "docs/target_architecture.md"))
-    tests_changed = has_prefix(files, ("test/",)) or any(
-        "/tb/" in path for path in files
-    )
-    transformer_design_changed = has_prefix(files, ("docs/design/transformer/",))
-    ppa_contract_test_changed = has_prefix(files, ("test/ppa_contract/",))
 
-    npu_rtl_changed = has_prefix(
+    arch_doc_changed = has_prefix(
         files,
         (
-            "hw/npu_core/rtl/",
-            "hw/npu_wrapper/rtl/",
-            "hw/npu_subsystem/rtl/",
+            "docs/architecture_rationale_4t_20t.md",
+            "docs/chip_parameterized_spec.md",
+            "docs/algo_to_arch_optimization.md",
+            "docs/project_plan.md",
         ),
     )
-    architecture_config_changed = has_prefix(
+    chip_doc_changed = has_prefix(
         files,
-        (
-            "arch/configs/npu",
-        ),
+        ("docs/chip_design_master.md", "docs/fpga_bringup.md"),
+    ) or any(p.startswith("rtl/") and p.endswith(".md") for p in files)
+    sw_doc_changed = has_prefix(files, ("docs/software_design_master.md",))
+    verif_changed = has_prefix(files, ("verif/", "docs/test_design_master.md"))
+
+    rtl_code_changed = any(
+        p.startswith("rtl/") and p.endswith((".sv", ".svh", ".v"))
+        for p in files
     )
-    architecture_spec_changed = has_prefix(files, ("arch/specs/",))
-    compiler_submit_changed = has_prefix(
-        files,
-        (
-            "sw/tools/npu_compiler/",
-            "sw/soc_cpu/runtime/",
-            "sw/soc_cpu/apps/",
-        ),
+    arch_config_changed = any(
+        p.startswith("arch/configs/") and p.endswith((".json", ".jsonc"))
+        for p in files
     )
-    ppa_changed = has_prefix(
-        files,
-        (
-            "sw/tools/ppa/",
-            "ppa/schema/",
-            "arch/configs/ppa/",
-        ),
+    arch_spec_changed = has_prefix(files, ("arch/specs/",))
+    sw_code_changed = any(
+        p.startswith(("sw/kernels/", "sw/compiler/", "sw/runtime/"))
+        and p.endswith((".py", ".c", ".cc", ".cpp", ".h", ".hpp"))
+        for p in files
+    )
+    ppa_code_changed = any(
+        p.startswith("ppa/") and not p.endswith(".md")
+        for p in files
     )
 
-    if npu_rtl_changed:
+    if rtl_code_changed:
         require(
-            design_changed,
-            "NPU RTL changed without an owning docs/design update.",
+            chip_doc_changed,
+            "RTL changed without an owning chip design / MAS doc update.",
             errors,
         )
         require(
-            tests_changed,
-            "NPU RTL changed without a test or RTL testbench update.",
-            errors,
-        )
-
-    if architecture_spec_changed:
-        require(
-            design_changed,
-            "Architecture spec/config changed without a docs/design update.",
+            verif_changed,
+            "RTL changed without a verif/ or test_design_master.md update.",
             errors,
         )
 
-    if architecture_config_changed:
+    if arch_spec_changed:
         require(
-            design_changed,
-            "Executable architecture config changed without a docs/design update.",
-            errors,
-        )
-        require(
-            tests_changed,
-            "Executable architecture config changed without a verification update.",
+            arch_doc_changed or chip_doc_changed,
+            "Architecture spec changed without an owning architecture/chip design update.",
             errors,
         )
 
-    if compiler_submit_changed:
+    if arch_config_changed:
         require(
-            transformer_design_changed,
-            "Compiler/submitter changed without a Transformer owning-design update.",
+            arch_doc_changed or chip_doc_changed,
+            "Hardware SSOT config changed without an owning architecture/chip design update.",
             errors,
         )
         require(
-            tests_changed,
-            "Compiler/submitter changed without a verification update.",
+            verif_changed,
+            "Hardware SSOT config changed without a verification update.",
             errors,
         )
 
-    if ppa_changed:
+    if sw_code_changed:
         require(
-            "docs/design/ppa_methodology.md" in files
-            or "docs/design/performance_instrumentation.md" in files,
-            "PPA contract/tooling changed without a PPA/performance design update.",
+            sw_doc_changed,
+            "Software/compiler/runtime code changed without a software_design_master.md update.",
             errors,
         )
         require(
-            ppa_contract_test_changed,
-            "PPA contract/tooling changed without a PPA contract test update.",
+            verif_changed,
+            "Software/compiler/runtime code changed without a verification update.",
+            errors,
+        )
+
+    if ppa_code_changed:
+        require(
+            arch_doc_changed or chip_doc_changed,
+            "PPA script/data changed without an architecture/chip PPA doc update.",
             errors,
         )
 
@@ -152,10 +144,10 @@ def main() -> int:
         print("FAIL workflow check:")
         for error in errors:
             print(f"- {error}")
-        print("See AGENTS.md and docs/work_rules.md.")
+        print("See AGENTS.md and agents/README.md.")
         return 1
 
-    print(f"PASS workflow check: reviewed {len(files)} changed files")
+    print(f"PASS workflow check: reviewed {len(files)} active changed files")
     return 0
 
 

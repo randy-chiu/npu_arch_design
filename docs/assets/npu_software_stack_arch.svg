@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 790" width="1360" height="790" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <filter id="sw-sh" x="-2%" y="-2%" width="104%" height="104%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0F172A" flood-opacity="0.07"/>
+    </filter>
+    <marker id="sw-arr-blue" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="9" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0.5 L 10 4 L 0 7.5 z" fill="#0284C7"/>
+    </marker>
+    <marker id="sw-arr-indigo" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="9" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0.5 L 10 4 L 0 7.5 z" fill="#4F46E5"/>
+    </marker>
+    <marker id="sw-arr-teal" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="9" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
+      <path d="M 0 0.5 L 10 4 L 0 7.5 z" fill="#0D9488"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="1360" height="790" rx="14" fill="#F8FAFC"/>
+
+  <!-- Top Banner -->
+  <rect x="20" y="14" width="1320" height="54" rx="10" fill="#0F172A"/>
+  <text x="42" y="38" fill="#FFFFFF" font-size="18.5" font-weight="700">Edge-AI NPU 全栈软件架构图（量产双栈：左 NPU 侧 ↔ 右 Host CPU 侧 · 底部独立仿真验证平台）</text>
+  <text x="42" y="57" fill="#94A3B8" font-size="11.8">量产软件栈与研发仿真平台（PV / CA / RTL 联仿）严格解耦 · 明确算子 Tiling 模板与 Compiler 自动求解的边界</text>
+
+  <!-- ==================== TOP SHARED ENTRY: MODELS & PARAMETERIZED HW SPEC ==================== -->
+  <g filter="url(#sw-sh)">
+    <rect x="20" y="84" width="1320" height="50" rx="10" fill="#FFFFFF" stroke="#64748B" stroke-width="1.5"/>
+    <rect x="20" y="84" width="210" height="50" rx="10" fill="#334155"/>
+    <rect x="218" y="84" width="12" height="50" fill="#334155"/>
+    <text x="125" y="106" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="middle">模型与参数化规格入口</text>
+    <text x="125" y="122" fill="#CBD5E1" font-size="9.3" text-anchor="middle">Single Source of Truth</text>
+
+    <rect x="250" y="93" width="310" height="32" rx="6" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+    <text x="405" y="113" fill="#0F172A" font-size="11" font-weight="700" text-anchor="middle">AI 算法模型（PyTorch / ONNX / GGUF）</text>
+
+    <rect x="580" y="93" width="360" height="32" rx="6" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/>
+    <text x="760" y="113" fill="#1E3A8A" font-size="11" font-weight="700" text-anchor="middle">参数化芯片规格表（M0/K0/N0 · L1 · NPU Core数）</text>
+
+    <rect x="960" y="93" width="360" height="32" rx="6" fill="#EEF2FF" stroke="#A5B4FC" stroke-width="1.2"/>
+    <text x="1140" y="113" fill="#312E81" font-size="11" font-weight="700" text-anchor="middle">统一业务推理 SDK（C++ / Python Serving API）</text>
+  </g>
+
+  <line x1="320" y1="134" x2="320" y2="157" stroke="#0284C7" stroke-width="2" marker-end="url(#sw-arr-blue)"/>
+  <line x1="1040" y1="134" x2="1040" y2="157" stroke="#4F46E5" stroke-width="2" marker-end="url(#sw-arr-indigo)"/>
+
+  <!-- ==================== LEFT PILLAR: NPU-SIDE PRODUCTION SOFTWARE STACK ==================== -->
+  <g filter="url(#sw-sh)">
+    <rect x="20" y="158" width="590" height="366" rx="12" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="2"/>
+    <rect x="20" y="158" width="590" height="34" rx="12" fill="#1D4ED8"/>
+    <rect x="20" y="178" width="590" height="14" fill="#1D4ED8"/>
+    <text x="38" y="180" fill="#FFFFFF" font-size="13" font-weight="700">左侧：NPU 侧软件栈（离线编译、量化与核上算子）</text>
+
+    <!-- L1: Graph Frontend & Quant -->
+    <rect x="38" y="206" width="554" height="86" rx="8" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.4"/>
+    <rect x="38" y="206" width="144" height="86" rx="8" fill="#DBEAFE"/>
+    <rect x="172" y="206" width="10" height="86" fill="#DBEAFE"/>
+    <text x="110" y="244" fill="#1E3A8A" font-size="11.5" font-weight="800" text-anchor="middle">1. 计算图解析</text>
+    <text x="110" y="262" fill="#1D4ED8" font-size="10" font-weight="600" text-anchor="middle">&amp; 量化优化</text>
+    <text x="198" y="232" fill="#0F172A" font-size="10.5" font-weight="600">· 图前端导入（ONNX / PyTorch / GGUF → 统一 Graph IR）</text>
+    <text x="198" y="252" fill="#334155" font-size="10">· W4A8 / INT8 量化校准、权重分组打包、算子融合进 PPU</text>
+    <text x="198" y="272" fill="#334155" font-size="10">· 按目标芯片 NPU Core数执行高层图切分（多核 DP / TP 并行）</text>
+
+    <!-- L2: Operator Library (Tiling Strategy & Micro-Kernels) -->
+    <rect x="38" y="308" width="554" height="92" rx="8" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.4"/>
+    <rect x="38" y="308" width="144" height="92" rx="8" fill="#DBEAFE"/>
+    <rect x="172" y="308" width="10" height="92" fill="#DBEAFE"/>
+    <text x="110" y="348" fill="#1E3A8A" font-size="11.5" font-weight="800" text-anchor="middle">2. NPU 算子库</text>
+    <text x="110" y="366" fill="#1D4ED8" font-size="10" font-weight="600" text-anchor="middle">分块策略 &amp; 微内核</text>
+    <text x="198" y="333" fill="#0F172A" font-size="10.5" font-weight="700">· 算子分块策略（定义大 Shape 如何对齐硬件分形 M0×K0×N0 切分）</text>
+    <text x="198" y="353" fill="#334155" font-size="10">· 矩阵微内核：GEMM、隐式 im2col Conv2D、Decode 折叠 GEMV</text>
+    <text x="198" y="372" fill="#334155" font-size="10">· 向量微内核：FlashAttention、RMSNorm、RoPE、Softmax、DWConv</text>
+    <text x="198" y="390" fill="#1D4ED8" font-size="9.5" font-weight="600">（以参数化模板表达“怎么切”，不写死单一芯片尺寸）</text>
+
+    <!-- L3: NPU Compiler & Assembler (Auto-Tiling Solver & Bank Alloc) -->
+    <rect x="38" y="416" width="554" height="94" rx="8" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="1.8"/>
+    <rect x="38" y="416" width="144" height="94" rx="8" fill="#2563EB"/>
+    <rect x="172" y="416" width="10" height="94" fill="#2563EB"/>
+    <text x="110" y="456" fill="#FFFFFF" font-size="11.5" font-weight="800" text-anchor="middle">3. NPU Compiler</text>
+    <text x="110" y="475" fill="#BFDBFE" font-size="10" font-weight="600" text-anchor="middle">&amp; ISA Assembler</text>
+    <text x="198" y="440" fill="#0F172A" font-size="10.5" font-weight="700">· 读取芯片参数表，自动求解充分利用 L1 的最优 Tile 尺寸</text>
+    <text x="198" y="460" fill="#1E3A8A" font-size="10">· L1 多 Bank 自由地址分配（错开并发访问、规避 Bank Conflict）</text>
+    <text x="198" y="479" fill="#1E3A8A" font-size="10">· 生成硬件循环 (LOOP_BEGIN/END) 与无死锁事件同步 (SET/WAIT)</text>
+    <text x="198" y="498" fill="#1D4ED8" font-size="9.6" font-weight="700">→ 输出可执行 Model Bundle（指令流 + 打包权重 + 内存布局）</text>
+  </g>
+
+  <line x1="320" y1="292" x2="320" y2="307" stroke="#0284C7" stroke-width="1.8" marker-end="url(#sw-arr-blue)"/>
+  <line x1="320" y1="400" x2="320" y2="415" stroke="#0284C7" stroke-width="1.8" marker-end="url(#sw-arr-blue)"/>
+
+  <!-- ==================== RIGHT PILLAR: HOST CPU-SIDE PRODUCTION SOFTWARE STACK (PURE!) ==================== -->
+  <g filter="url(#sw-sh)">
+    <rect x="750" y="158" width="590" height="366" rx="12" fill="#EEF2FF" stroke="#4F46E5" stroke-width="2"/>
+    <rect x="750" y="158" width="590" height="34" rx="12" fill="#4338CA"/>
+    <rect x="750" y="178" width="590" height="14" fill="#4338CA"/>
+    <text x="768" y="180" fill="#FFFFFF" font-size="13" font-weight="700">右侧：Host CPU 侧量产软件栈（运行在 CPU · 驱动 CSU 与调度）</text>
+
+    <!-- R1: App & Dynamic Control -->
+    <rect x="768" y="206" width="554" height="86" rx="8" fill="#FFFFFF" stroke="#818CF8" stroke-width="1.4"/>
+    <rect x="768" y="206" width="144" height="86" rx="8" fill="#E0E7FF"/>
+    <rect x="902" y="206" width="10" height="86" fill="#E0E7FF"/>
+    <text x="840" y="244" fill="#312E81" font-size="11.5" font-weight="800" text-anchor="middle">1. 应用与动态控制</text>
+    <text x="840" y="262" fill="#4338CA" font-size="10" font-weight="600" text-anchor="middle">Host App / Serving</text>
+    <text x="928" y="232" fill="#0F172A" font-size="10.5" font-weight="600">· LLM：Tokenizer 编解码、Top-K/P 采样、早停与多轮会话</text>
+    <text x="928" y="252" fill="#334155" font-size="10">· 视觉：ISP 图像前处理、目标检测 NMS 后处理与业务回调</text>
+    <text x="928" y="272" fill="#334155" font-size="10">· 承接所有不适合 NPU 固定数据流的动态分支与控制逻辑</text>
+
+    <!-- R2: NPU Runtime Dispatcher -->
+    <rect x="768" y="308" width="554" height="92" rx="8" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1.8"/>
+    <rect x="768" y="308" width="144" height="92" rx="8" fill="#4F46E5"/>
+    <rect x="902" y="308" width="10" height="92" fill="#4F46E5"/>
+    <text x="840" y="348" fill="#FFFFFF" font-size="11.5" font-weight="800" text-anchor="middle">2. NPU Runtime</text>
+    <text x="840" y="366" fill="#C7D2FE" font-size="10" font-weight="600" text-anchor="middle">按需分发与显存池</text>
+    <text x="928" y="333" fill="#0F172A" font-size="10.5" font-weight="700">· 加载 Model Bundle，管理 DDR 权重、激活与分页 KV-Cache</text>
+    <text x="928" y="353" fill="#312E81" font-size="10">· 按需将当前算子/子图指令流、权重与 IO 指针提交给 Global CSU</text>
+    <text x="928" y="372" fill="#312E81" font-size="10">· Decode 逐 Token 动态更新 kv_len · 协调单核/多核任务队列</text>
+    <text x="928" y="390" fill="#4338CA" font-size="9.5" font-weight="700">· 管理 CPU 与 NPU 异步执行流水与完成同步</text>
+
+    <!-- R3: CSU Hardware Driver (Pure Production Driver) -->
+    <rect x="768" y="416" width="554" height="94" rx="8" fill="#FFFFFF" stroke="#818CF8" stroke-width="1.4"/>
+    <rect x="768" y="416" width="144" height="94" rx="8" fill="#E0E7FF"/>
+    <rect x="902" y="416" width="10" height="94" fill="#E0E7FF"/>
+    <text x="840" y="456" fill="#312E81" font-size="11.5" font-weight="800" text-anchor="middle">3. CSU 硬件驱动</text>
+    <text x="840" y="475" fill="#4338CA" font-size="10" font-weight="600" text-anchor="middle">KMD / UMD / 固件</text>
+    <text x="928" y="440" fill="#0F172A" font-size="10.5" font-weight="600">· 读写 Global CSU MMIO CSR（启停、队列指针、中断与软复位）</text>
+    <text x="928" y="460" fill="#334155" font-size="10">· 配置大地址基址表、采集硬件 PERF 性能计数并处理超时恢复</text>
+    <text x="928" y="479" fill="#334155" font-size="10">· 维护 DDR DMA 一致性缓冲区（Cache Flush / Invalidate）</text>
+    <text x="928" y="498" fill="#4F46E5" font-size="9.5" font-weight="600">（量产对接真实 SoC / FPGA；研发期可通过驱动底层桩接入仿真平台）</text>
+  </g>
+
+  <line x1="1040" y1="292" x2="1040" y2="307" stroke="#4F46E5" stroke-width="1.8" marker-end="url(#sw-arr-indigo)"/>
+  <line x1="1040" y1="400" x2="1040" y2="415" stroke="#4F46E5" stroke-width="1.8" marker-end="url(#sw-arr-indigo)"/>
+
+  <!-- ==================== PRODUCTION HARDWARE FOUNDATIONS ==================== -->
+  <g filter="url(#sw-sh)">
+    <!-- Left Hardware: NPU -->
+    <rect x="20" y="564" width="590" height="82" rx="12" fill="#0F172A" stroke="#1D4ED8" stroke-width="2.2"/>
+    <text x="315" y="592" fill="#FFFFFF" font-size="13.5" font-weight="800" text-anchor="middle">NPU 芯片硬件（1× Global CSU + 1×~N× NPU Core）</text>
+    <text x="315" y="613" fill="#38BDF8" font-size="10.8" font-weight="600" text-anchor="middle">取指执行 ISA 指令流 · TMA 随路 im2col / 反量化 · L1 统一池 · MXU / Vector</text>
+    <text x="315" y="632" fill="#94A3B8" font-size="9.6" text-anchor="middle">计算执行面（纯硬件加速，无核内通用标量 CPU）</text>
+
+    <!-- Right Hardware: Host CPU -->
+    <rect x="750" y="564" width="590" height="82" rx="12" fill="#1E293B" stroke="#4F46E5" stroke-width="2.2"/>
+    <text x="1045" y="592" fill="#FFFFFF" font-size="13.5" font-weight="800" text-anchor="middle">Host CPU 硬件（ARM / RISC-V + 系统主存 DDR）</text>
+    <text x="1045" y="613" fill="#C7D2FE" font-size="10.8" font-weight="600" text-anchor="middle">运行操作系统、CSU 驱动与 Runtime · 存放模型权重、指令流与 KV-Cache</text>
+    <text x="1045" y="632" fill="#94A3B8" font-size="9.6" text-anchor="middle">系统控制面与主存宿主</text>
+  </g>
+
+  <!-- Vertical links from Software Pillars to their Hardware Bases -->
+  <line x1="315" y1="524" x2="315" y2="563" stroke="#0284C7" stroke-width="2.2" stroke-dasharray="5,3" marker-end="url(#sw-arr-blue)"/>
+  <text x="326" y="548" fill="#0369A1" font-size="9.6" font-weight="700">ISA 硬件契约（生成 NPU 指令流）</text>
+
+  <line x1="1045" y1="524" x2="1045" y2="563" stroke="#4F46E5" stroke-width="2.2" marker-end="url(#sw-arr-indigo)"/>
+  <text x="1056" y="548" fill="#3730A3" font-size="9.6" font-weight="700">直接运行于 Host CPU</text>
+
+  <!-- ==================== CENTER HORIZONTAL INTERCONNECTS (LEFT <-> RIGHT) ==================== -->
+  <!-- 1. Offline Artifact Handoff: Left Compiler -> Right Runtime -->
+  <path d="M 610 462 L 680 462 L 680 354 L 749 354" fill="none" stroke="#0D9488" stroke-width="2.2" marker-end="url(#sw-arr-teal)"/>
+  <rect x="618" y="388" width="124" height="42" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.3"/>
+  <text x="680" y="405" fill="#0F766E" font-size="10" font-weight="700" text-anchor="middle">离线编译交付</text>
+  <text x="680" y="420" fill="#0D9488" font-size="9.2" font-weight="600" text-anchor="middle">Model Bundle</text>
+
+  <!-- 2. Online Control Flow: Right CSU Driver -> Left NPU Hardware -->
+  <path d="M 749 484 L 680 484 L 680 588 L 611 588" fill="none" stroke="#4F46E5" stroke-width="2.2" stroke-dasharray="5,3" marker-end="url(#sw-arr-indigo)"/>
+  <rect x="618" y="502" width="124" height="40" rx="6" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.2"/>
+  <text x="680" y="518" fill="#312E81" font-size="9.8" font-weight="700" text-anchor="middle">在线命令控制流</text>
+  <text x="680" y="533" fill="#4338CA" font-size="8.8" text-anchor="middle">MMIO → Global CSU</text>
+
+  <!-- 3. Online Data Bus: Right DDR <-> Left NPU Hardware -->
+  <line x1="611" y1="624" x2="749" y2="624" stroke="#0284C7" stroke-width="2.2" marker-end="url(#sw-arr-blue)" marker-start="url(#sw-arr-blue)"/>
+  <rect x="622" y="610" width="116" height="28" rx="5" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.2"/>
+  <text x="680" y="622" fill="#0369A1" font-size="9.2" font-weight="700" text-anchor="middle">共享主存数据流</text>
+  <text x="680" y="633" fill="#0284C7" font-size="8.4" text-anchor="middle">权重 / IO / KV</text>
+
+  <!-- ==================== DEDICATED R&D MODELING & SIMULATION PLATFORM (SEPARATE FROM PRODUCTION STACK!) ==================== -->
+  <g filter="url(#sw-sh)">
+    <rect x="20" y="672" width="1320" height="102" rx="12" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.8" stroke-dasharray="6,4"/>
+    <rect x="20" y="672" width="1320" height="28" rx="12" fill="#0F766E"/>
+    <rect x="20" y="688" width="1320" height="12" fill="#0F766E"/>
+    <text x="40" y="691" fill="#FFFFFF" font-size="12" font-weight="700">独立芯片建模与仿真验证平台（R&amp;D Verification Platform — 独立于量产软件栈，服务全栈架构寻优与回归验证）</text>
+
+    <rect x="40" y="710" width="400" height="52" rx="7" fill="#FFFFFF" stroke="#14B8A6" stroke-width="1.3"/>
+    <text x="240" y="730" fill="#0F766E" font-size="11.2" font-weight="700" text-anchor="middle">PV Model（功能精确模拟器 / Golden）</text>
+    <text x="240" y="749" fill="#334155" font-size="9.6" text-anchor="middle">逐指令模拟 ISA 语义与逐位数值 · 校验编译器并产出 Bit-Exact 真值</text>
+
+    <rect x="460" y="710" width="420" height="52" rx="7" fill="#FFFFFF" stroke="#14B8A6" stroke-width="1.3"/>
+    <text x="670" y="730" fill="#0F766E" font-size="11.2" font-weight="700" text-anchor="middle">CA Model（周期精确性能模拟器）</text>
+    <text x="670" y="749" fill="#334155" font-size="9.6" text-anchor="middle">精确建模流水拍数、L1 Bank 冲突与 AXI 延迟 · 支撑芯片规格参数寻优</text>
+
+    <rect x="900" y="710" width="420" height="52" rx="7" fill="#FFFFFF" stroke="#14B8A6" stroke-width="1.3"/>
+    <text x="1110" y="730" fill="#0F766E" font-size="11.2" font-weight="700" text-anchor="middle">RTL 联合仿真 &amp; FPGA 原型验证（Verilator / KV260）</text>
+    <text x="1110" y="749" fill="#334155" font-size="9.6" text-anchor="middle">通过驱动测试桩对接 Verilator RTL 与实板 · 与 PV/CA 自动对拍回归</text>
+  </g>
+</svg>

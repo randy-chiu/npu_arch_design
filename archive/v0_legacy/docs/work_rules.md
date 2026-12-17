@@ -103,29 +103,13 @@ closed-loop tests pass.
 For SoC-visible launch, register, bus, or NPU-wrapper behavior, `make soc-sim`
 is part of the relevant verification loop.
 
-## 3. Minimal Current Scope
+## 3. Active Scope & Legacy v0 Boundary
 
-Keep the first NPU intentionally small. Phase 0 and Phase 1 only need the
-micro-ops required for:
+The repository evolved from a Phase-0 bring-up prototype (`npu_v0`, 32-bit micro-ops) into the **v1.0 Edge-AI NPU Family** (64-bit ISA v1.0, 4T 1× AIC Core to 20T 4× AIC Core Cluster, covering Vision CNN/ViT + 3B~10B W4A8 LLM):
 
-- `matmul`
-- `softmax`
-- `matmul -> softmax`
-
-Initial micro-op set:
-
-- `LOAD`
-- `STORE`
-- `MATMUL`
-- `VREDMAX`
-- `VSUB`
-- `VEXP`
-- `VREDSUM`
-- `VDIV`
-- `HALT`
-
-Do not add complex operators, cache coherence, advanced NoC behavior, dynamic
-shapes, sparsity, or quantization refinements until the minimal loop is stable.
+- **Active v1.0 Design Baseline**: Governed by the three Master Entry Points (`docs/chip_design_master.md`, `docs/software_design_master.md`, `docs/test_design_master.md`), `docs/algo_to_arch_optimization.md`, `docs/chip_parameterized_spec.md`, and `arch/specs/transformer/v1/isa_v1_draft.md`.
+- **Legacy v0 Bring-Up Baseline**: Existing `npu_v0` RTL/tests (`arch/configs/npu_v0.jsonc`, `docs/design/v0_cnn/`) remain intact strictly as a regression safety net until v1.0 RTL and PV/CA simulators cut over. Do not add new architecture features to `npu_v0`.
+- **Naming Discipline**: Always use **`MTE`** (never mix `DMA` and `MTE`), **`Global CSU`** (1× chip-level control front-end), and **`AIC Core`** (replicable compute core).
 
 ## 4. Verification Rule
 
@@ -184,19 +168,18 @@ that adds a key subsystem, command, verification flow, document, architecture
 contract, or review-critical behavior must update the README with a short link
 and description.
 
-The active design entry points are:
+The active design entry points are the **Three Master Documents** plus the living co-design & spec contracts:
 
 ```text
-docs/architecture.md
-docs/design/*.md
-docs/target_architecture.md
-docs/data_mover_a2.md
-docs/matmul_array_a1.md
+docs/chip_design_master.md
+docs/software_design_master.md
+docs/test_design_master.md
+docs/algo_to_arch_optimization.md
+docs/chip_parameterized_spec.md
+arch/specs/transformer/v1/isa_v1_draft.md
 ```
 
-Historical notes belong under `docs/archive/` only when they still have useful
-context. Do not keep duplicate active design documents that describe an older
-version of the system.
+Historical Phase-0 (`v0`) notes belong under `docs/archive/` (or clearly marked legacy sections in `docs/README.md`) when they still hold useful regression context. Do not treat legacy `v0` bring-up files as active v1.0 design specs.
 
 ## 8. Design-Before-Implementation Rule
 
@@ -354,3 +337,56 @@ total cycles 低于旧 baseline
 data_mover.words 保持稳定
 core.matmul cycles 保持稳定
 ```
+
+## 11. Architecture Diagram, RTL-Ready Design & Parallel Dev/QA Rule / 架构图、RTL 级详细设计与并行开发测试规范
+
+To make hardware modules human-reviewable and enable parallel Dev/QA subagent
+execution without ambiguity, every NPU module must satisfy three mandatory gates:
+
+为保证硬件设计对人类工程师完全透明，并支持开发（Dev）与测试（QA）子 Agent
+基于同一目标并行推进，所有 NPU 模块必须满足以下三条硬性规范：
+
+1. **Layered NPU Core Architecture Diagrams / 分层清晰的 NPU 核架构图**：
+   - Follow industry chip-architecture whitepaper layering (e.g., Ascend Da Vinci / TPU):
+     - **Level 1 (Core Overview)** in `docs/design/npu_core.md`: clean functional partitions (Control/Scalar, Memory/MTE, Compute Cube/Vector/Reduction/SFU) and primary dataflow without low-level register/signal clutter.
+     - **Level 2 (Module Internals)** in each module's design doc: exact bus bit-widths, handshake protocols, internal storage banks, and pipeline stages.
+   - 架构图必须分层绘制：总架构图（Level 1）参照昇腾 Da Vinci / TPU 风格，只呈现清晰的功能分区与主数据流；总线位宽、握手协议、流水拍数等底层细节下沉到各子模块内部图（Level 2）。
+2. **Freeze ISA Before Parallel HW/SW Coding / ISA 提前固化以解耦软硬件并行**：
+   - Freeze the canonical ISA specification (`arch/specs/transformer/v1/uop_isa_v1.md` & `arch/configs/npu_transformer_v1.jsonc`) with industry-validated patterns (Decoupled Access-Execute, explicit sync/barrier, Cube/Vector/MTE separation) before scaling implementation, so RTL decode/execution and compiler/assembler/simulator can proceed in parallel.
+   - 在大规模实现前必须先参考业界成熟模式固化 ISA 规范，作为硬件解析执行与软件编译器/汇编器/模拟器的契约界面，实现软硬件并行开发。
+2. **RTL-Ready Module Design Before Coding / Coding 前就绪的 RTL 级详细设计文档**：
+   - Before writing or modifying RTL, the owning module design document must be
+     complete enough for a human engineer to implement the RTL directly from it:
+     - Parameters and exact port table (name, direction, bit-width, reset);
+     - Internal storage layout, register/opcode encoding, and bit-slicing;
+     - Exact FSM state diagram/transition table and cycle-accurate pipeline
+       latency/handshake timing (`valid/ready` or `start/done`);
+     - Bit-exact arithmetic, rounding, saturation, and boundary behavior.
+   - 编码前必须完成 RTL 级详细设计文档，必须包含参数与完整端口表（位宽/方向/复位）、内部存储与编码、精确 FSM 状态转移表、周期级流水线时序以及逐位精确的算术/截断/饱和规则，达到“人类可据此直接写出对应 RTL”的标准。
+4. **Human-Readable "Overview-Detail-Summary" & Edge-AI PPA Table / 总分总可读性与端侧独特设计综述**：
+   - Every architecture or module design document must be readable by a human
+     engineer (including software-background reviewers) using a **总-分-总**
+     (Executive Overview -> Detailed Spec -> Summary/Sign-Off) structure—never
+     open immediately with raw bitfields or signal lists.
+   - Architecture proposals targeting Edge AI must include a dedicated
+     **Edge-AI Area / Power / Memory-Efficiency Unique Design Summary Table**
+     contrasting our edge choices (e.g. hardware zero-overhead loop, on-the-fly
+     W4A8 dequantization, `M=1` GEMV folding, explicit event sync) against
+     cloud training chips and explaining the first-principles reason.
+   - 所有设计文档必须让人类工程师（含软件背景评审者）一眼看懂，强制采用“**总-分-总**”结构，禁止一上来就堆砌底层位宽和信号细节；面向端侧 AI 的架构方案必须单列**“面积/功耗/访存效率独特设计综述表”**，明确说明与云端训练芯片/业界其他方案的差异及底层原因。
+5. **Shared Module Goal & Parallel Dev/QA Track / 模块级共同目标与开发/测试并行契约**：
+   - Before implementation starts, lock a **Module Goal & Acceptance Contract**
+     with explicit functional targets, corner cases, and PPA/timing invariants.
+   - **Dev Track**: finalizes the RTL-ready design doc, then implements RTL.
+   - **QA Track**: writes an independent **Module Test Design Document**
+     (directed cases, boundary/error conditions, golden model, coverage/pass
+     criteria) against the same locked Module Goal, then implements standalone
+     unit testbench/tests in parallel with Dev.
+   - 每个模块先锁定明确的细节目标与验收边界；随后开发子 Agent 完善设计文档并编码 RTL，测试子 Agent 基于同一目标编写独立的模块测试设计文档（定向用例、边界条件、Golden 比对与通过标准）并编码测试，实现开发与测试并行推进。
+6. **Auto-Render HTML Site on Every Doc Update / 每次更新设计文档自动渲染 HTML 站**：
+   - Whenever any Markdown design document or diagram under `docs/` or `arch/specs/` is created or updated, immediately run `python3 scripts/render_docs_html.py` so the browsable HTML site under `build/docs_html/` (with embedded SVG diagrams and `.html` cross-links) is always in sync for human review.
+   - 每次新增或修改 `docs/`、`arch/specs/` 下的任何设计文档或 SVG 架构图后，必须自动执行 `python3 scripts/render_docs_html.py`，确保浏览器打开的 `build/docs_html/` 始终是最新版本。
+7. **Industry-Standard MAS RTL Detailed Design Gate / 业界标准微架构详设（MAS）门禁**：
+   - Once the top-level chip architecture and `ISA v1.0` are frozen, every hardware block must complete an industry-standard **Microarchitecture Specification (MAS)** before RTL coding begins: module hierarchy & clock/reset domain, exact pinlist/interface protocol, full CSR/config register bitfields, bank/FIFO sizing, cycle-accurate pipeline & FSM timing diagrams, bit-exact arithmetic/rounding/saturation rules, and corner-case/error handling—detailed enough that any human or AI RTL engineer can implement synthesizable SystemVerilog directly without guesswork.
+   - 顶层架构与 ISA v1.0 冻结后，在进入 RTL 编码前，必须为每个硬件子模块编写严格符合业界标准的微架构详细设计文档（MAS：时钟复位域、完整端口协议表、寄存器位域、SRAM/FIFO 规格、周期级 FSM 与流水时序、逐位精度/舍入/饱和规则及异常边界），确保任何人类或 AI 均可据此直接编写可综合 RTL 代码。
+

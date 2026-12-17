@@ -16,14 +16,23 @@ crosses the host wrapper. It owns:
 - job-scoped performance counter collection;
 - matrix, vector, reduction, and SFU execution.
 
-```text
-npu_v0_core_system
-  -> command processor
-  -> uop scheduler / dispatcher
-  -> npu_v0_data_mover
-  -> npu_v0_compute_cluster
-      -> matrix / vector / reduction / SFU
-```
+### NPU Core Layered Architecture / NPU 核分层架构图
+
+> **Drawing Standard / 绘图分层规范**：参照昇腾 Da Vinci（Cube/Vector/Scalar + L1/L0/UB + MTE 分区）与 TPU/Gemmini 白皮书风格，顶层图只呈现清晰的功能分区与主流向，不堆砌寄存器地址与底层信号名；总线位宽、状态机与流水拍数下沉到各子模块详细设计文档（Level 2）。
+
+#### Level 1: NPU Core System Overview / 顶层核架构总览
+
+![Edge-AI NPU Core Level 1 顶层物理邻接与微架构图（单核 4 TOPS @ 1.0 GHz）](../assets/npu_core_l1_arch.svg)
+
+#### Level 2: Module Internal Diagrams (Bus Widths & Pipelines) / 子模块内部细节索引
+
+| Layer / Module | Internal Detail Coverage (Bus Width, FSM, Pipeline) | Canonical Doc |
+| --- | --- | --- |
+| **Control Front-End** (`npu_v0_uop_scheduler`) | 32b uop fetch/decode, `valid/ready` cmd/rsp handshake, 4 wait reasons | `docs/design/npu_core_rtl_and_test_specs.md` (§1) |
+| **Data Movement** (`npu_v0_data_mover`) | 128b SRAM ↔ 4×32b Host lanes, setup/transfer timing, tail mask | `docs/design/npu_core_rtl_and_test_specs.md` (§2) |
+| **Matrix / Cube** (`matmul_array` + `accumulator_file`) | 1024b A / 512b B → 2048b Acc, `s8×s8` & `u16×s8(Q15)`, 8+1 cycles | `docs/design/npu_core_rtl_and_test_specs.md` (§3–§4) |
+| **Vector / Reduction / SFU** | 256b row R/W, 8-lane SIMD, 64b reduction, LUT SFU | `docs/design/transformer/{vector,reduction,sfu}_*_v1.md` |
+| **Subsystem Boundary** (`npu_subsystem_top`) | 32b MMIO + 128b External Mem PPA top | `docs/design/npu_core_rtl_and_test_specs.md` (§5) |
 
 Current core properties:
 

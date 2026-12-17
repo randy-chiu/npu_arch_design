@@ -1,446 +1,274 @@
-# Project Plan
+# 项目管理：团队分工、接口变更联动与分阶段闭环计划
 
 [TOC]
 
-Status note:
+Status: **Active / Reviewed（项目管理总入口 · G0 已收口，下一步进入 Iter-0 / G1 契约冻结）**
+Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architecture_rationale_4t_20t.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
-This document is for milestones and ownership. For the current NPU SoC
-architecture, use `docs/architecture.md`.
+---
 
-This document is the current planning entry point. It combines milestone
-planning, ownership boundaries, and change rules that were previously split
-between the roadmap and agent plan.
+## 一、 团队编队与职责分工（含 PM 项目经理 + 4 大团队 + 独立红队）
 
-## Operating Model
+本项目目标是交付两代共架构的端侧 AI NPU：**Gen-1（4 TOPS，单核 `M0×K0×N0 = 16×8×16`，2,048 MAC @ 1.0 GHz，覆盖视觉 CNN 与 ≤3B LLM）** 与 **Gen-2（20 TOPS，4 核集群，8,192 MAC @ 1.25 GHz，覆盖多路视觉与 ≤10B LLM）**。
 
-The project uses a chief-architect model:
+整个工程按 **1 名项目经理（PM）+ 4 大执行团队（22 个专职 Agent 席位）+ 1 名独立红队审查** 组织运作。各团队对本领域的设计文档、代码实现和自测闭环负责；PM 负责统筹排期、跨团队协调、验收把关与每轮迭代复盘。
 
-- the human owner sets goals and reviews architecture direction;
-- the AI keeps contracts, docs, tests, and implementation aligned;
-- module work is accepted only when the relevant closed-loop verification
-  passes.
+### 1.1 全栈团队编队与职责总表
 
-Every architecture fact should have one canonical source. Changes to ISA,
-memory map, launch protocol, or program format are system changes and must
-update compiler/tooling, simulator, RTL, tests, and docs together.
+**表 1-1：全栈团队分工与角色总表（PM 1 名 + 4 大团队 22 个专职席位 + 独立红队 1 名）**
 
-## Current Program Goal
+| 角色 / 所属团队 | 子角色 / 席位 | 核心职责与主要产出 | 协作要点与注意边界 |
+| :--- | :--- | :--- | :--- |
+| **PM（项目经理）**<br>（总协调 · 1 名） | **主调度 Agent** | • 拆分任务、排定并行节奏、推动跨团队接口对齐与验收签核<br>• **实时记录项目进展与跨团队协调过程**<br>• **每轮迭代结束组织复盘**：总结每个 Agent 做得好与不好的地方，给出可落地的改进措施并跟踪到下一轮 | 不代替专业 Agent 写细节，重点守住依赖顺序、变更联动与进度透明（详见[第五章](#五-pm-过程管理进展记录协调台账与迭代复盘)） |
+| **1. 架构团队**<br>（4 个席位） | **1.1 AI 算法分析师** | 持续跟踪行业主流及前沿 AI 算法模型，提前做理论 PPA 评估并精准定位软硬件瓶颈；站在客户需求视角主动暴露我方软硬件不足，提出架构、特性与规格演进建议（含目标模型拆解及 MXFP8/Q19 等新数据类型评估） | 拥有提案权与瓶颈举证权（硬件规格/SSOT 签核权归 `1.2`，软件契约签核权归 `1.3`）；与 `1.2 / 1.3` 双向联动研判友商与短板，提案入需求池不打断当前迭代 |
+| | **1.2 芯片微架构 & ISA 架构师** | 顶层微架构、39 条 64-bit `ISA v1.0`、CSR 映射与数值契约，维护 `arch/configs/` 下硬件**单一真源（SSOT）**（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc`）与 `G1.5 ECO`；**主动持续开展业界友商芯片竞分**（友商做了什么、我们为何要/不要），协同 `1.1` 与 `1.3` 研判友商行为与自身架构优劣势 | 预留 Gen-2 集群（`Shared L2` / `BARRIER`）及新 dtype 编码槽位；持续竞分并输出升级提案，与 `1.3` 联合评估新特性的软硬件适配代价 |
+| | **1.3 软件与编译器架构师** | 冻结 `.npub` 二进制格式、Graph IR / Schedule IR、算子 **`TileSpec`** 契约、用户态 HAL 与 Host Runtime C API（维护软件契约 SSOT）；**主动持续开展业界编译器、运行时、推理框架与驱动生态竞分**，广泛搜集行业实践并持续演进软件架构 | 解耦软件内部 3 大块与测试团队；承接 `1.1` 的算法/客户软件瓶颈并与 `1.2` 反向协同；竞分升级结论先入需求池，仅在迭代规划/复盘节点经 PM 排期下发软件团队（不打断当前迭代） |
+| | **1.4 PPA 量化守护者** | 维护周期精确 **`CA Model`**；Iter-0 制定 PPA 预算基线（面积/SRAM/主频/功耗/MFU/带宽）；每轮末尾复盘“实测 vs. 目标”差距并派发优化单 | 与负责功能对错的 `PV Model` 解耦，专门守住性能、面积和功耗不滑坡 |
+| **2. 芯片团队**<br>（9 个席位） | **2.1 七模块并行 RTL**（7 席） | 按冻结接口并行完成 `Global CSU`、`Core Frontend`、`TMA_LD/ST`、`MXU`、`PPU`、`VPU/SFU`、`L1 Crossbar` 的 MAS 详设与 RTL | 必须先冻结各模块 MAS 端口表，再并行启动 RTL 与模块级单测 |
+| | **2.2 SoC 集成 & ASIC PPA 综合** | 顶层集成 `npu_top.sv`、时钟复位与 AXI 互联、Gen-2 `Shared L2`/NoC；用 Yosys + 开源标准单元库跑 **4T 完整规格（`16×8×16`）** 面积与关键路径综合 | 专注仿真顶层和 ASIC 综合 PPA，不背 FPGA 板级时序约束 |
+| | **2.3 FPGA 物理实现与上板** | 使用同一份 RTL 源码传入折叠参数 `PHYS_K0=2`（Iter-1）/ `4`（Iter-3A），在 Vivado 中完成 KV260 工程、`.xdc` 约束、布局布线与上板调试 | 专注 KV260 板级连通与时序收敛（详见下文 1.2 节） |
+| **3. 软件团队**<br>（3 大块 · 5 个席位） | **3.1 算子库（1 席）** | 编写各算子微内核模板（GEMM、W4A8、Conv2D、FlashAttention、RMSNorm、RoPE、SwiGLU）、双缓冲流水编排与单算子 MFU 调优 | 只管单个算子块内怎么跑得快，不做全图切分和跨算子 L1 地址分配 |
+| | **3.2 编译器（3 个子 Agent 并行）** | 按 3 段流水线拆分：<br>• **前端与量化子 Agent**：`ONNX/GGUF → Graph IR`（导入、融合、INT8/W4A8 校准、4T/20T 切分）<br>• **调度与 L1 规划子 Agent**：`Graph IR → Schedule IR`（Tiling 决策、全图 L1 Arena 静态分配、Bank 错开、`@AGU`/Event 着色、死锁静态门禁）<br>• **代码生成与打包子 Agent**：`Schedule IR + 算子模板 → .npub`（64-bit 汇编/反汇编、分形权重重排打包） | 三段之间靠冻结 IR 契约单向传递，3 个子 Agent 可并行开发与单测（详见 1.2 节） |
+| | **3.3 Host CPU 侧软件（1 席）** | 覆盖运行在 CPU 上的全部软件：<br>• **驱动与 HAL**：用户态 `NpuHal`（三后端）与 KV260 UIO/CMA 设备树 `.dts`<br>• **Runtime**：`.npub` 加载、KV-Cache 池、动态 `seq_pos` 更新<br>• **未来推理框架扩展**：预留对接 `llama.cpp` / ONNX Runtime EP / vLLM 的薄适配层 | 占 Host 代码约 85–90%，通过统一 HAL 在 Mac 仿真与 KV260 真板间无缝切换 |
+| **4. 测试团队**<br>（4 个席位） | **4.1 芯片验证（HW DV）** | 独立开发 Bit-Exact **`PV Model`**（功能黄金真值）；7 模块 L1 `cocotb` UT；L2 核级 `ISG + SCB + cocotbext-axi + faxi`；Vivado `xsim` 四态抽查；维护 `SimBackend` DPI-C 外壳 | 不看 RTL 内部实现写独立参考模型和黑盒边界测试，严防同源共错 |
+| | **4.2 NPU 算子测试（Kernel QA）** | 单算子边界 Shape、非对齐尾块、极值压测；`PV` vs. 独立 PyTorch/NumPy FP64 精度与 ULP 校验；单算子 MFU 门禁 | 确保每个微内核模板在进入整图编译前已独立验收通过 |
+| | **4.3 编译器测试（Compiler QA）** | 图融合等价性、量化掉点门禁（Top-1 <1%、PPL <0.3）、**负面注入测试**（验证静态门禁拦截 L1 越界与 Event 死锁）、汇编往返与 Fuzzing | 覆盖编译器前端/调度/代码生成全段回归 |
+| | **4.4 驱动与系统测试（Sys & E2E QA）** | 48-bit DMA、异常注入与中途软复位、PS–PL Cache 一致性；用统一 Test Bundle 执行 L3 端到端 Bit-Exact 验收 | 负责每个迭代阶段的整机端到端准出签核 |
+| **独立红队**<br>（1 名） | **5.1 对抗审查 Agent** | 独立于所有执行团队，在 `G0/G1/G2/G3/G4` 闸门前专挑漏洞（逻辑冲突、隐藏串行依赖、边界漏测、术语不清） | 拥有独立驳回权，P0/P1 未清零不得过闸 |
 
-The project goal is now an ASIC-oriented NPU architecture exploration platform
-for inference workloads, with Transformer/LLM inference as the primary
-long-term application direction.
+### 1.2 关键协作机制说明（就近展开）
 
-The platform must connect:
+在团队分工确定后，有 4 个容易混淆的跨团队机制在这里提前讲清楚，避免后续协作踩坑：
 
-```text
-architecture variant
-  -> functional verification
-  -> workload execution and cycle counters
-  -> structural area / event-energy proxy
-  -> lightweight ASIC mapping and timing when justified
-  -> physical/activity-driven estimates for selected variants
-  -> comparable PPA report
-  -> next architecture decision
+1. **软件团队内部：算子库与编译器怎么配合，才不会互相卡住？**
+   - 通过架构团队冻结的 **`TileSpec` 契约** 实现严格单向解耦：
+     - **编译器调度子 Agent（3.2 中段）** 负责“做决策”：按 Roofline 代价模型决定每层切多大块（`M_t / N_t / K_t`）、给每块分配哪个 L1 地址和 Bank Group、以及算子间的同步事件；
+     - **算子库 Agent（3.1）** 负责“写模板”：接收合法的 `TileSpec` 参数，输出块内极致流水（双缓冲、`@AGU` 自动步进、5 管道并行）的参数化微内核模板与资源占用约束。**禁止反向修改 `TileSpec` 契约**。
+2. **测试团队与 Host CPU 团队怎么配合做端到端仿真？（为什么不用 QEMU？）**
+   - 如果用 **QEMU + Verilator** 跑完整 Linux 内核再驱动 RTL，搭建慢、调试重且仿真速度极低。我们采用 **“用户态 HAL + 3 级后端（运行时多态）”**：
+     - Host Runtime 核心代码统一调用位于**用户态**的 8–10 个极薄 HAL 原语（`alloc_ddr / memcpy / mmio_rw / wait_irq / cache_sync / get_phys_addr / reset / read_perf`），在接口处按运行时参数分叉进入 3 套后端：
+       - **Mac 开发机仿真构建包（1 份二进制）**：同时编入 **`PVBackend`**（调用 HW DV 开发的 `PV Model`）和 **`SimBackend`**（通过 DPI-C 调用 Verilator 编译的真实芯片 RTL），支持单进程内动态切换并逐比特对拍；**仿真期不跑 Linux 内核驱动代码**。
+       - **KV260 ARM64 真机构建包（1 份二进制）**：编入 **`LinuxUioBackend`**（访问 Linux 内核自带 `uio_pdrv_genirq` 的 `/dev/uio0` + CMA 连续物理内存 + ARM Cache 刷洗）和 **`PVBackend`**。内核态极薄的 UIO/设备树层在 **Iter-1 末尾首次上 KV260 真板** 实测验证。
+   - **DPI-C 交接契约**：`3.3 Host CPU 软件` 负责 HAL 接口和后端调用封装，`4.1 HW DV` 负责 `SimBackend` 底层 C++ DPI-C / AXI 桥接，双方在 Iter-0 锁死 C ABI、内存读写与中断回调约定。
+3. **芯片团队：为什么 KV260 上板要折叠阵列，软件要不要跟着改？**
+   - 主产品统一采用 **`M0×K0×N0 = 16×8×16`** 记法（单核 2,048 MAC）。KV260（XCK26：1,248 DSP48E2、117K LUT、2.9 MB 片上 SRAM）放不下完整 2,048 MAC，因此上板时**保持 L1（256–512 KB，16 Bank）与 `M0×N0 = 16×16` 完整规格不变**，仅通过同一份 RTL 顶层的编译期参数 `parameter PHYS_K0 = 2`（Iter-1 冒烟）或 `4`（Iter-3A 验收）静态综合出 `16×2×16` / `16×4×16` 阵列，MXU 硬件状态机自动多拍时分复用吃掉逻辑指令。这样**同一份 RTL 源码和 `.npub` 二进制文件无需修改即可在仿真和 KV260 上逐比特通用**。
+   - 注意：**KV260 验证折叠网表与真实 PS–PL 系统交互，完整 `16×8×16` 规格的功能全量覆盖与 ASIC PPA 仍由 Verilator 和 Yosys 负责闭环**，两者互补。
+4. **架构团队 `CA Model` 与测试团队 `PV Model` 各自管什么？**
+   - **`PV Model`（HW DV 拥有）**：只管“算得对不对”（逐比特功能真值，速度快），用来给 RTL、算子库、编译器和实板对拍；
+   - **`CA Model`（PPA 守护者拥有）**：管“跑得快不快、有没有气泡”（周期精确性能模型），每轮迭代与 RTL 实测对齐（要求周期误差 `<15%`），定位带宽/流水瓶颈。
+
+---
+
+## 二、 跨团队协议与接口变更影响矩阵
+
+团队变多后，最怕“某个团队改了一个字段或参数，下游却不知道跟着改”。下表锁定全项目 **9 类跨团队共享协议与边界**：**只要左侧协议发生变化，Owner 必须在提交前触发右侧所有团队的同步修改与验证门禁，PM 负责核对闭环。**
+
+**表 2-1：跨团队共享协议/接口与变更同步影响矩阵**
+
+| 共享协议 / 接口 / 参数 | 唯一真源位置（SSOT） | 唯一 Owner | 一旦变更，必须同步修改的团队 / Agent | 同步验收门禁 |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. `ISA v1.0` 指令编码 / 位域 / `rsvd(0)` / 预留槽** | `arch/configs/npu_isa_v1.jsonc` | `1.2 芯片微架构 & ISA 架构师` | **全栈联动**：`2.1` 译码与执行 RTL、`2.2` SoC 顶层、`3.1` 算子模板、`3.2` 编译器后端编码、`4.1` PV Model & ISG、`4.3` 汇编往返测试、`1.4` CA Model | `gen_ssot_headers.py` 一致性通过 + `PV == RTL` 回归 |
+| **2. MMIO / IRQ / 48-bit DDR 地址映射** | `arch/configs/npu_isa_v1.jsonc` + `soc_addr_map.jsonc` | `1.2 芯片微架构 & ISA 架构师` | `2.1 Global CSU`、`2.2 SoC 集成`、`2.3 FPGA BD/.xdc`、`3.3 Host 驱动 & .dts`、`4.1 cocotbext-axi`、`4.4 Sys QA` | 48-bit 高位寻址 + 中断锁存/软复位用例通过 |
+| **3. L1 Bank 交织映射 & `pp_xor` 对齐规则** | `arch/configs/npu_sku_params.jsonc` | `1.2`（与 `2.1 L1 Crossbar` 联签） | `2.1 L1 Crossbar / Core Frontend`、`3.2 编译器调度(l1_allocator)`、`1.4 CA Model`（冲突建模）、`4.3 静态越界/冲突检查` | L1 并发无冲突测试 + `CA` 冲突率偏差达标 |
+| **4. 数值契约（W4A8 解包 / 舍入 / 饱和 / SFU LUT / 容差）** | `arch/specs/transformer/v1/attention_numerical_v1.md` | `1.1 AI 算法分析师` + `1.2` | `2.1 MXU / PPU / VPU`、`3.1 算子库`、`3.2 编译器量化`、`4.1 PV Model`、`4.2 Kernel QA`（FP64 交叉校验） | `PV == RTL` 0 ULP + 独立 FP64 误差在规范内 |
+| **5. 算子 `TileSpec` 调用契约** | `sw/tools/npu_compiler/ir/tile_spec.py` | `1.3 软件与编译器架构师` | `3.1 NPU 算子库`、`3.2 编译器调度/代码生成`、`4.2 Kernel QA`、`4.3 Compiler QA` | 单算子模板展开与编译器集成单测通过 |
+| **6. `.npub` 二进制容器格式** | `sw/tools/npu_compiler/ir/npub_format.py` | `1.3 软件与编译器架构师` | `3.2 编译器打包`、`3.3 Host Runtime 加载器`、`4.1/4.4 Test Bundle 加载器` | Header 哈希/CRC32C/偏移对齐自动化回归 |
+| **7. 用户态 `NpuHal` / Runtime C API / DPI-C ABI** | `sw/runtime/include/npu_hal.h` | `1.3`（`4.1` 联签 DPI-C） | `3.3 Host 驱动(3 后端)`、`4.1 HW DV (SimBackend)`、`4.4 Sys QA`、未来推理框架 Adapter | Mac 仿真包与 KV260 真机包双编译通过 |
+| **8. FPGA 折叠参数 `PHYS_K0`（`2 / 4 / 8`）** | `rtl/include/npu_params.svh`（由 SSOT 派生） | `2.3 FPGA`（`1.2` 审批） | `2.1 MXU` 时分状态机、`2.2 Verilator 双配置`、`1.4 CA Model` 周期折算系数、`5. FPGA 文档台账` | `PHYS_K0=2/4/8` 三配置仿真结果逐比特一致 |
+| **9. Gen-2 `Shared L2` 与多核 `BARRIER` 协议** | `arch/specs/transformer/v1/cluster_spec.md`（Iter-0 预留槽位） | `1.2 芯片微架构 & ISA 架构师` | `2.1 Global CSU`、`2.2 Cluster NoC/L2`、`3.2 TP4/DP4 切分`、`3.3 多核提交`、`4.1` 集群 L2 压力测试 | 4 核一致性 + 防慢核死锁测试通过 |
+
+### 受控变更流程（`G1.5 ECO`）
+- **允许范围**：`Iter-0` 冻结后，**禁止静默修改已冻结的 64-bit 指令编码**。仅允许向后兼容的参数级微调（如 FIFO 深度、AXI Burst 长度、Bank 映射调整）。
+- **审批与执行**：提出方提交变更影响清单（按表 2-1 列出全部受影响席位）→ **架构 / 芯片 / 软件 / 测试四方 Owner 联签** → 一次性刷新 SSOT 文件 → PM 派发同步任务并登记到[第五章协调台账](#五-pm-过程管理进展记录协调台账与迭代复盘)。若涉及破坏性 ISA 编码变更，必须升级至主架构师重新走 `G1` 评审。
+
+---
+
+## 三、 分阶段端到端迭代计划与并行依赖（Iter-0 → Iter-3）
+
+开发不采用“先把 39 条指令全写完再联调”的大瀑布模式，而是 **先冻结全部契约，再从简单模型到复杂模型逐阶段跑通完整小系统**（MLP → 视觉 YOLOv8s → 大语言模型 Qwen2.5-3B → 20T 四核集群），每个阶段都有可运行、可测量的端到端输出和 PPA 复盘。
+
+![图 3-1：Edge-AI NPU 四团队协同与分阶段端到端闭环甘特图](assets/npu_project_roadmap_gantt.svg)
+
+### 3.1 各阶段目标与准出总表
+
+**表 3-1：分阶段端到端闭环路线、ISA 范围与 PPA 复盘节点总表**
+
+| 迭代阶段 | 锚定验证网络 | ISA 实现范围 | 核心工程目标 | 准出闸门与 PPA 复盘 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Iter-0**<br>（契约冻结 + 软件解耦先行） | 锁定全套基准网络与量化口径 | **39 条全量编码冻结** | 冻结 `ISA v1.0`、SSOT、地址映射/Bank 规则/数值容差、IR/`TileSpec`/`.npub`/HAL/DPI-C 契约与 **PPA 预算基线表**；**同期软件团队并行启动 ISA 位域解耦工作（`3.1` 算子详设、`3.3` Runtime/HAL 详设、`3.2` 前端/调度）** | **G1 签核**：五方契约 + 详设独立红队清零（仅 `Codegen`/RTL 译码严等 G1） |
+| **Iter-1**<br>（MVP 闭环 + 首次 KV260 冒烟） | **2-Layer INT8 MLP + Bias + ReLU + Residual** | **P1 核心子集（~14 条）** | 7 模块实现 P1 最小通路并集成单核；打通 4 个基础算子、静态小图编译、用户态 HAL；先通过 `PV == Sim` 仿真与 **`xsim` 四态冒烟**，再上 **KV260（`PHYS_K0=2` @ 100 MHz，不抠时序）** 首次跑通 PS–PL / UIO / CMA / Cache / 中断全链路 | **G2-P1**：三端 Bit-Exact；PPA 守护者出具 **Iter-1 差距报告**（联动 `PHYS_K0=2`） |
+| **Iter-2A**<br>（视觉特性完备） | **YOLOv8s（INT8）** | **累计 ~22 条**<br>（+`IM2COL`/`RESIZE`/`COPY_L1`/`VEC_FMA`） | 补齐视觉硬件通路与 L1 UT；算子与编译器补齐 Conv2D/DWConv/Resize 融合与视觉量化；DV 扩充 L2 ISG；L3 `SimBackend` 跑通 YOLOv8s 整网 | **视觉里程碑**：Bit-Exact + Top-1/mAP 掉点 <1%；复盘视觉 MFU（≥55%）与 L1 冲突率（<5%） |
+| **Iter-2B**<br>（LLM 特性完备 + 4T ASIC PPA） | **Qwen2.5-3B 切片**<br>（Prefill + Multi-Step Decode） | **Gen-1 全量 35 条**<br>（+W4A8、`M=1` 折叠、`ACC_RESCALE`、`VEC_PERM`、`KV_APPEND`、`V_MASK`） | 补齐全量 P2 RTL + 异常/中途软复位 + **完整 4T（`16×8×16`）Yosys ASIC PPA 综合**；软件补齐 FlashAttn/RoPE/W4A8 全家桶；DV 完成 35 条指令万级 Seed L2（Line ≥95% / Branch ≥90% / FSM 100%）+ `xsim` 关键模块四态回归 | **G3 签核**：双模态纯 C++ Verilator Bit-Exact；CA 误差 <15%；**Iter-2B PPA 复盘** |
+| **Iter-3A**<br>（KV260 时序收敛验收） | **YOLOv8s + Qwen2.5-3B 切片** | Gen-1 全量 35 条 | KV260（`PHYS_K0=4`，`16×4×16`）完成 Vivado **150–200 MHz 时序收敛**（WNS ≥ 0、CDC 零未约束路径）；同一 Test Bundle 实板双模态验收 | **G4 签核**：双模态实板零误差验收 + Gen-1 最终 PPA 闭环报告 |
+| **Iter-3B**<br>（Gen-2 20T 四核集群） | **10B LLM 切片（TP4）+ 4 路视觉（DP4）** | **激活 P3（`BARRIER` 等 4 条）** | `NPU Core` 零重构复制 4 核 + `Shared L2`（2–4 MB）+ 广播 NoC；编译器支持 TP4/DP4 切分；验证 4 核一致性与防慢核死锁 | **Gen-2 签核**：4 核线性扩展效率与 L2 广播命中率达标 |
+
+---
+
+### 3.2 各阶段工作包（WBS）与无环并行依赖
+
+#### Iter-0（G0 → G1）：全栈契约冻结 + ISA 解耦软件并行先行 — 【当前阶段】
+
+| WP 编号 | 负责 Agent | 核心工作内容与仓库产物 | 前置依赖 | 准出标准 |
+| :--- | :--- | :--- | :---: | :--- |
+| **`WP-01`** | `1.2` 芯片微架构 & ISA（`1.1` 协同） | 终审 39 条 ISA 编码、MMIO/IRQ/48-bit DDR Map、L1 Bank/`pp_xor` 规则、数值容差；**预留 `Shared L2` / `BARRIER` / MXFP8 编码与 CSR 槽位** | `G0` | 零编码冲突，48-bit 寻址完备，数值公式位精确 |
+| **`WP-02`** | `1.2` 芯片微架构 & ISA | 固化 SSOT（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc`）与多语言生成器 `gen_ssot_headers.py`（自动生成 `.svh/.h/.py`） | `WP-01` | 生成物一致性单测 100% 通过 |
+| **`WP-03a`** | `1.3` 软件架构（`4.1` 联签） | 冻结 `.npub` Schema、Graph/Schedule IR、**`TileSpec`**、用户态 `NpuHal` / Runtime C API 与 **`SimBackend` DPI-C ABI** | `G0`（与 `WP-01` 并行） | 软件 5 席与 `4.1`/`4.4` 联审签字 |
+| **`WP-03b`** | `3.1` 算子 + `3.3` Host Runtime + `3.2` 前端/调度 | **ISA 位域解耦软件并行先行**：补齐 `3.1` 算子库与 `3.3` Runtime/HAL 的 Coding-Ready 详设（含前置业界竞分与 Why-before-How）；按需提前启动 `GraphIR`/前端/L1 规划与 `NpuHal`/`.npub` 骨架（`codegen.py` 仍严等 `WP-02`） | `G0`（与 `WP-01` 并行，零返工） | 详设通过独立红队审查，接口 100% 对齐 `WP-03a` |
+| **`WP-04`** | `1.4` PPA 守护者 + `1.1` 算法 | 输出《Gen-1 4T / Gen-2 20T PPA 预算基线表》并搭建 `CA Model` 骨架（含 `PHYS_K0` 参数） | `WP-01` | 独立红队审查清零 → **过 G1 闸门** |
+
+> **大白话解释：什么是“自动生成的 SSOT 文件（`*.svh / *.h / *.py`）”？里面到底写了什么？**
+> - **源头（SSOT = 单一真源）**：全项目把 39 条指令的 `CLASS/OPCODE`、全部寄存器偏移（`CSU` MMIO 与 6-bit CSR）、数据类型枚举（`INT8/FP16/INT4`）以及芯片参数（`M0=16, K0=8, N0=16, L1=256 KB`）**只写死在两份人机可读的 JSONC 配置文件里**（`arch/configs/npu_isa_v1.jsonc` 和 `npu_sku_params.jsonc`）。
+> - **为什么要“一键自动生成”三套语言文件，而不是让各团队自己手写？** 因为芯片团队用 **SystemVerilog** 写硬件、驱动与仿真团队用 **C/C++** 写 Runtime、编译器与算法测试团队用 **Python** 写工具链。如果三拨人各自看着 Word/Markdown 文档手抄“比如 `MXU_GEMM` 的 Opcode 是 `0x00`、`CSU_DOORBELL` 地址是 `0x0010`”，只要有一方抄错一个数字或后续改了一个位宽没通知到位，联调时就会出现极难排查的玄学 Bug。
+> - **自动生成的 3 类文件分别是什么、给谁用？**
+>   1. **`*.svh`（SystemVerilog 头文件，位于 `rtl/include/`）**：给 **芯片 RTL 工程师（`2.1 / 2.2 / 2.3`）** `\`include` 用；里面全是硬件常量（`localparam`），比如 `OP_MXU_GEMM = 6'h00`、`L1_SIZE_KB = 256`、`CSU_DOORBELL_OFF = 16'h0010`，硬件译码器和寄存器直接引用这些常量综合出电路。
+>   2. **`*.h`（C/C++ 头文件，位于 `sw/runtime/include/`）**：给 **Host 驱动/Runtime（`3.3`）和 Verilator C++ 仿真验证（`4.1`）** `#include` 用；里面是完全同值的 `#define` 和 `enum`，保证驱动往 `CSU_DOORBELL` 写的偏移地址和芯片硬件接线的地址一模一样。
+>   3. **`*.py`（Python 常量模块，位于 `sw/compiler/ir/`）**：给 **编译器后端（`3.2c`）、算子库（`3.1`）、功能仿真器 `PV Model`（`4.1`）和性能模型 `CA Model`（`1.4`）** `import` 用；保证编译器吐出来的 64-bit 二进制机器码、PV Model 译出来的指令、RTL 硬件跑起来的指令三方 **100% 逐比特一致**。
+
+#### Iter-1（G1 → G2-P1）：2-Layer INT8 MLP 端到端闭环 + 首次 KV260 冒烟 — 【解耦无环并行】
+
+> **关键路径拆分说明**：`WP-15` 拆分为 `15a`（G1 后立即可并行）与 `15b`（等 `WP-12` 顶层集成后接通 DPI-C）；`WP-17` 拆分为 `17a`（`PV == Sim` 仿真门禁，先于上板）与 `17b`（上板后追加 `LinuxUioBackend` 验收），彻底消除“Bitstream 等实板验收”的循环依赖。
+
+| 并行泳道 | WP 编号 | 负责 Agent | 核心交付物 | 精确前置依赖 |
+| :--- | :--- | :--- | :--- | :--- |
+| **芯片线** | **`WP-11`** | `2.1` 七模块 RTL | 先冻结 7 模块 P1 **MAS Pinlist**，再并行实现 P1（~14 条）RTL（含 `PHYS_K0` 参数） | `G1` 后 7 模块并行 |
+| **芯片线** | **`WP-12`** | `2.2` SoC 集成 | 单核 `npu_top.sv` 集成 + Verilator 构建（`PHYS_K0=8` 与 `PHYS_K0=2` 双配置）+ **时钟/复位树与 AXI 位宽转换/CDC** | 依赖 `WP-11` |
+| **芯片线** | **`WP-13`** | `2.3` FPGA 上板 | KV260（`PHYS_K0=2` @ 100 MHz）Vivado BD、**Linux 镜像 + `.xsa`/`.bit.bin` 打包** + Test Bundle 加载/超时/回读脚本 | **依赖 `WP-12` + `WP-16b` (`xsim` 冒烟) + `WP-17a` (`PV==Sim`)** |
+| **软件线** | **`WP-14`** | `3.1` 算子 + `3.2` 编译器 3 子 Agent | 4 个微内核模板（`GEMM/Bias/ReLU/Residual`）、静态小图编译、基础 L1 分配与 `.npub` 打包 | `G1` 后与芯片线完全并行（单向遵循 `TileSpec`） |
+| **软件线** | **`WP-15a`** | `3.3` Host 驱动 & Runtime | 用户态 `NpuHal` 多态骨架、`PVBackend`、`LinuxUioBackend` 与 KV260 **`.dts` / CMA / Cache 刷洗代码** | `G1` 后与芯片线完全并行 |
+| **软件线** | **`WP-15b`** | `3.3` + `4.1` HW DV | 接通 **`SimBackend`**（Verilator DPI-C 桥接 + 中断回调 + 模拟 DDR） | **依赖 `WP-12` + `WP-15a`** |
+| **测试线** | **`WP-16a`** | `4.1` + `4.2` + `4.3` | G1 后立即开发 P1 **`PV Model`**、Testplan、FP64 校验脚本与编译静态门禁 | `G1` 后立即可并行 |
+| **测试线** | **`WP-16b`** | `4.1` HW DV | 7 模块 P1 L1 `cocotb` UT、小规模 L2 ISG/SCB、以及 **Iter-1 `xsim` 关键模块四态冒烟**（验证 BRAM/DSP/复位语义） | **按模块依赖 `WP-11` MAS Pinlist 冻结** |
+| **测试线** | **`WP-17a`** | `4.4` Sys & E2E QA | 2-Layer MLP 统一 Test Bundle 完成 **`PVBackend == SimBackend`** 仿真验收（放行上板门禁） | 依赖 `WP-14` + `WP-15b` + `WP-16b` |
+| **测试线** | **`WP-17b`** | `4.4` Sys & E2E QA | KV260 实板加载 Test Bundle，完成 **`LinuxUioBackend == PVBackend`**（含 UIO/CMA/IRQ/Cache 实测） | 依赖 `WP-13` + `WP-17a` → **过 G2-P1** |
+| **架构闭环** | **`WP-18`** | `1.4` PPA 守护者 | 按 `PHYS_K0=2` 与 `PHYS_K0=8` 双口径对齐 `CA Model` vs. RTL，出具 **Iter-1 差距复盘报告** | 依赖 `WP-17a` |
+
+#### Iter-2A & Iter-2B（G2-P1 → G3）：视觉（YOLOv8s）→ LLM（Qwen2.5-3B）与 4T ASIC PPA
+
+| 子代 | WP 编号 | 负责 Agent | 核心交付物与依赖 | 准出指标 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Iter-2A** | **`WP-21a`** | `2.1` 七模块 RTL | 补齐 `IM2COL`、`RESIZE`、`COPY_L1`、`VEC_FMA`（累计 ~22 条）与顶层回归（`G2-P1` 后启动） | P2 视觉指令集 RTL 冻结 |
+| **Iter-2A** | **`WP-21b`** | `3.1` + `3.2` 编译器 3 子 Agent | 补齐 Conv2D/DWConv/Resize 融合、Roofline Tiling 与视觉 INT8 量化（可先接 `PVBackend` 并行推进） | YOLOv8s `.npub` 生成 + 静态门禁全绿 |
+| **Iter-2A** | **`WP-22`** | `4.1~4.4` + `1.4` PPA | 视觉 L1 UT + L2 随机回归 + L3 `SimBackend` YOLOv8s 整网（依赖 `WP-21a/21b`）+ PPA 复盘 | Bit-Exact；Top-1/mAP 掉点 <1%；MFU ≥55%；L1 冲突 <5% |
+| **Iter-2B** | **`WP-23a`** | `2.1` 七模块 RTL | 补齐全量 35 条 P2 指令（W4A8、`M=1` 折叠、`ACC_RESCALE`、`VEC_PERM`、`KV_APPEND`、`V_MASK`）+ 异常/中途软复位 | Gen-1 35 条 RTL 冻结 |
+| **Iter-2B** | **`WP-23b`** | `2.2` SoC & ASIC PPA | **完整 4T（`16×8×16`）Yosys 开源标准单元库 PPA 综合**（**依赖 `WP-23a` 完成**） | 分模块门数/SRAM/关键路径报告 |
+| **Iter-2B** | **`WP-24`** | `3.1` + `3.2` + `3.3` | 补齐 FlashAttn/RoPE/RMSNorm/SwiGLU/W4A8 全家桶、分组量化、动态 `seq_pos` 注入（先接 `PVBackend` 并行） | 3B Prefill + Multi-Step Decode `.npub` 全绿 |
+| **Iter-2B** | **`WP-25`** | `4.1~4.4` + `1.4` + 红队 | 万级 Seed L2 + `faxi` 零违规 + `xsim` 四态抽查 + 纯 C++ Verilator 双模态整网（依赖 `WP-23a/24`）+ PPA 复盘 | Line ≥95% / Branch ≥90% / FSM 100%；CA 误差 <15%；**过 G3 闸门** |
+
+#### Iter-3A & Iter-3B（G3 → G4 / Gen-2）：KV260 量产级验收与 20T 四核集群 — 【双线并行】
+
+| 子代 | WP 编号 | 负责 Agent | 核心交付物与依赖 | 准出指标 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Iter-3A** | **`WP-31`** | `2.3` FPGA + `4.4` + `1.4` | KV260（`PHYS_K0=4`，`16×4×16`）完成 Vivado **150–200 MHz 时序收敛**（依赖 `G3`）；实板双模态验收 | WNS ≥ 0、CDC 零违例、YOLOv8s + 3B 实板零误差 → **过 G4** |
+| **Iter-3B** | **`WP-32`** | `2.2` + `3.2` + `3.3` + `4.1` + `1.4` | 4× `NPU Core` 零重构复制 + `Shared L2`（2–4 MB）+ 广播 NoC + 激活 P3 `BARRIER`；支持 TP4/DP4 | 10B 切片（TP4）与 4 路视觉（DP4）一致性与加速比达标 |
+
+---
+
+## 四、 硬依赖顺序与 Top-5 工程风险兜底
+
+### 1. 四道不可违背的硬依赖
+1. **`G1`（Iter-0 全部契约冻结）先于一切编码**：39 条 ISA、SSOT、地址映射/Bank 规则/容差与 IR/`TileSpec`/HAL 未冻结前，严禁写 RTL、编译器或验证代码。
+2. **模块 MAS Pinlist 先于该模块 RTL 与 L1 `cocotb` UT**：`G1` 后 QA 可先写 `PV Model` 和 Testplan，等单模块 Pinlist 冻结后再双轨并行启动 RTL 与 UT。
+3. **仿真门禁（`PV == Sim` + `xsim` 冒烟）先于 KV260 上板**：`Iter-1` 先过 `WP-16b` + `WP-17a` 再出冒烟 Bitstream；`Iter-3A` 必须先过 `G3` 全量回归再做时序收敛验收。
+4. **软件 L3 先接 `PVBackend`**：软件团队在每一代均可独立对接 `PVBackend` 跑通整网编译与精度门禁，不干等 RTL 合龙。
+
+### 2. Top-5 工程风险与预置兜底方案
+
+**表 4-1：全栈工程 Top-5 核心风险与兜底对策**
+
+| 风险项 | 触发阶段 | 潜在后果 | 预置兜底方案 |
+| :--- | :---: | :--- | :--- |
+| **1. 接口变更未同步导致静默失配** | 全周期 | 一处改字段，下游 `CA Model`、编译器或 RTL 口径漂移 | 严格执行**表 2-1 变更影响矩阵** + `G1.5 ECO` 四方联签 + SSOT 自动生成脚本 |
+| **2. L2/L3 仿真被 Python/VPI 拖慢** | Iter-2A/2B | `cocotb` 逐拍跨 VPI 采样导致千万拍整网回归耗时过长 | L1/L2 中小随机用 `Verilator + cocotb`，L2 长压力与 L3 整网切换纯 C++ Verilator Harness |
+| **3. KV260 资源溢出或缩比破坏软件迁移** | Iter-1 / Iter-3A | 2,048 MAC 塞不进 XCK26；乱缩 L1 或 `M0/N0` 导致算子大改 | 死守 L1 与 `M0×N0=16×16` 不变，仅用 `PHYS_K0=2/4` 硬件时分折叠；`.npub` 零修改通用 |
+| **4. 实板 ARM PS–PL Cache 不一致** | Iter-1 / Iter-3A | 仿真 100% 通过，上板后 CPU 读回脏缓存数据 | 将首次 KV260 冒烟前置到 Iter-1 末尾，尽早实测 `/dev/uio0` + CMA + ARM Cache 刷洗 |
+| **5. 功能全对但性能/面积不达标** | Iter-1 → Iter-3 | 隐蔽流水线气泡或 Bank 冲突导致 MFU/带宽不达标 | PPA 守护者每轮强制输出 `CA vs. RTL` 差距复盘并卡死 `TC-PERF-*` 红线门禁 |
+
+---
+
+## 五、 PM 过程管理：进展记录、协调台账与量化迭代复盘
+
+作为团队 PM（项目经理），我除了统筹任务分发、依赖检查和验收签核外，还固定维护两套硬性台账：**实时进展与跨团队协调记录（5.1 节）** 以及 **每轮迭代结束后的量化复盘与可视化还原（5.2 节）**。复盘严禁“总体不错、继续加油”式泛泛空谈，必须用数据、图表、典型案例和横向对比把投入与问题还原透彻。
+
+### 5.1 项目实时进展与跨团队协调记录表
+
+**表 5-1：实时进展与关键协调决策台账（由 PM 持续维护）**
+
+| 日期 / 节点 | 涉及团队 / Agent | 当前进展 / 关键协调事项 | 遗留阻塞 / 下一步动作 |
+| :--- | :--- | :--- | :--- |
+| **`2026-12`（G0 收口）** | PM + 架构团队 + 红队 | • 完成顶层架构、7 大竞品剖析、Roofline 推导与 `ISA v1.0` 39 条草案<br>• 完成 22 席编队、`agents/` 15 份角色手册、全新干净仓目录初始化与历史 v0 归档<br>• 统一 `M0×K0×N0 = 16×8×16` 记法与 `PHYS_K0=2/4` KV260 折叠方案<br>• 明确架构 `1.2` 三大输出（微架构框图 + 4T/20T 规格总表 + `ISA v1.0`）直接作为芯片团队输入 | **下一步启动 `Iter-0`（WP-01 ~ WP-04）**：冻结 `ISA v1.0`、`arch/configs/` 硬件 SSOT、软件契约与 PPA 预算，冲刺 `G1` 签核 |
+
+### 5.2 每轮迭代结束后的量化复盘标准（一图还原 + 问题剖析 + 团队对比）
+
+每轮迭代（`Iter-0 / Iter-1 / Iter-2A / Iter-2B / Iter-3A / Iter-3B`）准出前，PM 必须完成以下 **4 项强制量化复盘交付**，缺少任何一项不得签核进入下一轮：
+
+1. **一图还原投入分布（时间/精力可视化图）**：
+   - 每轮复盘必须生成一张 **迭代投入与问题还原图**（Mermaid / SVG 堆叠条形图 + 饼图，归档至 `docs/assets/retro_iter_<N>.svg` 或内嵌 Mermaid），精确还原：**本轮每个工作包（WP）与每个团队实际投入了多少时间/精力（轮次/人时占比）**，并拆清 **“正向设计编码” vs. “联调排障” vs. “返工消耗”** 的比例，一眼看出精力花在了哪里、哪里存在隐蔽黑洞。
+2. **问题总量、分类统计与典型案例解剖**：
+   - 按 6 类标准问题归因统计本轮遇到的全部问题数量、占比与平均耗时：**① 协议/契约歧义、② 微架构死锁/反压、③ 数值精度/量化偏差、④ 环境与工具链故障、⑤ 跨团队接口变更漏同步、⑥ 性能/面积 PPA 退化**；
+   - 必须挑出本轮 **Top-3 典型问题** 逐一举例写透：**具体现象 → 根因定位 → 损失了多少时间/精力 → 固化进哪条自动化门禁或角色手册以防复发**。
+3. **团队/席位表现横向对比（领先 vs. 滞后量化对照）**：
+   - 严禁一团和气，必须按 4 个硬指标对全部参与团队/席位拉通排序对比：**① 按期交付率、② 首次过审率（红队/QA 一次通过率）、③ 返工次数与阻塞耗时、④ 引入 Bug 数 vs. 主动拦截 Bug 数**；
+   - 明确点出 **表现最好的 1–2 个团队/席位（提炼可复制做法）** 与 **相对滞后或返工最多的 1–2 个团队/席位（客观定性根因：是上游输入不清、自身边界漏测，还是跨团队协同失位）**。
+4. **可验收的改进项与角色 Skill/Playbook 强制升级闭环**：
+   - 每一条短板都必须转化为可检查的改进行动；**凡复盘识别出某团队/席位表现滞后、返工偏高或遗漏关键自检，必须把修订该团队的专属角色手册/Skill（`agents/<team>/<role>.md` 中的工作流、竞分要求、自检清单或禁止事项）作为强制改进对象之一**，同时视情补充 `check_workflow.py`/CI 静态门禁或调整下轮依赖，并在下一轮复盘开头核销生效。
+
+#### （1）迭代复盘标准可视化还原模板（每轮结束按实测数据填入）
+
+```mermaid
+xychart-beta
+    title "Iter-X 各工作包精力投入拆解模板（正向开发 / 联调排障 / 返工消耗，单位：相对投入点）"
+    x-axis ["架构/契约", "芯片RTL/集成", "FPGA上板", "算子/编译器", "Host驱动", "测试/验证"]
+    y-axis "精力投入（人时 / 轮次）" 0 --> 100
+    bar [0, 0, 0, 0, 0, 0]
 ```
 
-No FPGA board or private ASIC technology is assumed. Initial PPA results use
-measured RTL counters with normalized structural-area and event-energy proxy
-models. Public/open ASIC flows enter after that comparison loop is useful;
-they are estimates, not signoff claims. The first intended physical ASIC
-reference target remains `sky130hd`.
-
-MNIST CNN remains an important compatibility and end-to-end regression
-workload. It is no longer the primary driver for future NPU capabilities.
-Transformer kernels and eventually a tiny decoder block will drive new
-matrix/vector/reduction/memory architecture decisions.
-
-## Baseline Stabilization Debt And Execution Order
-
-The current architecture baseline is functional, but the evaluation
-infrastructure still has deliberate early-stage debt. Work is ordered to keep
-the verified SoC/PPA path stable before adding Transformer datapath features.
-
-| Priority | Debt / action | Status |
-| --- | --- | --- |
-| `P0` | Workload semantics must be generated from the same fixture/tool path that determines firmware jobs, not maintained as an independent 68-job list. | Implemented for report correlation: fixture generation emits both manifest entries and firmware `JOB_ID_*` values; `job_id` is carried by each descriptor rather than inferred from launch order. |
-| `P0` | PPA baselines must be validated frozen `ppa_proxy.json` reports with schema, evidence, manifest and coefficient identity. | Implemented for active serial comparison: frozen Level 0 report established; legacy recorded input retained only for provenance. |
-| `P0` | Proxy validation must catch arithmetic/identity corruption, not only missing fields. | Implemented for L0: contribution totals, non-negative metrics, unique workloads and delta consistency validated. |
-| `P1` | Development should generate PPA from an existing valid perf artifact without rerunning the long SoC simulation. | Implemented: `make ppa-proxy-from-perf` is the fast derived-report target; `make ppa-proxy-report` remains the full gate. |
-| `P1` | Perf metrics currently come from hierarchical testbench sampling rather than an architectural register interface. | Implemented: firmware reads completed-job CSR snapshots, `PERF_JOB`/PPA consume those bus-read values with architectural provenance, and TB event sampling remains validation-only. |
-| `P1` | Internal core host-window/control layout is duplicated as handwritten RTL constants across wrapper and core. | Implemented: internal host/control map is defined in `arch/configs/npu_v0.jsonc` and emitted into the shared RTL spec include. |
-| `P1` | Firmware job identity and workload-manifest correlation must not depend on parallel launch-order inference. | Implemented: generated `JOB_ID_*` values populate descriptor `job_id`, and TB reports the consumed identity. |
-| `P2` | Workload comparison identity lacks full shape, precision, activity-scope and external-memory accounting identity. | Planned before Transformer comparisons become decision evidence. |
-| `P2` | PPA evidence stops at `L0_proxy`; mapped timing/area and activity-based power do not yet exist. | Planned after L0 contracts and workloads are stable. |
-| `P3` | Current host-window memory path and simplified vector/SFU timing are bring-up structures. | Planned unified tensor-NPU evolution; do not fork CNN and Transformer cores. |
-
-Remaining scoped debt:
-
-- `report.py` still has warned order-based inference for legacy log replay; new
-  production report targets must continue supplying a manifest.
-- detailed wrapper/core phase timelines are no longer production measurements;
-  add an architectural trace/event contract only if Transformer analysis
-  requires reviewed fine-grain overlap visualization.
-- C firmware still contains workload-specific launch/control code; generated
-  descriptor identity now prevents report misclassification, while a future
-  generic command-list executor may reduce control-code duplication.
-- FC1 ping-pong highlights are workload-specific report presentation logic and
-  should not become the pattern for each new Transformer microbenchmark.
-- current traffic evidence is primarily on-chip mover traffic; external
-  memory/KV-cache accounting must be explicit before decode comparisons.
-- current host-window preload/readback memory structure and simplified
-  softmax/SFU timing are bring-up mechanisms, not a final tensor-NPU memory or
-  vector performance model.
-- the target `rtl/npu/{matrix,memory,vector,reduction,sfu,wrapper}` structure is
-  staged documentation; current verified RTL remains under `hw/`.
-- full SoC regression remains slow, so fast targets improve development
-  feedback but cannot replace full acceptance runs.
-
-Immediate implementation sequence:
-
-1. Extend workload identity and external-memory accounting before using
-   Transformer microbench results for architecture decisions.
-2. Decide the first Transformer-supported executable baseline: tiled INT8
-   projection GEMM/skinny-GEMM using existing matmul, plus model-only
-   KV-cache traffic accounting.
-3. Keep `mac_ops`/`instr_count`/timeout-error CSR extensions planned until
-   Transformer operator/event contracts identify what must be committed.
-4. Introduce `L1_mapped` analysis only after the Level 0 baseline is
-   reproducible and auditable.
-
-## Current Module Ownership
-
-| Area | Ownership |
-| --- | --- |
-| `arch` | Architecture config and source-of-truth contracts |
-| `hw/soc` | SoC top, bus, memories, debug peripherals, later CPU integration |
-| `hw/npu_wrapper` | CPU-visible NPU wrapper, `opsched`, register map, launch protocol |
-| `hw/npu_core` | NPU core RTL and core-level tests |
-| `hw/npu_subsystem` | Primary PPA top: wrapper/data mover/local-memory boundary/core without simulation SoC baggage |
-| `sw/soc_cpu` | Firmware, NPU-wrapper driver, runtime, CPU-side apps |
-| `sw/npu_core` | Programs or operator code consumed by the NPU core |
-| `sw/tools` | Host-side compilers, assemblers, simulators, fixture generation |
-| `sw/tools/ppa` | PPA result normalization, comparison, and reporting |
-| `workloads` | Versioned benchmark manifests, Transformer traces, and compatibility workload definitions |
-| `flows/asic` | ASIC synthesis/timing/power flow configuration and technology targets |
-| `ppa` | Measurement schema, constraints, and checked-in baseline summaries |
-| `test` | Top-level graph, RTL, SoC, and fixture verification |
-| `docs` | Current design notes, work rules, journal, and bring-up plans |
-
-## Near-Term Milestones
-
-Architecture evolution after the current Phase 0 loop is tracked in
-`docs/target_architecture.md`. A1/A2 work established cycle-level performance
-visibility and a real data-movement optimization case. Before adding further
-datapath features, the next program phase establishes lightweight PPA proxy
-comparison and Transformer workload measurement, then upgrades selected
-comparisons to mapped and physical ASIC estimates.
-
-### PPA0: Methodology And Stable Evaluation Boundary
-
-Status: implemented first cut and being extended with Level 0 proxy reporting.
-The methodology, primary subsystem boundary, result schema, Transformer
-manifest, and structural elaboration gate are present.
-
-Purpose:
-
-- define repeatable ASIC-oriented PPA measurement while no private process or
-  board target is available;
-- establish `npu_subsystem` as the primary architecture-comparison boundary;
-- prevent simulation-only ROM/SRAM size from being misreported as NPU area;
-- establish a lightweight comparison path before ASIC toolchain integration;
-- make Transformer inference the long-term workload direction.
-
-Exit condition:
-
-- `docs/design/ppa_methodology.md` defines metrics, tops, memory accounting,
-  activity windows, technology targets, and result interpretation;
-- `docs/design/transformer/workloads.md` defines prefill/decode kernel and
-  block-level workload progression;
-- PPA result schema and target configuration have stable locations;
-- a synthesizable `npu_subsystem_top` boundary exists independently of the
-  CPU/boot-ROM simulation system.
-
-### PPA1: Structural And Event Proxy Baseline
-
-Status: implemented first cut. `make ppa-proxy-report` consumes current
-`PERF_JOB`-derived workload results plus explicit structural/event coefficient
-configs and generates labeled Level 0 JSON/HTML output.
-
-Purpose:
-
-- combine real RTL cycle/movement metrics with structural area and
-  event-energy proxy models;
-- quantify compute/data-movement/buffering tradeoffs before choosing heavier
-  implementation analysis.
-
-Exit condition:
-
-- `make ppa-proxy-report` generates machine-readable and readable output;
-- output labels performance as RTL-measured and area/energy as normalized
-  proxy results;
-- existing full `fc1` K-stream counters produce a reportable proxy baseline;
-- candidate reports expose improvement and cost deltas against a named
-  baseline, beginning with serial-to-ping-pong K-streaming;
-- Transformer manifests can supply future traffic events.
-
-### PPA2: Lightweight ASIC Mapping And Timing Baseline
-
-Status: planned after PPA1.
-
-Purpose:
-
-- introduce Yosys/ABC and a public Liberty library for pre-layout mapped-area
-  comparison;
-- add OpenSTA timing where practical without requiring physical implementation.
-
-Exit condition:
-
-- `npu_core` and `npu_subsystem` produce mapped-area summaries;
-- local-memory implementation/accounting is explicit;
-- timing results clearly state their pre-layout interpretation.
-
-### PPA3: Activity Power And Selected Physical Validation
-
-Status: planned after PPA2.
-
-Purpose:
-
-- add activity-driven on-chip power estimates;
-- use `sky130hd` OpenROAD/OpenLane physical flow only for selected variants;
-- turn PPA into a required architecture decision gate.
-
-Exit condition:
-
-- one report compares latency, throughput, area, timing, power, energy, and
-  memory traffic against a named baseline;
-- area/power results state whether they are mapped or physical estimates;
-- external-memory energy remains separately modeled for Transformer analysis.
-
-### TR0: Transformer Workload Baseline
-
-Status: ready to start after CSR-sourced Level 0 reporting; initial manifest
-exists, executable projection/traffic identity extension is next.
-
-Purpose:
-
-- add workload definitions that represent LLM prefill and decode pressure
-  before expanding the RTL ISA without evidence.
-
-Initial coverage:
-
-- GEMM and skinny GEMM/GEMV;
-- QKV projection, `Q*K^T`, attention softmax, and attention-value matmul;
-- RMSNorm and FFN projections;
-- KV-cache traffic microbenchmarks;
-- a small decoder-only block after the kernel metrics are stable.
-
-Execution order:
-
-1. extend manifest/report identity for scenario, shape, precision, activity
-   scope, and external/KV-cache traffic;
-2. execute INT8 prefill projection GEMM and `M=8` decode skinny-GEMM proxy on
-   existing matmul/K-stream RTL;
-3. add model-only KV-cache bytes/token and external-energy contribution;
-4. select command-list/layout, skinny utilization, memory-interface, or
-   reduction/SFU RTL work from measured evidence.
-
-### W1: Digits Classifier Workload
-
-Status: linear classifier SoC path implemented; real MNIST CNN `fc2` SoC path
-implemented. The earlier Tiny MLP branch has been removed because the active
-model-level path is the real MNIST CNN.
-
-Purpose:
-
-- pause further core optimization long enough to add a realistic model-level
-  workload;
-- run an image-like input through NPU-visible classifier math;
-- validate predicted digit labels rather than only operator tensors.
-
-Exit condition:
-
-- checked-in 8x8 digit inputs and int8 classifier weights exist;
-- host-side golden predicts expected labels;
-- compiler and micro-op simulator run the classifier graph end to end;
-- CPU firmware launches 16 RTL-compatible `8x8x8` matmul tile jobs and checks
-  classifier logits/predicted label;
-- real open-source MNIST CNN is documented in `docs/real_mnist_cnn_workload.md`;
-- CPU firmware launches 32 RTL-compatible `8x8x8` matmul tile jobs for the
-  original MNIST CNN `fc2` quantized hardware-facing view and checks expected
-  label;
-- next step is mapping the original MNIST CNN `fc1: 9216 -> 128` while keeping
-  conv/maxpool on the CPU/tool side.
-
-### W2: Real MNIST CNN Layer Mapping
-
-Status: `fc2` SoC RTL path implemented; `fc1` tool-level layer mapping, first
-SoC RTL tile checkpoint, multi-chunk K-streaming SoC smoke, full single-N-tile
-`fc1` K-streaming SoC smoke, DMA staging, explicit data mover counters,
-K-streaming A/B ping-pong overlap, and full 16-output-N-tile `fc1` K-streaming
-SoC coverage are implemented. Next work is applying `fc1` bias/ReLU and feeding
-the NPU-produced `fc1_relu` into the existing `fc2` path instead of using the
-precomputed tool-side `fc1_relu`.
-
-Role after PPA0: compatibility and end-to-end functional regression workload.
-New NPU features should be justified primarily by PPA evidence and Transformer
-workload requirements rather than only by this CNN shape.
-
-Purpose:
-
-- use a real open-source pretrained CNN and real MNIST images as the model-level
-  workload;
-- preserve the original graph and trained float weights as source of truth;
-- map only layers that current or next-step NPU RTL can verify.
-
-Exit condition:
-
-- `fc2` quantized view passes tool-level tiled simulator and CPU-controlled SoC
-  RTL;
-- `fc1` tiling is specified with job count, SRAM footprint, accumulation policy,
-  and perf grouping;
-- `fc1` passes tool-level tiled simulator against original float-model class
-  prediction;
-- first real `fc1` tile passes CPU-controlled SoC RTL as a data-layout and
-  arithmetic checkpoint;
-- `fc1` K-streaming smoke passes CPU-controlled SoC RTL with multiple K chunks
-  accumulated inside one descriptor;
-- full single-N-tile `fc1` passes CPU-controlled SoC RTL through an NPU-side
-  K-streaming contract, with conv/maxpool still CPU/tool side until a conv
-  lowering plan is chosen;
-- K-streaming ping-pong overlap reduces full single-N-tile `fc1` total cycles
-  while preserving `data_mover.words` and `core.matmul` work.
-- full 16-output-N-tile `fc1` K-streaming layer passes CPU-controlled SoC RTL,
-  still with conv/maxpool on the CPU/tool side and `fc1` bias/ReLU as the next
-  integration step.
-
-### W3: Retire Linear Digits Classifier
-
-Status: planned after real MNIST CNN `fc1/fc2` SoC coverage is stable.
-
-Purpose:
-
-- remove the temporary 8x8 hand-constructed digit workload once the real 28x28
-  MNIST CNN path provides enough always-on model-level coverage;
-- avoid maintaining two classifier workload stories with different image sizes
-  and unrelated model semantics.
-
-Do not delete only the image files. Retirement must remove or replace the whole
-workload surface:
-
-- `test/assets/digits/`;
-- `test/assets/digits_realistic/`;
-- `test/inputs/digits_classifier_samples.json`;
-- `test/rtl/test_digits_classifier.py`;
-- firmware smoke `DIGITS_*` data generation and C runtime path;
-- perf report grouping for `digits_linear_classifier`;
-- `docs/digits_classifier_workload.md` active references.
-
-Precondition:
-
-- real MNIST CNN external fixture setup is reliable enough for the normal test
-  environment, or an equivalent checked-in minimal real-MNIST fixture exists;
-- `fc1/fc2` have stable SoC RTL coverage and perf grouping.
-
-### M0: Phase 0 Core Loop
-
-Status: implemented.
-
-Exit condition:
-
-- graph compiles to JSON micro-ops;
-- Python micro-op simulator matches CPU golden;
-- standalone NPU RTL simulation passes generated fixtures.
-
-### M1: Minimal SoC Wrapper Loop
-
-Status: first smoke path implemented.
-
-Exit condition:
-
-- `opsched` exposes NPU control/status and tensor/program windows;
-- SoC testbench launches NPU only through MMIO;
-- matmul and softmax can be launched through the SoC path;
-- generated fixture metadata remains deterministic.
-
-### M2: Real SoC CPU Firmware
-
-Status: first PicoRV32 simulation path implemented.
-
-Exit condition:
-
-- an open-source RV32 CPU is integrated under `hw/soc/cpu`;
-- SoC simulation loads firmware artifacts instead of only testbench-driven bus
-  tasks;
-- firmware uses an NPU-wrapper driver/runtime shape to launch NPU work;
-- a later C firmware flow with a linker script replaces the temporary Python
-  RV32I firmware emitter.
-
-### M3: Tool Artifact Split
-
-Status: planned.
-
-Exit condition:
-
-- `sw/tools/npu_phase0` compatibility package is split into compiler,
-  assembler, simulator, golden, and fixture modules;
-- NPU assembler emits binary program artifacts for both RTL tests and CPU
-  firmware;
-- graph-to-operator-stream and operator-stream-to-uop lowering boundaries are
-  explicit.
-
-### M4: FPGA Candidate Cleanup
-
-Status: deferred; the primary implementation-estimation direction is now a
-public ASIC flow rather than board bring-up.
-
-Exit condition:
-
-- board wrapper, clocks/resets, memory init, constraints, and vendor build flow
-  are defined;
-- host or firmware path can load tensors/programs and read results;
-- FPGA bring-up uses the same register map and program artifacts as SoC
-  simulation.
-
-## PPA Decision Rules
-
-Do not accept architecture complexity without measurement. Each proposed change
-should state:
-
-- which workload improves;
-- which bottleneck it addresses;
-- expected performance gain;
-- area/power/cost increase;
-- compiler/runtime impact;
-- verification impact.
-
-Examples:
-
-| Change | Accept when |
-| --- | --- |
-| Wider bus | DMA bandwidth is measured as a bottleneck and memory can consume it |
-| Larger MAC array | Utilization remains high and memory can feed it |
-| More scratchpad | Tile reuse reduces external traffic enough to justify area |
-| More DMA channels | Overlap improves wall-clock cycles despite arbitration cost |
-| Better SFU | Softmax/GELU dominates measured workload time or accuracy |
-
-## Agent Roles
-
-| Agent | Primary responsibility |
-| --- | --- |
-| Chief Architect | System contracts, milestones, PPA tradeoffs, review decisions |
-| ISA Agent | Instruction semantics, encoding, assembler/disassembler tests |
-| Hardware Agent | RTL modules, integration, testbenches |
-| Compiler Agent | Graph lowering, scheduling, NPU program emission |
-| Runtime Agent | CPU-side driver/runtime and launch flow |
-| Simulator Agent | Functional and cycle models, traces, counters |
-| Verification Agent | Golden models, tests, simulator-vs-RTL comparison |
-| DevTools Agent | CLI, build system, packaging, docs |
-
-## Change Process
-
-1. State the measured problem or missing capability.
-2. Update the architecture contract if shared behavior changes.
-3. Update affected hardware, software, tools, tests, and docs together.
-4. Run the relevant verification loop.
-5. Record the decision and validation result in
-   `docs/collaboration_journal.md`.
+*(注：正式迭代收官时由 PM 用本轮实测数据替换上述占位值，并同步补充按 6 大问题类型统计的占比图与耗时 Top-3 典型案例。)*
+
+#### （2）每轮迭代问题分类统计与典型案例剖析表（`待每轮结束由 PM 填充`）
+
+**表 5-2：迭代问题分类统计与典型案例剖析骨架**
+
+| 迭代节点 | 问题总数 | 主要问题类型与数量占比（6 类拆解） | Top-3 典型问题举例（现象 → 根因 → 耗时损失 → 防复发门禁） |
+| :--- | :---: | :--- | :--- |
+| **`Iter-0`（G1 冻结）** | `待统计` | `协议歧义 / 工具链 / 其他（待填）` | `待 Iter-0 结束举例填充` |
+| **`Iter-1`（MLP + 首次上板）** | `待统计` | `协议 / 死锁 / 精度 / 工具 / 漏同步 / PPA` | `待 Iter-1 结束举例填充` |
+| **`Iter-2A`（视觉 YOLOv8s）** | `待统计` | `同上 6 类量化占比` | `待 Iter-2A 结束举例填充` |
+| **`Iter-2B`（LLM 3B + 4T PPA）** | `待统计` | `同上 6 类量化占比` | `待 Iter-2B 结束举例填充` |
+| **`Iter-3A/3B`（KV260 + 20T）** | `待统计` | `同上 6 类量化占比` | `待 Iter-3 结束举例填充` |
+
+#### （3）团队/席位量化表现对比与改进闭环表（`待每轮结束由 PM 填充`）
+
+**表 5-3：分迭代团队/席位表现横向对比（领先 vs. 滞后）与改进跟踪台账**
+
+| 迭代节点 | 表现领先团队/席位<br>（按期率 / 一次过审率 / 亮点） | 相对滞后团队/席位<br>（返工次数 / 阻塞耗时 / 短板根因） | 精力投入占比异常点<br>（正向 vs. 联调 vs. 返工） | 固化改进措施<br>（含 `agents/` Skill 修订 + CI 门禁 · 责任人 · 核销节点） |
+| :--- | :---: | :---: | :---: | :---: |
+| **`Iter-0`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
+| **`Iter-1`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
+| **`Iter-2A`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
+| **`Iter-2B`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
+| **`Iter-3A/3B`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
+
+---
+
+## 六、 架构持续演进机制与未来扩展路线（双轨并行，不阻塞 Gen-1 主线）
+
+**架构师绝不能停留在当前已冻结的方案上原地踏步**，但也不能在开发途中随意推翻已冻结契约导致全线返工。本项目采用 **“双轨并行 + 迭代边界统一评审”** 机制：
+- **主线轨道（稳态交付）**：严格执行 `Iter-0` 冻结的 `Gen-1` 契约，保障芯片/软件/测试四团队高速并行落地；
+- **架构雷达轨道（持续演进）**：`1.1 AI 算法分析师`（行业主流/前沿算法 PPA 预分析与客户视角短板挖掘）、`1.2 芯片微架构 & ISA 架构师`（持续友商芯片竞分并与算法联动研判优劣势）、`1.3 软件与编译器架构师`（持续编译器/运行时/推理框架与驱动生态竞分）持续维护各自竞分与提案台账（见[架构设计第一~四章](architecture_rationale_4t_20t.md)）。
+- **触发节奏与复盘门禁**：
+  - **刷新与评审节奏**：每轮迭代末尾复盘会（Iter Gate）前刷新各自台账；行业突发重大模型或友商动向可随时异步入池，但**一律在 Iter Gate 统一评审，严禁迭代中途插队或越级向执行团队派活**；
+  - **准入红线与裁决**：评审由 **PM** 主持、**`1.4 PPA 量化守护者`** 执掌面积/时序/带宽/MFU 量化门禁、芯片/软件/测试执行侧评估返工成本。仅同时满足“向后兼容已冻结契约 + 不超 PPA 预算余量 + 不延期当前里程碑 + 未过 RTL Freeze”的提案方可走 **`G1.5 ECO`** 并于下一迭代边界合入；其余架构级特性统一沉淀至 **`Gen-2 / Gen-3` 路线图**或归档关闭。
+- **输出物消费矩阵与台账最小字段**：
+  - `1.1` 台账 → 供 `1.2`（硬件特性预研）、`1.3`（软件栈短板补齐）、`1.4`（`CA Model` 基准负载校准）消费；
+  - `1.2` 台账 → 供 PM（代际路线决策）、`1.1`（联合研判优劣势）、`1.3`（软硬件适配评估）、`1.4`（竞品 PPA 标尺校准）消费；
+  - `1.3` 台账 → 供软件团队 3 大块（仅在 Iter 规划会作为下轮特性/重构输入）与 `1.2`（软硬件协同反哺）消费；
+  - **台账最小必填字段**：`[编号 | 外部对象/客户痛点 | 理论PPA/生态影响 | 结论(采纳/舍弃/观察) | 归属(G1.5 ECO / Gen-2 / Gen-3) | 责任人与消费者]`。
+
+以下明确预留的扩展方向不在 `Iter-0`~`Iter-2B` 抢占主线编码资源，但接口槽位提前锁定、归属清晰：
+
+1. **前沿算法瓶颈与新数据类型（MXFP8 / Q19 等）**：由架构团队协同评估——**AI 算法分析师**持续追踪主流/新兴模型并从客户视角暴露软硬件短板、验证新格式精度与带宽收益，**芯片微架构 & ISA 架构师**核算硬件面积/时序代价并对标友商取舍，**软件与编译器架构师**评估量化与编译打包成本。`ISA v1.0` 已预留 `dtype[3:0]`（`0x7`、`0xD–0xF`）与 `CSU_CAP_MASK` 能力位。
+2. **开源推理框架（归属 `3.3 Host CPU 侧软件`）**：
+   - **Gen-1（4T 端侧单并发，内存敏感）**：优先对接 **`llama.cpp`（GGML Backend）** 与 **ONNX Runtime EP**；
+   - **Gen-2（20T 边缘盒 / 多路并发）**：对接 **vLLM Out-of-Tree Hardware Plugin**；
+   - Runtime C API 自 `Iter-0` 起按“Paged KV Block Table + 异步流 + DLPack / DMA-BUF 零拷贝”抽象，未来只需薄适配层。
+3. **Linux 内核驱动演进（原型 UIO → 量产 DRM/Accel）**：KV260 原型期用用户态 **UIO + CMA** 降低系统复杂度；量产 ASIC 阶段平滑演进为标准 Linux **`drivers/accel/` DRM + IOMMU + `ioctl`** 框架（支持多进程隔离与动态页表）。

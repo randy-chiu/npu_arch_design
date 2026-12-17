@@ -1,0 +1,263 @@
+// Edge-AI NPU ISA v1.0 Single Source of Truth (SSOT)
+// Frozen Gate: G1 (Iter-0) | Authority: arch/specs/transformer/v1/isa_v1_draft.md
+// DO NOT hand-edit derived headers (.svh / .h / .py); run scripts/gen_ssot_headers.py instead.
+{
+  "isa_version": {
+    "family": 1,
+    "major": 1,
+    "minor": 0,
+    "silicon_rev": 0,
+    "insn_bits": 64,
+    "num_instructions": 39
+  },
+
+  "classes": {
+    "SYS": 0,
+    "LOOP": 1,
+    "CFG": 2,
+    "RESERVED_3": 3,
+    "TMA_LD": 4,
+    "TMA_ST": 5,
+    "MXU": 6,
+    "PPU": 7,
+    "VEC": 8,
+    "VEC_EXT": 9
+  },
+
+  "pipes": {
+    "TMA_LD": 0,
+    "TMA_ST": 1,
+    "MXU": 2,
+    "PPU": 3,
+    "VEC": 4,
+    "ISSUE": 7
+  },
+
+  "dtypes": {
+    "INT8": 0,
+    "UINT8": 1,
+    "INT16": 2,
+    "INT32": 3,
+    "Q15": 4,
+    "INT4": 5,
+    "UINT4": 6,
+    "FP16": 8,
+    "BF16": 9,
+    "FP32": 10,
+    "FP8_E4M3": 11,
+    "FP8_E5M2": 12
+  },
+
+  "enums": {
+    "round_mode": {
+      "RNE": 0,
+      "RTZ": 1,
+      "STOCH": 2,
+      "INHERIT": 3
+    },
+    "act_type": {
+      "NONE": 0,
+      "RELU": 1,
+      "CLAMP": 2,
+      "RELU6": 3
+    },
+    "cmp_op": {
+      "EQ": 0,
+      "NE": 1,
+      "LT": 2,
+      "LE": 3,
+      "GT": 4,
+      "GE": 5
+    },
+    "perm_mode": {
+      "DEINTERLEAVE": 0,
+      "INTERLEAVE": 1,
+      "PAIR_SWAP": 2,
+      "GROUP_SHUFFLE": 3
+    },
+    "red_func_id": {
+      "SUM": 0,
+      "SQSUM": 1,
+      "MAX": 2,
+      "MIN": 3,
+      "ARGMAX": 4,
+      "ARGMIN": 5
+    },
+    "sfu_func_id": {
+      "EXP": 0,
+      "RECIP": 1,
+      "RSQRT": 2,
+      "LOG": 3,
+      "SILU": 4,
+      "GELU": 5,
+      "SIGMOID": 6,
+      "TANH": 7,
+      "LUT_BANK0": 8,
+      "LUT_BANK1": 9,
+      "LUT_BANK2": 10,
+      "LUT_BANK3": 11,
+      "LUT_BANK4": 12,
+      "LUT_BANK5": 13,
+      "LUT_BANK6": 14,
+      "LUT_BANK7": 15
+    }
+  },
+
+  "onchip_addr_map": {
+    "L1_BASE": 0,
+    "L1_GEN1_256KB_END": 8191,
+    "L1_GEN2_512KB_END": 16383,
+    "L1_ARCH_MAX_END": 49151,
+    "ACC_BANK0_BASE": 49152,
+    "ACC_BANK0_END": 49663,
+    "ACC_BANK1_BASE": 51200,
+    "ACC_BANK1_END": 51711,
+    "ACC_PINGPONG_XOR": 2048,
+    "L2_WIN_BASE": 53248,
+    "L2_WIN_END": 57343,
+    "LUT_SRAM_BASE": 57344,
+    "LUT_SRAM_END": 57471,
+    "AGU_ALIAS_BASE": 61184,
+    "AGU_ALIAS_END": 61191,
+    "SCALAR_BASE": 61440,
+    "SCALAR_END": 61695
+  },
+
+  "csu_mmio": {
+    "CSU_ISA_VER": 0,
+    "CSU_CAP_MASK_LO": 4,
+    "CSU_CAP_MASK_HI": 8,
+    "CSU_SKU_GEOM": 12,
+    "CSU_IRQ_STATUS": 16,
+    "CSU_IRQ_ENABLE": 20,
+    "CSU_SOFT_RESET": 24,
+    "CSU_CORE_HALT_MASK": 28,
+    "CSU_CORE_STRIDE": 32,
+    "CSU_CORE0_BASE": 64,
+    "CSU_CORE_CMD_BASE_LO_OFF": 0,
+    "CSU_CORE_CMD_BASE_HI_OFF": 4,
+    "CSU_CORE_CMD_LEN_OFF": 8,
+    "CSU_CORE_DOORBELL_OFF": 12,
+    "CSU_CORE_STATUS_OFF": 16,
+    "CSU_CORE_COMP_CODE_OFF": 20,
+    "CSU_EXT_BASE0_LO": 256,
+    "CSU_EXT_BASE0_HI": 260,
+    "CSU_EXT_BASE_STRIDE": 8,
+    "CSU_PERF_CYCLE_LO": 384,
+    "CSU_PERF_CYCLE_HI": 388,
+    "CSU_PERF_PIPE_BUSY0": 392,
+    "CSU_PERF_PIPE_BUSY_STRIDE": 4
+  },
+
+  "csu_irq_bits": {
+    "ALL_DONE": 0,
+    "ILLEGAL_INSN": 1,
+    "L1_OOB": 2,
+    "AXI_BUS_ERR": 3,
+    "EVENT_OVF": 4,
+    "LOOP_STACK_ERR": 5,
+    "WDT_TIMEOUT": 6
+  },
+
+  "csu_cap_bits": {
+    "INT8": 0,
+    "FP16": 1,
+    "BF16": 2,
+    "FP8": 3,
+    "W4A8": 4,
+    "IM2COL": 5,
+    "GATHER_SCATTER": 6,
+    "SPARSE_2_4": 7,
+    "MULTI_CORE": 8,
+    "SHARED_L2": 9,
+    "KV_APPEND": 10,
+    "PAGED_KV": 11,
+    "TOPK": 12,
+    "FP32_VEC": 13
+  },
+
+  "csrs": [
+    {"id": 0,  "name": "CSR_EXT_BASE_0",      "group": 0, "phase": "P1", "host_only": true},
+    {"id": 1,  "name": "CSR_EXT_BASE_1",      "group": 0, "phase": "P1", "host_only": true},
+    {"id": 2,  "name": "CSR_EXT_BASE_2",      "group": 0, "phase": "P1", "host_only": true},
+    {"id": 3,  "name": "CSR_EXT_BASE_3",      "group": 0, "phase": "P1", "host_only": true},
+    {"id": 4,  "name": "CSR_EXT_BASE_4",      "group": 0, "phase": "P1", "host_only": true},
+    {"id": 5,  "name": "CSR_EXT_BASE_5",      "group": 0, "phase": "P1", "host_only": true},
+    {"id": 6,  "name": "CSR_EXT_BASE_6",      "group": 0, "phase": "P1", "host_only": true},
+    {"id": 7,  "name": "CSR_EXT_BASE_7",      "group": 0, "phase": "P1", "host_only": true},
+    {"id": 8,  "name": "CSR_QUANT_0",         "group": 1, "phase": "P1", "host_only": false},
+    {"id": 9,  "name": "CSR_QUANT_1",         "group": 1, "phase": "P1", "host_only": false},
+    {"id": 10, "name": "CSR_QUANT_2",         "group": 1, "phase": "P1", "host_only": false},
+    {"id": 11, "name": "CSR_QUANT_3",         "group": 1, "phase": "P1", "host_only": false},
+    {"id": 12, "name": "CSR_POSTOP_0",        "group": 1, "phase": "P1", "host_only": false},
+    {"id": 13, "name": "CSR_POSTOP_1",        "group": 1, "phase": "P1", "host_only": false},
+    {"id": 14, "name": "CSR_POSTOP_2",        "group": 1, "phase": "P1", "host_only": false},
+    {"id": 15, "name": "CSR_POSTOP_3",        "group": 1, "phase": "P1", "host_only": false},
+    {"id": 16, "name": "CSR_EXT_AXI_ATTR",    "group": 2, "phase": "P1", "host_only": false},
+    {"id": 17, "name": "CSR_WGT_DEQUANT",     "group": 2, "phase": "P1", "host_only": false},
+    {"id": 18, "name": "CSR_KV_PARAM",        "group": 2, "phase": "P2", "host_only": false},
+    {"id": 19, "name": "CSR_KV_PAGE",         "group": 2, "phase": "P3", "host_only": false},
+    {"id": 24, "name": "CSR_TMA_LD_STRIDE",   "group": 3, "phase": "P1", "host_only": false},
+    {"id": 25, "name": "CSR_TMA_LD_SHAPE",    "group": 3, "phase": "P1", "host_only": false},
+    {"id": 26, "name": "CSR_TMA_LD_ATTR",     "group": 3, "phase": "P1", "host_only": false},
+    {"id": 27, "name": "CSR_TMA_LD_AUX0",     "group": 3, "phase": "P2", "host_only": false},
+    {"id": 28, "name": "CSR_TMA_LD_AUX1",     "group": 3, "phase": "P2", "host_only": false},
+    {"id": 29, "name": "CSR_TMA_LD_AUX2",     "group": 3, "phase": "P2", "host_only": false},
+    {"id": 32, "name": "CSR_TMA_ST_STRIDE",   "group": 4, "phase": "P1", "host_only": false},
+    {"id": 33, "name": "CSR_TMA_ST_SHAPE",    "group": 4, "phase": "P1", "host_only": false},
+    {"id": 34, "name": "CSR_TMA_ST_ATTR",     "group": 4, "phase": "P1", "host_only": false},
+    {"id": 40, "name": "CSR_MXU_SHAPE",       "group": 5, "phase": "P1", "host_only": false},
+    {"id": 41, "name": "CSR_PPU_ATTR",        "group": 5, "phase": "P1", "host_only": false},
+    {"id": 48, "name": "CSR_VEC_SHAPE",       "group": 6, "phase": "P1", "host_only": false}
+  ],
+
+  "csr_aliases": {
+    "CSR_IM2COL_FMAP": 27,
+    "CSR_RESIZE_SHAPE": 27,
+    "CSR_IM2COL_KERNEL": 28,
+    "CSR_RESIZE_CTRL": 28,
+    "CSR_IM2COL_TILE": 29
+  },
+
+  "instructions": [
+    {"id": 1,  "mnemonic": "NOP",             "class_id": 0, "opcode": 0,  "phase": "P1", "pipe": "ISSUE"},
+    {"id": 2,  "mnemonic": "SET_EVENT",       "class_id": 0, "opcode": 4,  "phase": "P1", "pipe": "ISSUE"},
+    {"id": 3,  "mnemonic": "WAIT_EVENT",      "class_id": 0, "opcode": 5,  "phase": "P1", "pipe": "ISSUE"},
+    {"id": 4,  "mnemonic": "BARRIER",         "class_id": 0, "opcode": 6,  "phase": "P3", "pipe": "ISSUE"},
+    {"id": 5,  "mnemonic": "HALT",            "class_id": 0, "opcode": 63, "phase": "P1", "pipe": "ISSUE"},
+    {"id": 6,  "mnemonic": "LOOP_BEGIN",      "class_id": 1, "opcode": 0,  "phase": "P1", "pipe": "ISSUE"},
+    {"id": 7,  "mnemonic": "LOOP_END",        "class_id": 1, "opcode": 1,  "phase": "P1", "pipe": "ISSUE"},
+    {"id": 8,  "mnemonic": "AGU_INIT",        "class_id": 1, "opcode": 2,  "phase": "P1", "pipe": "ISSUE"},
+    {"id": 9,  "mnemonic": "AGU_STEP",        "class_id": 1, "opcode": 3,  "phase": "P1", "pipe": "ISSUE"},
+    {"id": 10, "mnemonic": "CFG_SETI",        "class_id": 2, "opcode": 0,  "phase": "P1", "pipe": "ISSUE"},
+    {"id": 11, "mnemonic": "CFG_SET",         "class_id": 2, "opcode": 1,  "phase": "P2", "pipe": "ISSUE"},
+    {"id": 12, "mnemonic": "MOVI",            "class_id": 2, "opcode": 2,  "phase": "P1", "pipe": "ISSUE"},
+    {"id": 13, "mnemonic": "TMA_LOAD_2D",     "class_id": 4, "opcode": 0,  "phase": "P1", "pipe": "TMA_LD"},
+    {"id": 14, "mnemonic": "TMA_LOAD_IM2COL", "class_id": 4, "opcode": 1,  "phase": "P2", "pipe": "TMA_LD"},
+    {"id": 15, "mnemonic": "TMA_RESIZE",      "class_id": 4, "opcode": 2,  "phase": "P2", "pipe": "TMA_LD"},
+    {"id": 16, "mnemonic": "TMA_GATHER",      "class_id": 4, "opcode": 32, "phase": "P3", "pipe": "TMA_LD"},
+    {"id": 17, "mnemonic": "TMA_STORE_2D",    "class_id": 5, "opcode": 0,  "phase": "P1", "pipe": "TMA_ST"},
+    {"id": 18, "mnemonic": "TMA_KV_APPEND",   "class_id": 5, "opcode": 1,  "phase": "P2", "pipe": "TMA_ST"},
+    {"id": 19, "mnemonic": "TMA_COPY_L1",     "class_id": 5, "opcode": 2,  "phase": "P1", "pipe": "TMA_ST"},
+    {"id": 20, "mnemonic": "TMA_TRANSPOSE",   "class_id": 5, "opcode": 3,  "phase": "P2", "pipe": "TMA_ST"},
+    {"id": 21, "mnemonic": "TMA_SCATTER",     "class_id": 5, "opcode": 32, "phase": "P3", "pipe": "TMA_ST"},
+    {"id": 22, "mnemonic": "MXU_GEMM",        "class_id": 6, "opcode": 0,  "phase": "P1", "pipe": "MXU"},
+    {"id": 23, "mnemonic": "PPU_STORE",       "class_id": 7, "opcode": 0,  "phase": "P1", "pipe": "PPU"},
+    {"id": 24, "mnemonic": "ACC_RESCALE",     "class_id": 7, "opcode": 1,  "phase": "P2", "pipe": "PPU"},
+    {"id": 25, "mnemonic": "VEC_ADD",         "class_id": 8, "opcode": 0,  "phase": "P1", "pipe": "VEC"},
+    {"id": 26, "mnemonic": "VEC_SUB",         "class_id": 8, "opcode": 1,  "phase": "P1", "pipe": "VEC"},
+    {"id": 27, "mnemonic": "VEC_MUL",         "class_id": 8, "opcode": 2,  "phase": "P1", "pipe": "VEC"},
+    {"id": 28, "mnemonic": "VEC_FMA",         "class_id": 8, "opcode": 3,  "phase": "P1", "pipe": "VEC"},
+    {"id": 29, "mnemonic": "VEC_MAX",         "class_id": 8, "opcode": 4,  "phase": "P1", "pipe": "VEC"},
+    {"id": 30, "mnemonic": "VEC_MIN",         "class_id": 8, "opcode": 5,  "phase": "P2", "pipe": "VEC"},
+    {"id": 31, "mnemonic": "VEC_ABS",         "class_id": 8, "opcode": 6,  "phase": "P2", "pipe": "VEC"},
+    {"id": 32, "mnemonic": "VEC_CMP",         "class_id": 8, "opcode": 7,  "phase": "P2", "pipe": "VEC"},
+    {"id": 33, "mnemonic": "VEC_SEL",         "class_id": 8, "opcode": 8,  "phase": "P2", "pipe": "VEC"},
+    {"id": 34, "mnemonic": "VEC_CAST",        "class_id": 8, "opcode": 9,  "phase": "P1", "pipe": "VEC"},
+    {"id": 35, "mnemonic": "VEC_QUANT",       "class_id": 8, "opcode": 10, "phase": "P2", "pipe": "VEC"},
+    {"id": 36, "mnemonic": "VEC_PERM",        "class_id": 8, "opcode": 11, "phase": "P2", "pipe": "VEC"},
+    {"id": 37, "mnemonic": "VEC_REDUCE",      "class_id": 9, "opcode": 0,  "phase": "P1", "pipe": "VEC"},
+    {"id": 38, "mnemonic": "VEC_TOPK",        "class_id": 9, "opcode": 32, "phase": "P3", "pipe": "VEC"},
+    {"id": 39, "mnemonic": "VEC_SFU",         "class_id": 9, "opcode": 8,  "phase": "P1", "pipe": "VEC"}
+  ]
+}

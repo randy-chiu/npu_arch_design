@@ -16,7 +16,8 @@ contracts, but must not redefine them.
 | `soc_dma.md` | SoC ROM-to-SRAM DMA/preload engine |
 | `npu_wrapper.md` | CPU-visible NPU Host wrapper and forwarded register/descriptor ABI |
 | `npu_subsystem.md` | primary PPA top around Host wrapper and complete NPU core with external memory boundary |
-| `npu_core.md` | NPU core memories, uop execution, matmul array, softmax path |
+| `npu_core.md` | NPU core architecture/interconnect diagram, memories, uop execution, matmul array, softmax path |
+| `npu_core_rtl_and_test_specs.md` | RTL-ready port/FSM/timing & parallel QA test specs for `uop_scheduler`, `data_mover`, `matmul_array`, `accumulator_file`, `npu_subsystem_top` |
 | `npu_core_module_status.md` | NPU core module status matrix: design source, RTL status, counters, tests, and blockers |
 | `software_hardware_flow.md` | compiler, assembler, firmware, descriptor ABI, CPU/NPU flow |
 | `performance_instrumentation.md` | cycle counters, PERF_JOB schema, report lanes, perf-counter strategy |
