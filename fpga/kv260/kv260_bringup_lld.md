@@ -391,7 +391,7 @@ sequenceDiagram
 | **`EXT_BASE_0`（静态权重包）** | `DMA + 0x0240` → `0x0008_1000_0240` | `EXT_BASE0_LO = 0x1000_0240`, `HI = 0x0008` | `536 B` 向上 64B 对齐至 `0x0240`；存放 `9,216 B` 分形 `W1/W2/Bias/Scale/ZP` |
 | **`EXT_BASE_4`（用户输入 `X`）** | `DMA + 0x2640` → `0x0008_1000_2640` | `EXT_BASE4_LO = 0x1000_2640`, `HI = 0x0008` | 存放 `1,024 B` 量化输入，Doorbell（`0x004C`）前完成 `64B × 16 Lines` Cache Clean |
 | **`EXT_BASE_5`（模型输出 `Y`）** | `DMA + 0x2A40` → `0x0008_1000_2A40` | `EXT_BASE5_LO = 0x1000_2A40`, `HI = 0x0008` | `ALL_DONE` 中断后先 Invalidate `1,024 B` 再拷贝比对 `pv_out.bin` |
-| **`CSU_IRQ_STATUS` / `PERF_CYCLE`** | `MMIO + 0x0010` / `+ 0x0180` | 唤醒读 `0x0000_0001 (ALL_DONE)` → 写 `0x1` RW1C；`KV260_ITER1_K2` 实测 `2,292 cyc`（`22.92 us @ 100 MHz`） | 溯源 `KV260_ITER1_K2`（`phys_k0=2, 128b=16 B/cyc`）RTL 实测 `PIPE_BUSY = (1416, 243, 324, 706, 0)`，回传 `RtlPerfSnapshot` 供 `1.4 CA Model` 校准 |
+| **`CSU_IRQ_STATUS` / `PERF_CYCLE`** | `MMIO + 0x0010` / `+ 0x0180` | 唤醒读 `0x0000_0001 (ALL_DONE)` → 写 `0x1` RW1C；`KV260_ITER1_K2` 实测 `2,297 cyc`（`22.97 us @ 100 MHz`） | 溯源 `KV260_ITER1_K2`（`phys_k0=2, 128b=16 B/cyc`）RTL 实测 `PIPE_BUSY = (1420, 243, 324, 706, 0)`，回传 `RtlPerfSnapshot` 供 `1.4 CA Model` 校准 |
 
 ---
 
