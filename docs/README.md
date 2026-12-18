@@ -27,7 +27,10 @@
 | **2. 芯片团队** | `2.1` 七模块 RTL + `2.2` SoC 集成 | [rtl/docs/p1_mas_pinlist.md](../rtl/docs/p1_mas_pinlist.md) | Iter-1 | 已归档（`待按 v1.2 拆分核心子模块详设并补业界对标`） |
 | **2. 芯片团队** | `2.3` FPGA 物理实现与上板（KV260） | [fpga/kv260/kv260_bringup_lld.md](../fpga/kv260/kv260_bringup_lld.md) | Iter-1 | 已归档（KV260 `PHYS_K0=2` 折叠与板级 Bring-up） |
 | **3. 软件团队** | `3.1` NPU 算子微内核模板库 | [sw/kernels/docs/p1_kernels_lld.md](../sw/kernels/docs/p1_kernels_lld.md) | Iter-1 | 已归档（`待按 v1.2 补业界对比与去大段代码`） |
-| **3. 软件团队** | `3.2a / 3.2b / 3.2c` 离线编译器三段 | [sw/compiler/docs/p1_compiler_lld.md](../sw/compiler/docs/p1_compiler_lld.md) | Iter-1 | 已归档（**重点待重构**：应拆为 `3.2a/3.2b/3.2c` 3 份独立 Human-First 详设） |
+| **3. 软件团队** | **`3.2a` 编译器 · 前端与量化** | **[sw/compiler/docs/3.2a_frontend_quant_lld.md](../sw/compiler/docs/3.2a_frontend_quant_lld.md)** | Iter-1 (v1.2 打样) | **v1.2 Human-First 标杆（红队 `PASS` · 代码占比 `4.25%`）** |
+| **3. 软件团队** | **`3.2b` 编译器 · 调度与 L1 规划** | **[sw/compiler/docs/3.2b_scheduler_l1_lld.md](../sw/compiler/docs/3.2b_scheduler_l1_lld.md)** | Iter-1 (v1.2 打样) | **v1.2 Human-First 标杆（红队 `PASS` · 代码占比 `3.23%`）** |
+| **3. 软件团队** | **`3.2c` 编译器 · 代码生成与打包** | **[sw/compiler/docs/3.2c_codegen_npub_lld.md](../sw/compiler/docs/3.2c_codegen_npub_lld.md)** | Iter-1 (v1.2 打样) | **v1.2 Human-First 标杆（红队 `PASS` · 代码占比 `6.39%`）** |
+| **3. 软件团队** | `3.2` 旧版合并详设（历史对照） | [sw/compiler/docs/p1_compiler_lld.md](../sw/compiler/docs/p1_compiler_lld.md) | Iter-1 (v1.1 旧版) | 已由上方 `3.2a/3.2b/3.2c` 三篇独立详设替代，暂留供新旧对比 |
 | **3. 软件团队** | `3.3` Host CPU Runtime & `NpuHal` | [sw/runtime/docs/p1_runtime_hal_lld.md](../sw/runtime/docs/p1_runtime_hal_lld.md) | Iter-1 | 已归档（`待按 v1.2 剔除大段 C 头文件倾倒`） |
 | **4. 测试团队** | `4.1 ~ 4.4` 全栈验证与 QA | [verif/docs/p1_verif_lld.md](../verif/docs/p1_verif_lld.md) | Iter-1 | 已归档（**重点待重构**：应拆为 `4.1/4.2/4.3/4.4` 独立详设并去除源码倾倒） |
 
