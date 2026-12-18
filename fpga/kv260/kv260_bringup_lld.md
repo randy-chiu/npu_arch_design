@@ -2,7 +2,7 @@
 
 [TOC]
 
-- **文档编号**：`FPGA-LLD-KV260-v1.3`（对应工作包 **`WP-13` / `WP-17b`** 首次上板冒烟 → **`WP-31`** Iter-3A 时序收敛终验 · Human-First v1.3 就地闭环标杆版）
+- **文档编号**：`FPGA-LLD-KV260-v1.4`（对应工作包 **`WP-13` / `WP-17b`** 首次上板冒烟 → **`WP-31`** Iter-3A 时序收敛终验 · Human-First v1.4 就地闭环标杆版）
 - **责任席位**：`2.3 FPGA 物理实现与上板工程师`（FPGA Bring-up Engineer）
 - **归属交付文件**：[`rtl/soc_top/npu_kv260_top.sv`](../../rtl/soc_top/npu_kv260_top.sv) · [`fpga/kv260/tcl/create_bd.tcl`](tcl/create_bd.tcl) · [`tcl/synth_impl.tcl`](tcl/synth_impl.tcl) · [`tcl/export_pkg.tcl`](tcl/export_pkg.tcl) · [`xdc/kv260_iter1.xdc`](xdc/kv260_iter1.xdc) · [`dts/npu_kv260.dtsi`](dts/npu_kv260.dtsi) · [`dts/shell.json`](dts/shell.json) · [`scripts/run_kv260_smoke.sh`](scripts/run_kv260_smoke.sh)
 - **上游锁定真源（SSOT）**：[`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc)（`KV260_ITER1_K2` & `KV260_ITER3A_K4`）· [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md) · [`docs/fpga_bringup.md`](../../docs/fpga_bringup.md) · [`docs/chip_design_master.md`](../../docs/chip_design_master.md)（第三章）
@@ -25,31 +25,38 @@
 ```mermaid
 flowchart LR
     subgraph SRC_SSOT["单一真源 (零分叉共享)"]
-        RTL["全套可综合 RTL\nrtl/global_csu..soc_top/npu_top.sv"]
+        RTL["全套可综合 RTL\nrtl/* -> npu_top.sv"]
         NPUB["同一份模型二进制\nmodel.npub (npuc 编译)"]
     end
 
-    subgraph SIM_PATH["开发机仿真支路 (macOS / Linux)"]
-        VERI["Verilator SimBackend\nPHYS_K0=8 & PHYS_K0=2"]
+    subgraph SIM_PATH["开发机仿真支路"]
+        VERI["Verilator SimBackend\nPHYS_K0=8 与 PHYS_K0=2"]
         PV["PVBackend 黄金真值\n0-ULP 参考基准"]
     end
 
     subgraph FPGA_PATH["2.3 KV260 物理实现与实板支路"]
-        VIV["x86 Vivado 无头批处理\ntcl/create_bd -> synth_impl -> export_pkg"]
-        PKG["Kria 动态固件包\n.bit.bin + .dtbo + shell.json"]
-        KV["KV260 Ubuntu 22.04 实板\nxmutil -> /dev/uio0 + /dev/udmabuf0\nnpu_mlp_smoke --backend uio"]
+        VIV["x86 Vivado 无头批处理\n建图 -> 综合实现 -> 导出打包"]
+        PKG["Kria 动态固件包\n.bit.bin / .dtbo / shell.json"]
+        KV["KV260 Ubuntu 22.04 实板\nxmutil 加载 + UIO 推理验签"]
     end
 
     RTL --> VERI
-    RTL -->|"npu_kv260_top.sv (PHYS_K0=2/4)"| VIV
-    VIV -->|"GATE-FPGA-04 (WNS>=0)"| PKG
+    RTL -->|"npu_kv260_top (K0=2/4)"| VIV
+    VIV -->|"GATE-FPGA-04"| PKG
     PKG -->|"/lib/firmware/xilinx/"| KV
     NPUB --> PV
     NPUB --> VERI
     NPUB --> KV
-    PV <==>|"cmp -s 0 字节差异"| KV
-    VERI <==>|"0-ULP Bit-Exact"| KV
+    PV <==>|"0 字节差异"| KV
+    VERI <==>|"0-ULP 对拍"| KV
 ```
+
+**图 1-1：同源 RTL 与同一 `.npub` 二进制在 `PV`、Verilator 与 KV260 实板的三端 Bit-Exact 闭环图**
+
+图中三端验证闭环的工程流转关系如下：
+- **单一真源（`SRC_SSOT`）**：`rtl/global_csu..soc_top/npu_top.sv` 核心 RTL 代码与编译器 `npuc` 输出的 `model.npub` 在仿真和 FPGA 上 100% 共享，零平台定制分支。
+- **开发机仿真支路（`SIM_PATH`）**：`Verilator SimBackend` 同时编译验证 `PHYS_K0=8`（4T 满血）与 `PHYS_K0=2`（KV260 折叠态），与纯 Python `PVBackend` 黄金真值完成前置 `0-ULP` 门禁比对。
+- **KV260 物理实现与实板支路（`FPGA_PATH`）**：经薄封装 `npu_kv260_top.sv` 进入 x86 Vivado 无头批处理（`tcl/create_bd.tcl → synth_impl.tcl [GATE-FPGA-04 WNS>=0] → export_pkg.tcl`），生成 `.bit.bin + .dtbo + shell.json` 部署至板端 `/lib/firmware/xilinx/`；板端通过 `xmutil loadapp` 激活 `/dev/uio0` 与 `/dev/udmabuf0`，运行 `npu_mlp_smoke --backend uio` 并用 `cmp -s` 校验与 `PV / Verilator` 输出 0 字节差异。
 
 ---
 
@@ -209,11 +216,11 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 | **`AXI SmartConnect + Reset IP`** | `~3,000 LUT` / `0 DSP` / `0 BRAM36` | `~5,000 LUT` / `0 DSP` / `0 BRAM36` | SoC NoC / Interconnect | ZynqMP 硬核 PS 不占 PL LUT |
 | **XCK26 全片合计占比** *(总量: 117.1K LUT / 1,248 DSP / 144 BRAM / 64 URAM)* | **`~35.5K LUT (30.3%)`**<br>**`544 DSP (43.6%)`**<br>**`90 BRAM36 (62.5%)`** / `0 URAM` | **`~55.2K LUT (47.1%)`**<br>**`~1,008 DSP (80.8% -> 软硬混排 <=80%)`**<br>**`92 BRAM36 (63.9%)`** / `0 URAM` | Yosys 4T 满血面积基线<br>(`~2.54 MGE` + `301 KB SRAM`) | **LUT ≤ 70% · DSP ≤ 80%**<br>**BRAM ≤ 75% · URAM ≤ 75%** |
 
-> **小算例 —— 同一条 `(M_t, K_t, N_t) = (64, 64, 64)` `MXU_GEMM` 指令在三档 `PHYS_K0` 下的硬件折叠行为**：
-> 编译器对 `64×64 × 64×64` 矩阵乘仅发射 **1 条** 64-bit 指令 `MXU_GEMM`（微块网格 `(m_t, k_t, n_t) = (4, 8, 4)`，输出微块数 $N_{\text{out}} = 16$，`acc_en = 0`）：
-> - **`GEN1_4T (PHYS_K0=8, F_K=1)`**：单输出微块计算 $T_{\text{comp}} = 8 \times 1 = 8$ 拍（受后台 16 拍 `ACC` 刷写下限主导），总耗时 $4 + 8 + 15 \times \max(8, 16) + 18 = \mathbf{270\text{ cycles}}$；
-> - **`KV260_ITER3A_K4 (PHYS_K0=4, F_K=2)`**：`mxu_top` 状态机将每个微块拆为 2 拍累加，$T_{\text{comp}} = 8 \times 2 = 16$ 拍（恰好追平 16 拍 `ACC` 刷写窗口！），总耗时 $4 + 16 + 15 \times \max(16, 16) + 18 = \mathbf{278\text{ cycles}}$——**DSP 砍半但该算子周期仅增加 `3.0%`**！
-> - **`KV260_ITER1_K2 (PHYS_K0=2, F_K=4)`**：每个微块分 4 拍累加，$T_{\text{comp}} = 8 \times 4 = 32$ 拍，总耗时 $4 + 32 + 15 \times \max(32, 16) + 18 = \mathbf{534\text{ cycles}}$，写回 `ACC` 的 `16×16` 矩阵与前两者 **0-ULP 逐比特一致**。
+> **小算例 —— 同一条 `(M_t, K_t, N_t) = (64, 64, 64)` `MXU_GEMM` 指令在三档 `PHYS_K0` 下的硬件折叠行为（参数溯源 `arch/configs/npu_sku_params.jsonc`）**：
+> 依据 `common.{M0=16, K0=8, N0=16}`，编译器对 `64×64 × 64×64` 矩阵乘仅发射 **1 条** 64-bit 指令 `MXU_GEMM`（微块网格 `(m_t, k_t, n_t) = (4, 8, 4)`，输出微块数 $N_{\text{out}} = 4 \times 4 = 16$，`acc_en = 0`）。代入全栈锁定的无冲突闭式周期方程 $T_{\text{MXU}}(0) = T_{\text{start}}(0) + T_{\text{comp}} + (N_{\text{out}}-1)\max(T_{\text{comp}}, 16) + 16 + 2$（其中首块 `IBUF_A` 预热 $T_{\text{start}}(0)=4$，折叠因子 $F_K = 8/\text{PHYS\_K0}$，$T_{\text{comp}} = K_{\text{tiles}} \cdot F_K = 8 F_K$，后台单口 `512b ACC` 刷写窗口为 `16` 拍，末块刷回与握手为 `16+2=18` 拍）：
+> - **`GEN1_4T (phys_k0=8, F_K=1)`**：单输出微块计算 $T_{\text{comp}} = 8 \times 1 = 8$ 拍（受后台 16 拍 `ACC` 刷写下限主导），总耗时 $4 + 8 + 15 \times \max(8, 16) + 18 = \mathbf{270\text{ cycles}}$；
+> - **`KV260_ITER3A_K4 (phys_k0=4, F_K=2)`**：`mxu_top` 状态机将每个微块拆为 2 拍累加，$T_{\text{comp}} = 8 \times 2 = 16$ 拍（恰好追平 16 拍 `ACC` 刷写窗口！），总耗时 $4 + 16 + 15 \times \max(16, 16) + 18 = \mathbf{278\text{ cycles}}$——**DSP 砍半但该算子周期仅增加 `3.0%`**！
+> - **`KV260_ITER1_K2 (phys_k0=2, F_K=4)`**：每个微块分 4 拍累加，$T_{\text{comp}} = 8 \times 4 = 32$ 拍，总耗时 $4 + 32 + 15 \times \max(32, 16) + 18 = \mathbf{534\text{ cycles}}$，写回 `ACC` 的 `16×16` 矩阵与前两者 **0-ULP 逐比特一致**。
 
 ---
 
@@ -232,7 +239,7 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 
 | 设计决策维度 | 备选方案 B（淘汰） | 我方入选方案 A（`create_bd.tcl` 实装） | 入选核心量化理由 |
 | :--- | :--- | :--- | :--- |
-| **PS–PL DMA 数据从端口** | **`S_AXI_HPC0_FPD` / `S_AXI_ACP`**（经 CCI-400 硬件缓存侦听一致性口） | **`S_AXI_HP0_FPD`（Iter-1 单口 128b）→ `+ S_AXI_HP1_FPD`（Iter-3A 双口 2×128b）** 非一致性直通 DDRC 口 | ① `HPC0` 要求修改 ZynqMP FSBL/ATF 底层寄存器开启 Snoop 且强绑 `AxCACHE=4'b1111`，Linux 默认镜像极易静默失效；② 量产 4T 端侧 SoC 多为无 CCI 的非一致性 NOC，走 `HP0/HP1` + 显式 Cache 刷洗 **100% 真实锤炼量产驱动**；③ 直连 DDR 控制器延迟更低，双口 200 MHz 可提供 `6.4 GB/s` 带宽 |
+| **PS–PL DMA 数据从端口** | **`S_AXI_HPC0_FPD` / `S_AXI_ACP`**（经 CCI-400 硬件缓存侦听一致性口） | **`S_AXI_HP0_FPD`（Iter-1 单口 128b）→ `+ S_AXI_HP1_FPD`（Iter-3A 双口 2×128b）** 非一致性直通 DDRC 口 | ① `HPC0` 要求修改 ZynqMP FSBL/ATF 底层寄存器开启 Snoop 且强绑 `AxCACHE=4'b1111`，Linux 默认镜像极易静默失效；② 量产 4T 端侧 SoC 多为无 CCI 的非一致性 NOC，走 `HP0/HP1` + 显式 Cache 刷洗 **100% 真实锤炼量产驱动**；③ 据 `npu_sku_params.jsonc`，Iter-1 单口 `16 B/cyc × 100 MHz = 1.6 GB/s`，Iter-3A 双口 `2 × 16 B/cyc × 200 MHz = 6.4 GB/s` 峰值带宽 |
 | **PS–PL MMIO 控制主端口** | `M_AXI_HPM0_FPD` 保持 128-bit 宽并在 RTL 内手写窄传输解包 | PS 配置 **`M_AXI_HPM0_FPD = 32-bit`** + `AXI SmartConnect` 自动转 **32-bit `AXI4-Lite`**（`0xA000_0000`, 64 KB） | 省去核内冗余突发转换逻辑，与 `Global CSU` 32-bit 寄存器面天然 1:1 对齐；对非法写只读槽统一返回 `OKAY` 彻底杜绝 ARM64 异步 `SError` Panic |
 | **核频与总线频 CDC 隔离** | Iter-1 首轮即强上异步双时钟，或把 RTL 写死为单时钟无法演进 | `npu_top` 原生双时钟引脚 `clk_core / clk_axi` + 编译期开关 **`ASYNC_AXI_CDC`**（Iter-1 置 `0` 同源 100 MHz 直通；Iter-3A 置 `1` 启用 `async_fifo_gray.sv`） | Iter-1 **0 跨时钟路径**，彻底排除首次上板时的亚稳态干扰；Iter-3A 无需改端口即可让 `clk_core` 独立冲刺 `150–200 MHz` |
 
@@ -255,29 +262,36 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 
 ```mermaid
 flowchart TB
-    subgraph ZYNQ_PS["Zynq UltraScale+ MPSoC 硬核 PS (Quad Cortex-A53 · Ubuntu 22.04)"]
-        HPM0["M_AXI_HPM0_FPD\n(32-bit Master)"]
-        HP0["S_AXI_HP0_FPD\n(128-bit Slave -> 4GB DDR4\nLOW 2G @ 0x0 + HIGH 2G @ 0x8_0000_0000)"]
-        HP1["S_AXI_HP1_FPD\n(Iter-3A 第二路 128-bit 扩展口)"]
-        GIC["GICv2 pl_ps_irq0[0]\n(SPI 89 / Linux IRQ 121)"]
-        PLCLK["pl_clk0 (100 MHz)\n+ pl_resetn0 (Iter-3A + pl_clk1 200 MHz)"]
+    subgraph ZYNQ_PS["ZynqMP 硬核 PS (Cortex-A53)"]
+        HPM0["M_AXI_HPM0_FPD\n32-bit MMIO 主口"]
+        HP0["S_AXI_HP0_FPD (128b)\n直连 4GB 分段 DDR4"]
+        HP1["S_AXI_HP1_FPD (128b)\nIter-3A 第二路扩展口"]
+        GIC["GICv2 中断控制器\npl_ps_irq0[0] (SPI 89)"]
+        PLCLK["PS 时钟与复位源\npl_clk0/1 + pl_resetn0"]
     end
 
-    subgraph PL_FABRIC["XCK26 PL 可编程逻辑 (kv260_npu_bd.bd)"]
-        RST["proc_sys_reset:5.0\n(同步释放 peripheral_aresetn)"]
-        SMC_C["AXI SmartConnect (smc_ctrl)\nAXI4 -> 32b AXI4-Lite @ 0xA000_0000 (64KB)"]
-        SMC_D["AXI SmartConnect (smc_dma)\n128-bit / 48-bit Addr / Outstanding=8"]
-        TOP["npu_kv260_top.sv -> npu_top.sv\nPHYS_K0=2 (Iter-1) / 4 (Iter-3A) · L1=256KB (64xBRAM36) · ACC=32KB (16xBRAM36)\narid[3]=0: IFETCH | arid[3]=1: TMA_LD | ASYNC_AXI_CDC=0/1"]
+    subgraph PL_FABRIC["XCK26 PL 可编程逻辑 (kv260_npu_bd)"]
+        RST["proc_sys_reset:5.0\n同步释放 ap_rst_n"]
+        SMC_C["smc_ctrl 控制互连桥\nAXI4-Lite @ 0xA000_0000"]
+        SMC_D["smc_dma 数据互连桥\n128b 数据 / 48b 地址"]
+        TOP["npu_kv260_top 封装核\nPHYS_K0=2/4 · 256KB L1"]
     end
 
     PLCLK --> RST
     PLCLK --> TOP
     RST -->|"ap_rst_n"| TOP
-    HPM0 --> SMC_C -->|"s_axil_* (16b addr, 32b data)"| TOP
-    TOP -->|"m_axi_* (48b addr, 128b data, 4b id)"| SMC_D --> HP0
+    HPM0 --> SMC_C -->|"s_axil_* (16b/32b)"| TOP
+    TOP -->|"m_axi_* (48b/128b)"| SMC_D --> HP0
     TOP -. "Iter-3A Port 1" .-> HP1
     TOP -->|"irq_out (Level-High)"| GIC
 ```
+
+**图 4-1：KV260 Vivado Block Design（`kv260_npu_bd`）PS–PL 总线、时钟复位与中断挂载拓扑图**
+
+图中 PS–PL 各互联组件的地址映射、时钟配置与存储绑定细则如下：
+- **ZynqMP 硬核 PS（`ZYNQ_PS`）**：Quad Cortex-A53 运行 Ubuntu 22.04 LTS；`M_AXI_HPM0_FPD` 配置为 32-bit 控制主口；`S_AXI_HP0_FPD`（128-bit = `16 B/cyc`）映射板载 4 GB DDR4 双物理地址段（`LOW 2G @ 0x0000_0000_0000` + `HIGH 2G @ 0x0008_0000_0000`），Iter-3A 叠加 `S_AXI_HP1_FPD` 升级为双通道；`pl_clk0` 输出 `100 MHz`（Iter-3A 启用 `pl_clk1 = 150–200 MHz` 独立驱动 `clk_core`）。
+- **PL 互连桥与复位同步（`RST / SMC_C / SMC_D`）**：`proc_sys_reset:5.0` 将 `pl_resetn0` 转换为同步释放 `ap_rst_n`；`smc_ctrl` 将 `HPM0` 协议转换为 32-bit `AXI4-Lite` 并锚定于 `0xA000_0000`（`64 KB`）；`smc_dma` 透传 48-bit 字节地址、128-bit 数据与 `Outstanding = 8`（Iter-3A 扩至 `16`）。
+- **`npu_kv260_top` 封装核（`TOP`）**：零逻辑薄壳例化 `npu_top.sv`（`L1 = 256 KB` 映射 `64×BRAM36`、`ACC = 32 KB` 映射 `16×BRAM36`、`PHYS_K0 = 2/4` 映射 `512/1,024` 颗 `DSP48E2`、`ASYNC_AXI_CDC = 0/1`）；读通道以 `arid[3]=0 (IFETCH)` 与 `arid[3]=1 (TMA_LD)` 共享复用，`irq_out` 高电平直连 `pl_ps_irq0[0]`（GIC `SPI 89` / Linux `IRQ 121`）。
 
 **表 4-2：`rtl/soc_top/npu_kv260_top.sv` 锁定参数与四大端口组电气协议契约**
 
@@ -344,23 +358,25 @@ udmabuf0 {
 
 ```mermaid
 sequenceDiagram
-    participant APP as "用户态 npu_mlp_smoke\n(LinuxUioBackend)"
-    participant KRN as "KV260 Linux 内核\n(/dev/uio0 & /dev/udmabuf0)"
-    participant CSU as "PL: Global CSU & NPU\n(0xA000_0000, SPI 89)"
-    participant DDR as "板载 4GB DDR4\n(经 S_AXI_HP0_FPD 128b)"
+    participant APP as "LinuxUioBackend (npu_mlp_smoke)"
+    participant KRN as "KV260 Linux 内核 (uio0 & udmabuf0)"
+    participant CSU as "PL: Global CSU & NPU (0xA000_0000)"
+    participant DDR as "板载 4GB DDR4 (S_AXI_HP0_FPD 128b)"
 
-    APP->>KRN: "1. 从 udmabuf0 切分 64B 对齐块 (读 sysfs phys_addr)\n拷入 Cmd/Wgt/Input -> 触发 Cache CLEAN + dsb sy"
+    APP->>KRN: "1. udmabuf0 分配 64B 对齐块, 拷入 Cmd/Wgt/Input 后触发 Cache CLEAN + dsb sy"
     KRN->>DDR: "脏 D-Cache 行刷入物理 DDR4"
     APP->>KRN: "2. write(/dev/uio0, 1) 武装 GIC SPI 89"
-    APP->>CSU: "3. MMIO 写 EXT_BASE_0..7, CMD_BASE/BYTES, IRQ_EN=0x7F\n写屏障后拍击 CSU_DOORBELL (0x0024) = 1"
+    APP->>CSU: "3. MMIO 写 EXT_BASE_0..7, CMD_BASE/LEN(0x40..0x48), IRQ_EN(0x14)=0x7F, DOORBELL(0x4C)=1"
     APP->>KRN: "4. read(/dev/uio0) 零 CPU 占用睡眠等待"
     CSU->>DDR: "IFETCH & TMA_LD 128b 突发读 -> MXU(K0=2)/PPU -> TMA_ST 写回输出"
     CSU->>KRN: "5. HALT 排空 BRESP -> 拉高 irq_out (SPI 89 Level-High)"
     KRN->>APP: "disable_irq_nosync(SPI 89) 并唤醒 read(/dev/uio0)"
-    APP->>CSU: "6. 读 CSU_IRQ_STATUS=0x01 -> 写 RW1C 清零拉低 irq_out!\n读取 COMP_CODE 与 CSU_PERF_CYCLE / PIPE_BUSY0..4"
+    APP->>CSU: "6. 读 CSU_IRQ_STATUS(0x0010)=0x01 -> 写 1 清零拉低 irq_out, 读 COMP_CODE 与 PMU"
     APP->>KRN: "7. 对输出区间触发 Cache INVALIDATE 作废旧缓存行"
     APP->>DDR: "8. 零污染读回 INT8 输出张量 -> 与 PVBackend 0-ULP 一致!"
 ```
+
+**图 5-1：KV260 用户态 `LinuxUioBackend`、内核 `uio/udmabuf` 与 PL 硬件单次推理及 Cache 维护时序图**
 
 **端到端实板内存布局与 MMIO 寄存器装填具象实例走查（`mlp_16x64x64_res.npub`）**：
 
@@ -371,11 +387,11 @@ sequenceDiagram
 | 物理切片 / 寄存器符号 | 偏移 / 64B 对齐物理地址 | 写入或读回的 32-bit 精确十六进制值 | 硬件消费方与验证意义 |
 | :--- | :---: | :---: | :--- |
 | **`CSU_ISA_VER` / `CSU_SKU_GEOM`** | `MMIO + 0x0000` / `+ 0x000C` | 只读探测：`0x0101_0000` / **`0x1040_0448`** | 确认 PL 比特流就绪（1 Core, 256KB L1, 逻辑 `16×8×16` 对 `PHYS_K0=2` 透明） |
-| **`CmdStream` 指令区** | `DMA + 0x0000` → `0x0008_1000_0000` | `CSU_CMD_BASE_LO = 0x1000_0000`<br>`CSU_CMD_BASE_HI = 0x0000_0008`<br>`CSU_CMD_BYTES   = 0x0000_0218` (`536 B`) | 高 16 位 `0x0008` 原样打上 `m_axi_araddr[47:32]` 命中 `HP0_DDR_HIGH` |
+| **`CmdStream` 指令区** | `DMA + 0x0000` → `0x0008_1000_0000` | `CSU_CMD_BASE_LO = 0x1000_0000`<br>`CSU_CMD_BASE_HI = 0x0000_0008`<br>`CSU_CMD_LEN     = 0x0000_0218` (`536 B`) | 高 16 位 `0x0008` 原样打上 `m_axi_araddr[47:32]` 命中 `HP0_DDR_HIGH`（偏移 `0x0040..0x0048`） |
 | **`EXT_BASE_0`（静态权重包）** | `DMA + 0x0240` → `0x0008_1000_0240` | `EXT_BASE0_LO = 0x1000_0240`, `HI = 0x0008` | `536 B` 向上 64B 对齐至 `0x0240`；存放 `9,216 B` 分形 `W1/W2/Bias/Scale/ZP` |
-| **`EXT_BASE_4`（用户输入 `X`）** | `DMA + 0x2640` → `0x0008_1000_2640` | `EXT_BASE4_LO = 0x1000_2640`, `HI = 0x0008` | 存放 `1,024 B` 量化输入，Doorbell 前完成 `64B × 16 Lines` Cache Clean |
+| **`EXT_BASE_4`（用户输入 `X`）** | `DMA + 0x2640` → `0x0008_1000_2640` | `EXT_BASE4_LO = 0x1000_2640`, `HI = 0x0008` | 存放 `1,024 B` 量化输入，Doorbell（`0x004C`）前完成 `64B × 16 Lines` Cache Clean |
 | **`EXT_BASE_5`（模型输出 `Y`）** | `DMA + 0x2A40` → `0x0008_1000_2A40` | `EXT_BASE5_LO = 0x1000_2A40`, `HI = 0x0008` | `ALL_DONE` 中断后先 Invalidate `1,024 B` 再拷贝比对 `pv_out.bin` |
-| **`CSU_IRQ_STATUS` / `PERF_CYCLE`** | `MMIO + 0x002C` / `+ 0x0180` | 唤醒读 `0x0000_0001 (ALL_DONE)` → 写 `0x1` RW1C；实测周期 `~2,300 cyc`（`~23 us @ 100 MHz`） | 回传 `RtlPerfSnapshot` 供 `1.4 CA Model --rtl-json` 实板闭环校准 |
+| **`CSU_IRQ_STATUS` / `PERF_CYCLE`** | `MMIO + 0x0010` / `+ 0x0180` | 唤醒读 `0x0000_0001 (ALL_DONE)` → 写 `0x1` RW1C；`KV260_ITER1_K2` 实测 `2,292 cyc`（`22.92 us @ 100 MHz`） | 溯源 `KV260_ITER1_K2`（`phys_k0=2, 128b=16 B/cyc`）RTL 实测 `PIPE_BUSY = (1416, 243, 324, 706, 0)`，回传 `RtlPerfSnapshot` 供 `1.4 CA Model` 校准 |
 
 ---
 
@@ -419,14 +435,18 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    G1["GATE-FPGA-01\nVerilator 双配置仿真\nK0=8 == K0=2 == PV (0-ULP)"]
-    G2["GATE-FPGA-02\nYosys 可综合审计\n0 Latch / 0 多驱动 / 0 组合环"]
-    G3["GATE-FPGA-03\nfaxi + Vivado xsim 四态抽查\n0 AXI 协议违例 / BRAM&DSP 无 X 传播"]
-    G4["GATE-FPGA-04\nsynth_impl.tcl 自动签核\nWNS>=0, TNS==0, WHS>=0, 水位达标"]
+    G1["GATE-FPGA-01: 双配置仿真\nK0=8 / K0=2 / PV 0-ULP"]
+    G2["GATE-FPGA-02: Yosys 审计\n0 Latch / 20 块存储宏推断"]
+    G3["GATE-FPGA-03: 协议与四态\nfaxi 0 违例 + xsim 无 X 态"]
+    G4["GATE-FPGA-04: 物理实现签核\nWNS>=0 / TNS==0 / 水位达标"]
     BRD["准许部署 KV260 实板\n执行 TC-FPGA-01..06 验收"]
 
     G1 --> G2 --> G3 --> G4 --> BRD
 ```
+
+**图 6-1：KV260 比特流导出上板前四道自动化准入门禁（`GATE-FPGA-01..04`）串行签核流程图**
+
+四道门禁按执行成本从秒级仿真向分钟级布局布线逐层递进拦截：`GATE-FPGA-01` 先用秒级 Verilator 双配置仿真排除 `PHYS_K0=2` 折叠算术缺陷；`GATE-FPGA-02` 用 Yosys 0.71 拦截隐式 Latch、多驱动与伪 SRAM 触发器展开；`GATE-FPGA-03` 在随机背压下以 `faxi` 协议断言与 Vivado `xsim` 四态仿真消灭 AXI4 边界违例与 BRAM/DSP 未初始化 `X` 态传染；最后由 `GATE-FPGA-04` 在 `synth_impl.tcl` 批处理末尾自动断言时序（`WNS >= 0, TNS == 0, WHS >= 0`）与资源安全水位，四关全通后方可导出 `.bit.bin` 部署实板。
 
 **表 6-3：上板前四道不可跳闸自动化准入门禁（`GATE-FPGA-01..04`）**
 

@@ -2,7 +2,7 @@
 
 [TOC]
 
-> **文档状态**：Iter-1 v1.3 冻结总览与跨模块接口真源（`2.1` 七模块并行 RTL + `2.2` SoC 顶层集成总入口 · 无代码倾倒重构版）  
+> **文档状态**：Iter-1 v1.4 冻结总览与跨模块接口真源（`2.1` 七模块并行 RTL + `2.2` SoC 顶层集成总入口 · 无代码倾倒重构版）  
 > **归属主设计文档**：[`docs/chip_design_master.md`](../../docs/chip_design_master.md)  
 > **上游锁定硬件单一真源（SSOT）**：  
 > - 指令集与寄存器编码：[`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) → `rtl/include/npu_isa_v1.svh`（`sha256: 8c353a80f6c30c89`）· [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md)  
@@ -14,6 +14,8 @@
 ## 芯片硬件详细设计（LLD / MAS）五篇套组分册导航
 
 为消除多席位大杂烩与源码倾倒，芯片硬件详细设计按职责域拆分为 **“1 篇全局架构与跨模块 Pinlist 总览（本文档）+ 4 篇独立子系统编码级详设 + 1 篇 FPGA 上板详设”**。各子模块内部状态机、业界方案对比、微架构公式推导与端到端逐拍走查请点击下方分册直达：
+
+**表 0-1：芯片与 FPGA 硬件详细设计（LLD / MAS）分册导航总表**
 
 | 分册编号 | 归属席位 | 独立详细设计文档（点击直达） | 覆盖 RTL 模块与核心内容 |
 | :---: | :---: | :--- | :--- |
@@ -31,6 +33,8 @@
 ### 0.1 同一套可综合 RTL 驱动的多 SKU 参数化构建矩阵
 
 全仓硬件源码位于 `rtl/`，采用 **100% 纯可综合 SystemVerilog**（零内嵌 DPI-C、零仿真专用宏分支）。通过顶层 `npu_top` 编译期参数，同一套源码可直接构建面向 4T 满血 ASIC 仿真/综合与 KV260 FPGA 上板的目标网表，且对同一份 `.npub` 二进制指令包产生 **100% 逐字节一致（0-ULP Bit-Exact）** 的 DDR 输出与状态码：
+
+**表 0-2：`npu_top` 多 SKU 编译期参数矩阵与 SSOT 溯源对照表**
 
 | 顶层参数名（`npu_top`） | SSOT 源键（`npu_sku_params.jsonc`） | `GEN1_4T`（4T 满血 ASIC/仿真） | `KV260_ITER1_K2`（Iter-1 100 MHz 上板） | `KV260_ITER3A_K4`（Iter-3A 终验） | 对 ISA / `.npub` 可见性 |
 | :--- | :--- | :---: | :---: | :---: | :--- |
@@ -55,6 +59,8 @@
 
 ### 0.3 `rtl/` 目录源码物理落盘清单
 
+**表 0-3：`rtl/` 目录可综合源码模块清单与有效行数统计表**
+
 | 子系统归属 | 物理路径 | 代码行数（有效 LOC） | 核心硬件实体 | 对应详设分册 |
 | :--- | :--- | :---: | :--- | :---: |
 | **公共 SSOT 与结构体** | `rtl/include/{npu_isa_v1,npu_sku_params}.svh`、`rtl/common/npu_p1_pkg.sv` | 272 | 自动生成 SSOT 常量宏、5 管道按值快照 `packed struct` | 本总览 `§2 / §3` |
@@ -75,48 +81,57 @@
 
 ```mermaid
 flowchart TB
-    subgraph HOST_BUS["外部 SoC / Host 接口 (clk_axi 域, 经可选 Gray-Code Async FIFO CDC)"]
-        AXIL["32-bit AXI4-Lite Slave (s_axil_*)"]
-        AXI4["48-bit Full-Duplex AXI4 Master (m_axi_*, 256b/128b)"]
-        IRQ["高电平有效中断 (irq_out)"]
+    subgraph HOST_BUS["外部 SoC 接口 (clk_axi 域)"]
+        AXIL["AXI4-Lite Slave\ns_axil_* (32b 控制面)"]
+        AXI4["AXI4 Master\nm_axi_* (48b, 256/128b)"]
+        IRQ["电平中断输出\nirq_out (Level-High)"]
     end
 
-    subgraph NPU_CORE["单核 NPU Core 同步域 (clk_core / rst_core_n)"]
-        CSU["席位1: Global CSU\nMMIO / Doorbell / 7源RW1C IRQ\nWDT / PMU / 两阶段排空 Soft-Reset"]
-        FE["席位2: Core Frontend\n512x64b 同步 BRAM inst_mem + 1.0 IPC 预取\n4级Loop + @AGU0..7 + Shadow CSR + S0..S255\n5x8 快照命令 FIFO + 16x4b Event Scoreboard"]
+    subgraph NPU_CORE["单核 NPU Core 同步域 (clk_core)"]
+        CSU["席位1: Global CSU\nMMIO / IRQ / 排空软复位"]
+        FE["席位2: Core Frontend\n同步取指 / 译码 / 5x8 快照派单"]
 
-        subgraph PIPES["5 条非阻塞异步执行管道 (并行重叠运行)"]
-            TMA["席位3: TMA_LD (Pipe 0) & TMA_ST (Pipe 1)\n2D DMA + 4KB Splitter + TMA_COPY_L1\nIFETCH AR/R 共享仲裁 + SLVERR 丢弃排空"]
-            MXU["席位4: MXU (Pipe 2)\nIBUF_A/B 预取 + 16xPHYS_K0x16 MAC\n双热累加器 + 32KB 双 Bank 512b ACC"]
-            PPU["席位5: PPU (Pipe 3)\n单遍 3 级融合后处理流水线\nBias -> Scale/RNE -> Act -> ResAdd"]
-            VEC["席位6: Vector ALU (Pipe 4)\n16-Lane INT8 / 8-Lane INT32 SIMD\n+ S4..S255 1-Lane 标量退化"]
+        subgraph PIPES["5 条非阻塞异步执行管道"]
+            TMA["席位3: TMA (Pipe 0/1)\n2D DMA / 4KB 拆包 / L1 拷贝"]
+            MXU["席位4: MXU (Pipe 2)\n分形 MAC 树 + 32KB 双体 ACC"]
+            PPU["席位5: PPU (Pipe 3)\n单遍 3 级融合后处理流水"]
+            VEC["席位6: Vector (Pipe 4)\n16-Lane SIMD 与标量 ALU"]
         end
 
-        XBAR["席位7: L1 Crossbar & 256 KB 16-Bank SRAM\n9 Master Ports (M0..M8) x 4-BG x 4-Bank 单口 SRAM\n聚合带宽 512 B/cyc + Per-Bank RR + L1_OOB 硬阻断"]
+        XBAR["席位7: L1 Crossbar\n9 主口 x 16 单口 SRAM (256KB)"]
     end
 
     AXIL <--> CSU
     CSU --> IRQ
-    CSU -- "start / cmd_base / stop_fetch(drain_req) / soft_rst / EXT_BASE0..7" --> FE
-    CSU -- "drain_req_i / soft_rst_i" --> TMA
-    TMA -- "axi_inflight_any / fault" --> CSU
-    FE -- "halt / fault / cur_pc / issue_active" --> CSU
+    CSU -- "start / stop_fetch / soft_rst / EXT_BASE" --> FE
+    CSU -- "drain_req / soft_rst" --> TMA
+    TMA -- "inflight / fault" --> CSU
+    FE -- "halt / fault / cur_pc" --> CSU
 
-    FE <-- "ifetch_req / ifetch_rsp (64b)" --> TMA
+    FE <-- "ifetch 64b" --> TMA
     TMA <--> AXI4
 
-    FE -- "cmd_tma_ld (184b) / cmd_tma_st (202b)" --> TMA
-    FE -- "cmd_mxu (118b)" --> MXU
-    FE -- "cmd_ppu (244b)" --> PPU
-    FE <-- "cmd_vec (127b) & S0..S255 3R1W" --> VEC
+    FE -- "cmd_ld(184b) / cmd_st(202b)" --> TMA
+    FE -- "cmd_mxu(118b)" --> MXU
+    FE -- "cmd_ppu(244b)" --> PPU
+    FE <-- "cmd_vec(127b) & S0..S255" --> VEC
 
-    MXU -- "ppu_acc_rd (512b/cyc)" --> PPU
+    MXU -- "acc_rd 512b/cyc" --> PPU
 
-    TMA -- "M0(LD写32B) / M1(ST读32B) / M2(CP写32B)" --> XBAR
-    MXU -- "M3(A组读128B) / M4(B组读128B)" --> XBAR
-    PPU -- "M5(Bias/Res读32B) / M6(Out写32B)" --> XBAR
-    VEC -- "M7(读32B) / M8(写32B)" --> XBAR
+    TMA -- "M0..M2 (32B/cyc)" --> XBAR
+    MXU -- "M3/M4 (2x128B/cyc)" --> XBAR
+    PPU -- "M5/M6 (32B/cyc)" --> XBAR
+    VEC -- "M7/M8 (32B/cyc)" --> XBAR
 ```
+
+**图 1-1：`npu_top` 七大硬件子模块全局互联与五管道异步派单拓扑图**
+
+图中各子模块的核心职责、时钟域边界与关键通路带宽拆解如下：
+- **外部 SoC 接口（`HOST_BUS`，`clk_axi` 域）**：暴露 32-bit `s_axil_*` 控制面从口（`64 KB` MMIO）、48-bit 全双工 `m_axi_*` 数据面主口（据 `npu_sku_params.jsonc`，`GEN1_4T` 为 `256-bit = 32 B/cyc @ 1.0 GHz`，单口峰值带宽 `32 GB/s`；`KV260_ITER1_K2` 为 `128-bit = 16 B/cyc @ 100 MHz`，单口峰值 `1.6 GB/s`）及 `irq_out` 高电平中断；顶层通过 `ASYNC_AXI_CDC` 参数选择同频直连或 10 通道格雷码异步 FIFO 桥接。
+- **席位 1 `Global CSU`**：全片唯一控制面，托管 MMIO 寄存器、`DOORBELL` 对齐校验、7 源 RW1C 中断汇聚、看门狗（`WDT`）、64-bit 全局周期与 5 管道忙碌计数器（`PMU`），以及协同 `TMA` 的两阶段在途排空软复位（`ST_RESET_DRAIN / ST_FAULT_DRAIN`）。
+- **席位 2 `Core Frontend`**：集成 `512×64b`（`4 KB`）无复位单口同步 BRAM `inst_mem` 与 `1.0 IPC` 前瞻预取器、4 级零气泡硬件循环栈、`@AGU0..7` 步进与 `pp_xor` 乒乓引擎、`48-bit` Shadow CSR、`S0..S255`（`1 KB`）标量寄存器堆、`5×8` 按值快照命令 FIFO 以及 `16×4-bit` 事件计分板（Event Scoreboard）。
+- **席位 3–6 五条非阻塞异步执行管道**：`TMA` 承载 `Pipe 0 (TMA_LD)` 与 `Pipe 1 (TMA_ST / TMA_COPY_L1)`，内置 3 颗 `axi4_4kb_splitter`、`IFETCH` 共享 `AR/R` 仲裁及多拍 `SLVERR` 丢弃排空；`MXU`（`Pipe 2`）集成 `IBUF_A/B` 预取、`16×PHYS_K0×16` 有符号点积归约树、双热累加器与 `32 KB` 双 Bank `512-bit` `ACC`（向 `PPU` 直供 `512 bit/cyc`）；`PPU`（`Pipe 3`）为单遍 3 级融合流水（`Bias → Scale/RNE → Act → ResAdd → Sat`）；`Vector`（`Pipe 4`）统一承载 16-Lane `INT8` / 8-Lane `INT32` SIMD 与 `S4..S255` 1-Lane 标量退化算术。
+- **席位 7 `L1 Crossbar`**：互连 `9` 个读写主端口（`M0..M8`）与 `4-BG × 4-Bank` 共 `16` 块 `16 KB` 单口同步 SRAM（总容量 `256 KB`，16 路并发聚合峰值带宽 `16 × 32 B = 512 B/cyc`），具备每 Bank 独立 Round-Robin 仲裁、`M3/M4` 4-Line 组读原子授权与前置 `L1_OOB` 零延迟写阻断。
 
 ### 1.2 串行指令流到 5 管道异步抢跑的软硬衔接机理（含块分区 L1 映射与量化落点）
 
@@ -130,6 +145,8 @@ flowchart TB
    - **`Iter-2A / 2B`（已预留编码与 CSR 位域的平滑演进落点）**：`PPU_STORE` 开启 `out_dtype = FP16` 与 `CSR_QUANT.scale_is_fp16 = 1` 实现 `ACC → FP16` 出站直出反量化；`MXU` 在 `IBUF_B` 出口激活 `W4A8` 随路分组反量化（消费已实现的 `CSR_WGT_DEQUANT` 槽位）；`Vector` 管道激活 `VEC_QUANT(is_dequant=0/1)` 支撑片上 `FP16 ↔ INT8` 动态双向转换。
 
 ### 1.3 核心微架构选型决策留痕总表
+
+**表 1-1：核内七大关键微架构设计分叉与量化选型留痕总表**
 
 | 关键设计分叉点 | 我方锁定方案（采纳） | 淘汰备选方案 | 量化选型依据（各分册展开完整推导） |
 | :--- | :--- | :--- | :--- |
@@ -147,6 +164,8 @@ flowchart TB
 
 ### 2.0 统一 16-bit 片上地址空间映射与越界保护契约
 
+**表 2-1：统一 16-bit 片上地址空间映射与越界保护契约表**
+
 | 16-bit 架构地址区间 | 逻辑空间别名 | 寻址粒度 | Gen-1（`256 KB` SKU）物理有效范围 | 硬件路由与越界/非法访问保护语义 |
 | :---: | :--- | :---: | :---: | :--- |
 | `0x0000 – 0xBFFF` | **`L1`** | `32 B / Line` | **`0x0000 – 0x1FFF`**（8,192 Lines = 256 KB；Gen-2 为 `0x0000–0x3FFF`） | 经 `l1_xbar` 映射至 16 个单口 SRAM Bank；访问 `>= L1_MAX_LINES`（如 `0x2000`）当拍组合阻断写使能并触发 **`IRQ_L1_OOB`**（严禁静默地址回绕） |
@@ -160,6 +179,8 @@ flowchart TB
 ### 2.1 Iter-1 P1 锁定指令集（19 条）精确位域与非法保留位检查表
 
 下表严格派生自 `arch/configs/npu_isa_v1.jsonc`（`npu_isa_v1.svh`），供 RTL 译码器、`PV Model`、`CA Model` 与编译器后端共同作为逐位对齐真源。**译码器必须在单拍内对任意未实现的 `(CLASS, OPCODE)`、任意非零 `rsvd(0)` 保留位或不支持的 `dtype` 立即触发 `IRQ_ILLEGAL_INSN`（严禁静默当 `NOP` 放过）**：
+
+**表 2-2：Iter-1 锁定指令集（19 条）精确位域与非法保留位硬校验表**
 
 | # | 助记符 | `CLASS[63:60]` | `OPCODE[59:54]` | `FLAGS[53:48]` | `DST[47:32]` | `SRC0[31:16]` | `SRC1[15:0]` | `rsvd(0)` 与合法性硬校验条件 | 归属管道 |
 | :---: | :--- | :---: | :---: | :--- | :--- | :--- | :--- | :--- | :---: |
@@ -186,6 +207,8 @@ flowchart TB
 ### 2.2 P1 Shadow CSR 精确映射、Doorbell/复位初值与译码检查真源表（`csr_id[5:0]`, 48-bit）
 
 > **Doorbell / 软复位初值一致性契约（`#23 P0-5` 全栈锁定）**：每当芯片硬复位、完成 `CSU_SOFT_RESET` 排空复位、或 Host 敲响 `CSU_CORE_DOORBELL` 启动新任务时，`G1..G6` 全部核内 Shadow CSR **自动恢复至下表所列精确复位初值**（其中 `CSR_POSTOP_0..3` 复位为默认 INT8 全范围 `[-128, +127]` 即 `48'h0000_007F_FF80`），而 `G0 (CSR_EXT_BASE_0..7)` 保持 Host MMIO 写入值不变（仅 `GLOBAL_RST` 清零）。
+
+**表 2-3：Shadow CSR 精确位域映射、复位初值与译码校验真源表**
 
 | `CSR_ID` | SSOT 宏名 | 写权限 | 48-bit 精确位域定义（`[47:0]`） | 硬复位 / Doorbell 初值 | `CFG_SETI` 译码拍非法位硬校验（违者立即 `IRQ_ILLEGAL_INSN`） |
 | :---: | :--- | :---: | :--- | :---: | :--- |
@@ -226,6 +249,8 @@ flowchart TB
 
 ### 3.1 `Global CSU` ↔ `Core Frontend` / `TMA` / 各管道控制与状态总线（对应 `global_csu.sv`）
 
+**表 3-1：`Global CSU` 与前端及各执行管道跨模块控制状态信号表**
+
 | 信号名 | 源模块 → 目的模块 | 位宽 | 握手 / 时序属性 | 精确硬件语义说明（详设见 [`2.1a` 第二章](./2.1a_frontend_csu_lld.md)） |
 | :--- | :---: | :---: | :--- | :--- |
 | `core_start_valid` / `core_start_ready` | `CSU → Frontend` | `1 / 1` | 单拍启动脉冲 | Doorbell 对齐校验通过后拉高 1 拍，触发 `Frontend` 清零 `EVT / Loop / AGU / Shadow CSR(G1..G6)` 并启动取指 |
@@ -242,6 +267,8 @@ flowchart TB
 ### 3.2 `Core Frontend` ↔ 5 大执行引擎：按值快照命令流与 `IFETCH` / `Scalar RF` 接口（对应 `core_frontend.sv` & `npu_p1_pkg.sv`）
 
 前端内部集成 5 条深度为 8 的按值快照命令 FIFO，统一在每条快照头部嵌入 `19-bit` 事件控制头 `npu_evt_hdr_t = {is_set_evt(1b), is_wait_evt(1b), evt_consume(1b), evt_mask(16b)}`。**当 FIFO 队头为 `SET_EVENT` 或 `WAIT_EVENT` 控制项时，前端在 FIFO 队头本地结合 `pipe_idle_i[4:0]` 与 `16×4b` 计分板闭环消费，对外自动门控 `cmd_*_valid_o = 0`**，使后端 5 大执行引擎仅需处理纯粹的数据搬运与计算快照：
+
+**表 3-2：`Core Frontend` 五管道按值快照命令流与取指/标量接口表**
 
 | 接口通道 / 结构体名 | 方向（以 Frontend 为主视角） | 总位宽 | 精确打包字段构成（源自 `rtl/common/npu_p1_pkg.sv`） |
 | :--- | :---: | :---: | :--- |
@@ -262,7 +289,7 @@ flowchart TB
 ### 3.4 `MXU` & 双 Bank `ACC` 接口与精确闭式周期方程真源（详设见 [`2.1c` 第一、二章](./2.1c_mxu_ppu_vec_lld.md)）
 
 - **对内接口**：占用 `l1_xbar` 两个 `1,024-bit` 4-Line 组读端口 `M3 (MXU_A)` 与 `M4 (MXU_B)`（单拍各读 `128 B`），同时向 `ppu_top` 暴露专用的双 Bank `ACC` 512-bit 同步读端口（`ppu_acc_rd_valid/ready, bank, addr[7:0], rvalid, rdata[511:0]`，单拍直供 `16 × INT32`）。
-- **全栈统一 $T_{\text{MXU}}$ 无冲突闭式周期方程**（`chip-rtl`、`3.2b CostModel` 与 `1.4 CA Model` 三方 0% 公式误差锁定真源）：
+- **全栈统一 $T_{\text{MXU}}$ 无冲突闭式周期方程**（`chip-rtl`、`3.2b CostModel` 与 `1.4 CA Model` 三方 0% 公式误差锁定真源，参数直接溯源 `arch/configs/npu_sku_params.jsonc` 之 `common.K0 = 8` 与 `skus.<sku>.phys_k0 ∈ {8, 4, 2}`）：
   令折叠步数 $F_K = K_0 / \text{PHYS\_K0} \in \{1, 2, 4\}$，输出微块总数 $N_{\text{out}} = M_{\text{tiles}} \cdot N_{\text{tiles}} \ge 1$，单微块阵列计算拍数 $T_{\text{comp}} = K_{\text{tiles}} \cdot F_K$，后台单口 `512-bit` `ACC_BANK` 读写拍数 $T_{\text{acc\_rw}} = \text{acc\_en} \ ? \ 32 : 16$，首块启动拍数 $T_{\text{start}} = \text{acc\_en} \ ? \ 16 : 4$，末块排空与最终 16 拍刷回合计 `16 + 2 = 18` 拍，则单条 `MXU_GEMM` 总周期严格满足：
   $$T_{\text{MXU}} = T_{\text{start}} + T_{\text{comp}} + (N_{\text{out}} - 1) \cdot \max\left(T_{\text{comp}},\; T_{\text{acc\_rw}}\right) + 16 + 2$$
 
@@ -275,6 +302,8 @@ flowchart TB
 - **对内接口**：占用 `l1_xbar` 的 `M7`（256b 读端口）与 `M8`（256b 写端口 + 32b `wstrb` 尾块字节保护），并直连 `core_frontend` 内 `scalar_rf_256x32` 的双读单写标量接口；支持 `row_stride_lines == 0` 自动推导紧凑行步长与 `row_bcast_en == 1` 打包一维列向量按行广播。
 
 ### 3.7 `L1 Crossbar` 9 主端口 × 16 单口 SRAM Bank 接口汇总表（对应 `l1_xbar.sv`，详设见 [`2.1b` 第四章](./2.1b_tma_l1xbar_lld.md)）
+
+**表 3-3：`L1 Crossbar` 9 主端口 × 16 单口 SRAM 接口与带宽汇总表**
 
 | 主端口 ID | 挂载发起方 | 读写方向与粒度 | 请求握手信号（`valid / ready` + 载荷） | 读响应信号（1 拍同步返回） | 峰值带宽 |
 | :---: | :--- | :---: | :--- | :--- | :---: |
@@ -290,6 +319,8 @@ flowchart TB
 
 ### 3.8 `npu_top` 对外 SoC 顶层端口总表（对应 `rtl/soc_top/npu_top.sv`，客户集成指南见 [`2.2` 第一章](./2.2_soc_integration_ppa_lld.md)）
 
+**表 3-4：`npu_top` 对外 SoC 顶层端口信号与时钟域总表**
+
 | 端口分组 | 端口名称模式 | 方向 | 位宽 | 所属时钟域 | 接口协议与挂载说明 |
 | :--- | :--- | :---: | :---: | :---: | :--- |
 | **时钟、复位与中断** | `clk_core`, `clk_axi`, `rst_n`, `irq_out` | `IN, IN, IN, OUT` | 各 `1` | 异步入 / `clk_axi` 出 | `rst_n` 低有效异步输入（内部双路 2-FF 同步释放）；`irq_out` 高电平有效中断（`ASYNC_AXI_CDC=1` 时自动同步至 `clk_axi`） |
@@ -300,6 +331,8 @@ flowchart TB
 ---
 
 ## 4. 全局边界条件、非对齐尾块、反压与异常排空语义总表
+
+**表 4-1：全局边界条件、非对齐尾块、随机背压与异常排空语义总表**
 
 | 边界 / 异常维度 | 典型极端触发场景 | 硬件确定性行为契约（RTL 与 `PV Model` 100% 双端一致） |
 | :--- | :--- | :--- |
@@ -312,11 +345,13 @@ flowchart TB
 
 ---
 
-## 5. 验证充分度与综合质量签核矩阵总览（v1.3 硬门禁实测基线）
+## 5. 验证充分度与综合质量签核矩阵总览（v1.4 硬门禁实测基线）
 
-依据 `AGENTS.md` v1.3 反“冒烟全绿即充分”与 SRAM 宏综合铁律，芯片 RTL 交付已通过以下四维量化门禁实测签核（验证侧详设见 `verif/docs/`）：
+依据 `AGENTS.md` v1.4 反“冒烟全绿即充分”与 SRAM 宏综合铁律，芯片 RTL 交付已通过以下四维量化门禁实测签核（验证侧详设见 `verif/docs/`）：
 
-| 签核维度 | 门禁检查工具与目标 | Iter-1 v1.3 实测交付结果 |
+**表 5-1：芯片 RTL 验证充分度与 Yosys 综合质量实测签核矩阵**
+
+| 签核维度 | 门禁检查工具与目标 | Iter-1 v1.4 实测交付结果 |
 | :--- | :--- | :--- |
 | **1. 语法、Lint 与零锁存器** | `verilator --lint-only -Wall` + `yosys` (`proc; opt`) | `K0=8/AXI=256`、`K0=2/AXI=128`、`ASYNC_AXI_CDC=1`、`npu_kv260_top` 全配置 **0 Warning / 0 Error / 0 Latch (`$dlatch == 0`)** |
 | **2. SRAM / BRAM 宏推断审计** | `yosys` `memory_bram / $mem_v2` 审计（严查 DFF 展开） | 全芯片 **20 块存储宏（16 L1 + 2 ACC + `inst_mem` + `scalar_rf`）0 条 `Replacing memory` 告警**；`inst_mem` 同步 BRAM 化使 `core_frontend` 单元数直降 **`-73.1%`** |
