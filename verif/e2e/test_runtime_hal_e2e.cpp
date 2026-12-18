@@ -6,7 +6,7 @@
  *   2) REAL Verilator Vnpu_top via verif/ut/common/npu_sim_bridge.cpp (PHYS_K0=8 or PHYS_K0=2)
  *
  * Usage:
- *   test_runtime_hal_e2e <model.npub> <input.bin> <expected_out.bin> <pv_worker.py> <phys_k0>
+ *   test_runtime_hal_e2e <model.npub> <input.bin> <expected_out.bin> <pv_worker.py> <phys_k0> [dump_sim_out.bin] [dump_pv_out.bin]
  */
 #include "npu_hal.h"
 #include "npu_hal_internal.h"
@@ -27,6 +27,19 @@ static std::vector<uint8_t> read_file_bytes(const char *path) {
     }
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(ifs)),
                                 std::istreambuf_iterator<char>());
+}
+
+static bool write_file_bytes(const char *path, const std::vector<uint8_t> &bytes) {
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    if (!ofs.good()) {
+        std::fprintf(stderr, "ERROR: cannot write file: %s\n", path);
+        return false;
+    }
+    if (!bytes.empty()) {
+        ofs.write(reinterpret_cast<const char *>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+    }
+    return ofs.good();
 }
 
 static bool run_once(const char *tag,
@@ -184,6 +197,23 @@ int main(int argc, char **argv) {
     if (out_pv2 != exp_out || out_sim2 != out_pv2) {
         std::fprintf(stderr, "FAIL: post-reset Run #2 mismatch\n");
         return 1;
+    }
+
+    uint32_t axi_viol = npu_sim_backend_get_axi_violations(npu_runtime_get_hal_ctx(sim_ctx));
+    if (axi_viol != 0u) {
+        std::fprintf(stderr, "FAIL: SimBackend(K0=%d) axi_violations=%u\n", phys_k0, axi_viol);
+        return 1;
+    }
+
+    if (argc >= 7 && argv[6][0] != '\0') {
+        if (!write_file_bytes(argv[6], out_sim)) {
+            return 1;
+        }
+    }
+    if (argc >= 8 && argv[7][0] != '\0') {
+        if (!write_file_bytes(argv[7], out_pv)) {
+            return 1;
+        }
     }
 
     npu_model_unload(sim_m);
