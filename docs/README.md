@@ -23,7 +23,7 @@
 | 团队 | 独立席位 / 子系统 | 模块级详细设计 / 报告文档（点击直达） | 面向外部客户/用户专章 | 文档质量与实测指标 |
 | :--- | :--- | :--- | :---: | :--- |
 | **1. 架构团队** | **`1.4` PPA 守护者 · CA Model 详设** | **[verif/ca_model/p1_ca_model_lld.md](../verif/ca_model/p1_ca_model_lld.md)** | **含 `ca_model.cli` 离线性能剖析指南** | **v1.3 完备标杆**（源码占比 `6.33%` · 4 专章就地闭环 + 闭式周期方程） |
-| **1. 架构团队** | `1.4` PPA 守护者 · RTL 校准报告 | [verif/ca_model/iter1_ca_calibration_report.md](../verif/ca_model/iter1_ca_calibration_report.md) | 内部架构签核报告 | **24/24 `< 15%`**（均值 `2.65%`、最大 `9.11%`）+ `OPT-I2-01..06` |
+| **1. 架构团队** | `1.4` PPA 守护者 · RTL 校准报告 | [verif/ca_model/iter1_ca_calibration_report.md](../verif/ca_model/iter1_ca_calibration_report.md) | 内部架构签核报告 | **24/24 `< 15%`**（均值 `2.71%`、最大 `9.19%`）+ `OPT-I2-01..06` |
 | **2. 芯片团队** | **`2.1` 芯片核内微架构总览与跨模块 Pinlist** | **[rtl/docs/p1_mas_pinlist.md](../rtl/docs/p1_mas_pinlist.md)** | 跨模块硬件信号契约总表 | **v1.3 完备标杆**（源码占比 `0.00%` · 统一地址空间 + 5 管道快照总线） |
 | **2. 芯片团队** | **`2.1a` 控制与前端子系统（`CSU` + `Frontend`）** | **[rtl/docs/2.1a_frontend_csu_lld.md](../rtl/docs/2.1a_frontend_csu_lld.md)** | Host 驱动 MMIO 5 步编程契约 | **v1.3 完备标杆**（源码占比 `5.32%` · 同步 `inst_mem` `-73.1%` 面积 + 排空软复位） |
 | **2. 芯片团队** | **`2.1b` 访存与片上互联（`TMA` + `L1 Xbar`）** | **[rtl/docs/2.1b_tma_l1xbar_lld.md](../rtl/docs/2.1b_tma_l1xbar_lld.md)** | AXI4 端口与 L1 四分区契约 | **v1.3 完备标杆**（源码占比 `5.24%` · 4KB 闭式拆包 + `SLVERR` 防锁 + 4-BG 零冲突定理） |
