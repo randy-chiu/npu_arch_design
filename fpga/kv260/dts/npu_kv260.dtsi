@@ -1,0 +1,41 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    fragment@0 {
+        target-path = "/fpga-full";
+        __overlay__ {
+            firmware-name = "npu_kv260_iter1.bit.bin";
+        };
+    };
+
+    fragment@1 {
+        target-path = "/axi";
+        __overlay__ {
+            #address-cells = <2>;
+            #size-cells = <2>;
+
+            edge_npu0: edge-npu@a0000000 {
+                compatible = "generic-uio";
+                reg = <0x0 0xa0000000 0x0 0x00010000>; /* 64 KB Global CSU MMIO */
+                interrupt-parent = <&gic>;
+                interrupts = <0 89 4>;                 /* GIC SPI 89 (IRQ 121), Level-High */
+                /* Deliberately omit dma-coherent: HP0 is non-coherent; LinuxUioBackend does explicit cache clean/inval */
+                status = "okay";
+            };
+        };
+    };
+
+    fragment@2 {
+        target-path = "/";
+        __overlay__ {
+            udmabuf0 {
+                compatible = "ikwzm,u-dma-buf";
+                device-name = "udmabuf0";
+                size = <0x04000000>;                   /* 64 MiB contiguous physical DMA pool */
+                sync-mode = <1>;                       /* Non-coherent O_SYNC + kernel DMA cache sync */
+                status = "okay";
+            };
+        };
+    };
+};
