@@ -1,0 +1,440 @@
+"""Layer-1 SSOT hardware config & Layer-2 microarchitecture timing profiles for CA Model.
+
+Zero dependency on verif/pv_model/ or third-party libraries (pure Python stdlib).
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from enum import Enum
+from typing import Dict, Literal, Optional, Tuple
+
+from sw.compiler.ir.npu_isa_v1 import PipeId
+from sw.compiler.ir.npu_sku_params import (
+    COMMON_PARAMS,
+    DEFAULT_SKU,
+    SKU_SHA256,
+    SKUS,
+)
+
+
+# ---------------------------------------------------------------------------
+# Exception hierarchy (aligned with CSU_IRQ_BITS in npu_isa_v1.jsonc)
+# ---------------------------------------------------------------------------
+
+class CaModelError(Exception):
+    """Base exception for all Cycle-Accurate Model errors."""
+
+
+class CaIllegalInsnError(CaModelError):
+    """Maps to CSU_IRQ_BITS['ILLEGAL_INSN'] (bit 1)."""
+
+    def __init__(self, pc: int, raw_u64: int, reason: str) -> None:
+        self.pc = pc
+        self.raw_u64 = raw_u64
+        self.reason = reason
+        super().__init__(f"ILLEGAL_INSN at PC={pc} (0x{raw_u64:016x}): {reason}")
+
+
+class CaL1OobError(CaModelError):
+    """Maps to CSU_IRQ_BITS['L1_OOB'] (bit 2)."""
+
+    def __init__(self, pc: int, addr_line: int, region: str, limit: str) -> None:
+        self.pc = pc
+        self.addr_line = addr_line
+        self.region = region
+        self.limit = limit
+        super().__init__(
+            f"L1_OOB at PC={pc}: addr=0x{addr_line:04x} outside {region} ({limit})"
+        )
+
+
+class CaEventOverflowError(CaModelError):
+    """Maps to CSU_IRQ_BITS['EVENT_OVF'] (bit 4)."""
+
+    def __init__(self, pc: int, event_mask: int, cycle: int) -> None:
+        self.pc = pc
+        self.event_mask = event_mask
+        self.cycle = cycle
+        super().__init__(
+            f"EVENT_OVF at PC={pc}, cycle={cycle}: event_mask=0x{event_mask:04x} reached max count"
+        )
+
+
+class CaLoopStackError(CaModelError):
+    """Maps to CSU_IRQ_BITS['LOOP_STACK_ERR'] (bit 5)."""
+
+    def __init__(self, pc: int, lvl: int, stack_depth: int, reason: str = "") -> None:
+        self.pc = pc
+        self.lvl = lvl
+        self.stack_depth = stack_depth
+        self.reason = reason
+        msg = f"LOOP_STACK_ERR at PC={pc}, lvl={lvl}, depth={stack_depth}"
+        if reason:
+            msg += f": {reason}"
+        super().__init__(msg)
+
+
+class CaDeadlockError(CaModelError):
+    """Maps to CSU_IRQ_BITS['WDT_TIMEOUT'] (bit 6) via static/dynamic deadlock."""
+
+    def __init__(
+        self,
+        cycle: int,
+        blocked_pipes: Tuple[int, ...],
+        evt_cnt: Tuple[int, ...],
+    ) -> None:
+        self.cycle = cycle
+        self.blocked_pipes = blocked_pipes
+        self.evt_cnt = evt_cnt
+        super().__init__(
+            f"DEADLOCK_DETECTED at cycle={cycle}: blocked_pipes={blocked_pipes}, evt_cnt={evt_cnt}"
+        )
+
+
+class CaWatchdogTimeoutError(CaModelError):
+    """Maps to CSU_IRQ_BITS['WDT_TIMEOUT'] (bit 6)."""
+
+    def __init__(self, cycle: int, pc: int, limit: int, reason: str = "") -> None:
+        self.cycle = cycle
+        self.pc = pc
+        self.limit = limit
+        self.reason = reason
+        msg = f"WDT_TIMEOUT at PC={pc}, cycle={cycle} (limit={limit})"
+        if reason:
+            msg += f": {reason}"
+        super().__init__(msg)
+
+
+class CaNpubFormatError(CaModelError):
+    """Host-side .npub container validation failure (magic/CRC/alignment)."""
+
+
+# ---------------------------------------------------------------------------
+# Layer-1 SSOT Hardware Config
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class SkuHardwareConfig:
+    """Layer-1 hardware invariants loaded strictly from npu_sku_params.py (SSOT)."""
+    sku_name: str
+    # Common invariants
+    m0: int
+    k0: int
+    n0: int
+    l1_line_bytes: int
+    l1_num_banks: int
+    l1_bank_groups: int
+    acc_num_banks: int
+    acc_bank_kb: int
+    lut_sram_kb: int
+    scalar_rf_slots: int
+    agu_slots: int
+    hw_loop_levels: int
+    event_slots: int
+    event_max_count: int
+    ext_addr_bits: int
+    ext_base_slots: int
+    # Per-SKU params
+    num_cores: int
+    phys_k0: int
+    freq_mhz: int
+    macs_per_core: int
+    l1_kb: int
+    ibuf_each_kb: int
+    inst_fifo_kb: int
+    vec_lanes: int
+    shared_l2_kb: int
+    axi_data_bits: int
+    axi_num_ports: int
+    axi_outstanding: int
+    sku_sha256: str = SKU_SHA256
+
+    @classmethod
+    def from_sku(
+        cls,
+        sku_name: str = DEFAULT_SKU,
+        *,
+        phys_k0_override: Optional[int] = None,
+    ) -> "SkuHardwareConfig":
+        if sku_name not in SKUS:
+            raise ValueError(f"Unknown SKU {sku_name!r}; available: {sorted(SKUS.keys())}")
+        s = SKUS[sku_name]
+        c = COMMON_PARAMS
+        phys_k0 = s["phys_k0"] if phys_k0_override is None else phys_k0_override
+        if phys_k0 <= 0 or c["K0"] % phys_k0 != 0:
+            raise ValueError(f"Invalid phys_k0={phys_k0}; must divide K0={c['K0']}")
+        macs = c["M0"] * phys_k0 * c["N0"] if phys_k0_override is not None else s["macs_per_core"]
+        return cls(
+            sku_name=sku_name,
+            m0=c["M0"],
+            k0=c["K0"],
+            n0=c["N0"],
+            l1_line_bytes=c["L1_LINE_BYTES"],
+            l1_num_banks=c["L1_NUM_BANKS"],
+            l1_bank_groups=c["L1_BANK_GROUPS"],
+            acc_num_banks=c["ACC_NUM_BANKS"],
+            acc_bank_kb=c["ACC_BANK_KB"],
+            lut_sram_kb=c["LUT_SRAM_KB"],
+            scalar_rf_slots=c["SCALAR_RF_SLOTS"],
+            agu_slots=c["AGU_SLOTS"],
+            hw_loop_levels=c["HW_LOOP_LEVELS"],
+            event_slots=c["EVENT_SLOTS"],
+            event_max_count=c["EVENT_MAX_COUNT"],
+            ext_addr_bits=c["EXT_ADDR_BITS"],
+            ext_base_slots=c["EXT_BASE_SLOTS"],
+            num_cores=s["num_cores"],
+            phys_k0=phys_k0,
+            freq_mhz=s["freq_mhz"],
+            macs_per_core=macs,
+            l1_kb=s["l1_kb"],
+            ibuf_each_kb=s["ibuf_each_kb"],
+            inst_fifo_kb=s["inst_fifo_kb"],
+            vec_lanes=s["vec_lanes"],
+            shared_l2_kb=s["shared_l2_kb"],
+            axi_data_bits=s["axi_data_bits"],
+            axi_num_ports=s["axi_num_ports"],
+            axi_outstanding=s["axi_outstanding"],
+        )
+
+    @property
+    def k_fold_factor(self) -> int:
+        return self.k0 // self.phys_k0
+
+    @property
+    def l1_max_lines(self) -> int:
+        return (self.l1_kb * 1024) // self.l1_line_bytes
+
+    @property
+    def l1_addr_width(self) -> int:
+        return (self.l1_max_lines - 1).bit_length()
+
+    @property
+    def axi_beat_bytes(self) -> int:
+        return self.axi_data_bits // 8
+
+    @property
+    def banks_per_group(self) -> int:
+        return self.l1_num_banks // self.l1_bank_groups
+
+    @property
+    def acc_bank_lines(self) -> int:
+        return (self.acc_bank_kb * 1024) // self.l1_line_bytes
+
+    @property
+    def lut_sram_lines(self) -> int:
+        return (self.lut_sram_kb * 1024) // self.l1_line_bytes
+
+
+# ---------------------------------------------------------------------------
+# Layer-2 Calibratable Microarchitecture Timing Profile
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class MicroarchTimingProfile:
+    """Layer-2 microarchitecture timing parameters aligned with Iter-1 MAS (#14, #24, #30)."""
+    profile_name: str = "iter1_verilator_default"
+    # Frontend & Scoreboard
+    issue_width: int = 1
+    pipe_fifo_depth: int = 8
+    loop_end_bubbles: int = 0
+    wait_wake_latency: int = 0
+    halt_drain_overhead: int = 1
+    model_ifetch_axi: bool = True
+    # MXU (2x ping-pong hot acc_tile_reg + 512b ACC SRAM, #24 P1-2)
+    mxu_fill_cycles: int = 4
+    mxu_drain_cycles: int = 2
+    mxu_acc_flush_cycles: int = 16
+    mxu_acc_preload_cycles: int = 16
+    mxu_l1_rd_lines_per_cyc: int = 8
+    mxu_overlap_l1_compute: bool = True
+    mxu_w4_dequant_fill: int = 2
+    # PPU (16 elems/cyc, 3-stage pipe, bias preload = 2*N_tiles)
+    ppu_elems_per_cyc: int = 16
+    ppu_pipe_stages: int = 3
+    ppu_bias_lines_per_cyc: int = 1
+    ppu_wr_lines_per_cyc: int = 1
+    ppu_overlap_res_read: bool = True
+    # VEC (16 elems/cyc INT8/FP16, 8 elems/cyc INT32, 2-stage ALU)
+    vec_alu_pipe_stages: int = 2
+    vec_fma_pipe_stages: int = 3
+    vec_reduce_tree_stages: int = 2
+    vec_sfu_pipe_stages: int = 3
+    vec_sfu_lanes: int = 8
+    vec_scalar_latency: int = 2
+    vec_pack_int8_to_32b: bool = False
+    # TMA & AXI4
+    axi_max_burst_beats: int = 16
+    axi_4kb_boundary_bytes: int = 4096
+    axi_rd_latency_cycles: int = 8
+    axi_wr_bresp_latency_cycles: int = 6
+    axi_ddr_eff_bw_gbps: float = 0.0
+    axi_port_count_override: Optional[int] = 1
+    tma_coalesce_contiguous: bool = True
+    tma_l1_tail_cycles: int = 1
+    tma_copy_l1_pipe_stages: int = 2
+    # L1 Crossbar (block-partitioned BG + Per-Bank RR)
+    l1_bank_map_mode: Literal["block_bg", "low_interleave"] = "block_bg"
+    l1_arb_policy: Literal["round_robin", "fixed_priority"] = "round_robin"
+    l1_bg_port_cap: int = 4
+    # Phase gate & watchdog
+    isa_subset_mode: Literal["iter1_19", "p1_full"] = "iter1_19"
+    max_dynamic_insns: int = 10_000_000
+    max_sim_cycles: int = 100_000_000
+
+
+PRESET_ITER1_VERILATOR = MicroarchTimingProfile(
+    profile_name="iter1_verilator_default",
+    axi_rd_latency_cycles=8,
+    axi_wr_bresp_latency_cycles=6,
+    axi_ddr_eff_bw_gbps=0.0,
+    axi_port_count_override=1,
+    isa_subset_mode="iter1_19",
+)
+
+PRESET_ASIC_GEN1_4T = MicroarchTimingProfile(
+    profile_name="asic_gen1_4t_lpddr5",
+    axi_rd_latency_cycles=100,
+    axi_wr_bresp_latency_cycles=40,
+    axi_ddr_eff_bw_gbps=32.0,
+    axi_port_count_override=None,
+    isa_subset_mode="p1_full",
+)
+
+PRESET_KV260_BOARD = MicroarchTimingProfile(
+    profile_name="kv260_iter1_board",
+    axi_rd_latency_cycles=20,
+    axi_wr_bresp_latency_cycles=12,
+    axi_ddr_eff_bw_gbps=10.0,
+    axi_port_count_override=1,
+    isa_subset_mode="iter1_19",
+)
+
+
+# ---------------------------------------------------------------------------
+# Workload Metadata & Simulation Output Structures
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class WorkloadMeta:
+    """Optional workload metadata for effective MACs, EXT_BASE alignment, and scalar init."""
+    name: str = "unnamed"
+    effective_macs: Optional[int] = None
+    ext_base_addrs: Tuple[int, ...] = (0, 0, 0, 0, 0, 0, 0, 0)
+    initial_sregs: Dict[int, int] = field(default_factory=dict)
+
+
+class BottleneckClass(str, Enum):
+    COMPUTE_BOUND = "COMPUTE_BOUND"
+    AXI_BW_BOUND = "AXI_BW_BOUND"
+    AXI_LATENCY_BOUND = "AXI_LATENCY_BOUND"
+    L1_CONFLICT_BOUND = "L1_CONFLICT_BOUND"
+    SYNC_BUBBLE_BOUND = "SYNC_BUBBLE_BOUND"
+    PPU_VEC_BOUND = "PPU_VEC_BOUND"
+    FRONTEND_ISSUE_BOUND = "FRONTEND_ISSUE_BOUND"
+
+
+@dataclass(frozen=True)
+class PipeMetrics:
+    pipe: PipeId
+    busy_cycles: int
+    wait_event_stall_cycles: int
+    l1_conflict_stall_cycles: int
+    axi_stall_cycles: int
+    issued_cmds: int
+    retired_cmds: int
+    utilization: float
+
+
+@dataclass(frozen=True)
+class L1Metrics:
+    total_read_lines: int
+    total_write_lines: int
+    bank_access_counts: Tuple[int, ...]
+    bg_access_counts: Tuple[int, ...]
+    total_conflict_stall_cycles: int
+    critical_conflict_stall_cycles: int
+    conflict_rate: float
+
+
+@dataclass(frozen=True)
+class AxiMetrics:
+    read_bytes: int
+    write_bytes: int
+    ifetch_bytes: int
+    read_bursts: int
+    write_bursts: int
+    boundary_4kb_splits: int
+    peak_rd_outstanding: int
+    peak_wr_outstanding: int
+    avg_rd_burst_latency: float
+    avg_wr_burst_latency: float
+    achieved_rd_bw_gbps: float
+    achieved_wr_bw_gbps: float
+    achieved_total_bw_gbps: float
+    axi_bw_utilization: float
+
+
+@dataclass(frozen=True)
+class CaSimResult:
+    sku_name: str
+    profile_name: str
+    phys_k0: int
+    k_fold_factor: int
+    freq_mhz: int
+    total_cycles: int
+    wall_time_us: float
+    pipe_busy: Tuple[int, int, int, int, int]
+    pipes: Dict[PipeId, PipeMetrics]
+    frontend_issue_cycles: int
+    frontend_fifo_stall_cycles: int
+    frontend_event_stall_cycles: int
+    l1: L1Metrics
+    axi: AxiMetrics
+    hw_macs: int
+    effective_macs: int
+    mfu_hw_peak: float
+    mfu_effective: float
+    mxu_active_efficiency: float
+    bottleneck_class: BottleneckClass
+    dynamic_insn_count: int
+    completion_code: int
+    trace_events: Tuple[Dict[str, object], ...] = ()
+
+    def to_dict(self) -> Dict[str, object]:
+        raw = asdict(self)
+        raw["bottleneck_class"] = self.bottleneck_class.value
+        raw["pipes"] = {
+            p.name: {
+                **asdict(m),
+                "pipe": p.name,
+            }
+            for p, m in self.pipes.items()
+        }
+        return raw
+
+
+@dataclass(frozen=True)
+class RtlPerfSnapshot:
+    """RTL / SimBackend / KV260 hardware PMU snapshot (matching npu_job_result_t)."""
+    sku_name: str
+    phys_k0: int
+    total_cycles: int
+    pipe_busy: Tuple[int, int, int, int, int]
+    completion_code: int = 0
+    irq_status: int = 0x1
+
+
+@dataclass(frozen=True)
+class CalibrationReport:
+    workload_name: str
+    sku_name: str
+    phys_k0: int
+    ca_total_cycles: int
+    rtl_total_cycles: int
+    total_cycle_rel_error: float
+    passed_15pct_gate: bool
+    pipe_ca_busy: Tuple[int, int, int, int, int]
+    pipe_rtl_busy: Tuple[int, int, int, int, int]
+    pipe_norm_errors: Tuple[float, float, float, float, float]
+    pipe_rel_errors: Tuple[Optional[float], ...]
+    diagnosis_notes: Tuple[str, ...]
