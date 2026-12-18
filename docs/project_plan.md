@@ -2,7 +2,7 @@
 
 [TOC]
 
-Status: **Active / Reviewed（项目管理总入口 · Iter-1 G2-P1 仿真/综合/校准全量闭环 `PASS`（103/103 用例全绿、Yosys 0 Latch、CA 24/24 `<15%`），待实板执行 KV260 `WP-17b` 与启动 Iter-2A）**
+Status: **Active / Reviewed（项目管理总入口 · Iter-1 `G2-Sim` 本地仿真/综合/覆盖率/校准全量闭环 `PASS`（166+/166+ 用例全绿、RTL Line 85.31%、Yosys 0 Latch、CA 24/24 `<15%`），待 KV260 到货执行 `G2-Board (WP-17b)`，不阻塞下一阶段主线推进）**
 Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architecture_rationale_4t_20t.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
 > **各模块详细设计（LLD / MAS）直达路径**：所有独立席位详设均按归属域就近挂接在对应头部总设文档的表 0-1 中——[1. 架构设计](architecture_rationale_4t_20t.md)（`1.4` CA 详设与校准报告）、[2. 芯片设计](chip_design_master.md)（`2.1/2.2` RTL MAS）、[3. 软件设计](software_design_master.md)（`3.1` 算子、`3.2a/3.2b/3.2c` 编译器、`3.3` Runtime/HAL）、[4. 测试设计](test_design_master.md)（`4.1–4.4` 验证详设）、[5. FPGA 上板](fpga_bringup.md)（`2.3` KV260 详设）。
@@ -26,7 +26,7 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | | **1.2 芯片微架构 & ISA 架构师** | 顶层微架构、39 条 64-bit `ISA v1.0`、CSR 映射与数值契约，维护 `arch/configs/` 下硬件**单一真源（SSOT）**（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc`）与 `G1.5 ECO`；**主动持续开展业界友商芯片竞分**（友商做了什么、我们为何要/不要），协同 `1.1` 与 `1.3` 研判友商行为与自身架构优劣势 | 预留 Gen-2 集群（`Shared L2` / `BARRIER`）及新 dtype 编码槽位；持续竞分并输出升级提案，与 `1.3` 联合评估新特性的软硬件适配代价 |
 | | **1.3 软件与编译器架构师** | 冻结 `.npub` 二进制格式、Graph IR / Schedule IR、算子 **`TileSpec`** 契约、用户态 HAL 与 Host Runtime C API（维护软件契约 SSOT）；**主动持续开展业界编译器、运行时、推理框架与驱动生态竞分**，广泛搜集行业实践并持续演进软件架构 | 解耦软件内部 3 大块与测试团队；承接 `1.1` 的算法/客户软件瓶颈并与 `1.2` 反向协同；竞分升级结论先入需求池，仅在迭代规划/复盘节点经 PM 排期下发软件团队（不打断当前迭代） |
 | | **1.4 PPA 量化守护者** | 维护周期精确 **`CA Model`**；Iter-0 制定 PPA 预算基线（面积/SRAM/主频/功耗/MFU/带宽）；每轮末尾复盘“实测 vs. 目标”差距并派发优化单 | 与负责功能对错的 `PV Model` 解耦，专门守住性能、面积和功耗不滑坡 |
-| **2. 芯片团队**<br>（9 个席位） | **2.1 七模块并行 RTL**（7 席） | 按冻结接口并行完成 `Global CSU`、`Core Frontend`、`TMA_LD/ST`、`MXU`、`PPU`、`VPU/SFU`、`L1 Crossbar` 的 MAS 详设与 RTL | 必须先冻结各模块 MAS 端口表，再并行启动 RTL 与模块级单测 |
+| **2. 芯片团队**<br>（按 5 实体并行席执行） | **2.1 核内硬件 RTL（`2.1a / 2.1b / 2.1c` 三并行子席）** | 按物理耦合度拆为 3 个实体并行 Worktree 与独立详设（取代原虚设 7 席单 Agent 合班）：<br>• **`2.1a` 控制与前端**：`Global CSU` + `Core Frontend`<br>• **`2.1b` 访存与片上互联**：`TMA_LD/ST` + `L1 Crossbar`<br>• **`2.1c` 计算数据通路**：`MXU & Dual-ACC` + `PPU` + `VPU/SFU` | 先锁定跨子组 `p1_mas_pinlist.md` 握手信号，再 3 子席独立落盘详设与 RTL，彻底消除单 Agent 包办 7 模块的长尾瓶颈 |
 | | **2.2 SoC 集成 & ASIC PPA 综合** | 顶层集成 `npu_top.sv`、时钟复位与 AXI 互联、Gen-2 `Shared L2`/NoC；用 Yosys + 开源标准单元库跑 **4T 完整规格（`16×8×16`）** 面积与关键路径综合 | 专注仿真顶层和 ASIC 综合 PPA，不背 FPGA 板级时序约束 |
 | | **2.3 FPGA 物理实现与上板** | 使用同一份 RTL 源码传入折叠参数 `PHYS_K0=2`（Iter-1）/ `4`（Iter-3A），在 Vivado 中完成 KV260 工程、`.xdc` 约束、布局布线与上板调试 | 专注 KV260 板级连通与时序收敛（详见下文 1.2 节） |
 | **3. 软件团队**<br>（3 大块 · 5 个席位） | **3.1 算子库（1 席）** | 编写各算子微内核模板（GEMM、W4A8、Conv2D、FlashAttention、RMSNorm、RoPE、SwiGLU）、双缓冲流水编排与单算子 MFU 调优 | 只管单个算子块内怎么跑得快，不做全图切分和跨算子 L1 地址分配 |
@@ -63,13 +63,26 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 
 ### 1.3 多 Agent 物理隔离执行铁律（Google Antigravity New Worktree Mode · 绝对禁止 PM 一人包办）
 
-- **PM（0.1）绝对禁止越位包办**：PM 仅负责排期、任务派发、契约对齐、门禁审核、分支合入与量化复盘，**唯一允许直接修改的文件仅限 `docs/project_plan.md`、`AGENTS.md`、`agents/README.md`、`agents/pm/` 与 `scripts/` 治理脚本**；严禁 PM 代写任何业务模块 LLD/MAS、RTL、算子、编译器、Runtime、PV/CA 或测试代码，严禁 PM 在同一上下文自写自审冒充 `5.1 独立红队`。
-- **强制独立 Agent + Git Worktree 隔离**：每轮迭代必须在 **Google Antigravity（New Worktree Mode）** 下为各专业团队拉起独立 Agent 会话与独立 Git Worktree 分支，严禁越界修改他人目录：
-  - `chip-rtl`（`2.1–2.3`）：仅改 `rtl/`、`fpga/`；
-  - `sw-compiler`（`3.1–3.2`）：仅改 `sw/kernels/`、`sw/compiler/`；
-  - `sw-runtime`（`3.3`）：仅改 `sw/runtime/`；
-  - `verif-qa`（`4.1–4.4`）：仅改 `verif/`（按冻结契约与 LLD 盲写测试，物理隔离未合并源码，防同源共错）；
-  - `red-team`（`5.1`）：只读审查、出具 `PASS / REVISE / BLOCK` 报告，不改任何业务代码。
+- **PM（0.1）绝对禁止越位包办**：PM 仅负责排期、任务派发、契约对齐、门禁审核、分支合入与量化复盘，**唯一允许直接修改的文件仅限 `docs/project_plan.md`、`docs/README.md`、各域顶层总设表 0-1、`README.md`、`AGENTS.md`、`agents/` 角色手册、`docs/assets/` 统计图表与 `scripts/` 治理脚本**；严禁 PM 代写任何业务模块 LLD/MAS、RTL、算子、编译器、Runtime、PV/CA 或测试代码，严禁 PM 在同一上下文自写自审冒充 `5.1 独立红队`。
+- **架构师 Stage 1 会签机制（防执行席位擅自定策略）**：`1.1 / 1.2 / 1.3` 在 Iter-0 之后绝不“休眠”——每轮 Stage 1 详设评审时，凡涉及量化/精度策略由 `1.1` 会签、硬件微架构/参数由 `1.2` 会签、对外 CLI/API/IR 契约由 `1.3` 会签（重大策略选项一律经 PM 报人类拍板）。
+- **强制独立 Agent + Git Worktree 细粒度隔离**：每轮迭代必须在 **Google Antigravity（New Worktree Mode）** 下按独立职责席位拉起独立会话与分支（芯片按 `2.1a / 2.1b / 2.1c / 2.2 / 2.3`、软件按 `3.1 / 3.2a / 3.2b / 3.2c / 3.3`、测试按 `4.1 / 4.2 / 4.3 / 4.4`、建模 `1.4`、只读审查 `5.1`），严守目录边界，杜绝多席位合班写大杂烩详设。
+
+### 1.4 全栈交付物消费者画像与“客户视角章节”强制矩阵（SDK & IP Product Matrix）
+
+在真实商业芯片与 SDK 交付中，必须明确区分**“直接交付给外部客户/使用者的产品模块”**与**“纯内部工程子模块”**。凡外部客户会直接操作、调用或集成的模块，其设计文档**必须设立独立的《客户 / 用户使用指南》章节**（站在客户角度讲清敲什么命令、调什么 API、怎么配参数、看什么输出、如何排障）：
+
+**表 1-2：全仓模块目标使用者画像与客户视角文档要求矩阵**
+
+| 模块 / 交付物 | 交付形态 | 真实项目中的直接使用者 / 消费者 | 是否面向外部客户？ | 详设文档强制包含的《用户视角章节》内容 |
+| :--- | :--- | :--- | :---: | :--- |
+| **`3.2` NPU 离线编译器** | `npuc` CLI (`sw/compiler/cli.py`) & `.npub` | **客户算法部署工程师 / 模型优化工程师** | **是（核心客户工具）** | `npuc compile / inspect / disasm` 全参数、可选量化开关（`mse/percentile/minmax`、QAT）、`calib.json` 示例、精度掉点与报错排障表 |
+| **`3.3` Host Runtime & HAL** | `libnpu_runtime` C SDK + `npu_mlp_smoke` + UIO/DRM 驱动 | **客户嵌入式 C/C++ 应用工程师 / 系统 BSP 工程师** | **是（核心板端 SDK）** | 5 步标准 C API 集成代码范式、零拷贝 DMA 绑定、`npu_mlp_smoke` 命令行验板、多线程安全约定、`NPU_ERR_*` 错误码排障表 |
+| **`3.1` NPU 算子微内核库** | `MicroKernelTemplate` + `TileSpec` + `registry.py` | **高阶客户自定义算子（Custom Op）开发工程师**（类比 Ascend C / CUTLASS） | **是（高阶扩展 SDK）** | 如何基于只读 `TileSpec` 编写并注册自定义微核、双缓冲事件守恒规则、单算子 0-ULP 与 MFU 验证命令 |
+| **`2.3` FPGA 原型套件** | `fpga/kv260/` Vivado `.tcl` + `.bit.bin/.dtbo` + 上板脚本 | **板卡硬件评估客户 / 系统联调与现场 FAE 工程师** | **是（硬件评估交付）** | KV260 开箱配件核对（12V/3A 电源等）、x86 Vivado Basic 出流命令、Ubuntu Overlay 加载、实板冒烟与硬件挂死排障手册 |
+| **`2.2` SoC 顶层硬件 IP** | `npu_top.sv` 可综合 RTL IP 核 | **外部 SoC 芯片客户集成工程师**（IP 授权交付场景） | **是（硬件 IP 交付）** | 顶层综合参数配置表、时钟与上电/软复位排空序列、AXI4 Master / AXI4-Lite Slave / IRQ 总线挂载约束与综合检查命令 |
+| **`1.4` 周期性能评估器** | `python3 -m verif.ca_model.cli` | **无板早期评估客户 / 算法选型架构师** | **是（早期评估工具）** | 无硬件条件下输入 `.npub` 切换多 SKU 评估帧率/周期、5 管道忙碌度、MFU 与 L1 冲突瓶颈报告解读 |
+| **`2.1a/b/c` 核内子模块 RTL** | `rtl/{global_csu,core_frontend,tma,l1_xbar,mxu,ppu,vector}/` | 内部 `2.2` SoC 集成与 `4.1` 芯片 DV | 否（核内微架构） | 跨模块 `valid/ready` Pinlist 精确时序契约、FSM 状态机与微架构不变量 |
+| **`4.1–4.4` 自动化验证套件** | `verif/` + `scripts/run_all_tests.py` | 内部芯片 DV / 软件 QA / CI 研发工程师 | 否（内部质量门禁） | 一键回归运行命令、随机种子扩展、覆盖率计分卡生成与失败波形/日志排障指南 |
 - **分级决策升级链（Agent → PM → 人类）**：任何团队 Agent 在做概要方向性设计（HLD）或编码级详细设计（LLD）遇到拿不准之处，**先停下来咨询 PM**；PM 若按冻结基线仍拿不准，**必须停下来问人类（用户）拍板**，绝不擅自作主。
 - **环境阻塞立即停下汇报**：若任何运行环境无法派发具备本地仓库读写权限的独立 Agent，PM **必须立刻停下来汇报用户**，绝不允许擅自退化为主 Agent 一人单干。
 
@@ -83,15 +96,15 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 
 | 共享协议 / 接口 / 参数 | 唯一真源位置（SSOT） | 唯一 Owner | 一旦变更，必须同步修改的团队 / Agent | 同步验收门禁 |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. `ISA v1.0` 指令编码 / 位域 / `rsvd(0)` / 预留槽** | `arch/configs/npu_isa_v1.jsonc` | `1.2 芯片微架构 & ISA 架构师` | **全栈联动**：`2.1` 译码与执行 RTL、`2.2` SoC 顶层、`3.1` 算子模板、`3.2` 编译器后端编码、`4.1` PV Model & ISG、`4.3` 汇编往返测试、`1.4` CA Model | `gen_ssot_headers.py` 一致性通过 + `PV == RTL` 回归 |
-| **2. MMIO / IRQ / 48-bit DDR 地址映射** | `arch/configs/npu_isa_v1.jsonc` + `soc_addr_map.jsonc` | `1.2 芯片微架构 & ISA 架构师` | `2.1 Global CSU`、`2.2 SoC 集成`、`2.3 FPGA BD/.xdc`、`3.3 Host 驱动 & .dts`、`4.1 cocotbext-axi`、`4.4 Sys QA` | 48-bit 高位寻址 + 中断锁存/软复位用例通过 |
-| **3. L1 Bank 交织映射 & `pp_xor` 对齐规则** | `arch/configs/npu_sku_params.jsonc` | `1.2`（与 `2.1 L1 Crossbar` 联签） | `2.1 L1 Crossbar / Core Frontend`、`3.2 编译器调度(l1_allocator)`、`1.4 CA Model`（冲突建模）、`4.3 静态越界/冲突检查` | L1 并发无冲突测试 + `CA` 冲突率偏差达标 |
-| **4. 数值契约（W4A8 解包 / 舍入 / 饱和 / SFU LUT / 容差）** | `arch/specs/numerical_v1.md` | `1.1 AI 算法分析师` + `1.2` | `2.1 MXU / PPU / VPU`、`3.1 算子库`、`3.2 编译器量化`、`4.1 PV Model`、`4.2 Kernel QA`（FP64 交叉校验） | `PV == RTL` 0 ULP + 独立 FP64 误差在规范内 |
-| **5. 算子 `TileSpec` 调用契约** | `sw/tools/npu_compiler/ir/tile_spec.py` | `1.3 软件与编译器架构师` | `3.1 NPU 算子库`、`3.2 编译器调度/代码生成`、`4.2 Kernel QA`、`4.3 Compiler QA` | 单算子模板展开与编译器集成单测通过 |
-| **6. `.npub` 二进制容器格式** | `sw/tools/npu_compiler/ir/npub_format.py` | `1.3 软件与编译器架构师` | `3.2 编译器打包`、`3.3 Host Runtime 加载器`、`4.1/4.4 Test Bundle 加载器` | Header 哈希/CRC32C/偏移对齐自动化回归 |
-| **7. 用户态 `NpuHal` / Runtime C API / DPI-C ABI** | `sw/runtime/include/npu_hal.h` | `1.3`（`4.1` 联签 DPI-C） | `3.3 Host 驱动(3 后端)`、`4.1 HW DV (SimBackend)`、`4.4 Sys QA`、未来推理框架 Adapter | Mac 仿真包与 KV260 真机包双编译通过 |
-| **8. FPGA 折叠参数 `PHYS_K0`（`2 / 4 / 8`）** | `rtl/include/npu_params.svh`（由 SSOT 派生） | `2.3 FPGA`（`1.2` 审批） | `2.1 MXU` 时分状态机、`2.2 Verilator 双配置`、`1.4 CA Model` 周期折算系数、`5. FPGA 文档台账` | `PHYS_K0=2/4/8` 三配置仿真结果逐比特一致 |
-| **9. Gen-2 `Shared L2` 与多核 `BARRIER` 协议** | `arch/specs/cluster_spec.md`（Iter-0 预留槽位） | `1.2 芯片微架构 & ISA 架构师` | `2.1 Global CSU`、`2.2 Cluster NoC/L2`、`3.2 TP4/DP4 切分`、`3.3 多核提交`、`4.1` 集群 L2 压力测试 | 4 核一致性 + 防慢核死锁测试通过 |
+| **1. `ISA v1.0` 指令编码 / 位域 / `rsvd(0)` / 预留槽** | `arch/configs/npu_isa_v1.jsonc` | `1.2 芯片微架构 & ISA 架构师` | **全栈联动**：`2.1a/b/c` 译码与执行 RTL、`2.2` SoC 顶层、`3.1` 算子模板、`3.2` 编译器后端编码、`4.1` PV Model & ISG、`4.3` 汇编往返测试、`1.4` CA Model | `gen_ssot_headers.py` 一致性通过 + `PV == RTL` 回归 |
+| **2. MMIO / IRQ / 48-bit DDR 地址映射** | `arch/configs/npu_isa_v1.jsonc` & `arch/specs/npu_isa_v1.md` (§2.3) | `1.2 芯片微架构 & ISA 架构师` | `2.1a Global CSU`、`2.2 SoC 集成`、`2.3 FPGA BD/.xdc`、`3.3 Host 驱动 & .dtsi`、`4.1 SimBackend`、`4.4 Sys QA` | 48-bit 高位寻址 + 中断锁存/软复位排空用例通过 |
+| **3. L1 Bank 块分区映射 & `pp_xor` 对齐规则** | `arch/configs/npu_sku_params.jsonc` & `rtl/docs/p1_mas_pinlist.md` | `1.2`（与 `2.1b L1 Crossbar` 联签） | `2.1b L1 Crossbar / 2.1a Frontend`、`3.2b l1_allocator`、`1.4 CA Model`（冲突建模）、`4.3 静态越界检查` | L1 并发无冲突测试 + `CA` 冲突率偏差达标 |
+| **4. 数值契约（定点 RNE/RTZ / 饱和 / W4A8 解包 / SFU 容差）** | `arch/specs/npu_isa_v1.md` (§3.3/§5) & `arch/configs/npu_isa_v1.jsonc` | `1.1 AI 算法分析师` + `1.2` | `2.1c MXU / PPU / VPU`、`3.1 算子库`、`3.2a 编译器量化`、`4.1 PV Model`、`4.2 Kernel QA`（FP64 交叉校验） | `PV == RTL` 0 ULP + 独立 FP64/`Fraction` 误差达标 |
+| **5. 算子 `TileSpec` 调用契约** | `sw/kernels/tile_spec.py` & `sw/compiler/ir/schedule_ir.py` | `1.3 软件与编译器架构师` | `3.1 NPU 算子库`、`3.2b/3.2c 编译器调度与代码生成`、`4.2 Kernel QA`、`4.3 Compiler QA` | 单算子模板展开与编译器集成单测通过 |
+| **6. `.npub` 二进制容器格式** | `sw/compiler/ir/npub_format.py` & `sw/runtime/include/npu_npub.h` | `1.3 软件与编译器架构师` | `3.2c 编译器打包`、`3.3 Host Runtime 加载器`、`4.4 Test Bundle 加载器` | Header/Payload 双 CRC32 与 64B 对齐自动化回归 |
+| **7. 用户态 `NpuHal` / Runtime C API / Sim 桥接 ABI** | `sw/runtime/include/npu_hal.h` & `sw/runtime/hal/npu_sim_bridge.h` | `1.3`（`4.1` 联签桥接 ABI） | `3.3 Host 驱动(3 后端)`、`4.1 HW DV (npu_sim_bridge)`、`4.4 Sys QA`、未来推理框架 Adapter | Mac 仿真包与 KV260 真机包双编译通过 |
+| **8. FPGA 折叠参数 `PHYS_K0`（`2 / 4 / 8`）** | `rtl/include/npu_sku_params.svh`（由 SSOT 派生） | `2.3 FPGA`（`1.2` 审批） | `2.1c MXU` 时分状态机、`2.2 Verilator 双配置`、`1.4 CA Model` 周期折算系数、`5. FPGA 文档台账` | `PHYS_K0=2/4/8` 仿真结果逐比特一致 |
+| **9. Gen-2 `Shared L2` 与多核 `BARRIER` 协议** | `arch/specs/npu_isa_v1.md` (§5.4 P3 `BARRIER`) & `npu_sku_params.jsonc` | `1.2 芯片微架构 & ISA 架构师` | `2.1a Global CSU`、`2.2 Cluster NoC/L2`、`3.2 TP4/DP4 切分`、`3.3 多核提交`、`4.1` 集群压力测试 | 4 核一致性 + 防慢核死锁测试通过 |
 
 ### 受控变更流程（`G1.5 ECO`）
 - **允许范围**：`Iter-0` 冻结后，**禁止静默修改已冻结的 64-bit 指令编码**。仅允许向后兼容的参数级微调（如 FIFO 深度、AXI Burst 长度、Bank 映射调整）。
@@ -112,7 +125,7 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | 迭代阶段 | 锚定验证网络 | ISA 实现范围 | 核心工程目标 | 准出闸门与 PPA 复盘 |
 | :--- | :--- | :--- | :--- | :--- |
 | **Iter-0**<br>（契约冻结 + 软件解耦先行） | 锁定全套基准网络与量化口径 | **39 条全量编码冻结** | 冻结 `ISA v1.0`、SSOT、地址映射/Bank 规则/数值容差、IR/`TileSpec`/`.npub`/HAL/DPI-C 契约与 **PPA 预算基线表**；**同期软件团队并行启动 ISA 位域解耦工作（`3.1` 算子详设、`3.3` Runtime/HAL 详设、`3.2` 前端/调度）** | **G1 签核**：五方契约 + 详设独立红队清零（仅 `Codegen`/RTL 译码严等 G1） |
-| **Iter-1**<br>（MVP 闭环 + 首次 KV260 冒烟） | **2-Layer INT8 MLP + Bias + ReLU + Residual** | **P1 核心子集（~14 条）** | 7 模块实现 P1 最小通路并集成单核；打通 4 个基础算子、静态小图编译、用户态 HAL；先通过 `PV == Sim` 仿真与 **`xsim` 四态冒烟**，再上 **KV260（`PHYS_K0=2` @ 100 MHz，不抠时序）** 首次跑通 PS–PL / UIO / CMA / Cache / 中断全链路 | **G2-P1**：三端 Bit-Exact；PPA 守护者出具 **Iter-1 差距报告**（联动 `PHYS_K0=2`） |
+| **Iter-1**<br>（MVP 闭环 + KV260 工程就绪） | **2-Layer INT8 MLP + Bias + ReLU + Residual** | **Iter-1 活性 P1 子集（精确 19 条）**<br>*(ISA 规范 P1 共 23 条，其余 4 条 `VEC_FMA/CAST/REDUCE/SFU` 随视觉/LLM 在 Iter-2A/2B 激活)* | 7 模块实现 19 条 P1 通路并集成单核；打通磁盘 `.onnx → npuc CLI → .npub → 板级 Host C Runtime` 全栈；**拆分为两级解耦闸门**：① **`G2-Sim`（Mac 本地 100% 闭环）**：`PV == Verilator(K0=8/2)` 0-ULP + Verilator 覆盖率上墙 + Yosys 0 Latch + CA `<15%`；② **`G2-Board`（硬件到货异步闭环）**：x86 Vivado `xsim` 四态冒烟 + KV260（`PHYS_K0=2` @ 100 MHz）实板 `WP-17b` | **`G2-Sim` 已 `PASS`**（不阻塞 Iter-2A 主线启动）；KV260 到货后独立核销 **`G2-Board`** |
 | **Iter-2A**<br>（视觉特性完备） | **YOLOv8s（INT8）** | **累计 ~22 条**<br>（+`IM2COL`/`RESIZE`/`COPY_L1`/`VEC_FMA`） | 补齐视觉硬件通路与 L1 UT；算子与编译器补齐 Conv2D/DWConv/Resize 融合与视觉量化；DV 扩充 L2 ISG；L3 `SimBackend` 跑通 YOLOv8s 整网 | **视觉里程碑**：Bit-Exact + Top-1/mAP 掉点 <1%；复盘视觉 MFU（≥55%）与 L1 冲突率（<5%） |
 | **Iter-2B**<br>（LLM 特性完备 + 4T ASIC PPA） | **Qwen2.5-3B 切片**<br>（Prefill + Multi-Step Decode） | **Gen-1 全量 35 条**<br>（+W4A8、`M=1` 折叠、`ACC_RESCALE`、`VEC_PERM`、`KV_APPEND`、`V_MASK`） | 补齐全量 P2 RTL + 异常/中途软复位 + **完整 4T（`16×8×16`）Yosys ASIC PPA 综合**；软件补齐 FlashAttn/RoPE/W4A8 全家桶；DV 完成 35 条指令万级 Seed L2（Line ≥95% / Branch ≥90% / FSM 100%）+ `xsim` 关键模块四态回归 | **G3 签核**：双模态纯 C++ Verilator Bit-Exact；CA 误差 <15%；**Iter-2B PPA 复盘** |
 | **Iter-3A**<br>（KV260 时序收敛验收） | **YOLOv8s + Qwen2.5-3B 切片** | Gen-1 全量 35 条 | KV260（`PHYS_K0=4`，`16×4×16`）完成 Vivado **150–200 MHz 时序收敛**（WNS ≥ 0、CDC 零未约束路径）；同一 Test Bundle 实板双模态验收 | **G4 签核**：双模态实板零误差验收 + Gen-1 最终 PPA 闭环报告 |
@@ -392,6 +405,22 @@ xychart-beta
 | ↳ `vector_top.sv` / `ppu_top.sv` | `69/81` / `75/89` | **Line `85.19%` / `84.27%`** | 4 算子 + `row_bcast` + RNE/RTZ + Bias/Act/Res 全组合已命中 |
 | ↳ `core_frontend.sv` / `scalar_rf_256x32.sv` | `233/286` / `11/11` | **Line `81.47%` / `100.00%`** | 4 级嵌套循环/`cnt==0`/`pp_xor`/6 类陷阱已命中（Iter-2A 补 `>512` 跨窗重填拉升至 ≥90%） |
 | ↳ `tma_top.sv` / `axi4_4kb_splitter.sv` | `272/342` / `2/2` | **Line `79.53%` / `100.00%`** | 4KB 拆包、`TMA_COPY_L1` 1D/2D、多拍 `SLVERR` 与 `drain_req` 已命中（Iter-2A 持续拉升） |
+
+### 5.3 全栈真实缺陷与防回归追踪台账（Bug & Errata Ledger）
+
+为防止历史已修复的深水区硬件死锁或编译器精度/优化缺陷在后续迭代中复发，所有在盲测或白盒压测中捕获的真实缺陷均统一编号建档，并永久绑定至 `scripts/run_all_tests.py` 自动化防回归套件：
+
+**表 5-7：全栈真实硬件 / 软件缺陷根因与防回归锁定台账**
+
+| 缺陷编号 | 严重级 | 归属模块 | 发现阶段与捕获手段 | 精确根因机理与修复方案 | 修复 Commit & 永久防回归用例 |
+| :---: | :---: | :--- | :--- | :--- | :--- |
+| **`BUG-RTL-01`** | **P0** | `rtl/global_csu` + `rtl/tma` | Iter-1 v1.3 `4.1` L1 `CSU-05` 盲测 | 运行中途发 `CSU_SOFT_RESET` 时，`ST_RESET_DRAIN` 未向 `tma_top` 发 `drain_req_i` 封锁新 `AR/AW`，同拍竞态漏出孤儿 `AR(rid=0x8)` 致后续任务永久挂死 `PC=0` → 新增 `drain_req_i` 先封锁新请求、排空在途后再拉高软复位 | `a26e002` · `verif/ut/ut_l1_suite.cpp` (`CSU-05` 60 seeds) |
+| **`BUG-RTL-02`** | **P0** | `rtl/tma/tma_top.sv` | Iter-1 v1.3 `4.1` L1 `TMA-04b` 盲测 | 多拍连续 `AXI_SLVERR`（未映射页读错）时 `LD_R_BEAT` 仍累加 `ld_stage_cnt_q` 且不切 `LD_WR_L1`，满 64B 后永久拉低 `m_axi_rready=0` 卡死 `ST_FAULT_DRAIN` → 新增 `ld_discard_mode` 丢弃错误拍不计 `stage_cnt`、恒拉高 `rready=1` 至 `RLAST` | `a26e002` · `verif/ut/ut_l1_suite.cpp` (`TMA-04b` `K0=8/2`) |
+| **`BUG-RTL-03`** | **P2** | `rtl/core_frontend` | Iter-1 Stage 3 `5.1` Yosys 综合审计 | `inst_mem`（512×64b）带复位循环与异步读，被综合器展开为 32,768 FF 与 11,469 `$mux` → 改为无复位单口同步读 BRAM + `pc_next` 组合预取（单元数 `-73.1%`，1.0 IPC 不变） | `a26e002` · `verif/ut/` 跨 512 窗重填 + Yosys 0 `Replacing memory` 门禁 |
+| **`BUG-COMP-01`** | **P1** | `onnx_importer.py` | Iter-1 v1.3 `3.2` 白盒单测 | `GemmUnsupported` 回退 CPU 时漏注册输出 `TensorDesc`，致 `GraphIR.validate()` 崩溃；动态 Opset-11 `Clip` 静默吞掉非 const 上下界 → 补齐输出 Shape 注册与 `ClipDynamic` CPU 显式降级 | `5f520b3` · `test_32a_frontend_quant_whitebox.py` |
+| **`BUG-COMP-02`** | **P1** | `quantizer.py` | Iter-1 v1.3 `3.2` 白盒单测 | 非对称激活量化（`act_symmetric=False`）遇纯正/纯负区间（如 `[1.0, 4.9]`）未将 `0.0` 纳入 `[lo_q, hi_q]`，致 `z` 钳位 `-128` 后上尾 25% 被截顶掉精度 → 强制零点包含区间 `[min(lo,0), max(hi,0)]` | `5f520b3` · `test_32a_frontend_quant_whitebox.py` |
+| **`BUG-COMP-03`** | **P1** | `csr_optimizer.py` | Iter-1 v1.3 `3.2` 白盒单测 | Pass A LICM 未检查循环内写之前是否存在同 CSR 消费者便提前外提；Pass B 在 `cnt==0 / dyn_sreg_cnt` 可跳过循环出口未失效 `loop_kills` → 补齐 `_csr_may_be_read_by` 守卫与出口 shadow 失效 | `5f520b3` · `test_32c_codegen_gates_whitebox.py` |
+| **`BUG-COMP-04`** | **P2** | `isa_spec.py` | Iter-1 v1.3 `3.2` 白盒单测 | `_FLAGS_LAYOUTS` 与 `_STATIC_RSVD_MASKS` 仅录入了 Iter-1 19 条指令，缺 20 条 P2/P3 位域 → 按 `npu_isa_v1.md` 补齐全量 39 条定义 | `5f520b3` · `test_32c_codegen_gates_whitebox.py` (39/39 往返) |
 
 ---
 
