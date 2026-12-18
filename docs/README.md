@@ -27,10 +27,10 @@
 | **2. 芯片团队** | `2.1` 七模块 RTL + `2.2` SoC 集成 | [rtl/docs/p1_mas_pinlist.md](../rtl/docs/p1_mas_pinlist.md) | Iter-1 | 已归档（`待按 v1.2 拆分核心子模块详设并补业界对标`） |
 | **2. 芯片团队** | `2.3` FPGA 物理实现与上板（KV260） | [fpga/kv260/kv260_bringup_lld.md](../fpga/kv260/kv260_bringup_lld.md) | Iter-1 | 已归档（KV260 `PHYS_K0=2` 折叠与板级 Bring-up） |
 | **3. 软件团队** | `3.1` NPU 算子微内核模板库 | [sw/kernels/docs/p1_kernels_lld.md](../sw/kernels/docs/p1_kernels_lld.md) | Iter-1 | 已归档（`待按 v1.2 补业界对比与去大段代码`） |
-| **3. 软件团队** | **`3.2` 编译器 · 总体架构与串联示例** | **[sw/compiler/docs/3.2_compiler_overview_lld.md](../sw/compiler/docs/3.2_compiler_overview_lld.md)** | Iter-1 (v1.2 零基础) | **零基础首选总览（红队 `PASS` · 代码占比 `0.00%` · 讲透 `.onnx→.npub`、拆 3 模块原因、与 `3.1` 算子关系及全链串联案例）** |
-| **3. 软件团队** | **`3.2a` 编译器 · 前端与量化** | **[sw/compiler/docs/3.2a_frontend_quant_lld.md](../sw/compiler/docs/3.2a_frontend_quant_lld.md)** | Iter-1 (v1.2 零基础) | **v1.2 零基础友好标杆（红队 `PASS` · 代码占比 `3.94%`）** |
-| **3. 软件团队** | **`3.2b` 编译器 · 调度与 L1 规划** | **[sw/compiler/docs/3.2b_scheduler_l1_lld.md](../sw/compiler/docs/3.2b_scheduler_l1_lld.md)** | Iter-1 (v1.2 零基础) | **v1.2 零基础友好标杆（红队 `PASS` · 代码占比 `2.91%`）** |
-| **3. 软件团队** | **`3.2c` 编译器 · 代码生成与打包** | **[sw/compiler/docs/3.2c_codegen_npub_lld.md](../sw/compiler/docs/3.2c_codegen_npub_lld.md)** | Iter-1 (v1.2 零基础) | **v1.2 零基础友好标杆（红队 `PASS` · 代码占比 `5.65%`；旧合班稿 `p1_compiler_lld.md` 已退役）** |
+| **3. 软件团队** | **`3.2` 编译器 · 总体架构与用户指南** | **[sw/compiler/docs/3.2_compiler_overview_lld.md](../sw/compiler/docs/3.2_compiler_overview_lld.md)** | Iter-1 (v1.3 标杆) | **首选总览与客户指南（红队 `PASS` · 代码占比 `0.00%` · 含 `npuc` CLI 使用手册、量化/反量化落点、两级分块、5 管道时间轴与具象 IR 串联）** |
+| **3. 软件团队** | **`3.2a` 编译器 · 前端与量化** | **[sw/compiler/docs/3.2a_frontend_quant_lld.md](../sw/compiler/docs/3.2a_frontend_quant_lld.md)** | Iter-1 (v1.3 标杆) | **v1.3 就地闭环标杆（红队 `PASS` · 代码占比 `4.86%` · 含 PTQ `mse/percentile/minmax` + QAT QDQ 直通）** |
+| **3. 软件团队** | **`3.2b` 编译器 · 调度与 L1 规划** | **[sw/compiler/docs/3.2b_scheduler_l1_lld.md](../sw/compiler/docs/3.2b_scheduler_l1_lld.md)** | Iter-1 (v1.3 标杆) | **v1.3 就地闭环标杆（红队 `PASS` · 代码占比 `6.67%` · 4 专章就地闭环 + 全篇 `(M,K,N)` 统一）** |
+| **3. 软件团队** | **`3.2c` 编译器 · 代码生成与打包** | **[sw/compiler/docs/3.2c_codegen_npub_lld.md](../sw/compiler/docs/3.2c_codegen_npub_lld.md)** | Iter-1 (v1.3 标杆) | **v1.3 就地闭环标杆（红队 `PASS` · 代码占比 `4.76%` · 含 5 管道向量时钟门禁与 `npuc inspect/disasm` 指南）** |
 | **3. 软件团队** | `3.3` Host CPU Runtime & `NpuHal` | [sw/runtime/docs/p1_runtime_hal_lld.md](../sw/runtime/docs/p1_runtime_hal_lld.md) | Iter-1 | 已归档（`待按 v1.2 剔除大段 C 头文件倾倒`） |
 | **4. 测试团队** | `4.1 ~ 4.4` 全栈验证与 QA | [verif/docs/p1_verif_lld.md](../verif/docs/p1_verif_lld.md) | Iter-1 | 已归档（**重点待重构**：应拆为 `4.1/4.2/4.3/4.4` 独立详设并去除源码倾倒） |
 
