@@ -189,9 +189,11 @@ class MicroarchTimingProfile:
     wait_wake_latency: int = 0                 # 事件满足后同拍/下拍唤醒开销
     halt_drain_overhead: int = 1               # 全部管道排空后置位 HALT/ALL_DONE 的控制拍
     model_ifetch_axi: bool = True              # 是否计入指令流冷启动 AXI 预取延迟
-    # MXU (对齐 #14: tile-streaming 16 x PHYS_K0 x 16, T_fill=4, T_drain=2)
+    # MXU (对齐 #14 & #24 P1-2: tile-streaming 16 x PHYS_K0 x 16 + 2x ping-pong hot acc_tile_reg + 512b ACC SRAM)
     mxu_fill_cycles: int = 4                   # IBUF_A/B 初始预取 + 流水填充
     mxu_drain_cycles: int = 2                  # 2 级 MAC->ACC 流水排空
+    mxu_acc_flush_cycles: int = 16             # 单端口 512b ACC SRAM 刷写 1 个 16x16 INT32 Tile (1024B / 64B = 16 cyc)
+    mxu_acc_preload_cycles: int = 16           # acc_en=1 时从 512b ACC SRAM 预载 1 个 16x16 INT32 Tile (16 cyc)
     mxu_l1_rd_lines_per_cyc: int = 8           # BG0(4 lines A) + BG1(4 lines B) 峰值读端口
     mxu_overlap_l1_compute: bool = True        # True: IBUF 预取与 MAC 计算重叠
     mxu_w4_dequant_fill: int = 2               # W4A8 随路反量化额外填充拍
@@ -441,7 +443,11 @@ class CaModel:
 ```python
 # 核心主循环伪码（engine.py，所有时间使用高精度 float 或 Fraction，最终按 ceil/round 取整数拍）
 def run_simulation(insns: list[DecodedInsn], sku: SkuHardwareConfig, prof: MicroarchTimingProfile, meta: WorkloadMeta) -> CaSimResult:
-    # 1. Doorbell 硬件清零契约（对齐 ISA §3.5.1）
+    # 1. Doorbell 硬件清零契约（严格对齐 ISA §3.5.1 与 #23/#30 P0-5）
+    #    - 清零 EVT[0..15]=0、Loop 栈=[]、@AGU0..7=0、5 管道 FIFO=[]
+    #    - G0 (CSR_EXT_BASE_0..7) 由 meta.ext_base_addrs 装载并在跨 Doorbell 时保持不变
+    #    - G1..G6 Shadow CSR (0x08..0x30) 全部复位为 0x0000_0000_0000，
+    #      唯一例外：CSR_POSTOP_0..3 (0x0C..0x0F) 复位为 0x0000_007F_FF80 (clamp_max=+127, clamp_min=-128)
     state = CoreTimingState.reset(sku, prof, meta)
     # 若 model_ifetch_axi=True，计算首条指令预取入 4KB InstFIFO 的冷启动延迟
     t_now: float = axi_ifetch_cold_fill(len(insns) * 8, sku, prof, state.axi) if prof.model_ifetch_axi else 0.0
@@ -604,6 +610,11 @@ def run_simulation(insns: list[DecodedInsn], sku: SkuHardwareConfig, prof: Micro
 | 9 | `WAIT_EVENT` | `1` | `dst_pipe ∈ {0..4}` 压入 `fifo[dst_pipe]`（不阻塞其他管道）；`dst_pipe == 7` 阻塞前端发射直至 `EVT[i] > 0`；`consume_en=1` 时原子 `-1` | `dst_pipe ∈ {5,6}` → `ILLEGAL_INSN` |
 | 10 | `HALT` | `1` | 停止取指；等待 5 管道清空且全部 AXI 事务完成 + `halt_drain_overhead` 拍；锁存 `completion_code = DST` | `FLAGS[5:1] != 0` → `ILLEGAL_INSN` |
 
+> **Doorbell / 复位 Shadow CSR 初值表（严格对齐 `rtl/docs/p1_mas_pinlist.md` §2.2 与 `#23/#30 P0-5`）**：
+> - **`G0` (`0x00–0x07`, `CSR_EXT_BASE_0..7`)**：由 Host Runtime 通过 MMIO 预设（`WorkloadMeta.ext_base_addrs`），跨 `DOORBELL` 保持不变，仅在冷复位 / `GLOBAL_RST` 时清零；
+> - **`G1` (`0x0C–0x0F`, `CSR_POSTOP_0..3`)**：每次 `DOORBELL` 复位为 **`0x0000_007F_FF80`**（`clamp_max = +127 (0x007F)`、`clamp_min = -128 (0xFF80)`、`res_add_en = 0`、`round_mode = 0 (RNE)`、`act_type = 0 (NONE)`）；
+> - **其余全部 `G1..G6` Shadow CSR（`0x08–0x0B`, `0x10–0x30`）**：每次 `DOORBELL` 复位为 **`0x0000_0000_0000`**。
+>
 > **`@AGU` 透明地址解析契约（Issue 拍执行）**：任何支持 `@AGU` 的操作数字段，若 `(field >> 3) == 0x1DE0`（`0xEF00–0xEF07`），在发射拍按值替换为 `eff_addr = base_acc ^ (pp_phase ? pp_xor_mask : 0)` 并写入该管道快照命令。
 
 #### (B) `TMA_LD` / `TMA_ST` 访存类（3 条，`pipe_id = 0 / 1`）
@@ -624,17 +635,18 @@ def run_simulation(insns: list[DecodedInsn], sku: SkuHardwareConfig, prof: Micro
        # 若连续存储（ext_stride_B == row_bytes 或 rows == 1），合并为单一连续字节跨度
        spans = [(ext_start, rows * row_bytes)] if (coalesce and (rows == 1 or ext_stride_B == row_bytes)) \
                else [(ext_start + r * ext_stride_B, row_bytes) for r in range(rows)]
-       max_burst_bytes = max_beats * beat_bytes  # GEN1_4T: 512B; KV260_ITER1_K2: 256B
        bursts, split_4kb_cnt = [], 0
        for addr, rem in spans:
            while rem > 0:
+               addr_off = addr % beat_bytes
+               # 严守单笔突发 <= max_beats (16 beats)：非对齐起始地址必须扣减 addr % beat_bytes，防产生非法 17-beat 突发
+               max_burst_bytes = max_beats * beat_bytes - addr_off
                next_4kb = (addr & ~0xFFF) + 0x1000
                to_4kb = next_4kb - addr
                chunk = min(rem, max_burst_bytes, to_4kb)
                if chunk == to_4kb and rem > to_4kb and to_4kb < max_burst_bytes:
                    split_4kb_cnt += 1
-               # AXI 非对齐起始地址可能需要额外 1 beat
-               beats = math.ceil(((addr % beat_bytes) + chunk) / beat_bytes)
+               beats = math.ceil((addr_off + chunk) / beat_bytes)  # 恒满足 1 <= beats <= max_beats
                bursts.append(AxiBurst(addr=addr, nbytes=chunk, beats=beats))
                addr += chunk
                rem -= chunk
@@ -676,24 +688,35 @@ def run_simulation(insns: list[DecodedInsn], sku: SkuHardwareConfig, prof: Micro
   - `D_type = 1`（`act_dtype ∈ {INT8, UINT8, FP8_E4M3, FP8_E5M2}`），`D_type = 2`（`act_dtype ∈ {FP16, BF16, INT16, Q15}`）。
 - **物理 K 维折叠因子 $F_K$**：
   $$F_K = \frac{K_0}{\text{PHYS\_K0}} = \begin{cases} 1 & (\text{GEN1\_4T, } \text{PHYS\_K0}=8) \\ 2 & (\text{KV260\_ITER3A\_K4, } \text{PHYS\_K0}=4) \\ 4 & (\text{KV260\_ITER1\_K2, } \text{PHYS\_K0}=2) \end{cases}$$
-- **微块总数 $N_{\mu\text{tile}}$**：
-  - 标准矩阵乘（`gemv_fold == 0`）：$N_{\mu\text{tile}} = M_t \times N_t \times K_t$；
-  - `M=1` 折叠 GEMV（`gemv_fold == 1`，`M_t == 1`）：逻辑 `M=1` 沿 `M0=16` 展开并行计算 $K$ 维，$N_{\mu\text{tile}} = \lceil K_t / M_0 \rceil \times N_t$。
+- **输出块数与单输出块计算拍**：
+  - 标准矩阵乘（`gemv_fold == 0`）：输出 Tile 数 $N_{\text{out}} = M_t \times N_t$，单输出 Tile 内积步数 $K_{\text{eff}} = K_t$；
+  - `M=1` 折叠 GEMV（`gemv_fold == 1`，`M_t == 1`，仅 `p1_full` 模式）：$N_{\text{out}} = N_t$，$K_{\text{eff}} = \lceil K_t / M_0 \rceil$。
 - **单微块 L1 喂数带宽检验**：
   - 每逻辑微块读 A 需 $L_A = \lceil M_0 K_0 \cdot \text{elem\_bytes}(A) / 32 \rceil$ Lines（INT8 为 `4` Lines = 128B），读 B 需 $L_B = \lceil K_0 N_0 \cdot \text{elem\_bytes}(B) / 32 \rceil$ Lines（INT8 为 `4` Lines = 128B；INT4 权重为 `2` Lines = 64B）；
   - 单微块计算拍：$C_{\text{mac}} = F_K \times D_{\text{type}}$；单微块 L1 读拍：$C_{\text{l1\_feed}} = \lceil (L_A + L_B) / P_{\text{mxu\_rd}} \rceil$（默认 $P_{\text{mxu\_rd}} = 8 \implies C_{\text{l1\_feed}} = 1 \le C_{\text{mac}}$）；
   - 单微块步长：
     $$C_{\text{step}} = \begin{cases} \max(C_{\text{mac}},\; C_{\text{l1\_feed}}), & \text{mxu\_overlap\_l1\_compute = True (默认，对齐 \#14)} \\ C_{\text{mac}} + C_{\text{l1\_feed}}, & \text{mxu\_overlap\_l1\_compute = False} \end{cases}$$
-- **完整显式周期公式（对齐 `#14`）**：
-  $$D_{\text{MXU\_GEMM}} = L_{\text{mxu\_fill}} + L_{\text{w4\_extra}} + N_{\mu\text{tile}} \times C_{\text{step}} + L_{\text{mxu\_drain}}$$
-  其中默认 $L_{\text{mxu\_fill}} = 4$、$L_{\text{mxu\_drain}} = 2$、$L_{\text{w4\_extra}} = (2 \text{ if } \text{eff\_wgt\_dtype} \in \{\text{INT4, UINT4}\} \text{ else } 0)$。
-- **手算校验示例（INT8 标准 GEMM，无 L1 冲突）**：
-  1. ISA §7.1 示例（`16×64 × 64×16` → `M_t=1, N_t=1, K_t=8`，`N_μtile = 8`）：
-     - `GEN1_4T (PHYS_K0=8, F_K=1)`：$4 + 8 \times 1 + 2 = \mathbf{14\text{ cycles}}$；
-     - `KV260_ITER1_K2 (PHYS_K0=2, F_K=4)`：$4 + 8 \times 4 + 2 = \mathbf{38\text{ cycles}}$（比值 `2.71×`，受首尾 6 拍固定开销摊薄）。
-  2. 大块 Tile（`64×64 × 64×64` → `M_t=4, N_t=4, K_t=8`，`N_μtile = 128`）：
-     - `GEN1_4T (PHYS_K0=8)`：$4 + 128 \times 1 + 2 = \mathbf{134\text{ cycles}}$；
-     - `KV260_ITER1_K2 (PHYS_K0=2)`：$4 + 128 \times 4 + 2 = \mathbf{518\text{ cycles}}$（比值 **`3.87×`**，随 $N_{\mu\text{tile}} \to \infty$ 严格收敛于 **`4.00×`**！）。
+  - 单输出 Tile 的 MAC 计算时长：$T_{\text{comp}} = K_{\text{eff}} \times C_{\text{step}}$。
+- **双缓冲热累加器 (`2× acc_tile_reg[0:1]`) + 单端口 512-bit `ACC_BANK` SRAM 端口吞吐闭式模型（严格对齐 `@chip-rtl` `#24` & `#23 P1-2`）**：
+  - `MXU` 采用 2 块 1 KB 热寄存器 `acc_tile_reg[0:1]` 乒乓切换，背后由单端口 512-bit（`64 B/cyc`）`ACC_BANK` SRAM 支撑：每刷写（flush）1 个 `16×16` INT32 Tile（`1,024 B`）需 $T_{\text{flush}} = 16$ 拍；当 `acc_en == 1` 时，还需先从 `ACC_BANK` 预载（preload）旧累加值耗时 $T_{\text{preload}} = 16$ 拍：
+    $$T_{\text{acc\_rw}} = \begin{cases} T_{\text{flush}} + T_{\text{preload}} = 32, & \text{acc\_en} == 1 \\ T_{\text{flush}} = 16, & \text{acc\_en} == 0 \end{cases}$$
+    $$T_{\text{start}} = \max\Big(L_{\text{mxu\_fill}} + L_{\text{w4\_extra}},\; (\text{acc\_en} ?\; T_{\text{preload}} : 0)\Big)$$
+  - **完整显式闭式周期公式（`N_out >= 1`；若 `M_t*N_t*K_t == 0` 则 1 拍空退休）**：
+    $$D_{\text{MXU\_GEMM}} = T_{\text{start}} + T_{\text{comp}} + (N_{\text{out}} - 1) \times \max(T_{\text{comp}},\; T_{\text{acc\_rw}}) + T_{\text{flush}} + L_{\text{mxu\_drain}}$$
+    其中默认 $L_{\text{mxu\_fill}} = 4$、$L_{\text{mxu\_drain}} = 2$、$T_{\text{flush}} = T_{\text{preload}} = 16$、$L_{\text{w4\_extra}} = (2 \text{ if } \text{eff\_wgt\_dtype} \in \{\text{INT4, UINT4}\} \text{ else } 0)$。
+- **手算校验示例（INT8 标准 GEMM，无 L1 冲突，与 `#24` 逐拍 100% 一致）**：
+  1. ISA §7.1 示例（`16×64 × 64×16` → `N_out=1, K_t=8, acc_en=0`）：
+     - `GEN1_4T (PHYS_K0=8, F_K=1)`：$4 + 8 + 0 + 16 + 2 = \mathbf{30\text{ cycles}}$；
+     - `KV260_ITER1_K2 (PHYS_K0=2, F_K=4)`：$4 + 32 + 0 + 16 + 2 = \mathbf{54\text{ cycles}}$（比值 `1.80×`）。
+  2. 大块 Tile（`64×64 × 64×64` → `N_out=16, K_t=8, acc_en=0`）：
+     - `GEN1_4T (PHYS_K0=8)`：$4 + 8 + 15 \times \max(8, 16) + 16 + 2 = \mathbf{270\text{ cycles}}$（`K_t=8` 下触及 16 拍 ACC 写回端口下限）；
+     - `KV260_ITER1_K2 (PHYS_K0=2)`：$4 + 32 + 15 \times \max(32, 16) + 16 + 2 = \mathbf{534\text{ cycles}}$（比值 **`1.98×`**）。
+  3. 大块累加 Tile（`64×64 × 64×64` → `N_out=16, K_t=8, acc_en=1`）：
+     - `GEN1_4T (PHYS_K0=8)`：$16 + 8 + 15 \times \max(8, 32) + 16 + 2 = \mathbf{522\text{ cycles}}$；
+     - `KV260_ITER1_K2 (PHYS_K0=2)`：$16 + 32 + 15 \times \max(32, 32) + 16 + 2 = \mathbf{546\text{ cycles}}$（二者均受 32 拍 ACC R/W 带宽约束，比值 **`1.05×`**）。
+  4. 深 K 维大块（`64×256 × 256×64` → `N_out=16, K_t=32, acc_en=0`）：
+     - `GEN1_4T (PHYS_K0=8)`：$4 + 32 + 15 \times 32 + 16 + 2 = \mathbf{534\text{ cycles}}$；
+     - `KV260_ITER1_K2 (PHYS_K0=2)`：$4 + 128 + 15 \times 128 + 16 + 2 = \mathbf{2,070\text{ cycles}}$（消除 ACC 写回下限后，比值 **`3.88×`**，随 $N_{\text{out}}, K_t \to \infty$ 严格收敛于 **`4.00×`**！）。
 
 #### (D) `PPU` 后处理写回类（1 条，`pipe_id = 3`）
 
@@ -714,7 +737,9 @@ def run_simulation(insns: list[DecodedInsn], sku: SkuHardwareConfig, prof: Micro
 
 #### (E) `VEC / VEC_EXT` 向量与归约/超越函数类（8 条，`pipe_id = 4`）
 
-- **公共参数**：`CSR_VEC_SHAPE` → `(rows, vec_len, row_stride_lines, row_bcast_en)`。
+- **公共参数**：`CSR_VEC_SHAPE` → `(rows, vec_len, row_stride_lines, row_bcast_en)`；有效行步长（对齐 `#23 P1-3`）：
+  $$\text{eff\_row\_stride\_lines} = \begin{cases} \text{row\_stride\_lines}, & \text{row\_stride\_lines} \ne 0 \\ \lceil \text{vec\_len} \times \text{elem\_bytes}(\text{dtype}) / 32 \rceil, & \text{row\_stride\_lines} == 0 \end{cases}$$
+  当 `row_bcast_en == 1` 时，`SRC1` 按紧凑 1D 向量 `[rows]` 读取（每行元素字节偏移 `src1 * 32 + r * elem_B`，对齐 `#23 P1-4`）。
 - **1-Lane 标量退化判定**（ISA §2.2 / §5.25）：若指令所有操作数（解引用 `@AGU` 后）均落入 `S0..S255`（`0xF000–0xF0FF`），立即退化为 1-lane 标量模式：$D_{\text{scalar}} = L_{\text{vec\_scalar}} = 2$ cycles（`VEC_SFU` 标量为 $L_{\text{vec\_sfu}} = 3$ cycles），零 L1 访存。
 - **向量有效并行度 $W_{\text{vec}}$**：
   $$W_{\text{vec}}(\text{dt}) = \begin{cases} \min(32, 2 \cdot \text{sku.vec\_lanes}), & \text{if } \text{elem\_bytes}(\text{dt}) == 1 \land \text{vec\_pack\_int8\_to\_32b} \\ \min\left(\text{sku.vec\_lanes},\; \left\lfloor \frac{32}{\text{elem\_bytes}(\text{dt})} \right\rfloor\right), & \text{otherwise (对齐 \#14: INT8/FP16=16, INT32=8)} \end{cases}$$
@@ -739,12 +764,10 @@ def run_simulation(insns: list[DecodedInsn], sku: SkuHardwareConfig, prof: Micro
   $$\text{BG}(\text{line\_addr}) = (\text{line\_addr} \gg (\text{L1\_ADDR\_W} - 2)) \mathbin{\&} \text{0x3}$$
   $$\text{bank\_in\_bg}(\text{line\_addr}) = \text{line\_addr} \mathbin{\&} \text{0x3}$$
   $$\text{bank\_id}(\text{line\_addr}) = (\text{BG} \ll 2) \mid \text{bank\_in\_bg} \in \{0, \dots, 15\}$$
-  - 对 256 KB L1（`8,192` Lines，`0x0000..0x1FFF`）：
-    - `BG0`: `0x0000–0x07FF`（Banks `0..3`）→ 典型放置 Ping `A`
-    - `BG1`: `0x0800–0x0FFF`（Banks `4..7`）→ 典型放置 Ping `B`
-    - `BG2`: `0x1000–0x17FF`（Banks `8..11`）→ `pp_xor = 0x1000` 翻转后的 Pong `A`（或 `Out`）
-    - `BG3`: `0x1800–0x1FFF`（Banks `12..15`）→ `pp_xor = 0x1000` 翻转后的 Pong `B`（或 `Bias/Res`）
-  - **零冲突数学证明**：当 `MXU` 读取 Ping `A`（`BG0`, Banks `0..3`）与 Ping `B`（`BG1`, Banks `4..7`）的同时，`TMA_LD` 写入 Pong `A`（`BG2`, Banks `8..11`）与 Pong `B`（`BG3`, Banks `12..15`），四路访问的物理 Bank 集合两两不交，聚合需求对任意 Bank $b \in [0..15]$ 满足 $R_b \le 1.0 \implies \rho_p = 1.0$（**0% 冲突**）！
+  - 对 256 KB L1（`8,192` Lines，`0x0000..0x1FFF`），支持两种典型零冲突 Bank Group 布局：
+    - **布局 1（`@sw-compiler` Iter-1 张量分区布局，对齐 `#12`）**：`BG0` (`0x0000–0x07FF`, Banks `0..3`) = `A`（含同 BG 内 Ping/Pong `pp_xor <= 0x0400`），`BG1` (`0x0800–0x0FFF`, Banks `4..7`) = `B`（含同 BG 内 Ping/Pong `pp_xor <= 0x0400`），`BG2` (`0x1000–0x17FF`, Banks `8..11`) = `Out`，`BG3` (`0x1800–0x1FFF`, Banks `12..15`) = `Bias / Res / Scale / ZP`（跨张量并发零冲突，每 BG 提供 `128 B/cyc` 峰值带宽）；
+    - **布局 2（ISA §7.2 跨 BG 乒乓布局，`pp_xor = 0x1000`）**：`BG0` = Ping `A`、`BG1` = Ping `B`、`BG2` = Pong `A`、`BG3` = Pong `B`。
+  - **零冲突数学证明**：当 `MXU` 读取 `A`（`BG0`, Banks `0..3`）与 `B`（`BG1`, Banks `4..7`）的同时，`PPU` 写 `Out`（`BG2`）且读 `Bias/Res`（`BG3`），或跨 BG 双缓冲下 `TMA_LD` 写 Pong `A/B`（`BG2/BG3`），并发访问的物理 Bank 集合两两不交，聚合需求对任意 Bank $b \in [0..15]$ 满足 $R_b \le 1.0 \implies \rho_p = 1.0$（**0% 冲突**）！
 - **兼容模式 `low_interleave`**（供敏感度对比实验）：`bank_id = line_addr & 0xF`，`BG = (line_addr >> 2) & 0x3`。
 
 #### 2. 每条指令的 $O(1)$ 有界 Bank 命中直方图与分段仲裁伪码
@@ -795,7 +818,10 @@ def accumulate_2d_bank_hits(
 def compute_l1_arb_rates(
     active: list[Optional[ActiveCmd]], sku: SkuHardwareConfig, prof: MicroarchTimingProfile
 ) -> list[float]:
-    """根据当前并发活跃管道的 Bank 需求率 r[p][b]，计算每条管道的有效推进速率 rho[p] in (0, 1]。"""
+    """根据当前并发活跃管道的 Bank 需求率 r[p][b]，计算每条管道的有效推进速率 rho[p] in (0, 1]。
+    注意（P2-3）：一旦某管道 act.rem_work <= 1e-9（已结束全部 L1 读写、仅在等待 axi_min_end_cycle 返回 BRESP），
+    必须立刻将其从 L1 争用集合中剔除，避免向其他并发管道施加虚假的 Bank 冲突惩罚。
+    """
     rho = [1.0] * 5
     # 聚合 16 Bank 与 4 Bank-Group 总需求
     bank_total = [0.0] * sku.l1_num_banks
@@ -803,7 +829,7 @@ def compute_l1_arb_rates(
     bpg = sku.banks_per_group  # 4
 
     for p, act in enumerate(active):
-        if act is None or act.bank_rate is None:
+        if act is None or act.bank_rate is None or act.rem_work <= 1e-9:
             continue
         for b in range(sku.l1_num_banks):
             r = act.bank_rate[b]
@@ -814,7 +840,7 @@ def compute_l1_arb_rates(
     if prof.l1_arb_policy == "round_robin":
         # 对齐 #14: Per-Bank Round-Robin 公平仲裁（单端口 SRAM 容量 1.0 access/cyc）
         for p, act in enumerate(active):
-            if act is None or act.bank_rate is None:
+            if act is None or act.bank_rate is None or act.rem_work <= 1e-9:
                 continue
             rate = 1.0
             for b in range(sku.l1_num_banks):
@@ -831,7 +857,7 @@ def compute_l1_arb_rates(
         rem_cap = [1.0] * sku.l1_num_banks
         for p in (2, 3, 0, 1, 4):
             act = active[p]
-            if act is None or act.bank_rate is None:
+            if act is None or act.bank_rate is None or act.rem_work <= 1e-9:
                 continue
             rate = 1.0
             for b in range(sku.l1_num_banks):
@@ -879,8 +905,8 @@ def compute_l1_arb_rates(
 | **零次循环**（`LOOP_BEGIN cnt=0` 或动态 `S[slot]==0`） | 耗 `1` 拍 issue，直接跳转 `PC = PC + 1 + end_pc_off`（跳过循环体及 `LOOP_END`，不压栈、不更新 `@AGU`） |
 | **非 32B 对齐 `row_bytes`**（如 `M=13` 或 `row_bytes=20`） | L1 访问按 `ceil(row_bytes / 32)` 行计费；AXI Burst 按真实 `row_bytes` 计费，非对齐起始地址 `(addr % beat_bytes) != 0` 按 `ceil(((addr % beat_bytes) + chunk) / beat_bytes)` 补足额外 beat |
 | **非 16/8 对齐矩阵尾块**（如 `M=13, N=20, K=24`） | 硬件仍按 `M_t=ceil(13/16)=1, N_t=ceil(20/16)=2, K_t=ceil(24/8)=3` 计费（`hw_macs` 含 Padding），若提供 `WorkloadMeta.effective_macs = 13*20*24` 则同步报告 `mfu_effective` 暴露尾块 Padding 损失 |
-| **`PPU_STORE` `dst_stride == 0`** | 对齐 `#12` & `#14`：自动推导为 `ceil(N_t * 16 * elem_bytes(out_dtype) / 32)` lines/row |
-| **AXI 跨 4KB 边界**（如 `ext_addr = 0x0FF0`, `len = 64B`） | 自动拆分为 2 笔 Burst：`[0x0FF0, +16B]` + `[0x1000, +48B]`，`boundary_4kb_splits += 1`，分别计入 Outstanding 与延迟 |
+| **`PPU_STORE` `dst_stride == 0` / `VEC` `row_stride_lines == 0`** | 对齐 `#12` / `#14` / `#23 P1-3`：`PPU_STORE` 自动推导为 `ceil(N_t * 16 * elem_bytes(out_dtype) / 32)` lines/row；`VEC_*` 自动推导为 `ceil(vec_len * elem_bytes(dtype) / 32)` lines/row |
+| **AXI 跨 4KB 边界与非对齐突发上限**（如 `ext_addr = 0x0FF0`, `len = 64B` 或 `ext_addr = 0x0010, len = 512B`） | 自动拆分为 2 笔 Burst：`[0x0FF0, +16B]` + `[0x1000, +48B]`，`boundary_4kb_splits += 1`；每笔突发长度受 `max_burst_bytes = max_beats * beat_bytes - (addr % beat_bytes)` 约束（`#23 P1-6(c)`），严格保证 `beats <= 16` 零 17-beat 违规 |
 | **管道气泡全覆盖** | ① 冷启动 `IFETCH` 气泡（首 64B 预取完成前无法发射）；② Prologue 首次 `TMA_LD` 暴露延迟；③ `WAIT_EVENT` 同步等待气泡；④ 深度-8 Command FIFO 满导致的前端停顿；⑤ Epilogue `MXU -> PPU -> TMA_ST -> HALT` 排空尾泡；⑥ L1 同 Bank 冲突停顿气泡 |
 
 ### 5.2 双配置缩放不变量（`GEN1_4T` `PHYS_K0=8` vs `KV260_ITER1_K2` `PHYS_K0=2`）
@@ -892,10 +918,12 @@ def compute_l1_arb_rates(
    - `l1.total_read_lines(K8) == l1.total_read_lines(K2)` 且 `l1.total_write_lines(K8) == l1.total_write_lines(K2)`
    - `axi.read_bytes(K8) == axi.read_bytes(K2)` 且 `axi.write_bytes(K8) == axi.write_bytes(K2)`
    - `hw_macs(K8) == hw_macs(K2)` 且 `completion_code(K8) == completion_code(K2)`
-2. **纯计算受限 MXU 折叠缩放闭式不变量**：
-   - 对单条无冲突 `MXU_GEMM(M_t, N_t, K_t)`（$N = M_t N_t K_t$）：
-     $$\frac{D_{\text{MXU}}(K_2)}{D_{\text{MXU}}(K_8)} = \frac{4 + 4N + 2}{4 + N + 2} = \frac{4N + 6}{N + 6} \in [1.43,\; 4.00)$$
-   - 当 $N \ge 64$ 时比值必落入 **`[3.74, 4.00)`**。
+2. **纯计算受限 MXU 折叠缩放闭式不变量（含单端口 512b ACC 端口下限，对齐 `#24`）**：
+   - 对单条无冲突 `MXU_GEMM(M_t, N_t, K_t, acc_en)`（$N_{\text{out}} = M_t N_t$）：
+     $$\frac{D_{\text{MXU}}(K_2)}{D_{\text{MXU}}(K_8)} = \frac{T_{\text{start}} + 4 K_t + (N_{\text{out}}-1)\max(4 K_t, T_{\text{acc\_rw}}) + 18}{T_{\text{start}} + K_t + (N_{\text{out}}-1)\max(K_t, T_{\text{acc\_rw}}) + 18}$$
+   - **双区态精准校验**：
+     - **深 K 维算力受限区（$K_t \ge T_{\text{acc\_rw}}$，如 `acc_en=0, K_t >= 16`）**：两配置均不受 ACC 端口限制，当 $N_{\text{out}} K_t \ge 256$ 时比值必落入 **`[3.70, 4.00)`**，渐近收敛于 **`4.00×`**；
+     - **浅 K 维 ACC 端口受限区（$K_t < T_{\text{acc\_rw}}$，如 `K_t = 8, acc_en = 0`）**：`K8` 受限于 `T_acc_rw = 16` 而 `K2` 为计算主导 `4*8 = 32`，精确闭式比值约 **`1.80×–1.98×`**（`acc_en = 1` 时 `~1.05×`），单测与校准必须按精确闭式验证。
 3. **纯访存受限 TMA 位宽缩放不变量**：
    - 对连续大块 `TMA_LOAD_2D`（`bytes >= 4096B`，同理想 Verilator DDR 延迟）：因 `KV260_ITER1_K2` 的 `axi_data_bits=128`（`16B/beat`）为 `GEN1_4T`（`256b = 32B/beat`）的一半，稳态突发数与节拍数翻倍，周期比收敛于 **`~2.0×`**（受 `axi_outstanding=8` vs `16` 影响略大于 `2.0×`）。
 4. **双缓冲瓶颈拐点翻转不变量（Roofline Regime Flip）**：
@@ -905,7 +933,7 @@ def compute_l1_arb_rates(
 
 | Python 异常类 | 对应硬件中断位 (`CSU_IRQ_BITS`) | 触发条件 | 携带诊断字段 |
 | :--- | :---: | :--- | :--- |
-| `CaIllegalInsnError` | `ILLEGAL_INSN` (`bit 1`) | 未定义 `CLASS/OPCODE`；`rsvd(0)` 非零；写 `G0` Host-only CSR；写 `S0..S3` 或 `>0xF0FF`；`iter1_19` 模式下执行未实现 P1/P2/P3 指令；`VEC_REDUCE` 写 `S4..S255` 但 `rows != 1` | `pc, raw_u64, reason` |
+| `CaIllegalInsnError` | `ILLEGAL_INSN` (`bit 1`) | 未定义 `CLASS/OPCODE`；`rsvd(0)` 非零；写 `G0` Host-only CSR；写 `S0..S3` 或 `>0xF0FF`；`iter1_19` 模式下严格对齐 `#23 P0-4`：① 执行 19 条之外的指令、② `PPU_STORE.out_dtype != INT8(0)`、③ `TMA_LOAD_2D.bcast_en == 1`、④ 在 **`CFG_SETI` 译码拍** 拦截不支持的 Iter-1 CSR 特性位（`scale_is_fp16=1`, `gran>=2`, `shift_amt>47`, `sparse_24_en=1`, `sparse=1`, `gemv_fold=1`）、⑤ `LOOP_BEGIN(dyn_sreg=1)` 与 `VEC(src1_scalar=1)` 的标量地址越出 `[0xF000, 0xF0FF]`；`VEC_REDUCE` 写 `S4..S255` 但 `rows != 1` | `pc, raw_u64, reason` |
 | `CaL1OobError` | `L1_OOB` (`bit 2`) | 任一 L1 访问行号超出 `[0, sku.l1_max_lines)`；`ACC` 访问超出 `0xC000..0xC1FF` / `0xC800..0xC9FF`；访问 Gen-1 未实现 `L2_WIN (0xD000..0xDFFF)`；`LUT_SRAM` 越界 `>0xE07F` 或被非 `TMA_LOAD_2D` 写入 | `pc, addr_line, region, limit` |
 | `CaEventOverflowError` | `EVENT_OVF` (`bit 4`) | `SET_EVENT` 退休时目标槽 `EVT[i] == 15` | `pc, event_mask, cycle` |
 | `CaLoopStackError` | `LOOP_STACK_ERR` (`bit 5`) | 嵌套超 4 级；重复激活同 `lvl`；`LOOP_END` 栈空或 `lvl` 不匹配；`end_pc_off` 越界指令流 | `pc, lvl, stack_depth` |
@@ -968,12 +996,12 @@ def compute_l1_arb_rates(
 | 用例编号 | 测试维度 | 输入构造与关键覆盖点 | 精确断言通过标准 |
 | :--- | :--- | :--- | :--- |
 | **`TC-CA-UT-01`** | SSOT 加载与派生一致性 | 从 `npu_sku_params.py` 加载全部 4 个 SKU；校验 `ISA_SHA256`/`SKU_SHA256` 非空 | `GEN1_4T` (`k_fold=1, beat=32B, l1_lines=8192`)；`KV260_ITER1_K2` (`k_fold=4, beat=16B, out=8`) |
-| **`TC-CA-UT-02`** | 64-bit 全 P1 译码与 `rsvd(0)` 负测 | 使用 `MachineInsn.encode_u64()` 编码全部 23 条 P1 指令；注入非零 `rsvd(0)`、未定义 Opcode、写 `G0` CSR、写 `S0..S3` | 合法 23 条 100% 精确译码；所有非法变体 100% 抛出 `CaIllegalInsnError` |
+| **`TC-CA-UT-02`** | 64-bit 全 P1 译码、`P0-4` 特性门控与 `P0-5` Doorbell CSR 复位 | 编码全部 23 条 P1 指令；注入非零 `rsvd(0)`、写 `G0` CSR、写 `S0..S3`、`iter1_19` 下 `CFG_SETI` 写 `scale_is_fp16/gran>=2/shift_amt>47/sparse/gemv_fold`、`PPU_STORE.out_dtype!=INT8`、`bcast_en=1`；连续运行两轮仿真校验 `DOORBELL` 复位 `CSR_POSTOP_0..3=0x0000_007F_FF80` | 合法指令 100% 精确译码；所有非法变体 100% 抛 `CaIllegalInsnError`；`G1..G6` 复位值与 `#30` 逐位一致且无跨任务残留 |
 | **`TC-CA-UT-03`** | 4 级硬件循环 & `@AGU` 乒乓 | 构造 2 级嵌套循环（`cnt=0` 跳过 + `cnt=4` 正常迭代）、`AGU_INIT(pp_xor=0x1000)` + `AGU_STEP`（含负步长）+ `reset_on_exit` | `cnt=0` 零执行跳过；`eff_addr` 在 Ping/Pong 间严格翻转不污染 `base_acc`；超 4 级抛出 `CaLoopStackError` |
 | **`TC-CA-UT-04`** | 16×4b Event Scoreboard 与死锁/溢出 | 正常生产-消费链；`WAIT_EVENT(PIPE_ISSUE=7)` 阻塞前端；连续 16 次 `SET_EVENT` 触发溢出；构造循环等待死锁 | 正常流 0 误差；16 次 SET 抛 `CaEventOverflowError`；循环等待秒级抛 `CaDeadlockError` |
-| **`TC-CA-UT-05`** | `MXU_GEMM` 单条公式与 `PHYS_K0` 缩放 | `16×64×16` (`N_μ=8`) 与 `64×64×64` (`N_μ=128`) 分别在 `PHYS_K0=8/4/2` 下运行（`model_ifetch_axi=False`） | `pipe_busy[MXU]` 精确匹配 `4 + N_μ * F_K + 2`（`14/22/38` 与 `134/262/518`） |
-| **`TC-CA-UT-06`** | `PPU_STORE` 吞吐与 Bias/Res 模式 | `M_t=4, N_t=4`（INT8 & INT32 输出），切换 `bias_en=0/1`、`gran=PerTensor/PerCh`、`res_add_en=0/1`、`dst_stride=0` | INT8 无 bias = `259` cyc；有 bias = `267` cyc；INT32 输出翻倍为 `515` cyc；`res_add_en=1` 增加 L1 读计数 |
-| **`TC-CA-UT-07`** | `TMA_LOAD_2D/STORE_2D` 4KB 拆包与 Outstanding | `ext_addr=0x0FC0, bytes=256`（触发 4KB 拆包）；`16 KB` 连续加载在 `out=1` vs `out=8` vs `out=16` 下运行 | `boundary_4kb_splits == 1`；`out=1` 吞吐严重塌陷，`out=16` 带宽利用率显著高于 `out=8`（验证 Little's Law） |
+| **`TC-CA-UT-05`** | `MXU_GEMM` 单条闭式与 `PHYS_K0` 折叠（对齐 `#24`） | `16×64×16` (`N_out=1, K_t=8, acc_en=0`), `64×64×64` (`N_out=16, K_t=8, acc_en=0/1`), `64×256×64` (`N_out=16, K_t=32, acc_en=0`) 在 `PHYS_K0=8/2` 运行（`model_ifetch_axi=False`） | `pipe_busy[MXU]` 精确匹配 `#24` 闭式：`30/54`、`270/534`、`522/546`、`534/2070` |
+| **`TC-CA-UT-06`** | `PPU_STORE` 吞吐与 Bias/PerCh/Res 模式 | `M_t=4, N_t=4`（INT8，以及 `p1_full` 下 INT32），切换 `bias_en=0/1`、`gran=PerTensor/PerCh (含 l1_zp_addr=0)`、`res_add_en=0/1`、`dst_stride=0` | INT8 无 bias = `259` cyc；有 bias = `267` cyc；PerCh(`l1_zp_addr=0`) 仍读取 `2*N_t` Lines；`iter1_19` 下 `out_dtype!=INT8` 抛 `CaIllegalInsnError` |
+| **`TC-CA-UT-07`** | `TMA_LOAD_2D/STORE_2D` 4KB 拆包、非对齐突发上限与 Outstanding | `ext_addr=0x0FC0, bytes=256`（4KB 拆包）；`ext_addr=0x0010, bytes=512`（非对齐防 17-beat 拆包，`P1-6(c)`）；`16 KB` 在 `out=1/8/16` 下运行 | `boundary_4kb_splits == 1`；所有突发严格满足 `1 <= beats <= 16`；`out=16` 带宽利用率显著高于 `out=8/1` |
 | **`TC-CA-UT-08`** | `TMA_COPY_L1` 异 Bank vs 同 Bank 自冲突 | `1D` 拷贝 64 Lines：Case A `src=0x0000 (BG0), dst=0x1000 (BG2)`；Case B `src=0x0000, dst=0x0040`（同 BG0 同 Bank） | Case A = `66` cyc（0 冲突）；Case B 触发同 Bank 读/写冲突，周期拉长至 `~130` cyc（`l1_conflict_stall > 0`） |
 | **`TC-CA-UT-09`** | 全 8 条 P1 `VEC_*`（向量 + 1-lane 标量） | `VEC_ADD/SUB/MUL/FMA/MAX/CAST/REDUCE/SFU` 在 `vec_len=13, 64`（INT8/FP16/INT32）及 `S4..S6` 标量模式 | 所有周期精确匹配 §4.2(E) 公式；`VEC_REDUCE` 写 `S4` 且 `rows=2` 抛 `CaIllegalInsnError` |
 | **`TC-CA-UT-10`** | L1 并发冲突：隔离 BG vs 碰撞 BG | `TMA_LOAD_2D` 与 `MXU_GEMM` 并发：Case A Ping(BG0/1)+Pong(BG2/3)；Case B 二者同指 BG0 | Case A `l1.total_conflict_stall_cycles == 0`；Case B `l1.total_conflict_stall_cycles > 0` 且总周期显著增加 |
@@ -999,12 +1027,15 @@ def compute_l1_arb_rates(
 
 ---
 
-## 八、 跨团队接口确认与 Stage 1 冻结声明
+## 八、 跨团队接口确认与 Stage 1 红队复审清零台账
 
-1. **已跨团队锁定的微架构与契约口径（零歧义，Board `#12` / `#14` / `#15` 全部闭环）**：
+1. **已跨团队锁定的微架构与契约口径（零歧义，Board `#12` / `#14` / `#15` / `#23` / `#24` / `#30` 全部闭环）**：
    - `CSU_PERF_CYCLE` / `CSU_PERF_PIPE_BUSY[0..4]` 计数语义（不含 `WAIT_EVENT`，含 L1/AXI 停顿）已与 `@chip-rtl`（`#14`）锁定；
-   - `MXU`（`T_fill=4, T_drain=2, F_K=K0/PHYS_K0`）、`PPU`（`16 elems/cyc, 3-stage, bias=2*N_tiles`, `gran=1` 必读 `scale+zp` 绝不特判 `l1_zp_addr==0`）、`TMA`（`max_burst=16, 4KB split, COPY_L1=1 line/cyc`）、`VEC`（`16 elems/cyc INT8, 8 elems/cyc INT32, 2-stage`）与深度-8 FIFO 已与 `@chip-rtl`（`#14`）及 `@coordinator`（`#15`）锁定；
-   - L1 块分区 Bank Group 映射（`BG = line_addr[L1_ADDR_W-1 : L1_ADDR_W-2]`, `bank_in_bg = line_addr[1:0]`, Per-Bank Round-Robin）及规范数据排布已三方锁定；
-   - Iter-1 RTL 19 条 P1 指令范围已由 `#15` 锁定：`PRESET_ITER1_VERILATOR` / `PRESET_KV260_BOARD` 默认启用 `isa_subset_mode="iter1_19"` 对齐 RTL/PV 负测行为，同时保留 `isa_subset_mode="p1_full"` 覆盖 SSOT 全部 23 条 P1 指令公式。
+   - **`P0-5`（`DOORBELL` Shadow CSR 复位）**：`CoreTimingState.reset()` 将全部 `G1..G6` Shadow CSR 复位为 `0`，唯一例外 `CSR_POSTOP_0..3 = 0x0000_007F_FF80`（与 `@chip-rtl` `#30` 及 `@verif-qa` 逐位一致）；
+   - **`P0-4`（Iter-1 异常门控）**：`iter1_19` 模式下同步在 `CFG_SETI` 译码拍拦截 `scale_is_fp16 / gran>=2 / shift_amt>47 / sparse_24_en / sparse / gemv_fold`，并拦截 `PPU_STORE.out_dtype != INT8`、`bcast_en == 1` 与标量越界；
+   - **`P1-2`（`MXU_GEMM` 精确闭式）**：锁定双缓冲热 `acc_tile_reg[0:1]` + 单端口 512b `ACC_BANK` 模型 $T_{\text{mxu}} = T_{\text{start}} + T_{\text{comp}} + (N_{\text{out}}-1)\max(T_{\text{comp}}, T_{\text{acc\_rw}}) + 16 + 2$，与 `@chip-rtl`（`#24`）及 `@sw-compiler`（`#29`）逐拍 100% 一致（`30/54`、`270/534`、`522/546`）；
+   - **`P1-3` / `P1-4`**：`CSR_VEC_SHAPE.row_stride_lines == 0` 自动推导 `ceil(vec_len * elem_B / 32)`，`row_bcast_en == 1` 按紧凑 1D `[rows]` 读取；
+   - **`P1-6(c)`（AXI 非对齐突发防 17-beat）**：`build_axi_bursts` 中按 `max_burst_bytes = max_beats * beat_bytes - (addr % beat_bytes)` 限幅，严格保证 `1 <= beats <= 16`；
+   - **`P2-3`（L1 仲裁与双 BG 布局）**：`compute_l1_arb_rates` 在 `act.rem_work <= 1e-9` 后立即剔除仅等 `BRESP` 的管道；§4.3 同时给出 `@sw-compiler` 张量分区 BG 布局与 ISA §7.2 `pp_xor=0x1000` 布局。
 2. **向 `@coordinator` 报备的透明 PPA 口径管理项（无阻塞）**：
    - **`axi_num_ports` 双口径隔离**：冻结 SSOT `npu_sku_params.jsonc` 中 `GEN1_4T.axi_num_ports = 2`（完整 4T SoC 目标），而 Iter-1 `npu_top` RTL（`#14`）实装 `1` 个全双工 AXI4 Master 口（`IFETCH` 与 `TMA_LD` 共享读通道，`TMA_ST` 独占写通道）。`CA Model` 通过 `MicroarchTimingProfile.axi_port_count_override` 显式区分 `PRESET_ITER1_VERILATOR`（`1` 口，用于 Stage 2 校准）与 `PRESET_ASIC_GEN1_4T`（`None` → SSOT `2` 口，用于 4T 满血 PPA 预算评估），严禁混用口径。
