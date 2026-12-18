@@ -2,6 +2,10 @@
  * Implements frozen npu_hal_ops_t (sw/runtime/include/npu_hal.h) and Red-Team P0-1 IPC spec.
  * Compiles and runs natively on both macOS (AppleClang) and KV260 ARM64 Linux (gcc/clang).
  */
+#if defined(__linux__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "npu_hal_internal.h"
 #include "npu_pv_ipc.h"
 
@@ -486,7 +490,9 @@ static npu_status_t pv_sync_cache(npu_hal_ctx_t *hctx, const npu_dma_buf_t *buf,
     if (hctx == NULL || buf == NULL || buf->cpu_vaddr == NULL || buf->size_bytes == 0u) {
         return NPU_ERR_INVALID_ARG;
     }
-    (void)dir;
+    if (dir != NPU_CACHE_CLEAN && dir != NPU_CACHE_INVALIDATE && dir != NPU_CACHE_CLEAN_INVAL) {
+        return NPU_ERR_INVALID_ARG;
+    }
     /* POSIX MAP_SHARED file mapping is coherent across Host & pv_worker.py on same OS */
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return NPU_OK;

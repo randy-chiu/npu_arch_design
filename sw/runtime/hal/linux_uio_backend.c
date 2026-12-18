@@ -2,6 +2,10 @@
  * Canonical DTS reference: fpga/kv260/dts/npu_kv260.dtsi (edge-npu@a0000000 64KB, SPI 89, udmabuf0).
  * Portable CMA pool sub-allocator is compiled on all hosts for unit testing on macOS.
  */
+#if defined(__linux__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "npu_hal_internal.h"
 
 #include <stdlib.h>
@@ -379,7 +383,8 @@ static npu_status_t uio_open(const char *dev_path, npu_hal_ctx_t **out_ctx) {
     ctx->sync_dir_fd     = open(UDMABUF_SYSFS_DIR "/sync_direction",  O_WRONLY);
     ctx->sync_for_dev_fd = open(UDMABUF_SYSFS_DIR "/sync_for_device", O_WRONLY);
     ctx->sync_for_cpu_fd = open(UDMABUF_SYSFS_DIR "/sync_for_cpu",    O_WRONLY);
-    ctx->use_el0_dc_fastpath = (ctx->sync_for_dev_fd < 0 || ctx->sync_for_cpu_fd < 0);
+    ctx->use_el0_dc_fastpath = (ctx->sync_offset_fd < 0 || ctx->sync_size_fd < 0 ||
+                                ctx->sync_for_dev_fd < 0 || ctx->sync_for_cpu_fd < 0);
 
     npu_cma_pool_init(&ctx->cma_pool, ctx->cma_paddr, ctx->cma_total_bytes);
 
@@ -475,6 +480,9 @@ static npu_status_t uio_sync_cache(npu_hal_ctx_t *hctx, const npu_dma_buf_t *buf
     if (hctx == NULL || buf == NULL || buf->cpu_vaddr == NULL || buf->size_bytes == 0u) {
         return NPU_ERR_INVALID_ARG;
     }
+    if (dir != NPU_CACHE_CLEAN && dir != NPU_CACHE_INVALIDATE && dir != NPU_CACHE_CLEAN_INVAL) {
+        return NPU_ERR_INVALID_ARG;
+    }
     uio_hal_ctx_t *ctx = (uio_hal_ctx_t *)hctx;
     if (buf->dma_paddr < ctx->cma_paddr ||
         (buf->dma_paddr - ctx->cma_paddr) > (uint64_t)ctx->cma_total_bytes ||
@@ -483,8 +491,16 @@ static npu_status_t uio_sync_cache(npu_hal_ctx_t *hctx, const npu_dma_buf_t *buf
     }
     size_t rel_off = (size_t)(buf->dma_paddr - ctx->cma_paddr);
 
-    if (!ctx->use_el0_dc_fastpath && ctx->sync_for_dev_fd >= 0 && ctx->sync_for_cpu_fd >= 0) {
-        return uio_trigger_udmabuf_sync(ctx, rel_off, buf->size_bytes, dir);
+    if (!ctx->use_el0_dc_fastpath &&
+        ctx->sync_offset_fd >= 0 && ctx->sync_size_fd >= 0 &&
+        ctx->sync_for_dev_fd >= 0 && ctx->sync_for_cpu_fd >= 0) {
+        /* Hold dma_lock across the stateful udmabuf0 sysfs write sequence
+         * (sync_offset -> sync_size -> sync_direction -> sync_for_device/cpu)
+         * to prevent concurrent thread races while preserving acyclic lock order. */
+        pthread_mutex_lock(&ctx->base.dma_lock);
+        npu_status_t rc = uio_trigger_udmabuf_sync(ctx, rel_off, buf->size_bytes, dir);
+        pthread_mutex_unlock(&ctx->base.dma_lock);
+        return rc;
     }
 
 #if defined(__aarch64__)
