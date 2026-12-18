@@ -41,16 +41,16 @@ DIR_RULES: List[Tuple[str, Tuple[str, ...]]] = [
 # (domain_key, module_label, path_prefixes_or_exact)
 ARCH_MODULE_RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
     # --- Hardware Domain ---
-    ("HW", "2.1 Core Frontend (译码/循环/AGU/CSR/Event)", ("rtl/core_frontend/",)),
-    ("HW", "2.1 TMA_LD/ST (2D DMA/4KB拆包/L1拷贝)", ("rtl/tma/",)),
-    ("HW", "2.2 SoC Top & KV260 Wrapper (集成/CDC)", ("rtl/soc_top/",)),
-    ("HW", "2.1 MXU & Dual-Bank ACC (PHYS_K0折叠阵列)", ("rtl/mxu/",)),
-    ("HW", "2.1 PPU (融合Bias/Requant/Act/Res)", ("rtl/ppu/",)),
-    ("HW", "2.1 Global CSU (MMIO/IRQ/PMU/软复位)", ("rtl/global_csu/",)),
-    ("HW", "2.1 L1 Crossbar & 16-Bank SRAM", ("rtl/l1_xbar/",)),
-    ("HW", "2.1 Vector ALU (16-lane SIMD/标量)", ("rtl/vector/",)),
+    ("HW", "2.1a Core Frontend (译码/循环/AGU/CSR/Event)", ("rtl/core_frontend/", "rtl/docs/2.1a_frontend_csu_lld.md")),
+    ("HW", "2.1b TMA_LD/ST (2D DMA/4KB拆包/L1拷贝)", ("rtl/tma/", "rtl/docs/2.1b_tma_l1xbar_lld.md")),
+    ("HW", "2.2 SoC Top & KV260 Wrapper (集成/CDC/PPA)", ("rtl/soc_top/", "rtl/docs/2.2_soc_integration_ppa_lld.md")),
+    ("HW", "2.1c MXU & Dual-Bank ACC (PHYS_K0折叠阵列)", ("rtl/mxu/", "rtl/docs/2.1c_mxu_ppu_vec_lld.md")),
+    ("HW", "2.1c PPU (融合Bias/Requant/Act/Res)", ("rtl/ppu/",)),
+    ("HW", "2.1a Global CSU (MMIO/IRQ/PMU/软复位)", ("rtl/global_csu/",)),
+    ("HW", "2.1b L1 Crossbar & 16-Bank SRAM", ("rtl/l1_xbar/",)),
+    ("HW", "2.1c Vector ALU (16-lane SIMD/标量)", ("rtl/vector/",)),
     ("HW", "2.3 FPGA KV260 (Tcl/XDC/DTS/上板脚本)", ("fpga/",)),
-    ("HW", "2.x RTL SSOT Headers & Common Pkg", ("rtl/include/", "rtl/common/", "rtl/docs/")),
+    ("HW", "2.1 RTL SSOT Headers & Pinlist 总览", ("rtl/include/", "rtl/common/", "rtl/docs/p1_mas_pinlist.md", "rtl/docs/")),
 
     # --- Software Domain ---
     ("SW", "3.1 NPU 算子微内核模板库 (sw/kernels)", ("sw/kernels/",)),
@@ -92,10 +92,10 @@ ARCH_MODULE_RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
     ("VERIF", "1.4 周期精确 CA Model (PPA 守护者)", ("verif/ca_model/",)),
     ("VERIF", "4.1 Bit-Exact PV Model & IPC Worker", ("verif/pv_model/",)),
     ("VERIF", "4.1 L1 UT / SimBackend 桥接 / AXI4检查器", ("verif/ut/",)),
-    ("VERIF", "4.1 L2 Core ISG & Epoch 字节级 SCB", ("verif/core_isg/",)),
-    ("VERIF", "4.2 独立 FP64 Kernel QA", ("verif/kernel_qa/",)),
-    ("VERIF", "4.3 编译器 QA (融合/量化/23类负面注入)", ("verif/compiler_qa/",)),
-    ("VERIF", "4.4 Sys & E2E QA (Bundle/WP-15b/17a/17b)", ("verif/e2e/", "verif/docs/")),
+    ("VERIF", "4.1 L2 Core ISG & Epoch 字节级 SCB", ("verif/core_isg/", "verif/docs/4.1_hw_dv_lld.md")),
+    ("VERIF", "4.2 独立 FP64 Kernel QA", ("verif/kernel_qa/", "verif/docs/4.2_kernel_qa_lld.md")),
+    ("VERIF", "4.3 编译器 QA (融合/量化/23类负面注入)", ("verif/compiler_qa/", "verif/docs/4.3_compiler_qa_lld.md")),
+    ("VERIF", "4.4 Sys & E2E QA (磁盘ONNX->C Runtime/Bundle)", ("verif/e2e/", "verif/docs/4.4_sys_e2e_qa_lld.md", "verif/docs/")),
 
     # --- Arch SSOT & Engineering Governance ---
     ("INFRA", "1.x 硬件 SSOT 配置与 ISA 规范 (arch/)", ("arch/",)),

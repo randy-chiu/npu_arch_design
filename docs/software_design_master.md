@@ -15,12 +15,12 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 | 所属板块 | 软件团队席位 | 核心负责模块与交付边界 | 新仓源码目录 | 本文档章节与独立模块详设（LLD）入口 | 当前状态 |
 | :--- | :--- | :--- | :--- | :--- | :---: |
-| **3.1 NPU 算子库**（1 席） | **NPU 算子库 Agent** | 基于冻结 `TileSpec` 单向契约，编写高性能 Micro-Kernel 符号化模板（GEMM/Conv2D/W4A8/FlashAttn/RMSNorm/RoPE/SwiGLU），不做整图全局 L1 分配 | `sw/kernels/` | **[第一章](#一-31-npu-算子库1-席micro-kernel-模板库与-tilespec-落地设计)**<br>详设：[p1_kernels_lld.md](../sw/kernels/docs/p1_kernels_lld.md) | Iter-1 已交付（详设待按 v1.2 重构） |
+| **3.1 NPU 算子库**（1 席） | **NPU 算子库 Agent** | 基于冻结 `TileSpec` 单向契约，编写高性能 Micro-Kernel 符号化模板（GEMM/Conv2D/W4A8/FlashAttn/RMSNorm/RoPE/SwiGLU），并提供**面向外部高阶算子开发者的自定义算子微核扩展与注册指南** | `sw/kernels/` | **[第一章](#一-31-npu-算子库1-席micro-kernel-模板库与-tilespec-落地设计)**<br>**独立详设（v1.3 就地闭环 + 客户自定义算子指南）：[p1_kernels_lld.md](../sw/kernels/docs/p1_kernels_lld.md)** | Iter-1 已交付 · **v1.3 完备标杆** |
 | **3.2 编译器**（总体总览 + 3 子 Agent 并行） | **`3.2` 编译器总体架构与用户指南** | 客户 CLI 使用手册（`npuc compile/inspect/disasm` 与可配置量化开关）、端到端 `.onnx → .npub` 全链路总览、与 `3.1` 算子库边界关系、完整 2-Layer MLP 具象 IR 数据结构串联 | `sw/compiler/` | **[第二章](#二-32-编译器3-子-agent-并行架构6-pass-离线编排与-npub-生成)**<br>**首选总体架构：[3.2_compiler_overview_lld.md](../sw/compiler/docs/3.2_compiler_overview_lld.md)** | Iter-1 已交付 · **v1.3 红队 `PASS`** |
 | | **`3.2a` 前端与量化子 Agent** | `onnx_importer`（含 QAT QDQ 直通）、`llm_importer`、`partitioner`（Union-Find 无环切分）、`graph_fusion` 与可配置 `quantizer`（`mse/percentile/minmax` + 对称/非对称） | `sw/compiler/frontend/` & `sw/compiler/midend/` | **[第二章 · 2.4.1 节](#241-前端与量化子-agentpass-12图解析llm-静态化融合与量化)**<br>**独立详设（v1.3 就地闭环）：[3.2a_frontend_quant_lld.md](../sw/compiler/docs/3.2a_frontend_quant_lld.md)** | Iter-1 已交付 · **v1.3 红队 `PASS`** |
 | | **`3.2b` 调度与 L1 规划子 Agent** | `cost_model`、`tiler`（两级分块 + Roofline + Vela Cascading）、`weight_packer`（6D 分形打包）、`l1_allocator`（4-BG Arena + `pp_xor`）与 `loop_agu_lower` | `sw/compiler/backend/`（前段） | **[第二章 · 2.4.2 节](#242-调度与-l1-规划子-agentpass-34tiling分形打包l1-arena-与循环agu)**<br>**独立详设（v1.3 就地闭环）：[3.2b_scheduler_l1_lld.md](../sw/compiler/docs/3.2b_scheduler_l1_lld.md)** | Iter-1 已交付 · **v1.3 红队 `PASS`** |
 | | **`3.2c` 代码生成与打包子 Agent** | `pipe_scheduler`（5 管道同步 + 16 槽着色 + 向量时钟死锁校验）、`csr_optimizer`、`codegen`（`SSOT` 驱动编码/反汇编/体检）与 `.npub` 打包 | `sw/compiler/backend/`（后段）& `sw/compiler/ir/` | **[第二章 · 2.4.3 节](#243-代码生成与打包子-agentpass-565-管道同步csr-优化与-ssot-编码)**<br>**独立详设（v1.3 就地闭环）：[3.2c_codegen_npub_lld.md](../sw/compiler/docs/3.2c_codegen_npub_lld.md)** | Iter-1 已交付 · **v1.3 红队 `PASS`** |
-| **3.3 Host CPU 侧软件**（1 席） | **Host 驱动、Runtime 与推理框架扩展 Agent** | Job-Level 用户态 `NpuHal`（三后端 + 未来 DRM 无缝演进）、`.npub` 加载器、动态 `seq_pos` 注入、CPU Fallback 算子及推理框架薄适配 | `sw/runtime/` | **[第三章](#三-33-host-cpu-侧软件1-席用户态-halruntime-调度与推理框架演进)**<br>详设：[p1_runtime_hal_lld.md](../sw/runtime/docs/p1_runtime_hal_lld.md) | Iter-1 已交付（详设待按 v1.2 重构） |
+| **3.3 Host CPU 侧软件**（1 席） | **Host 驱动、Runtime 与推理框架扩展 Agent** | Job-Level 用户态 `NpuHal`（三后端 + 未来 DRM 无缝演进）、`.npub` 加载器、**板端 C/C++ Runtime SDK 客户集成手册与 `npu_mlp_smoke` CLI 工具**、动态 `seq_pos` 注入及 CPU Fallback | `sw/runtime/` | **[第三章](#三-33-host-cpu-侧软件1-席用户态-halruntime-调度与推理框架演进)**<br>**独立详设（v1.3 就地闭环 + 板端 C SDK 用户指南）：[p1_runtime_hal_lld.md](../sw/runtime/docs/p1_runtime_hal_lld.md)** | Iter-1 已交付 · **v1.3 完备标杆** |
 
 ### 0.1 软件栈的“两翼分工”总览（Level 1）
 
@@ -192,7 +192,7 @@ class TileSpec:
 | **基础矩阵与激活** | `gemm_int8` / `bias_relu` / `res_add` | `TMA_LOAD_2D` + `MXU_GEMM` + `PPU_STORE` | `Iter-1` | 0 ULP vs. PV；稳态 MFU ≥ 55% | `待 Iter-1 填充` |
 | **视觉 CNN** | `conv2d_im2col` / `dwconv_vec` / `resize_bilinear` | `TMA_LOAD_IM2COL` / `VEC_FMA` / `TMA_RESIZE` | `Iter-2A` | 0 ULP vs. PV；YOLOv8s 主干 ≥ 55% | `待 Iter-2A 填充` |
 | **LLM 线性与量化** | `linear_w4a8_prefill` / `linear_w4a8_gemv_decode` | `MXU_GEMM(W4A8, gemv_fold)` + `PPU_STORE` | `Iter-2B` | 0 ULP vs. PV；Decode 带宽利用率 ≥ 80% | `待 Iter-2B 填充` |
-| **LLM 注意力与非线性** | `flash_attn_online_softmax` / `rmsnorm` / `rope` / `swiglu` | `ACC_RESCALE` + `VEC_REDUCE` + `VEC_SFU` + `VEC_PERM` + `TMA_KV_APPEND` | `Iter-2B` | 符合 `attention_numerical_v1.md` 容差 | `待 Iter-2B 填充` |
+| **LLM 注意力与非线性** | `flash_attn_online_softmax` / `rmsnorm` / `rope` / `swiglu` | `ACC_RESCALE` + `VEC_REDUCE` + `VEC_SFU` + `VEC_PERM` + `TMA_KV_APPEND` | `Iter-2B` | 符合 `npu_isa_v1.md` / `npu_isa_v1.jsonc` 数值容差 | `待 Iter-2B 填充` |
 | **20T 集群通信** | `l2_allreduce_tp4` | `TMA_STORE/LOAD(L2)` + `BARRIER` + `VEC_ADD` | `Iter-3B` | 4 核与单核参考 Bit-Exact 一致 | `待 Iter-3B 填充` |
 
 ### 1.4 下一步工作计划（`3.1 NPU 算子库`）

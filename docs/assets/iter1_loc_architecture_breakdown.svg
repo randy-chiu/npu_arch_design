@@ -15,60 +15,60 @@
   </defs>
   <rect class="bg" x="0" y="0" width="1240" height="1246" rx="12"/>
   <text class="title" x="32" y="38">Edge-AI NPU Iter-1 软硬件逻辑模块有效代码量（LOC）架构分布总览</text>
-  <text class="subtitle" x="32" y="60">由 scripts/count_loc.py 实测自动生成 · 全仓有效代码合计 35,636 LOC（不含空行与单行注释，含硬件 RTL/FPGA、软件全栈、独立验证/CA 与 SSOT/工具链）</text>
+  <text class="subtitle" x="32" y="60">由 scripts/count_loc.py 实测自动生成 · 全仓有效代码合计 36,307 LOC（不含空行与单行注释，含硬件 RTL/FPGA、软件全栈、独立验证/CA 与 SSOT/工具链）</text>
   <rect class="card" x="28" y="76" width="1184" height="96" rx="10"/>
   <text class="sec-title" x="46" y="100">顶层四大架构域代码占比（硬件 vs 软件 vs 验证与建模 vs 架构/工程脚手架）</text>
-  <rect x="46.0" y="112" width="171.5" height="26" fill="#1d4ed8"/>
-  <text class="seg-lbl" x="131.7" y="129" text-anchor="middle">14.9%</text>
+  <rect x="46.0" y="112" width="168.3" height="26" fill="#1d4ed8"/>
+  <text class="seg-lbl" x="130.2" y="129" text-anchor="middle">14.7%</text>
   <rect x="46" y="149" width="12" height="12" rx="3" fill="#1d4ed8"/>
-  <text class="legend" x="64" y="159">硬件RTL+FPGA: 5,323 LOC (14.9%, 23文件)</text>
-  <rect x="217.5" y="112" width="451.7" height="26" fill="#0f766e"/>
-  <text class="seg-lbl" x="443.3" y="129" text-anchor="middle">39.3%</text>
+  <text class="legend" x="64" y="159">硬件RTL+FPGA: 5,323 LOC (14.7%, 23文件)</text>
+  <rect x="214.3" y="112" width="443.3" height="26" fill="#0f766e"/>
+  <text class="seg-lbl" x="436.0" y="129" text-anchor="middle">38.6%</text>
   <rect x="334" y="149" width="12" height="12" rx="3" fill="#0f766e"/>
-  <text class="legend" x="352" y="159">软件全栈: 14,021 LOC (39.3%, 58文件)</text>
-  <rect x="669.2" y="112" width="443.1" height="26" fill="#7c3aed"/>
-  <text class="seg-lbl" x="890.7" y="129" text-anchor="middle">38.6%</text>
+  <text class="legend" x="352" y="159">软件全栈: 14,021 LOC (38.6%, 58文件)</text>
+  <rect x="657.6" y="112" width="452.7" height="26" fill="#7c3aed"/>
+  <text class="seg-lbl" x="884.0" y="129" text-anchor="middle">39.4%</text>
   <rect x="622" y="149" width="12" height="12" rx="3" fill="#7c3aed"/>
-  <text class="legend" x="640" y="159">独立验证+CA: 13,755 LOC (38.6%, 47文件)</text>
-  <rect x="1112.3" y="112" width="81.7" height="26" fill="#b45309"/>
+  <text class="legend" x="640" y="159">独立验证+CA: 14,316 LOC (39.4%, 48文件)</text>
+  <rect x="1110.3" y="112" width="83.7" height="26" fill="#b45309"/>
   <rect x="910" y="149" width="12" height="12" rx="3" fill="#b45309"/>
-  <text class="legend" x="928" y="159">SSOT+脚本: 2,537 LOC (7.1%, 9文件)</text>
+  <text class="legend" x="928" y="159">SSOT+脚本: 2,647 LOC (7.3%, 10文件)</text>
   <rect class="card" x="28" y="188" width="1184" height="380" rx="10"/>
   <rect x="28" y="188" width="6" height="380" rx="3" fill="#1d4ed8"/>
-  <text class="sec-title" x="46" y="214">硬件芯片与 FPGA（RTL + Bring-up） — 小计 5,323 LOC（占全仓 14.9%）</text>
-  <text class="lbl" x="46" y="249">2.1 Core Frontend (译码/循环/AGU/CSR/Event)</text>
+  <text class="sec-title" x="46" y="214">硬件芯片与 FPGA（RTL + Bring-up） — 小计 5,323 LOC（占全仓 14.7%）</text>
+  <text class="lbl" x="46" y="249">2.1a Core Frontend (译码/循环/AGU/CSR/Event)</text>
   <rect class="bar-bg" x="448" y="234" width="576" height="20" rx="4"/>
   <rect x="448" y="234" width="176.0" height="20" rx="4" fill="#1d4ed8" fill-opacity="0.88"/>
   <text class="val" x="1038" y="249">1,066 LOC (20.0%, 2f)</text>
-  <text class="lbl" x="46" y="281">2.2 SoC Top &amp; KV260 Wrapper (集成/CDC)</text>
+  <text class="lbl" x="46" y="281">2.2 SoC Top &amp; KV260 Wrapper (集成/CDC/PPA)</text>
   <rect class="bar-bg" x="448" y="266" width="576" height="20" rx="4"/>
   <rect x="448" y="266" width="142.8" height="20" rx="4" fill="#1d4ed8" fill-opacity="0.88"/>
   <text class="val" x="1038" y="281">865 LOC (16.3%, 3f)</text>
-  <text class="lbl" x="46" y="313">2.1 TMA_LD/ST (2D DMA/4KB拆包/L1拷贝)</text>
+  <text class="lbl" x="46" y="313">2.1b TMA_LD/ST (2D DMA/4KB拆包/L1拷贝)</text>
   <rect class="bar-bg" x="448" y="298" width="576" height="20" rx="4"/>
   <rect x="448" y="298" width="140.7" height="20" rx="4" fill="#1d4ed8" fill-opacity="0.88"/>
   <text class="val" x="1038" y="313">852 LOC (16.0%, 2f)</text>
-  <text class="lbl" x="46" y="345">2.1 MXU &amp; Dual-Bank ACC (PHYS_K0折叠阵列)</text>
+  <text class="lbl" x="46" y="345">2.1c MXU &amp; Dual-Bank ACC (PHYS_K0折叠阵列)</text>
   <rect class="bar-bg" x="448" y="330" width="576" height="20" rx="4"/>
   <rect x="448" y="330" width="88.8" height="20" rx="4" fill="#1d4ed8" fill-opacity="0.88"/>
   <text class="val" x="1038" y="345">538 LOC (10.1%, 2f)</text>
-  <text class="lbl" x="46" y="377">2.1 PPU (融合Bias/Requant/Act/Res)</text>
+  <text class="lbl" x="46" y="377">2.1c PPU (融合Bias/Requant/Act/Res)</text>
   <rect class="bar-bg" x="448" y="362" width="576" height="20" rx="4"/>
   <rect x="448" y="362" width="67.4" height="20" rx="4" fill="#1d4ed8" fill-opacity="0.88"/>
   <text class="val" x="1038" y="377">408 LOC (7.7%, 1f)</text>
-  <text class="lbl" x="46" y="409">2.1 Global CSU (MMIO/IRQ/PMU/软复位)</text>
+  <text class="lbl" x="46" y="409">2.1a Global CSU (MMIO/IRQ/PMU/软复位)</text>
   <rect class="bar-bg" x="448" y="394" width="576" height="20" rx="4"/>
   <rect x="448" y="394" width="62.8" height="20" rx="4" fill="#1d4ed8" fill-opacity="0.88"/>
   <text class="val" x="1038" y="409">380 LOC (7.1%, 1f)</text>
-  <text class="lbl" x="46" y="441">2.1 L1 Crossbar &amp; 16-Bank SRAM</text>
+  <text class="lbl" x="46" y="441">2.1b L1 Crossbar &amp; 16-Bank SRAM</text>
   <rect class="bar-bg" x="448" y="426" width="576" height="20" rx="4"/>
   <rect x="448" y="426" width="57.0" height="20" rx="4" fill="#1d4ed8" fill-opacity="0.88"/>
   <text class="val" x="1038" y="441">345 LOC (6.5%, 2f)</text>
-  <text class="lbl" x="46" y="473">2.1 Vector ALU (16-lane SIMD/标量)</text>
+  <text class="lbl" x="46" y="473">2.1c Vector ALU (16-lane SIMD/标量)</text>
   <rect class="bar-bg" x="448" y="458" width="576" height="20" rx="4"/>
   <rect x="448" y="458" width="54.2" height="20" rx="4" fill="#1d4ed8" fill-opacity="0.88"/>
   <text class="val" x="1038" y="473">328 LOC (6.2%, 1f)</text>
-  <text class="lbl" x="46" y="505">2.x RTL SSOT Headers &amp; Common Pkg</text>
+  <text class="lbl" x="46" y="505">2.1 RTL SSOT Headers &amp; Pinlist 总览</text>
   <rect class="bar-bg" x="448" y="490" width="576" height="20" rx="4"/>
   <rect x="448" y="490" width="44.9" height="20" rx="4" fill="#1d4ed8" fill-opacity="0.88"/>
   <text class="val" x="1038" y="505">272 LOC (5.1%, 3f)</text>
@@ -78,7 +78,7 @@
   <text class="val" x="1038" y="537">269 LOC (5.1%, 6f)</text>
   <rect class="card" x="28" y="586" width="1184" height="316" rx="10"/>
   <rect x="28" y="586" width="6" height="316" rx="3" fill="#0f766e"/>
-  <text class="sec-title" x="46" y="612">软件全栈（算子 + 编译器 + Runtime/HAL） — 小计 14,021 LOC（占全仓 39.3%）</text>
+  <text class="sec-title" x="46" y="612">软件全栈（算子 + 编译器 + Runtime/HAL） — 小计 14,021 LOC（占全仓 38.6%）</text>
   <text class="lbl" x="46" y="647">3.2a 编译器·前端与量化 (ONNX/融合/量化)</text>
   <rect class="bar-bg" x="448" y="632" width="576" height="20" rx="4"/>
   <rect x="448" y="632" width="520.2" height="20" rx="4" fill="#0f766e" fill-opacity="0.88"/>
@@ -113,33 +113,33 @@
   <text class="val" x="1038" y="871">612 LOC (4.4%, 8f)</text>
   <rect class="card" x="28" y="920" width="1184" height="284" rx="10"/>
   <rect x="28" y="920" width="6" height="284" rx="3" fill="#7c3aed"/>
-  <text class="sec-title" x="46" y="946">独立验证与周期建模（PV + CA + L1/L2/L3 QA） — 小计 13,755 LOC（占全仓 38.6%）</text>
+  <text class="sec-title" x="46" y="946">独立验证与周期建模（PV + CA + L1/L2/L3 QA） — 小计 14,316 LOC（占全仓 39.4%）</text>
   <text class="lbl" x="46" y="981">1.4 周期精确 CA Model (PPA 守护者)</text>
   <rect class="bar-bg" x="448" y="966" width="576" height="20" rx="4"/>
   <rect x="448" y="966" width="576.0" height="20" rx="4" fill="#7c3aed" fill-opacity="0.88"/>
-  <text class="val" x="1038" y="981">3,488 LOC (25.4%, 10f)</text>
+  <text class="val" x="1038" y="981">3,488 LOC (24.4%, 10f)</text>
   <text class="lbl" x="46" y="1013">4.1 L1 UT / SimBackend 桥接 / AXI4检查器</text>
   <rect class="bar-bg" x="448" y="998" width="576" height="20" rx="4"/>
   <rect x="448" y="998" width="437.3" height="20" rx="4" fill="#7c3aed" fill-opacity="0.88"/>
-  <text class="val" x="1038" y="1013">2,648 LOC (19.3%, 7f)</text>
-  <text class="lbl" x="46" y="1045">4.1 Bit-Exact PV Model &amp; IPC Worker</text>
+  <text class="val" x="1038" y="1013">2,648 LOC (18.5%, 7f)</text>
+  <text class="lbl" x="46" y="1045">4.4 Sys &amp; E2E QA (磁盘ONNX-&gt;C Runtime/Bundle)</text>
   <rect class="bar-bg" x="448" y="1030" width="576" height="20" rx="4"/>
-  <rect x="448" y="1030" width="359.3" height="20" rx="4" fill="#7c3aed" fill-opacity="0.88"/>
-  <text class="val" x="1038" y="1045">2,176 LOC (15.8%, 8f)</text>
-  <text class="lbl" x="46" y="1077">4.4 Sys &amp; E2E QA (Bundle/WP-15b/17a/17b)</text>
+  <rect x="448" y="1030" width="378.3" height="20" rx="4" fill="#7c3aed" fill-opacity="0.88"/>
+  <text class="val" x="1038" y="1045">2,291 LOC (16.0%, 9f)</text>
+  <text class="lbl" x="46" y="1077">4.1 Bit-Exact PV Model &amp; IPC Worker</text>
   <rect class="bar-bg" x="448" y="1062" width="576" height="20" rx="4"/>
-  <rect x="448" y="1062" width="285.7" height="20" rx="4" fill="#7c3aed" fill-opacity="0.88"/>
-  <text class="val" x="1038" y="1077">1,730 LOC (12.6%, 8f)</text>
+  <rect x="448" y="1062" width="359.3" height="20" rx="4" fill="#7c3aed" fill-opacity="0.88"/>
+  <text class="val" x="1038" y="1077">2,176 LOC (15.2%, 8f)</text>
   <text class="lbl" x="46" y="1109">4.1 L2 Core ISG &amp; Epoch 字节级 SCB</text>
   <rect class="bar-bg" x="448" y="1094" width="576" height="20" rx="4"/>
   <rect x="448" y="1094" width="234.0" height="20" rx="4" fill="#7c3aed" fill-opacity="0.88"/>
-  <text class="val" x="1038" y="1109">1,417 LOC (10.3%, 5f)</text>
+  <text class="val" x="1038" y="1109">1,417 LOC (9.9%, 5f)</text>
   <text class="lbl" x="46" y="1141">4.2 独立 FP64 Kernel QA</text>
   <rect class="bar-bg" x="448" y="1126" width="576" height="20" rx="4"/>
   <rect x="448" y="1126" width="197.3" height="20" rx="4" fill="#7c3aed" fill-opacity="0.88"/>
-  <text class="val" x="1038" y="1141">1,195 LOC (8.7%, 4f)</text>
+  <text class="val" x="1038" y="1141">1,195 LOC (8.3%, 4f)</text>
   <text class="lbl" x="46" y="1173">4.3 编译器 QA (融合/量化/23类负面注入)</text>
   <rect class="bar-bg" x="448" y="1158" width="576" height="20" rx="4"/>
   <rect x="448" y="1158" width="181.8" height="20" rx="4" fill="#7c3aed" fill-opacity="0.88"/>
-  <text class="val" x="1038" y="1173">1,101 LOC (8.0%, 5f)</text>
+  <text class="val" x="1038" y="1173">1,101 LOC (7.7%, 5f)</text>
 </svg>

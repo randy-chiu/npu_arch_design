@@ -248,7 +248,8 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | **`2026-12-18`（v1.2 打样 · 编译器 `3.2a/3.2b/3.2c` 独立席位 Human-First 详设重构）** | `3.2a` + `3.2b` + `3.2c`（3 独立 Worktree）+ `5.1` 红队 + PM | • 按 `1 席位 = 1 独立 Agent = 1 独立详设` 在 3 个独立 Worktree 完成初版 v1.2 重构并通过独立红队首次复核；同期完成按域归档改造（各模块详设就近挂入所属顶层总设文档的顶部子导航条与左侧边栏） | 转入零基础友好升级与总体架构补齐 |
 | **`2026-12-18`（编译器零基础友好 4 篇详设全套闭环 + 软硬件抽象层代码量架构图表）** | `3.2` 总览 + `3.2a/3.2b/3.2c`（4 独立 Worktree）+ `5.1` 红队 + PM | • 针对用户“零基础初学者友好 + 先讲整体再拆 3 模块 + 讲透与算子库关系 + 端到端案例串联”要求，4 个独立 Worktree 交付完整 4 篇套组：[3.2_compiler_overview_lld.md](../sw/compiler/docs/3.2_compiler_overview_lld.md)（`0.00%` 代码）、[3.2a_frontend_quant_lld.md](../sw/compiler/docs/3.2a_frontend_quant_lld.md)（`3.94%`）、[3.2b_scheduler_l1_lld.md](../sw/compiler/docs/3.2b_scheduler_l1_lld.md)（`2.91%`）、[3.2c_codegen_npub_lld.md](../sw/compiler/docs/3.2c_codegen_npub_lld.md)（`5.65%`），并正式退役旧合班稿 `p1_compiler_lld.md`<br>• 独立只读 `5.1 红队` 实跑复验 2-Layer MLP 全链数值、4 条 64-bit 机器码与双 CRC32（`0xA925CAEB`/`0x269A6466`）100% 位精确吻合，出具 **`PASS`**（0 P0 / 0 P1）<br>• 升级 `scripts/count_loc.py --arch --svg`，产出软硬件 4 大架构域 + 28 个逻辑子模块抽象代码量统计表与架构分布图 [iter1_loc_architecture_breakdown.svg](assets/iter1_loc_architecture_breakdown.svg) | 已闭环，转入验证充分度根因复盘与补强 |
 | **`2026-12-18`（v1.3 验证充分度规则沉淀 + 5 路 Worktree 全栈补测 + 捕获修复 7 个真实隐藏缺陷）** | 用户 + PM + 5 独立 Worktree（`4.1 DV` / `4.2–4.4 QA` / `3.2 Dev` / `3.3 Dev` / `2.1 RTL`）+ `5.1` 红队 | • **根因沉淀（v1.3 铁律）**：将“反全绿即充分、RTL 代码覆盖率实测上墙、100% 活性 ISA 与微架构特性 RTL 命中、严禁 PV-Only 硬件异常、按模块隔离 L1 UT”写入 `AGENTS.md`（v1.3）、`agents/README.md` 与 `0.1/4.1–4.4/5.1` 角色手册<br>• **多团队并行补测实打实挖出并闭环 7 个真实隐藏缺陷**：① `4.1` 盲测捕获 **2 个 P0 RTL AXI 永久死锁 Bug**（`BUG-RTL-01`、`BUG-RTL-02`），由 `2.1 chip-rtl` 闭环修复并清零 `inst_mem` 32K FF 展开（`core_frontend` cells `-73.1%`）；② `3.2` 编译器白盒单测捕获并修复 **5 个内部缺陷**；③ `3.3` 补齐 `npu_mlp_smoke` CLI 与 `udmabuf0` `dma_lock`；④ `4.2–4.4` 达成 `23/23` 错误码、`56` 次真实 RTL 算子矩阵、`48b >4GB` 与多模型零串扰全绿 | 已闭环，转入文档内容完整性 6 条标准升级 |
-| **`2026-12-18`（内容完整性 6 条标准沉淀 + 客户视角 `npuc` 可配置量化 CLI + 编译器 4 篇就地闭环重构 + HTML Mermaid/表格修复）** | 用户 + PM + 5 独立 Worktree（`compiler-quant-cli` + `3.2/3.2a/3.2b/3.2c`）+ `5.1` 红队 | • **规则与渲染器根治**：将**内容完整性 6 条标准**（客户/研发双视角、按子问题就地闭环拒绝友商表与做法割裂、具象 IR 实例、`(M,K,N)` 统一与两级分块/异步时间轴零跳步、去“初学者”说教字眼、HTML 所见即所得校验）写入 `agents/README.md` 与 `5.1` 红队清单；修复 `render_docs_html.py` 中 `:-:` 表格及 `autolink_glossary_terms` 向 `<div class="mermaid">` 误注入 `<a>` 标签导致 Mermaid 语法报错的根因，并在 `check_workflow.py` 新增自动拦截门禁<br>• **客户可配置量化与 `npuc` CLI 落地**：`sw/compiler/` 完整实现用户拍板的 `--wgt-quant {per_channel,per_tensor}`、`--act-quant {symmetric,asymmetric}`、`--calib-method {mse,percentile,minmax}`、QAT `QDQ` 预量化直通、`--report-json` 与 `npuc inspect / disasm`（`66/66` 白盒单测 + `24/24` QA 全绿，全仓 **`166/166 PASS`**）<br>• **编译器 4 篇详设按完整性标准重构并通过独立红队 `PASS`（0 P0 / 0 P1）**：新增客户使用手册、具象化全链路 IR 实例、统一 `(M,K,N)`、消除 `3.2a/b/c` 友商对比与我方算法跨章割裂、清零全部说教字眼、24 幅 Mermaid 与全部 HTML 表格 100% 正常渲染 | **待用户审阅编译器 4 篇完备详设与 `npuc` CLI**，确认后推进其余模块详设重构或启动 `Iter-2A` |
+| **`2026-12-18`（内容完整性 6 条标准沉淀 + 客户视角 `npuc` 可配置量化 CLI + 编译器 4 篇就地闭环重构 + HTML Mermaid/表格修复）** | 用户 + PM + 5 独立 Worktree（`compiler-quant-cli` + `3.2/3.2a/3.2b/3.2c`）+ `5.1` 红队 | • **规则与渲染器根治**：将**内容完整性 6 条标准**（客户/研发双视角、按子问题就地闭环拒绝友商表与做法割裂、具象 IR 实例、`(M,K,N)` 统一与两级分块/异步时间轴零跳步、去“初学者”说教字眼、HTML 所见即所得校验）写入 `agents/README.md` 与 `5.1` 红队清单；修复 `render_docs_html.py` 中 `:-:` 表格及 `autolink_glossary_terms` 向 `<div class="mermaid">` 误注入 `<a>` 标签导致 Mermaid 语法报错的根因，并在 `check_workflow.py` 新增自动拦截门禁<br>• **客户可配置量化与 `npuc` CLI 落地**：`sw/compiler/` 完整实现用户拍板的 `--wgt-quant {per_channel,per_tensor}`、`--act-quant {symmetric,asymmetric}`、`--calib-method {mse,percentile,minmax}`、QAT `QDQ` 预量化直通、`--report-json` 与 `npuc inspect / disasm`（`66/66` 白盒单测 + `24/24` QA 全绿，全仓 **`166/166 PASS`**）<br>• **编译器 4 篇详设按完整性标准重构并通过独立红队 `PASS`（0 P0 / 0 P1）**：新增客户使用手册、具象化全链路 IR 实例、统一 `(M,K,N)`、消除 `3.2a/b/c` 友商对比与我方算法跨章割裂、清零全部说教字眼、24 幅 Mermaid 与全部 HTML 表格 100% 正常渲染 | 已闭环，转入全仓其余模块详设 v1.3 重构与磁盘 `.onnx → 板级 C Runtime` E2E 升级 |
+| **`2026-12-18`（PM 治理审视升级 + 6 大对客模块客户指南 + 全仓其余 13 篇模块详设 v1.3 重构 + 磁盘 `.onnx → 板端 Host C Runtime` E2E 闭环）** | 用户 + PM + 7 独立 Worktree（`3.1` / `3.3` / `1.4+2.3` / `2.1a+b` / `2.1c+2.2` / `4.1–4.3` / `4.4 E2E`）+ `5.1` 红队 | • **PM 体系自检与治理升级**：① 拆分 `2.1` 单席瓶颈为 **`2.1a/2.1b/2.1c` 三并行物理子席位** 并增加 `1.1–1.3` Stage 1 架构会签职责；② 增设 **表 1-2 全栈交付物消费者画像矩阵**，识别全仓 **6 大面向外部客户/集成方交付的模块**（`3.2` 编译器、`3.3` 板端 C Runtime SDK、`3.1` 自定义算子微核 SDK、`2.3` KV260 硬件评估套件、`2.2` SoC 硬件 IP 核、`1.4` 离线性能剖析器）；③ 拆分 **`G2-Sim`（本地仿真/覆盖率/Yosys 准出）** 与 **`G2-Board`（Vivado + KV260 实板准出）** 双门禁，清理表 2-1 与 `agents/` 中全部历史虚构路径（`numerical_v1.md` 等），新增一键回归入口 `scripts/run_all_tests.py` 与表 5-7 缺陷账本<br>• **真磁盘 `.onnx → npuc CLI → 板端 Host CPU C Runtime` 全栈 E2E 落地（`WP-17a`）**：落盘真实 `.onnx` 模型文件（`verif/e2e/fixtures/mlp2_16x64x64_res.onnx`、`mlp2_13x48x48_tail.onnx`），由 `npuc compile` CLI 编译产出 `.npub`，直接交由板端 Host CPU C Runtime（`npu_mlp_smoke` 与 `libnpu_runtime` C API）加载执行，实测 **`PVBackend == SimBackend(K0=8) == SimBackend(K0=2) == INT8 Golden` 0-ULP（余弦 `>= 0.99997`）**，`verif/e2e` **`12/12 PASS`**<br>• **全仓其余 13 篇模块详设 100% 升级至 v1.3 完备标杆**：重构/拆分 `1.4`、`2.1` 总览 + `2.1a/2.1b/2.1c`、`2.2`、`2.3`、`3.1`、`3.3`、`4.1/4.2/4.3/4.4`（退役合班旧稿 `p1_verif_lld.md`），全仓 **17 篇 LLD/MAS** 源码占比全部压缩至 **`0.00% ~ 6.75%`**，6 大对客模块全部配备独立客户使用手册 | **`Iter-1 (G2-Sim)` 100% 完结**，待用户审阅确认后启动 `Iter-2A`（视觉 CNN / YOLOv8s）或购入 KV260 执行 `G2-Board` |
 
 ### 5.2 每轮迭代结束后的量化复盘标准（一图还原 + 问题剖析 + 团队对比）
 
@@ -303,76 +304,76 @@ xychart-beta
 
 #### （4）每轮迭代各模块代码量（LOC）与软硬件逻辑架构抽象分布（由 `python3 scripts/count_loc.py --arch --svg` 实测生成）
 
-![图 5-1：Edge-AI NPU Iter-1 软硬件逻辑模块有效代码量架构分布总览（总计 34,550 有效 LOC · 137 源码文件 · 9,064 有效文档行）](assets/iter1_loc_architecture_breakdown.svg)
+![图 5-1：Edge-AI NPU Iter-1 软硬件逻辑模块有效代码量架构分布总览（总计 36,307 有效 LOC · 139 源码文件 · 52 篇设计文档共 9,978 有效文档行）](assets/iter1_loc_architecture_breakdown.svg)
 
-> **架构视角代码结构核心解读（v1.3 验证补强后实测）**：
-> - **验证/建模代码量（`13,755 LOC`，39.8%）达到芯片 RTL+FPGA 代码量（`5,323 LOC`，15.4%）的 `2.58×`**，其中直接压测 RTL 的 `L1 UT + L2 ISG` 从 `1,855 LOC` 跃升至 **`4,065 LOC`（`+119%`）**，并实打实将 RTL 实测 **Line Coverage 拉至 `85.31%`、19/19 ISA 100% 命中、6/6 硬件异常双端 100% 闭环**。
-> - **软件全栈（`12,963 LOC`，37.5%）与硬件解耦极清晰**：其中 `3.2 编译器` 四块合计 `6,395 LOC`（含 63 个白盒自测）、`3.3 Host Runtime/HAL` 合计 `4,958 LOC`（含 `npu_mlp_smoke` 与 ASan+UBSan 全边界单测）、`3.1 算子库` 合计 `1,610 LOC`。
-> - **硬件 RTL（`5,054 LOC`）高度紧凑**：`Core Frontend (1,066)` + `SoC Top/Wrapper (865)` + `TMA_LD/ST (852)` 合计占硬件代码 `52.3%`，且修复 `inst_mem` 同步 BRAM 后 `core_frontend` Yosys 单元数直降 **`-73.1%`**（0 警告、0 Latch）。
+> **架构视角代码结构核心解读（v1.3 全仓详设重构与真 ONNX→Host C Runtime E2E 收口实测）**：
+> - **验证/建模代码量（`14,316 LOC`，39.4%）达到芯片 RTL+FPGA 代码量（`5,323 LOC`，14.7%）的 `2.69×`**，其中直接压测 RTL 的 `L1 UT + L2 ISG` 达 **`4,065 LOC`**，`4.4 E2E QA`（含真实 `.onnx` 磁盘夹具 + `npuc` CLI + 板端 C Runtime 双后端对拍）达 **`2,291 LOC`**，实测 RTL **Line Coverage `85.31%`、19/19 ISA 100% 命中、6/6 硬件异常双端 100% 闭环**。
+> - **软件全栈（`14,021 LOC`，38.6%）与硬件解耦极清晰**：其中 `3.2 编译器` 四块合计 `7,453 LOC`（含可配置 PTQ/QAT CLI 与 66 个白盒自测）、`3.3 Host Runtime/HAL` 合计 `4,958 LOC`（含 `npu_mlp_smoke` 与 ASan+UBSan 全边界单测）、`3.1 算子库` 合计 `1,610 LOC`。
+> - **硬件 RTL（`5,054 LOC`）高度紧凑 + 全仓 52 篇文档（`9,978` 有效行）零代码倾倒**：修复 `inst_mem` 同步 BRAM 后 `core_frontend` Yosys 单元数直降 **`-73.1%`**（0 警告、0 Latch）；全仓 **17 篇模块级 LLD/MAS** 源码块占比全部控制在 **`0.00% ~ 6.75%`**。
 
-**表 5-4a（层 2）：`Iter-1`（v1.3 验证强化后）软硬件四大逻辑架构域汇总**
+**表 5-4a（层 2）：`Iter-1`（v1.3 全栈完结态）软硬件四大逻辑架构域汇总**
 
 | 逻辑架构域 | 代码文件数 | 有效代码行 (LOC) | 代码占比 | 文档文件数 | 有效文档行 |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **硬件芯片与 FPGA（RTL + Bring-up）** | 23 | 5,323 | **15.4%** | 2 | 1,035 |
-| **软件全栈（算子 + 编译器 + Runtime/HAL）** | 58 | 12,963 | **37.5%** | 6 | 3,111 |
-| **独立验证与周期建模（PV + CA + L1/L2/L3 QA）** | 47 | 13,755 | **39.8%** | 3 | 1,894 |
-| **架构 SSOT 与工程门禁脚手架（arch + scripts）** | 9 | 2,509 | **7.3%** | 34 | 3,024 |
-| **总计** | **137** | **34,550** | **100.0%** | **45** | **9,064** |
+| **硬件芯片与 FPGA（RTL + Bring-up）** | 23 | 5,323 | **14.7%** | 6 | 1,900 |
+| **软件全栈（算子 + 编译器 + Runtime/HAL）** | 58 | 14,021 | **38.6%** | 6 | 3,233 |
+| **独立验证与周期建模（PV + CA + L1/L2/L3 QA）** | 48 | 14,316 | **39.4%** | 6 | 1,732 |
+| **架构 SSOT 与工程门禁脚手架（arch + scripts）** | 10 | 2,647 | **7.3%** | 34 | 3,113 |
+| **总计** | **139** | **36,307** | **100.0%** | **52** | **9,978** |
 
-**表 5-4b（层 3）：`Iter-1`（v1.3 验证强化后）软硬件各逻辑子模块抽象明细（28 个逻辑模块）**
+**表 5-4b（层 3）：`Iter-1`（v1.3 全栈完结态）软硬件各逻辑子模块抽象明细（28 个逻辑模块）**
 
 | 归属域 | 逻辑子模块 | 代码文件数 | 有效代码行 (LOC) | 域内占比 | 有效文档行 |
 | :---: | :--- | :---: | :---: | :---: | :---: |
-| `HW` | `2.1` Core Frontend（译码 / 4 级循环 / AGU / Shadow CSR / Event） | 2 | 1,066 | 20.0% | 0 |
-| `HW` | `2.2` SoC Top & KV260 Wrapper（集成 / AXI 互联 / CDC） | 3 | 865 | 16.3% | 0 |
-| `HW` | `2.1` TMA_LD/ST（2D DMA / 4KB 拆包 / L1 拷贝） | 2 | 852 | 16.0% | 0 |
-| `HW` | `2.1` MXU & Dual-Bank ACC（`PHYS_K0` 参数化折叠脉动阵列） | 2 | 538 | 10.1% | 0 |
-| `HW` | `2.1` PPU（融合 Bias / Requant / Act / Residual） | 1 | 408 | 7.7% | 0 |
-| `HW` | `2.1` Global CSU（AXI-Lite MMIO / IRQ / PMU / 软复位） | 1 | 380 | 7.1% | 0 |
-| `HW` | `2.1` L1 Crossbar & 16-Bank SRAM | 2 | 345 | 6.5% | 0 |
-| `HW` | `2.1` Vector ALU（16-lane SIMD / 标量运算） | 1 | 328 | 6.2% | 0 |
-| `HW` | `2.x` RTL SSOT Headers & Common Pkg（自动生成真源） | 3 | 272 | 5.1% | 734 |
-| `HW` | `2.3` FPGA KV260（Tcl / XDC / DTS / 上板脚本） | 6 | 269 | 5.1% | 301 |
-| `SW` | `3.2a` 编译器 · 前端与量化（ONNX / 切分 / 融合 / 量化 / 白盒单测） | 9 | 2,335 | 18.0% | 381 |
-| `SW` | `3.3` Host HAL 三后端（PV / Sim / UIO / CSU Helper） | 10 | 2,328 | 18.0% | 0 |
-| `SW` | `3.2c` 编译器 · 代码生成与静态门禁（`.npub` / CLI / 同步 / 白盒单测） | 10 | 2,230 | 17.2% | 830 |
-| `SW` | `3.3` Host Runtime 单测与 Mock（ASan+UBSan 全边界） | 3 | 1,633 | 12.6% | 0 |
-| `SW` | `3.1` NPU 算子微内核模板库（`sw/kernels/`） | 6 | 1,610 | 12.4% | 522 |
-| `SW` | `3.2b` 编译器 · 调度与 L1 规划（Tiler / 分形 / Arena / 白盒单测） | 6 | 1,218 | 9.4% | 481 |
-| `SW` | `3.3` Host Runtime 核心与板端 CLI（`.npub` / CRC32 / `npu_mlp_smoke`） | 6 | 997 | 7.7% | 897 |
-| `SW` | `3.2` 编译器冻结 IR 契约（`sw/compiler/ir/`） | 8 | 612 | 4.7% | 0 |
-| `VERIF` | `1.4` 周期精确 CA Model（PPA 守护者） | 10 | 3,488 | 25.4% | 999 |
-| `VERIF` | `4.1` L1 UT / SimBackend 桥接 / AXI4 检查器 / 覆盖率驱动 | 7 | 2,648 | 19.3% | 0 |
-| `VERIF` | `4.1` Bit-Exact PV Model & IPC Worker | 8 | 2,176 | 15.8% | 0 |
-| `VERIF` | `4.4` Sys & E2E QA（Bundle / 48b / 多模型 / 软复位恢复） | 8 | 1,730 | 12.6% | 895 |
-| `VERIF` | `4.1` L2 Core ISG（4 模板全 19 ISA + 6/6 双端异常）& SCB | 5 | 1,417 | 10.3% | 0 |
-| `VERIF` | `4.2` 独立 FP64 Kernel QA（双折叠态 56 次 RTL 矩阵） | 4 | 1,195 | 8.7% | 0 |
-| `VERIF` | `4.3` 编译器 QA（融合 / 量化 / 23/23 全量错误码负面注入） | 5 | 1,101 | 8.0% | 0 |
-| `INFRA` | `0.x` 工程自动化与门禁脚本（`scripts/`） | 7 | 2,178 | 86.8% | 0 |
-| `INFRA` | `1.x` 硬件 SSOT 配置与 ISA 规范（`arch/`） | 2 | 331 | 13.2% | 563 |
-| `INFRA` | `0.x` 顶层主干设计文档与角色手册（`docs/`, `agents/`） | 0 | 0 | 0.0% | 2,351 |
+| `HW` | `2.1a` Core Frontend（译码 / 4 级循环 / AGU / Shadow CSR / Event） | 2 | 1,066 | 20.0% | 282 |
+| `HW` | `2.2` SoC Top & KV260 Wrapper（集成 / AXI 互联 / CDC / PPA） | 3 | 865 | 16.3% | 352 |
+| `HW` | `2.1b` TMA_LD/ST（2D DMA / 4KB 拆包 / L1 拷贝） | 2 | 852 | 16.0% | 229 |
+| `HW` | `2.1c` MXU & Dual-Bank ACC（`PHYS_K0` 参数化折叠脉动阵列） | 2 | 538 | 10.1% | 455 |
+| `HW` | `2.1c` PPU（融合 Bias / Requant / Act / Residual） | 1 | 408 | 7.7% | 0 |
+| `HW` | `2.1a` Global CSU（AXI-Lite MMIO / IRQ / PMU / 软复位） | 1 | 380 | 7.1% | 0 |
+| `HW` | `2.1b` L1 Crossbar & 16-Bank SRAM | 2 | 345 | 6.5% | 0 |
+| `HW` | `2.1c` Vector ALU（16-lane SIMD / 标量运算） | 1 | 328 | 6.2% | 0 |
+| `HW` | `2.1` RTL SSOT Headers & Pinlist 总览（自动生成真源） | 3 | 272 | 5.1% | 252 |
+| `HW` | `2.3` FPGA KV260（Tcl / XDC / DTS / 上板脚本与客户手册） | 6 | 269 | 5.1% | 330 |
+| `SW` | `3.2a` 编译器 · 前端与量化（ONNX / QDQ / 融合 / 可配量化 / 单测） | 9 | 3,150 | 22.5% | 597 |
+| `SW` | `3.2c` 编译器 · 代码生成与静态门禁（`.npub` / `npuc` CLI / 单测） | 10 | 2,473 | 17.6% | 1,099 |
+| `SW` | `3.3` Host HAL 三后端（PV / Sim / UIO / CSU Helper） | 10 | 2,328 | 16.6% | 0 |
+| `SW` | `3.3` Host Runtime 单测与 Mock（ASan+UBSan 全边界） | 3 | 1,633 | 11.6% | 0 |
+| `SW` | `3.1` NPU 算子微内核模板库（`sw/kernels/` + 自定义算子指南） | 6 | 1,610 | 11.5% | 533 |
+| `SW` | `3.2b` 编译器 · 调度与 L1 规划（Tiler / 分形 / Arena / 单测） | 6 | 1,218 | 8.7% | 555 |
+| `SW` | `3.3` Host Runtime 核心与板端 CLI（`.npub` / CRC32 / `npu_mlp_smoke`） | 6 | 997 | 7.1% | 449 |
+| `SW` | `3.2` 编译器冻结 IR 契约（`sw/compiler/ir/`） | 8 | 612 | 4.4% | 0 |
+| `VERIF` | `1.4` 周期精确 CA Model（PPA 守护者 + `ca_model.cli` 指南） | 10 | 3,488 | 24.4% | 488 |
+| `VERIF` | `4.1` L1 UT / SimBackend 桥接 / AXI4 检查器 / 覆盖率驱动 | 7 | 2,648 | 18.5% | 0 |
+| `VERIF` | `4.4` Sys & E2E QA（磁盘 `.onnx` → `npuc` → 板级 C Runtime / Bundle） | 9 | 2,291 | 16.0% | 376 |
+| `VERIF` | `4.1` Bit-Exact PV Model & IPC Worker | 8 | 2,176 | 15.2% | 0 |
+| `VERIF` | `4.1` L2 Core ISG（4 模板全 19 ISA + 6/6 双端异常）& SCB | 5 | 1,417 | 9.9% | 346 |
+| `VERIF` | `4.2` 独立 FP64 Kernel QA（双折叠态 56 次 RTL 矩阵） | 4 | 1,195 | 8.3% | 244 |
+| `VERIF` | `4.3` 编译器 QA（融合 / 量化 / 23/23 全量错误码负面注入） | 5 | 1,101 | 7.7% | 278 |
+| `INFRA` | `0.x` 工程自动化、一键回归与门禁脚本（`scripts/`） | 8 | 2,316 | 87.5% | 0 |
+| `INFRA` | `1.x` 硬件 SSOT 配置与 ISA 规范（`arch/`） | 2 | 331 | 12.5% | 563 |
+| `INFRA` | `0.x` 顶层主干设计文档与角色手册（`docs/`, `agents/`） | 0 | 0 | 0.0% | 2,440 |
 
-**表 5-4c（层 1）：`Iter-1`（v1.3 验证强化后）按源码目录有效代码行（LOC）与文档行数明细**
+**表 5-4c（层 1）：`Iter-1`（v1.3 全栈完结态）按源码目录有效代码行（LOC）与文档行数明细**
 
 | 目录模块 | 代码文件数 | 有效代码行 (LOC) | 文档文件数 | 有效文档行 |
 | :--- | :---: | :---: | :---: | :---: |
 | 1. Arch & SSOT (`arch/`) | 2 | 331 | 3 | 563 |
-| 2. Chip RTL (`rtl/`) | 17 | 5,054 | 1 | 734 |
-| 3. FPGA Bring-up (`fpga/`) | 6 | 269 | 1 | 301 |
-| 4. NPU Kernels (`sw/kernels/`) | 6 | 1,610 | 1 | 522 |
+| 2. Chip RTL (`rtl/`) | 17 | 5,054 | 5 | 1,570 |
+| 3. FPGA Bring-up (`fpga/`) | 6 | 269 | 1 | 330 |
+| 4. NPU Kernels (`sw/kernels/`) | 6 | 1,610 | 1 | 533 |
 | 5. Compiler IR (`sw/compiler/ir/`) | 8 | 612 | 0 | 0 |
-| 6. Compiler Frontend/Midend (`sw/compiler/frontend,midend/`) | 8 | 1,576 | 0 | 0 |
-| 7. Compiler Backend, CLI, Tests & Docs (`sw/compiler/backend,...`) | 17 | 4,207 | 4 | 1,692 |
-| 8. Host Runtime & HAL (`sw/runtime/`) | 19 | 4,958 | 1 | 897 |
+| 6. Compiler Frontend/Midend (`sw/compiler/frontend,midend/`) | 8 | 2,040 | 0 | 0 |
+| 7. Compiler Backend, CLI, Tests & Docs (`sw/compiler/backend,...`) | 17 | 4,801 | 4 | 2,251 |
+| 8. Host Runtime & HAL (`sw/runtime/`) | 19 | 4,958 | 1 | 449 |
 | 9. PV Model (`verif/pv_model/`) | 8 | 2,176 | 0 | 0 |
-| 10. CA Model (`verif/ca_model/`) | 10 | 3,488 | 2 | 999 |
+| 10. CA Model (`verif/ca_model/`) | 10 | 3,488 | 2 | 488 |
 | 11. HW DV & Verilator SimBackend (`verif/ut,core_isg/`) | 12 | 4,065 | 0 | 0 |
-| 12. Kernel/Compiler/E2E QA & Docs (`verif/kernel,compiler,e2e,docs/`) | 17 | 4,026 | 1 | 895 |
-| 13. Tooling & CI (`scripts/`) | 7 | 2,178 | 0 | 0 |
-| 14. Master Docs & Playbooks (`docs/`, `agents/`) | 0 | 0 | 29 | 2,351 |
+| 12. Kernel/Compiler/E2E QA & Docs (`verif/kernel,compiler,e2e,docs/`) | 18 | 4,587 | 4 | 1,244 |
+| 13. Tooling & CI (`scripts/`) | 8 | 2,316 | 0 | 0 |
+| 14. Master Docs & Playbooks (`docs/`, `agents/`) | 0 | 0 | 29 | 2,440 |
 | Other（根目录 `AGENTS.md` / `README.md`） | 0 | 0 | 2 | 110 |
-| **合计** | **137** | **34,550** | **45** | **9,064** |
+| **合计** | **139** | **36,307** | **52** | **9,978** |
 
 #### （5）每轮迭代全栈测试用例统计与覆盖率实测总表（强制必报）
 
@@ -389,7 +390,7 @@ xychart-beta
 | **芯片 L2 多模板 ISG（`4.1 DV`）** | `verif/core_isg/test_l2_core_isg.py` | **3** | `60 K8 + 20 K2`（另 CLI 200 seeds）+ 7 异常恢复 + 3 态 X-init | **3/3 PASS** | A/B/C/D 四模板（含真并发 `TMA_LD\|\|MXU` `pp_xor` 重叠、4 级嵌套循环、`VEC` 4 算子 + `TMA_COPY_L1`），**19/19 ISA RTL 100% 命中**，**6/6 异常 + Soft-Reset 双端 `PV==RTL` 100%** |
 | **独立算子盲测（`4.2 Kernel QA`）** | `verif/kernel_qa/test_kernel_qa.py` | **8** | 56 次真实 RTL 运行 | **8/8 PASS** | 独立 FP64/`Fraction` == `PV` == `RTL(K0=8)` == `RTL(K0=2)` 0-ULP；覆盖 `k_chunks=1/2/3/5`、非对齐尾块、8/8 后处理真值表 |
 | **独立编译器盲测（`4.3 Compiler QA`）** | `verif/compiler_qa/test_*.py` | **24** | 60+ 模型/注入图 | **24/24 PASS** | **`23/23 (100%)` `CompilerError` 静态门禁错误码全命中**；尾块、`arena=0/>0` 双路径、防成环、3 次编译 SHA-256 确定性 |
-| **驱动与端到端系统 QA（`4.4 E2E`）** | `verif/e2e/test_*.py` | **12** | 30+ 跨栈对拍 | **12/12 PASS** | `48-bit >4GB` 寻址、5/5 硬件异常软复位恢复重跑、3 模型 6 轮交替零串扰、`strict_cache=1` 反向自检、真 ONNX→`.npub` 三端对拍 |
+| **驱动与端到端系统 QA（`4.4 E2E`）** | `verif/e2e/test_*.py` | **12** | 40+ 跨栈对拍 | **12/12 PASS** | **真磁盘 `.onnx` → `npuc compile` CLI → `.npub` → 板级 Host CPU C Runtime (`npu_mlp_smoke` & `libnpu_runtime`) → `PVBackend == SimBackend(K0=8/2)` 0-ULP**；`48-bit >4GB`、异常软复位自愈、多模型交替零串扰、`strict_cache=1` 毒化自检 |
 | **全仓回归总计** | **10 大测试套件** | **`166 / 166 PASS`** | **`0 FAIL / 0 SKIP`** | **100% 全绿** | **0 AXI4 协议违例 · 捕获并闭环修复 2 个 P0 RTL 死锁 + 5 个编译器隐藏缺陷** |
 
 **表 5-6：`Iter-1` Verilator 实测 RTL 代码覆盖率与硬件特性命中计分卡（`verif/ut/run_coverage.py --seeds 60 --k2-seeds 20`）**

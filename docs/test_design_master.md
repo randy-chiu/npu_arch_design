@@ -15,11 +15,11 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 | 测试团队席位 | 核心负责对象与关键交付物 | 新仓目录 | 本文档章节与模块详设（LLD）入口 | 当前状态 |
 | :--- | :--- | :--- | :--- | :---: |
-| **4.1 芯片验证（HW DV）** | **独立开发 Bit-Exact `PV Model`**；7 模块 L1 UT；L2 核级/集群 `ISG + SCB + AXI4 Checker`；Vivado `xsim` 四态抽查；`SimBackend` 桥接 | `verif/pv_model/`、`verif/ut/`、`verif/core_isg/` | **[第一章](#一-41-芯片验证hw-dv业界验证竞分6-组件选型与-l1l2-闭环平台)** · 详设：[Iter-1 验证详设](../verif/docs/p1_verif_lld.md) | Iter-1 全绿（详设待按 v1.2 拆分重构） |
-| **4.2 NPU 算子测试（Kernel QA）** | 单算子边界 Shape、非对齐尾块、极值压测；`PV` vs. 独立 FP64/`Fraction` 交叉校验（打破同源共错）；单算子 MFU 门禁 | `verif/kernel_qa/` | **[第二章](#二-42-npu-算子测试kernel-qa单算子边界压测与独立-fp64-交叉校验)** · 详设：[Iter-1 验证详设](../verif/docs/p1_verif_lld.md) | Iter-1 0-ULP 全绿（详设待按 v1.2 拆分） |
-| **4.3 编译器测试（Compiler QA）** | 图融合等价性、INT8/W4A8 量化掉点门禁、**负面注入测试**（拦截 L1 越界与 Event 死锁）、汇编往返与 Fuzzing | `verif/compiler_qa/` | **[第三章](#三-43-编译器测试compiler-qa等价性量化红线与负面注入门禁)** · 详设：[Iter-1 验证详设](../verif/docs/p1_verif_lld.md) | Iter-1 18/18 全绿（详设待按 v1.2 拆分） |
-| **4.4 驱动与系统测试（Sys & E2E QA）** | 48-bit DMA、异常与中途软复位、ARM PS–PL Cache 一致性；用统一 Test Bundle 执行 L3 端到端 Bit-Exact 验收（`PV == Verilator == KV260`） | `verif/e2e/` | **[第四章](#四-44-驱动与系统测试sys--e2e-qa用户态-hal-三端对拍与全栈端到端验收)** · 详设：[Iter-1 验证详设](../verif/docs/p1_verif_lld.md) | Iter-1 `WP-15b/17a` 全绿（详设待按 v1.2 拆分） |
-| **协同：`1.4 PPA 守护者`** | 归属架构团队，独立维护周期精确 **`CA Model`**（`verif/ca_model/`），聚焦性能/面积/功耗闭环而非功能对错 | `verif/ca_model/` | [1. 架构设计第四章](architecture_rationale_4t_20t.md#四-14-ppa-量化守护者roofline-推导ppa-预算基线与迭代闭环台账) · [Iter-1 校准报告](../verif/ca_model/iter1_ca_calibration_report.md) | 24/24 `<15%` 校准完成 |
+| **4.1 芯片验证（HW DV）** | **独立开发 Bit-Exact `PV Model`**；7 模块隔离边界 L1 UT；L2 核级四模板全 19 条 ISA `ISG + SCB + AXI4 Checker`；6/6 硬件异常+软复位 RTL 闭环；Verilator 真实行/翻转覆盖率计分卡 | `verif/pv_model/`、`verif/ut/`、`verif/core_isg/` | **[第一章](#一-41-芯片验证hw-dv业界验证竞分6-组件选型与-l1l2-闭环平台)**<br>• **独立详设**：[4.1_hw_dv_lld.md](../verif/docs/4.1_hw_dv_lld.md)<br>• **覆盖率计分卡**：`build/coverage_report/scorecard.md` | Iter-1 全绿（Line `85.31%` / Toggle `66.42%` · **v1.3 完备标杆**） |
+| **4.2 NPU 算子测试（Kernel QA）** | 单算子三维奇偶边界 Shape、非对齐尾块+64B `0xDE` 哨兵、极值压测；`PV == RTL(K0=8/2)` vs. 独立 `FP64 + Fraction` 56 组 0-ULP 交叉校验 | `verif/kernel_qa/` | **[第二章](#二-42-npu-算子测试kernel-qa单算子边界压测与独立-fp64-交叉校验)**<br>• **独立详设**：[4.2_kernel_qa_lld.md](../verif/docs/4.2_kernel_qa_lld.md) | Iter-1 `12/12`（56 组 RTL 0-ULP · **v1.3 完备标杆**） |
+| **4.3 编译器测试（Compiler QA）** | 零共享 `GraphIR` 解释器等价性、可配置 PTQ/QAT 量化红线、**`23/23 (100%)` 静态门禁负面故障注入**、汇编↔反汇编↔PV 三角双射往返 | `verif/compiler_qa/` | **[第三章](#三-43-编译器测试compiler-qa等价性量化红线与负面注入门禁)**<br>• **独立详设**：[4.3_compiler_qa_lld.md](../verif/docs/4.3_compiler_qa_lld.md) | Iter-1 `24/24`（23/23 错误码 100% 拦截 · **v1.3 完备标杆**） |
+| **4.4 驱动与系统测试（Sys & E2E QA）** | **磁盘 `.onnx` → `npuc compile` CLI → `.npub` → 板级 Host CPU C Runtime (`npu_mlp_smoke` / `libnpu_runtime`) → `PVBackend == SimBackend(K0=8/2)` 真全栈 E2E**；48-bit `>4GB` DMA、双向 Cache 毒化与中途软复位 | `verif/e2e/` | **[第四章](#四-44-驱动与系统测试sys--e2e-qa用户态-hal-三端对拍与全栈端到端验收)**<br>• **独立详设**：[4.4_sys_e2e_qa_lld.md](../verif/docs/4.4_sys_e2e_qa_lld.md) | Iter-1 `WP-15b` + `WP-17a` (`12/12`) 全绿 · **v1.3 完备标杆** |
+| **协同：`1.4 PPA 守护者`** | 归属架构团队，独立维护周期精确 **`CA Model`**（`verif/ca_model/`）与面向外部算法评估师的 `ca_model.cli` 离线剖析指南 | `verif/ca_model/` | [1. 架构设计第四章](architecture_rationale_4t_20t.md#四-14-ppa-量化守护者roofline-推导ppa-预算基线与迭代闭环台账) · [CA Model LLD](../verif/ca_model/p1_ca_model_lld.md) · [Iter-1 校准报告](../verif/ca_model/iter1_ca_calibration_report.md) | 24/24 `<15%` 校准完成 · **v1.3 完备标杆** |
 
 ### 0.1 全栈验证四项工程硬约束与三层闭环蓝图（L1 → L2 → L3）
 1. **软件背景精简团队可控**：拒绝重型商业验证模板，复用 Python 生态与自研编译/模拟资产；
@@ -40,6 +40,8 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 ---
 
 ## 一、 `4.1 芯片验证（HW DV）`：业界验证竞分、6 组件选型与 L1/L2 闭环平台
+
+> **模块独立详细设计（Human-First LLD v1.3 完备标杆）直达**：[4.1 芯片硬件验证详设（verif/docs/4.1_hw_dv_lld.md）](../verif/docs/4.1_hw_dv_lld.md)
 
 ### 1.1 职责与目标
 - **核心目标**：独立按 `ISA v1.0` 开发 Bit-Exact **`PV Model`**（黄金真值模型），搭建 L1 七模块 `cocotb` UT 与 L2 核级/集群级 `ISG + SCB` 自动化随机轰炸平台，交付 `SimBackend` DPI-C 外壳并执行 Vivado `xsim` 四态抽查，守住硬件功能与总线协议零缺陷底线。
@@ -90,7 +92,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 | **3. `TMA_LD & TMA_ST`** | `TC-HW-TMA-*` | AXI4 非对齐、跨 4KB 拆包、乱序与背压；`Im2Col` 滑窗与 Zero-Pad；`KV_APPEND` 动态自增；全双工并发 | 与 PV **Bit-Exact 100%**；零 AXI 违规 |
 | **4. `MXU`** | `TC-HW-MXU-*` | `MXU_GEMM` 多段累加与尾块；原生 `M=1` 折叠 GEMV；W4A8（`g=32/64/128`）随路反量化；双 Bank `ACC` 乒乓；`PHYS_K0=2/4/8` 一致性 | 累加结果与 PV **0 ULP 偏差** |
 | **5. `PPU`** | `TC-HW-PPU-*` | `PPU_STORE` Bias/量化/舍入饱和/激活/残差融合；`ACC_RESCALE` 原地逐行与标量缩放；反压恢复 | 与 PV **Bit-Exact 一致** |
-| **6. `Vector & SFU`** | `TC-HW-VEC-*` | 算术/`V_MASK` 无分支选择/`VEC_PERM`；FP32 树形 `VEC_REDUCE`；`VEC_SFU` 极值钳位与 `NaN/Inf`；Online Softmax/RMSNorm 微序列 | 落入 `attention_numerical_v1.md` 容差 |
+| **6. `Vector & SFU`** | `TC-HW-VEC-*` | 算术/`V_MASK` 无分支选择/`VEC_PERM`；FP32 树形 `VEC_REDUCE`；`VEC_SFU` 极值钳位与 `NaN/Inf`；Online Softmax/RMSNorm 微序列 | 落入 `npu_isa_v1.md` / `npu_isa_v1.jsonc` 数值容差 |
 | **7. `L1 Crossbar`** | `TC-HW-L1-*` | 5 管道异 Bank 零停顿并发；同 Bank 冲突公平仲裁与反压零丢数；超物理容量触发 `IRQ_L1_OOB` | 零丢数/零覆写；越界异常 100% 确定 |
 
 **表 1-4：L2 核级/集群级（含 20T Shared L2 与 PPA 性能红线）测试用例矩阵（`verif/core_isg/`）**
@@ -109,6 +111,8 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 ## 二、 `4.2 NPU 算子测试（Kernel QA）`：单算子边界压测与独立 FP64 交叉校验
 
+> **模块独立详细设计（Human-First LLD v1.3 完备标杆）直达**：[4.2 NPU 算子独立测试详设（verif/docs/4.2_kernel_qa_lld.md）](../verif/docs/4.2_kernel_qa_lld.md)
+
 ### 2.1 职责与目标
 - **核心目标**：针对 `3.1` 交付的每个 Micro-Kernel 执行独立边界压测、极值数值轰炸与单算子 MFU 门禁验收，并通过 **独立 PyTorch/NumPy FP64 参考校验** 打破“`PV Model` 与 RTL 同源共错”的盲区。
 - **权责边界**：`verif/kernel_qa/` 唯一 Owner；严禁复用 `3.1` 的算子代码或 `PV Model` 内部公式充当第三方真值。
@@ -124,16 +128,18 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 | 用例编号 | 覆盖算子与测试维度 | 独立验证手段与通过标准 |
 | :--- | :--- | :--- |
 | **`TC-E2E-OP-01`** | Conv2D / DWConv / W4A8 Linear / FlashAttention / RMSNorm / RoPE / SwiGLU 边界 Shape（非对齐尾块、奇偶通道、极值） | `PV == Verilator RTL` 严格 **0 ULP（Bit-Exact）**；单算子 MFU 达标不退化 |
-| **`TC-E2E-OP-02`** | **独立第三方 FP64 交叉校验**（含单层 Transformer Prefill + Multi-Step Decode `seq_pos=0..64`） | 与独立 PyTorch/NumPy FP64 + 独立量化规格校验器对比，误差严格落入 `attention_numerical_v1.md` 容差内 |
+| **`TC-E2E-OP-02`** | **独立第三方 FP64 交叉校验**（含单层 Transformer Prefill + Multi-Step Decode `seq_pos=0..64`） | 与独立 PyTorch/NumPy FP64 + `fractions.Fraction` 独立量化规格校验器对比，误差严格落入 `npu_isa_v1.md` / `npu_isa_v1.jsonc` 容差内（INT8 定点严格 **0 ULP**） |
 
 ### 2.4 下一步工作计划（`4.2 NPU 算子测试`）
-- **`Iter-0`**：与 `1.1 / 1.2` 联合确认 `attention_numerical_v1.md` 数值容差红线与单算子 ULP 矩阵。
-- **`Iter-1`**：验收 MLP 4 个基础算子并签核首份单算子放行报告。
+- **`Iter-0`**：与 `1.1 / 1.2` 联合确认 `arch/specs/npu_isa_v1.md` 与 `arch/configs/npu_isa_v1.jsonc` 数值容差红线与单算子 ULP 矩阵。
+- **`Iter-1`**：已完成 MLP 4 个基础算子三维奇偶尾块与 `K0=8 / K0=2` 合计 56 组 Verilator RTL 0-ULP 签核（`12/12 PASS`）。
 - **`Iter-2A / 2B / 3B`**：依次验收视觉 CNN、LLM 全家桶与 20T L2 All-Reduce 算子。
 
 ---
 
 ## 三、 `4.3 编译器测试（Compiler QA）`：等价性、量化红线与负面注入门禁
+
+> **模块独立详细设计（Human-First LLD v1.3 完备标杆）直达**：[4.3 编译器独立测试详设（verif/docs/4.3_compiler_qa_lld.md）](../verif/docs/4.3_compiler_qa_lld.md)
 
 ### 3.1 职责与目标
 - **核心目标**：为 `3.2` 编译器 3 个子 Agent 的全部 6 大 Pass 建立独立自动化回归门禁，覆盖图融合等价性、INT8/W4A8 量化掉点红线、**静态门禁负面注入测试**与 64-bit 汇编往返一致性。
@@ -160,6 +166,8 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 ---
 
 ## 四、 `4.4 驱动与系统测试（Sys & E2E QA）`：用户态 HAL 三端对拍与全栈端到端验收
+
+> **模块独立详细设计（Human-First LLD v1.3 完备标杆）直达**：[4.4 驱动与全栈端到端测试详设（verif/docs/4.4_sys_e2e_qa_lld.md）](../verif/docs/4.4_sys_e2e_qa_lld.md)
 
 ### 4.1 职责与目标
 - **核心目标**：验证 Host CPU 侧 `Global CSU` 驱动与 Runtime 的系统级鲁棒性（48-bit DMA、异常与中途软复位、ARM PS–PL Cache 一致性），并用统一自包含 **Test Bundle** 执行 L3 全栈端到端三端 Bit-Exact 终验（`PVBackend == SimBackend == LinuxUioBackend`）。
@@ -201,7 +209,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 | 迭代节点 | `4.1` 芯片验证（HW DV）<br>`PV / L1-L2 覆盖率 / xsim` | `4.2` 算子测试（Kernel QA）<br>`ULP / 极值 / FP64 / MFU` | `4.3` 编译器测试（Compiler QA）<br>`量化掉点 / 负面拦截 / 往返` | `4.4` 系统测试（Sys & E2E QA）<br>`L3 三端 Bit-Exact / 异常恢复` |
 | :--- | :---: | :---: | :---: | :---: |
-| **`Iter-1`（MLP + KV260 100 MHz）** | `待 4.1 填充` | `待 4.2 填充` | `待 4.3 填充` | `待 4.4 填充` |
+| **`Iter-1`（MLP + `G2-Sim` 仿真闭环）** | **`PASS`**：PV `12/12`；L1 全 7 模块隔离 UT `5/5`；L2 200+50 Seeds + 6/6 异常+软复位 RTL `15/15`；**19/19 活性 ISA RTL 100%**；Verilator Line **`85.31%`** / Toggle **`66.42%`**（抓获 `BUG-RTL-01/02`） | **`PASS`**：`12/12`（`K0=8/2` 双配置 **56 组 RTL 0-ULP** + `FP64/Fraction` 交叉校验 + 64B `0xDE` 哨兵） | **`PASS`**：`24/24`（**`23/23 (100%)` `CompilerError` 负面注入拦截** + 可配置 PTQ/QAT CLI + 三角双射往返，抓获 `BUG-COMP-01..04`） | **`PASS (G2-Sim)`**：`WP-15b` C++ E2E `3/3` + **`WP-17a` 磁盘 `.onnx` → `npuc` → 板级 Host C Runtime (`npu_mlp_smoke` / `libnpu_runtime`) → `PV == Sim(K0=8/2)` `12/12` 0-ULP**；`WP-17b` KV260 实板待购板后 `G2-Board` 签核 |
 | **`Iter-2A`（视觉 YOLOv8s 闭环）** | `待 4.1 填充` | `待 4.2 填充` | `待 4.3 填充` | `待 4.4 填充` |
 | **`Iter-2B`（Qwen2.5-3B + 4T PPA）** | `待 4.1 填充` | `待 4.2 填充` | `待 4.3 填充` | `待 4.4 填充` |
 | **`Iter-3A/3B`（KV260 终验 + 20T）** | `待 4.1 填充` | `待 4.2 填充` | `待 4.3 填充` | `待 4.4 填充` |

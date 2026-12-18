@@ -83,6 +83,8 @@ def owning_master_doc_for_lld(rel: str) -> str:
 
 def check_master_index_coverage(errors: list[str]) -> None:
     cache: dict[str, str] = {}
+    readme_path = ROOT / "docs" / "README.md"
+    readme_text = readme_path.read_text(encoding="utf-8") if readme_path.exists() else ""
     for rel in all_active_lld_docs():
         master_rel = owning_master_doc_for_lld(rel)
         if master_rel not in cache:
@@ -98,16 +100,23 @@ def check_master_index_coverage(errors: list[str]) -> None:
             errors.append(
                 f"Master Index Gate (AGENTS.md Rule 6): LLD/MAS doc '{rel}' is NOT linked in its owning master doc '{master_rel}'."
             )
+        if readme_text and rel not in readme_text and short_rel not in readme_text:
+            errors.append(
+                f"Master Index Gate (AGENTS.md Rule 6): LLD/MAS doc '{rel}' is NOT registered in 'docs/README.md'."
+            )
 
 
-def check_human_first_lld_quality(changed: set[str], errors: list[str]) -> None:
-    """Enforce Anti-Code-Dump gate on newly added or modified LLD/MAS docs."""
+def check_human_first_lld_quality(targets: set[str], errors: list[str]) -> None:
+    """Enforce v1.3 Anti-Code-Dump, zero condescending wording, and strict (M, K, N) notation on all LLD/MAS docs."""
     code_fence_langs = {"python", "py", "c", "cpp", "c++", "sv", "systemverilog", "verilog"}
-    for rel in sorted(changed):
+    forbidden_words = ("初学者", "零基础", "小白", "必背")
+    bad_mnk_re = re.compile(r"\(\s*M\s*,\s*N\s*,\s*K\s*\)|M\s*[×x]\s*N\s*[×x]\s*K")
+    for rel in sorted(targets):
         p = ROOT / rel
         if not p.is_file() or not is_lld_doc_name(p.name):
             continue
-        lines = p.read_text(encoding="utf-8").splitlines()
+        full_text = p.read_text(encoding="utf-8")
+        lines = full_text.splitlines()
         in_code = False
         cur_lang = ""
         cur_len = 0
@@ -115,6 +124,17 @@ def check_human_first_lld_quality(changed: set[str], errors: list[str]) -> None:
         max_block_lines = 0
         boilerplate_hits: list[str] = []
         non_empty_lines = sum(1 for ln in lines if ln.strip())
+
+        for bw in forbidden_words:
+            if bw in full_text:
+                errors.append(
+                    f"Tone Gate (AGENTS.md Rule 2): '{rel}' contains forbidden condescending term {bw!r}."
+                )
+        m_mnk = bad_mnk_re.search(full_text)
+        if m_mnk:
+            errors.append(
+                f"Dimension Order Gate (AGENTS.md Rule 2): '{rel}' mixes forbidden '{m_mnk.group(0)}' ordering (must use (M, K, N))."
+            )
 
         for ln in lines:
             stripped = ln.strip()
@@ -136,15 +156,15 @@ def check_human_first_lld_quality(changed: set[str], errors: list[str]) -> None:
                 if stripped.startswith(("#ifndef ", "#include <", "from __future__ import")):
                     boilerplate_hits.append(stripped)
 
-        if max_block_lines > 30:
+        if max_block_lines > 25:
             errors.append(
-                f"Anti-Code-Dump Gate (AGENTS.md Rule 2): '{rel}' has a {max_block_lines}-line source code block (>30 lines). "
+                f"Anti-Code-Dump Gate (AGENTS.md Rule 2): '{rel}' has a {max_block_lines}-line source code block (>25 lines). "
                 "Replace raw implementation code with flowcharts, semantic tables, and concise <=20-line pseudocode."
             )
-        if non_empty_lines > 0 and (total_code_lines / non_empty_lines) > 0.25:
+        if non_empty_lines > 0 and (total_code_lines / non_empty_lines) > 0.15:
             pct = 100.0 * total_code_lines / non_empty_lines
             errors.append(
-                f"Anti-Code-Dump Gate (AGENTS.md Rule 2): '{rel}' code-block ratio is {pct:.1f}% (>25% max). "
+                f"Anti-Code-Dump Gate (AGENTS.md Rule 2): '{rel}' code-block ratio is {pct:.1f}% (>15% max). "
                 "Design docs must target human engineers, not dump source files."
             )
         if boilerplate_hits:
@@ -185,8 +205,9 @@ def main() -> int:
     errors: list[str] = []
     check_master_index_coverage(errors)
     check_rendered_html_integrity(errors)
-
     files = changed_files()
+    check_human_first_lld_quality(set(all_active_lld_docs()) | files, errors)
+
     if not files:
         if errors:
             print("FAIL workflow check:")
@@ -194,10 +215,8 @@ def main() -> int:
                 print(f"- {error}")
             print("See AGENTS.md and agents/README.md.")
             return 1
-        print("PASS workflow check: clean worktree (Master Index 100% covered)")
+        print("PASS workflow check: clean worktree (Master Index & v1.3 LLD Gates 100% covered)")
         return 0
-
-    check_human_first_lld_quality(files, errors)
 
     arch_doc_changed = has_prefix(
         files,
