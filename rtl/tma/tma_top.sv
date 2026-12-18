@@ -13,6 +13,7 @@ module tma_top #(
     input  logic                    clk_core,
     input  logic                    rst_core_n,
     input  logic                    soft_rst_i,
+    input  logic                    drain_req_i,
 
     // TMA_LD Command Interface
     input  logic                    cmd_ld_valid_i,
@@ -166,7 +167,7 @@ module tma_top #(
       .first_beat_off_o (if_split_foff)
   );
 
-  assign ifetch_req_ready_o = (if_state_q == IF_IDLE);
+  assign ifetch_req_ready_o = (if_state_q == IF_IDLE) && !drain_req_i;
   assign ifetch_rsp_valid_o = (if_state_q == IF_EMIT);
   assign ifetch_rsp_data_o  = if_beat_q[if_word_idx_q[1:0]*64 +: 64];
   assign ifetch_rsp_err_o   = if_err_q;
@@ -196,6 +197,7 @@ module tma_top #(
   logic [511:0]          ld_stage_q;
   logic [6:0]            ld_stage_cnt_q; // 0..64 valid bytes
   logic                  ld_row_r_done_q;
+  logic                  ld_err_drain_q;
   logic                  ld_fault_oob_q;
   logic                  ld_fault_axi_q;
 
@@ -227,8 +229,8 @@ module tma_top #(
   logic [7:0]            ar_hold_len_q;
   logic [4:0]            rd_outst_q;
 
-  assign ar_if_req = (if_state_q == IF_AR);
-  assign ar_ld_req = (ld_state_q == LD_AR);
+  assign ar_if_req = (if_state_q == IF_AR) && !drain_req_i;
+  assign ar_ld_req = (ld_state_q == LD_AR) && !drain_req_i;
 
   // Registered AR channel guarantees AXI4 VALID/payload stability
   assign m_axi_arvalid = ar_hold_valid_q;
@@ -244,9 +246,11 @@ module tma_top #(
   assign r_is_if = (m_axi_rid[AXI_ID_W-1] == 1'b0);
   assign r_is_ld = (m_axi_rid[AXI_ID_W-1] == 1'b1);
 
-  logic if_r_accept, ld_r_accept;
+  logic if_r_accept, ld_r_accept, ld_discard_mode;
+  assign ld_discard_mode = ld_err_drain_q || drain_req_i;
   assign if_r_accept = (if_state_q == IF_R);
-  assign ld_r_accept = (ld_state_q == LD_R_BEAT) && (ld_stage_cnt_q <= 7'(64 - BEAT_BYTES));
+  assign ld_r_accept = (ld_state_q == LD_R_BEAT) &&
+                       (ld_discard_mode || (ld_stage_cnt_q <= 7'(64 - BEAT_BYTES)));
   assign m_axi_rready = (r_is_if && if_r_accept) || (r_is_ld && ld_r_accept);
 
   // L1 Write output from TMA_LD staging buffer
@@ -274,7 +278,7 @@ module tma_top #(
   assign l1_ld_wr_data_o  = ld_l1_wdata_comb;
   assign l1_ld_wr_strb_o  = ld_l1_wstrb_comb;
 
-  assign cmd_ld_ready_o = (ld_state_q == LD_IDLE);
+  assign cmd_ld_ready_o = (ld_state_q == LD_IDLE) && !drain_req_i;
   assign pipe_busy_ld_o = (ld_state_q != LD_IDLE);
   assign pipe_idle_ld_o = (ld_state_q == LD_IDLE);
 
@@ -373,7 +377,7 @@ module tma_top #(
   assign l1_cp_wr_data_o  = cp_data_q;
   assign l1_cp_wr_strb_o  = cp_wstrb_comb;
 
-  assign cmd_st_ready_o = (st_state_q == ST_IDLE);
+  assign cmd_st_ready_o = (st_state_q == ST_IDLE) && !drain_req_i;
   assign pipe_busy_st_o = (st_state_q != ST_IDLE);
   assign pipe_idle_st_o = (st_state_q == ST_IDLE) && (wr_outst_q == 5'd0);
 
@@ -468,6 +472,7 @@ module tma_top #(
       ld_stage_q        <= 512'd0;
       ld_stage_cnt_q    <= 7'd0;
       ld_row_r_done_q   <= 1'b0;
+      ld_err_drain_q    <= 1'b0;
       ld_fault_oob_q    <= 1'b0;
       ld_fault_axi_q    <= 1'b0;
 
@@ -505,7 +510,10 @@ module tma_top #(
       cp_data_q         <= 256'd0;
     end else if (soft_rst_i) begin
       if_state_q        <= IF_IDLE;
+      if_err_q          <= 1'b0;
       ld_state_q        <= LD_IDLE;
+      ld_err_drain_q    <= 1'b0;
+      ld_stage_cnt_q    <= 7'd0;
       st_state_q        <= ST_IDLE;
       ld_fault_oob_q    <= 1'b0;
       ld_fault_axi_q    <= 1'b0;
@@ -568,33 +576,57 @@ module tma_top #(
             end else begin
               if_addr_q      <= ifetch_req_addr_i;
               if_rem_bytes_q <= ifetch_req_bytes_i;
+              if_err_q       <= 1'b0;
               if_state_q     <= IF_AR;
             end
           end
         end
 
         IF_AR: begin
-          if (ar_if_grant) begin
+          if (drain_req_i) begin
+            if_err_q   <= 1'b0;
+            if_state_q <= IF_IDLE;
+          end else if (ar_if_grant) begin
             if_chunk_bytes_q <= if_split_chunk;
             if_word_idx_q    <= {1'b0, if_split_foff[4:3]};
+            if_err_q         <= 1'b0;
             if_state_q       <= IF_R;
           end
         end
 
         IF_R: begin
           if (m_axi_rvalid && m_axi_rready && r_is_if) begin
-            if_beat_q      <= m_axi_rdata;
-            if_beat_last_q <= m_axi_rlast;
-            if_err_q       <= (m_axi_rresp != 2'b00);
-            if_word_cnt_q  <= (if_words_rem < if_words_avail) ? if_words_rem[2:0] : if_words_avail[2:0];
-            if_state_q     <= IF_EMIT;
+            if (drain_req_i || if_err_q) begin
+              if (m_axi_rlast) begin
+                if_err_q   <= 1'b0;
+                if_state_q <= IF_IDLE;
+              end
+            end else begin
+              if_beat_q      <= m_axi_rdata;
+              if_beat_last_q <= m_axi_rlast;
+              if_err_q       <= (m_axi_rresp != 2'b00);
+              if_word_cnt_q  <= (if_words_rem < if_words_avail) ? if_words_rem[2:0] : if_words_avail[2:0];
+              if_state_q     <= IF_EMIT;
+            end
           end
         end
 
         IF_EMIT: begin
-          if (ifetch_rsp_valid_o && ifetch_rsp_ready_i) begin
-            if (if_err_q) begin
+          if (drain_req_i) begin
+            if (if_beat_last_q) begin
+              if_err_q   <= 1'b0;
               if_state_q <= IF_IDLE;
+            end else begin
+              if_state_q <= IF_R;
+            end
+          end else if (ifetch_rsp_valid_o && ifetch_rsp_ready_i) begin
+            if (if_err_q) begin
+              if (if_beat_last_q) begin
+                if_err_q   <= 1'b0;
+                if_state_q <= IF_IDLE;
+              end else begin
+                if_state_q <= IF_R;
+              end
             end else if (if_word_cnt_q > 3'd1) begin
               if_word_idx_q    <= if_word_idx_q + 3'd1;
               if_word_cnt_q    <= if_word_cnt_q - 3'd1;
@@ -626,8 +658,9 @@ module tma_top #(
       case (ld_state_q)
         LD_IDLE: begin
           if (cmd_ld_valid_i && cmd_ld_ready_o) begin
-            ld_cmd_q <= cmd_ld_i;
-            ld_row_q <= 16'd0;
+            ld_cmd_q       <= cmd_ld_i;
+            ld_row_q       <= 16'd0;
+            ld_err_drain_q <= 1'b0;
             if (cmd_ld_i.rows == 16'd0 || cmd_ld_i.row_bytes == 16'd0) begin
               ld_state_q <= LD_IDLE;
             end else begin
@@ -637,7 +670,10 @@ module tma_top #(
         end
 
         LD_ROW_CHK: begin
-          if ((ld_row_l1_start_c + {16'd0, ld_row_lines_c}) > L1_MAX_LINES) begin
+          if (drain_req_i) begin
+            ld_err_drain_q <= 1'b0;
+            ld_state_q     <= LD_IDLE;
+          end else if ((ld_row_l1_start_c + {16'd0, ld_row_lines_c}) > L1_MAX_LINES) begin
             ld_fault_oob_q <= 1'b1;
             ld_state_q     <= LD_IDLE;
           end else begin
@@ -646,17 +682,22 @@ module tma_top #(
             ld_l1_line_q    <= ld_row_l1_start_c[15:0];
             ld_stage_cnt_q  <= 7'd0;
             ld_row_r_done_q <= 1'b0;
+            ld_err_drain_q  <= 1'b0;
             ld_state_q      <= LD_AR;
           end
         end
 
         LD_AR: begin
-          if (ar_ld_grant) begin
+          if (drain_req_i) begin
+            ld_err_drain_q <= 1'b0;
+            ld_state_q     <= LD_IDLE;
+          end else if (ar_ld_grant) begin
             ld_first_off_q  <= ld_split_foff;
             ld_first_beat_q <= 1'b1;
             ld_burst_rem_q  <= ld_split_chunk;
             ld_cur_addr_q   <= ld_cur_addr_q + {32'd0, ld_split_chunk};
             ld_row_rem_q    <= ld_row_rem_q - ld_split_chunk;
+            ld_err_drain_q  <= 1'b0;
             ld_state_q      <= LD_R_BEAT;
           end
         end
@@ -664,23 +705,33 @@ module tma_top #(
         LD_R_BEAT: begin
           if (m_axi_rvalid && m_axi_rready && r_is_ld) begin
             ld_first_beat_q <= 1'b0;
-            ld_stage_q      <= ld_stage_next;
-            ld_stage_cnt_q  <= ld_stage_cnt_next;
-            ld_burst_rem_q  <= ld_burst_rem_q - {9'd0, ld_valid_in_beat};
-            if (m_axi_rresp != 2'b00) begin
-              ld_fault_axi_q <= 1'b1;
-              if (m_axi_rlast) ld_state_q <= LD_IDLE;
-            end else if (m_axi_rlast) begin
-              if (ld_row_rem_q == 16'd0) begin
-                ld_row_r_done_q <= 1'b1;
-                ld_state_q      <= LD_WR_L1;
-              end else if (ld_stage_cnt_next >= 7'd32) begin
-                ld_state_q      <= LD_WR_L1;
-              end else begin
-                ld_state_q      <= LD_AR;
+            if (ld_discard_mode || (m_axi_rresp != 2'b00)) begin
+              if (m_axi_rresp != 2'b00) begin
+                ld_fault_axi_q <= 1'b1;
               end
-            end else if (ld_stage_cnt_next >= 7'd32) begin
-              ld_state_q <= LD_WR_L1;
+              ld_stage_cnt_q <= 7'd0;
+              if (m_axi_rlast) begin
+                ld_err_drain_q <= 1'b0;
+                ld_state_q     <= LD_IDLE;
+              end else begin
+                ld_err_drain_q <= 1'b1;
+              end
+            end else begin
+              ld_stage_q     <= ld_stage_next;
+              ld_stage_cnt_q <= ld_stage_cnt_next;
+              ld_burst_rem_q <= ld_burst_rem_q - {9'd0, ld_valid_in_beat};
+              if (m_axi_rlast) begin
+                if (ld_row_rem_q == 16'd0) begin
+                  ld_row_r_done_q <= 1'b1;
+                  ld_state_q      <= LD_WR_L1;
+                end else if (ld_stage_cnt_next >= 7'd32) begin
+                  ld_state_q      <= LD_WR_L1;
+                end else begin
+                  ld_state_q      <= LD_AR;
+                end
+              end else if (ld_stage_cnt_next >= 7'd32) begin
+                ld_state_q <= LD_WR_L1;
+              end
             end
           end
         end
@@ -688,7 +739,16 @@ module tma_top #(
         LD_WR_L1: begin
           if (l1_ld_wr_valid_o && l1_ld_wr_ready_i) begin
             ld_l1_line_q <= ld_l1_line_q + 16'd1;
-            if (ld_stage_cnt_q > 7'd32) begin
+            if (drain_req_i) begin
+              ld_stage_cnt_q <= 7'd0;
+              if (ld_burst_rem_q != 16'd0) begin
+                ld_err_drain_q <= 1'b1;
+                ld_state_q     <= LD_R_BEAT;
+              end else begin
+                ld_err_drain_q <= 1'b0;
+                ld_state_q     <= LD_IDLE;
+              end
+            end else if (ld_stage_cnt_q > 7'd32) begin
               ld_stage_q     <= {256'd0, ld_stage_q[511:256]};
               ld_stage_cnt_q <= ld_stage_cnt_q - 7'd32;
               // Stay in LD_WR_L1 if another full line or end-of-row tail remains
@@ -755,7 +815,9 @@ module tma_top #(
         end
 
         ST_ROW_CHK: begin
-          if ((st_row_l1_start_c + {16'd0, st_row_lines_c}) > L1_MAX_LINES) begin
+          if (drain_req_i || st_fault_axi_q) begin
+            st_state_q <= ST_WAIT_BRESP;
+          end else if ((st_row_l1_start_c + {16'd0, st_row_lines_c}) > L1_MAX_LINES) begin
             st_fault_oob_q <= 1'b1;
             st_state_q     <= ST_WAIT_BRESP;
           end else begin
@@ -769,7 +831,9 @@ module tma_top #(
         end
 
         ST_AW_ISSUE: begin
-          if (!aw_hold_valid_q) begin
+          if (drain_req_i || st_fault_axi_q) begin
+            st_state_q <= ST_WAIT_BRESP;
+          end else if (!aw_hold_valid_q) begin
             aw_hold_valid_q <= 1'b1;
             aw_hold_addr_q  <= st_split_addr;
             aw_hold_len_q   <= st_split_len;
@@ -801,7 +865,9 @@ module tma_top #(
               st_beats_rem_q <= st_beats_rem_q - 8'd1;
 
               if (st_beats_rem_q == 8'd1) begin
-                if (st_row_rem_q != 16'd0) begin
+                if (drain_req_i || st_fault_axi_q) begin
+                  st_state_q <= ST_WAIT_BRESP;
+                end else if (st_row_rem_q != 16'd0) begin
                   st_state_q <= ST_AW_ISSUE;
                 end else if ((st_row_q + 16'd1) < st_cmd_q.rows) begin
                   st_row_q   <= st_row_q + 16'd1;
@@ -858,7 +924,9 @@ module tma_top #(
 
         ST_CP_WR_REQ: begin
           if (l1_cp_wr_valid_o && l1_cp_wr_ready_i) begin
-            if ((st_col_q + 16'd1) < st_lines_per_row_q) begin
+            if (drain_req_i) begin
+              st_state_q <= ST_IDLE;
+            end else if ((st_col_q + 16'd1) < st_lines_per_row_q) begin
               st_col_q     <= st_col_q + 16'd1;
               st_l1_line_q <= st_l1_line_q + 16'd1;
               st_state_q   <= ST_CP_RD_REQ;

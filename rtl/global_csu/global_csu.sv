@@ -207,7 +207,7 @@ module global_csu #(
   assign core_cmd_base_addr = cmd_base_q;
   assign core_cmd_len_bytes = cmd_len_q;
   assign core_stop_fetch    = (fsm_q == ST_FAULT_DRAIN) || (fsm_q == ST_RESET_DRAIN) ||
-                              (fsm_q == ST_FAULT);
+                              (fsm_q == ST_FAULT) || core_soft_rst_req;
   assign perf_cycle_lo_o    = perf_cycle_q[31:0];
 
   // Combinational Event Decoding for Clean Sequential Logic
