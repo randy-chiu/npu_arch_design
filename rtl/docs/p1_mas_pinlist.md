@@ -138,28 +138,28 @@ rtl/
 | 2 | `SET_EVENT` | `4'h0` | `6'h04` | `[2:0]=src_pipe(0..4)` | `event_mask[15:0]` | `0` | `0` | `[53:51]==0, [31:0]==0`; `src_pipe<=4` | `src_pipe` |
 | 3 | `WAIT_EVENT` | `4'h0` | `6'h05` | `[3]=consume, [2:0]=dst_pipe(0..4,7)` | `event_mask[15:0]` | `0` | `0` | `[53:52]==0, [31:0]==0`; `dst_pipe∈{0..4,7}` | `dst_pipe` |
 | 4 | `HALT` | `4'h0` | `6'h3F` | `[0]=notify_host` | `comp_code[15:0]` | `0` | `0` | `[53:49]==0, [31:0]==0` | All/CSU |
-| 5 | `LOOP_BEGIN` | `4'h1` (`LOOP`) | `6'h00` | `[2]=dyn_sreg, [1:0]=lvl(0..3)` | `loop_cnt` 或 `sreg_addr` | `end_pc_off[15:0]` | `0` | `[53:51]==0, [15:0]==0` | Issue |
+| 5 | `LOOP_BEGIN` | `4'h1` (`LOOP`) | `6'h00` | `[2]=dyn_sreg, [1:0]=lvl(0..3)` | `loop_cnt` 或 `sreg_addr` | `end_pc_off[15:0]` | `0` | `[53:51]==0, [15:0]==0`; `dyn_sreg=1` 时 `DST∈[0xF000,0xF0FF]`（否则 `ILLEGAL_INSN`） | Issue |
 | 6 | `LOOP_END` | `4'h1` | `6'h01` | `[1:0]=lvl(0..3)` | `[7:0]=agu_upd_mask` | `0` | `0` | `[53:50]==0, [47:40]==0, [31:0]==0` | Issue |
 | 7 | `AGU_INIT` | `4'h1` | `6'h02` | `[4]=rst_on_exit, [3]=mode, [2:0]=slot` | `init_hi` / `pp_xor` | `init_lo` / `init_l1` | `[5:4]=rst_lvl, [3:0]=pp_lvl_mask` | `[53]==0, [15:6]==0` | Issue |
 | 8 | `AGU_STEP` | `4'h1` | `6'h03` | `[4:3]=lvl, [2:0]=slot` | `step[31:16]` | `step[15:0]` | `0` | `[53]==0, [15:0]==0` | Issue |
-| 9 | `CFG_SETI` | `4'h2` (`CFG`) | `6'h00` | `[5:0]=csr_id` | `{DST, SRC0, SRC1} = imm48[47:0]` | ← | ← | 禁止写 `G0(0x00..07)`、未定义 CSR 或该 CSR `rsvd(0)` 位 | Issue |
-| 10 | `MOVI` | `4'h2` | `6'h02` | `[0]=is_fp16_low` | `sreg_dst` (`0xF004..0xF0FF`) | `imm32[31:16]` | `imm32[15:0]` | `[53:49]==0`; `is_fp16_low=1` 时 `SRC0==0`; 禁写 `S0..S3` | Issue |
-| 11 | `TMA_LOAD_2D` | `4'h4` (`TMA_LD`) | `6'h00` | `[5]=zpad, [4]=bcast, [3]=use_agu, [2:0]=base_id` | `l1_or_lut_dst` (`@AGU`) | `ext_off_hi` / `@AGU_ext` | `ext_off_lo` / `0` | `use_agu=1` 时 `SRC1==0`; Iter-1 `bcast==0` | `TMA_LD(0)` |
+| 9 | `CFG_SETI` | `4'h2` (`CFG`) | `6'h00` | `[5:0]=csr_id` | `{DST, SRC0, SRC1} = imm48[47:0]` | ← | ← | 禁止写 `G0(0x00..07)`、未定义 CSR 或该 CSR 非法/未支持位（见 §2.2，译码拍立即触发） | Issue |
+| 10 | `MOVI` | `4'h2` | `6'h02` | `[0]=is_fp16_low` | `sreg_dst` (`0xF004..0xF0FF`) | `imm32[31:16]` | `imm32[15:0]` | `[53:49]==0`; `is_fp16_low=1` 时 `SRC0==0`; 禁写 `S0..S3` 及 `>0xF0FF` | Issue |
+| 11 | `TMA_LOAD_2D` | `4'h4` (`TMA_LD`) | `6'h00` | `[5]=zpad, [4]=bcast, [3]=use_agu, [2:0]=base_id` | `l1_or_lut_dst` (`@AGU`) | `ext_off_hi` / `@AGU_ext` | `ext_off_lo` / `0` | `use_agu=1` 时 `SRC1==0`; Iter-1 `bcast_en==1` 必触发 `IRQ_ILLEGAL_INSN` | `TMA_LD(0)` |
 | 12 | `TMA_STORE_2D` | `4'h5` (`TMA_ST`) | `6'h00` | `[4]=clip, [3]=use_agu, [2:0]=base_id` | `ext_off_hi` / `@AGU_ext` | `ext_off_lo` / `0` | `l1_src` (`@AGU`) | `[53]==0`; `use_agu=1` 时 `SRC0==0` | `TMA_ST(1)` |
 | 13 | `TMA_COPY_L1` | `4'h5` | `6'h02` | `[0]=mode_2d` | `l1_dst` (`@AGU`) | `l1_src` (`@AGU`) | `line_cnt` / `src_stride` | `[53:49]==0` | `TMA_ST(1)` |
 | 14 | `MXU_GEMM` | `4'h6` (`MXU`) | `6'h00` | `[5]=wgt_same, [4]=acc_en, [3:0]=act_dtype` | `acc_dst` (`@AGU`) | `l1_a` (`@AGU`) | `l1_b` (`@AGU`) | Iter-1 仅允许 `act_dtype==INT8(0)` 且有效 `wgt_dtype==INT8(0)` | `MXU(2)` |
-| 15 | `PPU_STORE` | `4'h7` (`PPU`) | `6'h00` | `[5]=acc_fp32, [4]=bias_en, [3:0]=out_dtype` | `l1_dst` (`@AGU`) | `acc_src` (`@AGU`) | `l1_bias` (`@AGU`) | Iter-1 `acc_fp32==0`, `out_dtype∈{INT8(0), UINT8(1), INT32(3)}` | `PPU(3)` |
-| 16 | `VEC_ADD` | `4'h8` (`VEC`) | `6'h00` | `[5]=sat_en, [4]=src1_s, [3:0]=dtype` | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | Iter-1 `dtype∈{INT8(0), INT32(3)}` | `VEC(4)` |
-| 17 | `VEC_SUB` | `4'h8` | `6'h01` | `[5]=sat_en, [4]=src1_s, [3:0]=dtype` | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | Iter-1 `dtype∈{INT8(0), INT32(3)}` | `VEC(4)` |
-| 18 | `VEC_MUL` | `4'h8` | `6'h02` | `[5]=sat_en, [4]=src1_s, [3:0]=dtype` | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | Iter-1 `dtype∈{INT8(0), INT32(3)}` | `VEC(4)` |
-| 19 | `VEC_MAX` | `4'h8` | `6'h04` | `[4]=src1_s, [3:0]=dtype` | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | `[53]==0`; Iter-1 `dtype∈{INT8(0), INT32(3)}` | `VEC(4)` |
+| 15 | `PPU_STORE` | `4'h7` (`PPU`) | `6'h00` | `[5]=acc_fp32, [4]=bias_en, [3:0]=out_dtype` | `l1_dst` (`@AGU`) | `acc_src` (`@AGU`) | `l1_bias` (`@AGU`) | Iter-1 仅允许 `acc_fp32==0` 且 `out_dtype==INT8(0)`（非 `INT8` 触发 `IRQ_ILLEGAL_INSN`） | `PPU(3)` |
+| 16 | `VEC_ADD` | `4'h8` (`VEC`) | `6'h00` | `[5]=sat_en, [4]=src1_s, [3:0]=dtype` | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | Iter-1 `dtype∈{INT8(0), INT32(3)}`; `src1_s=1` 时解引用 `SRC1∈[0xF000,0xF0FF]` | `VEC(4)` |
+| 17 | `VEC_SUB` | `4'h8` | `6'h01` | `[5]=sat_en, [4]=src1_s, [3:0]=dtype` | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | Iter-1 `dtype∈{INT8(0), INT32(3)}`; `src1_s=1` 时解引用 `SRC1∈[0xF000,0xF0FF]` | `VEC(4)` |
+| 18 | `VEC_MUL` | `4'h8` | `6'h02` | `[5]=sat_en, [4]=src1_s, [3:0]=dtype` | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | Iter-1 `dtype∈{INT8(0), INT32(3)}`; `src1_s=1` 时解引用 `SRC1∈[0xF000,0xF0FF]` | `VEC(4)` |
+| 19 | `VEC_MAX` | `4'h8` | `6'h04` | `[4]=src1_s, [3:0]=dtype` | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | `l1/sreg` (`@AGU`) | `[53]==0`; Iter-1 `dtype∈{INT8(0), INT32(3)}`; `src1_s=1` 时 `SRC1∈[0xF000,0xF0FF]` | `VEC(4)` |
 
 ### 2.2 P1 Shadow CSR 精确映射与权限表（`csr_id[5:0]`, 48-bit）
 
-| `CSR_ID` | SSOT 宏名 | 写权限 | 48-bit 精确字段拆解（`[47:0]`） | Iter-1 复位值 | `CFG_SETI` 非法位检查 |
+| `CSR_ID` | SSOT 宏名 | 写权限 | 48-bit 精确字段拆解（`[47:0]`） | Iter-1 复位值 | `CFG_SETI` 译码拍非法位检查（`#23 P0-4` 统一锁定） |
 | :---: | :--- | :---: | :--- | :---: | :--- |
 | `6'h00..07` | `CSR_EXT_BASE_0..7` | **Host MMIO 只写 / Core 只读** | `[47:0] base_addr` | `48'h0` | Core `CFG_SETI` 写即触发 `IRQ_ILLEGAL_INSN` |
-| `6'h08..0B` | `CSR_QUANT_0..3` | Compiler RW | `[42] scale_is_fp16`, `[41:40] gran(0:Tensor,1:Ch)`, `[39:32] shift_amt`, `[31:16] scale_u16/l1_addr`, `[15:0] zp_i16/l1_addr` | `48'h0` | `[47:43]!=0` 或 Iter-1 `scale_is_fp16==1` 或 `gran>=2` → `IRQ_ILLEGAL_INSN` |
+| `6'h08..0B` | `CSR_QUANT_0..3` | Compiler RW | `[42] scale_is_fp16`, `[41:40] gran(0:Tensor,1:Ch)`, `[39:32] shift_amt`, `[31:16] scale_u16/l1_addr`, `[15:0] zp_i16/l1_addr` | `48'h0` | `[47:43]!=0` 或 `scale_is_fp16==1` 或 `gran>=2` 或 **`shift_amt > 8'd47`** → 译码拍立即 `IRQ_ILLEGAL_INSN` |
 | `6'h0C..0F` | `CSR_POSTOP_0..3` | Compiler RW | `[37] res_add_en`, `[36:35] round_mode(0:RNE,1:RTZ)`, `[34:32] act_type(0:NONE,1:RELU,2:CLAMP,3:RELU6)`, `[31:16] clamp_max_i16`, `[15:0] clamp_min_i16` | `48'h0000_007F_FF80` (`[-128,127]`) | `[47:38]!=0` 或 `round_mode>=2` 或 `act_type>=4` → `IRQ_ILLEGAL_INSN` |
 | `6'h10` | `CSR_EXT_AXI_ATTR` | Compiler RW | `[23:0]` 8×3b `mem_attr`（Gen-1 仅支持 `0:DDR`） | `48'h0` | `[47:24]!=0` → `IRQ_ILLEGAL_INSN` |
 | `6'h11` | `CSR_WGT_DEQUANT` | Compiler RW | `[40] sym`, `[39:36] scale_dtype`, `[35:32] grp_log2`, `[31:16] l1_scale`, `[15:0] l1_zp` | `48'h0` | `[47:41]!=0`（Iter-1 存而不启用 W4A8） |
@@ -227,28 +227,35 @@ rtl/
 - `CSU_PERF_CYCLE_LO/HI (0x0180/0x0184)` RO；`CSU_PERF_PIPE_BUSY0..4 (0x0188..0x0198)` RO
 
 ```text
-// Global CSU 核心控制 FSM（状态: IDLE=2'd0, RUN=2'd1, HALT=2'd2, FAULT_DRAIN=2'd3, RESET_DRAIN）
+// Global CSU 内部 3-bit FSM 状态枚举与 2-bit CSU_CORE_STATUS[31:30] 精确映射（#23 P0-5 锁定）：
+//   ST_IDLE        (3'd0) -> CSU_CORE_STATUS[31:30] = 2'b00 (IDLE)
+//   ST_RUN         (3'd1) -> CSU_CORE_STATUS[31:30] = 2'b01 (RUN)
+//   ST_HALT        (3'd2) -> CSU_CORE_STATUS[31:30] = 2'b10 (HALT)
+//   ST_FAULT       (3'd3) -> CSU_CORE_STATUS[31:30] = 2'b11 (FAULT)
+//   ST_FAULT_DRAIN (3'd4) -> CSU_CORE_STATUS[31:30] = 2'b01 (RUN, 严禁提前报 IDLE/FAULT，待 AXI 排空后转 ST_FAULT)
+//   ST_RESET_DRAIN (3'd5) -> CSU_CORE_STATUS[31:30] = 2'b01 (RUN, 严格非 IDLE，仅在 !axi_inflight_any 后转 ST_IDLE=2'b00!)
+
 on_clock:
   // 1. 软复位最高优先级（防 AXI 挂死：先排空在途 AXI 再发核内复位）
   if (mmio_wr(CSU_SOFT_RESET) && (wdata[31] || wdata[0])):
       pending_global_rst <= wdata[31];
       core_stop_fetch    <= 1'b1;
-      fsm_state          <= RESET_DRAIN;
+      fsm_state          <= ST_RESET_DRAIN;
 
   case (fsm_state):
-    IDLE, HALT, FAULT:
+    ST_IDLE, ST_HALT, ST_FAULT:
       if (mmio_wr(CSU_CORE_DOORBELL) && wdata[0] == 1'b1):
           // 门铃校验：CMD_BASE 须 64B 对齐且 CMD_LEN > 0 且 8B 对齐，否则立刻报错
           if (cmd_base[5:0] != 6'b0 || cmd_len == 0 || cmd_len[2:0] != 3'b0):
               irq_status[ILLEGAL_INSN] <= 1'b1;
-              fsm_state <= FAULT;
+              fsm_state <= ST_FAULT;
           else:
               perf_cycle <= 64'd0; perf_pipe_busy[0..4] <= 32'd0;
               core_halt_mask[0] <= 1'b0; wdt_cnt <= 32'd0;
-              core_start_valid <= 1'b1; // 通知 Frontend 清 EVT/Loop/AGU 并启动取指
-              fsm_state <= RUN;
+              core_start_valid <= 1'b1; // 通知 Frontend 清 EVT/Loop/AGU 与 Shadow CSR(G1..G6) 并启动取指
+              fsm_state <= ST_RUN;
 
-    RUN:
+    ST_RUN:
       perf_cycle <= perf_cycle + 64'd1;
       for p in 0..4:
           if (pipe_exec_busy_i[p] && perf_pipe_busy[p] != 32'hFFFF_FFFF)
@@ -260,20 +267,21 @@ on_clock:
           latched_fault_mask <= core_fault_valid ? core_fault_irq_mask : (7'b1 << 6);
           latched_fault_pc   <= core_cur_pc;
           core_stop_fetch    <= 1'b1;
-          fsm_state          <= FAULT_DRAIN;
+          fsm_state          <= ST_FAULT_DRAIN;
       else if (core_halt_valid && !axi_inflight_any):
           core_comp_code     <= core_comp_code_in;
           core_halt_mask[0]  <= 1'b1;
           if (core_halt_notify) irq_status[ALL_DONE] <= 1'b1;
-          fsm_state          <= HALT;
+          fsm_state          <= ST_HALT;
 
-    FAULT_DRAIN:
+    ST_FAULT_DRAIN:
       // 强制等待全部在途 AXI4 burst 收到 RLAST/BRESP 后再置位异常中断！
       if (!axi_inflight_any):
           irq_status |= latched_fault_mask;
-          fsm_state  <= FAULT; // CSU_CORE_STATUS[31:30] = 2'b11
+          fsm_state  <= ST_FAULT; // CSU_CORE_STATUS[31:30] = 2'b11
 
-    RESET_DRAIN:
+    ST_RESET_DRAIN:
+      // 在 !axi_inflight_any 之前 CSU_CORE_STATUS[31:30] 恒输出 2'b01 (RUN)，杜绝驱动提前拆 DMA
       if (!axi_inflight_any):
           core_soft_rst_req <= 1'b1; // 1 拍脉冲清核内全部状态
           core_stop_fetch   <= 1'b0;
@@ -281,7 +289,7 @@ on_clock:
           if (pending_global_rst):
               irq_status <= 0; irq_enable <= 0; ext_base[0..7] <= 0;
               perf_cycle <= 0; perf_pipe_busy[0..4] <= 0; comp_code <= 0;
-          fsm_state <= IDLE; // 驱动轮询 STATE == IDLE(0) 即可确认复位完成
+          fsm_state <= ST_IDLE; // 此时 CSU_CORE_STATUS[31:30] 转为 2'b00 (IDLE)，驱动轮询退出
 ```
 
 #### (3) 边界与异常语义
@@ -337,7 +345,12 @@ function resolve_agu(addr16):
 // 3. 4 级硬件循环（LOOP_BEGIN / LOOP_END）与 @AGU 步进
 on LOOP_BEGIN(lvl, dyn_sreg, dst, end_pc_off):
     if (loop_active[lvl]): raise LOOP_STACK_ERR
-    cnt = dyn_sreg ? sreg[dst[7:0]] : dst
+    if (dyn_sreg):
+        // #23 P0-4 合法性检查：动态循环计数地址必须落入物理标量槽 [0xF000, 0xF0FF]
+        if (dst < 16'hF000 || dst > 16'hF0FF): raise ILLEGAL_INSN
+        cnt = sreg[dst[7:0]]
+    else:
+        cnt = dst
     if (cnt == 0):
         pc <= pc + 1 + end_pc_off // 0 次迭代直接跳过循环体
     else:
@@ -433,10 +446,17 @@ for r in 0 .. rows - 1:
     // 【关键退休铁律】：必须等待该条 TMA_STORE_2D 派发的全部 AW 收到对应 BVALID/BRESP（wr_outst == 0）后，
     // 才允许退休并触发紧随的 SET_EVENT 或拉高 pipe_idle_st_o！
 
-// 4. TMA_COPY_L1 执行流（挂载于 TMA_ST 管道）
-//    mode_2d==0: for i in 0..line_cnt-1: L1[l1_dst + i] <- L1[l1_src + i]（1 Line/拍流水）
-//    mode_2d==1: for r in 0..rows-1: for c in 0..ceil(row_bytes/32)-1:
-//                L1[l1_dst + r*l1_stride_lines + c] <- L1[l1_src + r*src_l1_stride_lines + c]
+// 4. TMA_COPY_L1 执行流（挂载于 TMA_ST 管道；#23 P1-5 尾字节掩码锁定）
+//    mode_2d==0: for i in 0..line_cnt-1:
+//                  L1[l1_dst + i] <- L1[l1_src + i] (wstrb = 32'hFFFF_FFFF, 1 Line/拍流水)
+//    mode_2d==1: lines_per_row = (row_bytes + 31) >> 5;
+//                tail_bytes    = row_bytes[4:0]; // 0 表示整行 32B 对齐
+//                for r in 0..rows-1:
+//                  for c in 0..lines_per_row-1:
+//                    wstrb = (c == lines_per_row-1 && tail_bytes != 0)
+//                            ? ((32'h1 << tail_bytes) - 32'h1) : 32'hFFFF_FFFF;
+//                    L1[l1_dst + r*l1_stride_lines + c] <-(wstrb) L1[l1_src + r*src_l1_stride_lines + c];
+//                // 严禁踩脏目的行尾块之外的剩余字节！
 ```
 
 #### (3) 边界与异常语义
@@ -503,10 +523,16 @@ for m_t in 0 .. M_tiles-1:
             acc_bank[acc_bank_sel][tile_row(m_t,n_t,m0)][n0] <= acc_new;
 ```
 
-> **双 Bank `ACC` 物理实现关键说明**：单块 `16×16` INT32 在 1 拍内要读写 `256 × 32b = 8,192 bit`。为了在 ASIC（256 组局部寄存器 + 16 KB 后台换页）与 KV260（16 块 BRAM36）上同时实现单拍吞吐，**采用“1 块 `16×16` 热累加工作寄存器（`acc_tile_reg[16][16]`，1 KB FF）+ 后台 `16 KB` SRAM（`256×512b`/Bank）”**：
-> - 固定 `(m_t, n_t)` 沿 `k_t = 0 .. K_tiles-1` 迭代时，全部累加均在 `acc_tile_reg` 内单拍零冲突完成（**`acc_en=0` 首块直接清零，`acc_en=1` 在 `k_t=0` 前用 16 拍从 `ACC_BANK` 载入**）；
-> - 当 `k_t == K_tiles-1` 结束时，用 16 拍（512b/拍，与下一个 `(m_t, n_t)` 计算靠双缓冲工作寄存器完全重叠）写回 `ACC_BANK` SRAM！
-> - **Cycle 核算**：稳态下每块 `K_tiles >= 16`（典型 `K >= 128`）时 16 拍换页被完全隐藏，周期精确符合 `T_mxu = 4 + M_tiles * N_tiles * K_tiles * (K0/PHYS_K0) + 2`（当 `K_tiles * F < 16` 时单 Tile 最小间隔受 16 拍 ACC 写回下限约束，误差仍在 `<15%` 内，且已在 CA Model 对齐说明）。
+> **双 Bank `ACC` 物理实现与精确周期闭式公式（`#23 P1-2` 三方锁定，`chip-rtl / ppa-ca / sw-compiler` 100% 同口径）**：
+> - 单块 `16×16` INT32 在 1 拍内要读写 `256 × 32b = 8,192 bit`。为兼顾 ASIC 与 KV260（16 块 BRAM36），采用 **“2 组乒乓热累加工作寄存器（`acc_tile_reg[0:1][16][16]`，共 2 KB FF）+ 单口 512-bit 后台 `ACC_BANK` SRAM（`256×512b`/Bank）”**：
+>   - 当 `MXU` 在 `acc_tile_reg[ping]` 中沿 `k_t = 0 .. K_tiles-1` 单拍累加当前输出子块时，后台单口 512-bit `ACC_BANK` 并行执行：将上一子块 `acc_tile_reg[ping^1]` 刷回 `ACC_BANK`（**16 拍**），以及在 `acc_en=1` 时从 `ACC_BANK` 预载下一子块（**16 拍**，合 **32 拍**）；
+>   - 首子块在启动前需 `T_start = acc_en ? 16 : 4` 拍（`max(T_fill=4, acc_en ? 16 : 0)`）；末子块在 `T_drain = 2` 拍后必须完成 **16 拍**最终刷回 `ACC_BANK` 方可退休并触发 `SET_EVENT`。
+> - **无 L1 冲突精确周期闭式公式**（令 `F_K = NPU_K0 / PHYS_K0`、`N_out = M_tiles * N_tiles >= 1`、`T_comp = K_tiles * F_K`、`T_acc_rw = acc_en ? 32 : 16`、`T_start = acc_en ? 16 : 4`）：
+>   $$T_{\text{MXU}} = T_{\text{start}} + T_{\text{comp}} + (N_{\text{out}} - 1) \cdot \max(T_{\text{comp}},\; T_{\text{acc\_rw}}) + 16 + 2$$
+> - **典型标定锚点**（与 `verif/ca_model/p1_ca_model_lld.md` 0% 公式误差）：
+>   - `16×64×16`（`N_out=1, K_t=8, acc_en=0`）：`30` 拍（`PHYS_K0=8`），`54` 拍（`PHYS_K0=2`）；
+>   - `64×64×64`（`N_out=16, K_t=8, acc_en=0`）：`270` 拍（`PHYS_K0=8`），`534` 拍（`PHYS_K0=2`）；
+>   - `64×64×64`（`N_out=16, K_t=8, acc_en=1`）：`522` 拍（`PHYS_K0=8`），`546` 拍（`PHYS_K0=2`）。
 
 ---
 
@@ -550,12 +576,10 @@ for m_t in 0 .. M_tiles-1:
       for lane in 0 .. 15:
         ch  = n_t * 16 + lane;
         int16 zp = (gran == 1) ? zp_buf[ch] : signed'(csr_quant[15:0]);
-        uint8 s  = csr_quant[39:32];
+        uint8 s  = csr_quant[39:32]; // #23 P0-4: s > 47 已在 CFG_SETI 译码拍拦截为 IRQ_ILLEGAL_INSN，此处恒满足 0 <= s <= 47
         int64 v1;
         if (s == 0):
             v1 = prod;
-        else if (s >= 48):
-            v1 = 64'sd0; // |prod| < 2^48，右移 >=48 位恒为 0
         else:
             bit    neg  = (prod < 0);
             uint64 mag  = neg ? uint64(-prod) : uint64(prod);
@@ -574,21 +598,17 @@ for m_t in 0 .. M_tiles-1:
           CLAMP(3'd2),
           RELU6(3'd3): a = clamp(q, int64(clamp_min_i16), int64(clamp_max_i16));
 
-      // [Stage 3: 可选 L1 残差加 + 输出 dtype 饱和 + L1 写回打包]
+      // [Stage 3: 可选 L1 残差加 + INT8 饱和 + L1 写回打包（#23 P0-4: Iter-1 仅支持 out_dtype == INT8）]
       for lane in 0 .. 15:
         int64 r_val = res_add_en ? int64(signed'(res_i8[lane])) : 64'sd0;
         int64 v_out = a + r_val;
-        case (out_dtype):
-          INT8 : out_val = clamp(v_out, -128, 127);
-          UINT8: out_val = clamp(v_out, 0, 255);
-          INT32: out_val = clamp(v_out, -2147483648, 2147483647);
+        int8  out_val = clamp(v_out, -128, 127);
 
       // L1 写回地址计算（支持 dst_stride==0 自动推导与 16B 半行精确 wstrb）
-      //   out_dtype == INT8/UINT8: 16 elems = 16 B（半个 L1 Line），
+      //   out_dtype == INT8: 16 elems = 16 B（半个 L1 Line），
       //     line_addr = l1_dst + row_idx * eff_stride + (n_t >> 1);
       //     n_t[0]==0 写低 16B (wstrb=32'h0000_FFFF)，n_t[0]==1 写高 16B (wstrb=32'hFFFF_0000)
       //     （相邻两拍可合并为 1 笔 32B 全行写，降低 50% L1 写端口压力！）
-      //   out_dtype == INT32: 16 elems = 64 B = 2 Lines（分 2 拍写出，全行 wstrb=32'hFFFF_FFFF）
 ```
 
 ---
@@ -608,28 +628,40 @@ for m_t in 0 .. M_tiles-1:
 
 #### (2) 2 级 16-Lane SIMD / 1-Lane 标量执行伪码
 ```text
+// 0. 操作数合法性检查（#23 P0-4）：
+//    - 若 src1_scalar == 1，解引用后的 SRC1 必须落入 [0xF000, 0xF0FF]，否则触发 IRQ_ILLEGAL_INSN！
+//    - 若 DST / SRC0 / SRC1 任一 > 0xF0FF（未实现标量槽），立即触发 IRQ_ILLEGAL_INSN！
+
 // 1. 标量退化判定：若 DST ∈ [0xF000, 0xF0FF]
 //    - 写 S0..S3 (0xF000..0xF003) 立即上报 IRQ_ILLEGAL_INSN！
 //    - 合法 S4..S255 时自动进入 1-Lane 标量模式（2 拍完成）：读 SRC0/SRC1（可来自 S0..S255 或 L1 首元素），
 //      按 dtype(INT8/INT32) 执行 ADD/SUB/MUL/MAX 并写回 S[dst[7:0]]。
 
 // 2. L1 向量模式（吞吐：INT8 = 16 elems/cyc = 16B/cyc；INT32 = 8 elems/cyc = 32B/cyc）
-//    rows = CSR_VEC_SHAPE[46:32], vec_len = CSR_VEC_SHAPE[31:16],
-//    stride = CSR_VEC_SHAPE[15:0], row_bcast_en = CSR_VEC_SHAPE[47]
+//    rows         = CSR_VEC_SHAPE[46:32];
+//    vec_len      = CSR_VEC_SHAPE[31:16];
+//    row_bcast_en = CSR_VEC_SHAPE[47];
+//    // #23 P1-3 锁定：row_stride_lines == 0 自动推导为 ceil(vec_len * elem_B / 32)
+//    eff_stride   = (CSR_VEC_SHAPE[15:0] != 16'd0)
+//                   ? CSR_VEC_SHAPE[15:0]
+//                   : ((vec_len * elem_B + 31) >> 5);
 for r in 0 .. rows-1:
   for idx = 0; idx < vec_len; idx += LANE_STEP: // INT8: 16, INT32: 8
     valid_lanes = min(LANE_STEP, vec_len - idx);
-    // SRC0: 若 SRC0 ∈ [0xF000, 0xF0FF] 则广播标量（如 S0=ZERO 实现常量填充或取反），否则读 L1[src0 + r*stride + off]
-    // SRC1: 若 src1_scalar==1 或 SRC1 ∈ [0xF000, 0xF0FF] 则广播标量；
-    //       若 row_bcast_en==1 则每行仅读 SRC1[r] 广播整行（偏置/归约缩放）；
-    //       否则逐元素读 L1[src1 + r*stride + off]
+    // SRC0: 若 SRC0 ∈ [0xF000, 0xF0FF] 则广播标量（如 S0=ZERO 实现常量填充或取反），否则读 L1[src0 + r*eff_stride + off]
+    // SRC1:
+    //   - 若 src1_scalar==1 或 SRC1 ∈ [0xF000, 0xF0FF]：广播标量 S[src1[7:0]]；
+    //   - 否则若 row_bcast_en==1（#23 P1-4 锁定）：读取打包 1D 向量 SRC1[r]，其精确 L1 字节地址为
+    //       elem_byte_addr = (src1 << 5) + r * elem_B
+    //       （即 line = src1 + ((r * elem_B) >> 5), byte_off = (r * elem_B) & 31），并广播至第 r 行全部元素；
+    //   - 否则：逐元素读 L1[src1 + r*eff_stride + off]
     for l in 0 .. valid_lanes-1:
       case (opcode):
         VEC_ADD: res = sat_en ? sat(a + b) : wrap(a + b);
         VEC_SUB: res = sat_en ? sat(a - b) : wrap(a - b);
         VEC_MUL: res = sat_en ? sat(a * b) : wrap(a * b);
         VEC_MAX: res = (a > b) ? a : b; // 有符号比较（INT8/INT32）
-    // 写回 L1 时仅对 [0 .. valid_lanes*elem_B - 1] 置位 wstrb，严禁踩脏同行尾块外字节！
+    // 写回 L1[dst + r*eff_stride + off] 时仅对 [0 .. valid_lanes*elem_B - 1] 置位 wstrb，严禁踩脏同行尾块外字节！
 ```
 
 ---

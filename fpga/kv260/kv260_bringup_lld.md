@@ -174,17 +174,23 @@ localparam bit          KV260_ASYNC_AXI_CDC  = 1'b0; // Iter-1 单时钟 100 MHz
 create_project npu_kv260_iter1 ./build/kv260 -part xck26-sfvc784-2LV-c -force
 set_property board_part xilinx.com:kv260_som:part0:1.4 [current_project]
 
-# 2. 导入与仿真 100% 同源的 RTL 源码与 SSOT 头文件（严禁复制分叉）
+# 2. 导入与仿真 100% 同源的 RTL 源码与 SSOT 头文件（严禁复制分叉；pkg 须置顶编译）
 add_files -fileset sources_1 [list \
   ../../rtl/include/npu_isa_v1.svh \
   ../../rtl/include/npu_sku_params.svh \
+  ../../rtl/include/npu_p1_pkg.sv \
   ../../rtl/global_csu/global_csu.sv \
+  ../../rtl/core_frontend/scalar_rf_256x32.sv \
   ../../rtl/core_frontend/core_frontend.sv \
+  ../../rtl/tma/axi4_4kb_splitter.sv \
   ../../rtl/tma/tma_top.sv \
+  ../../rtl/mxu/acc_dual_bank_32kb.sv \
   ../../rtl/mxu/mxu_top.sv \
   ../../rtl/ppu/ppu_top.sv \
   ../../rtl/vector/vector_top.sv \
+  ../../rtl/l1_xbar/sp_sram_512x256.sv \
   ../../rtl/l1_xbar/l1_xbar.sv \
+  ../../rtl/soc_top/async_fifo_gray.sv \
   ../../rtl/soc_top/npu_top.sv \
   ./rtl/npu_kv260_top.sv ]
 set_property include_dirs [list ../../rtl/include] [current_fileset]
@@ -231,7 +237,9 @@ set_property USE_DSP YES     [get_cells -hier -filter {NAME =~ *u_mxu*/*mac_prod
 # set_max_delay -datapath_only -from [get_clocks clk_axi]  -to [get_clocks clk_core] 5.000
 ```
 
-### 3.3 Linux 设备树叠加层规范（`dts/npu_kv260.dtsi`，对齐 `3.3` `LinuxUioBackend`）
+### 3.3 唯一权威 Linux 设备树叠加层规范（`fpga/kv260/dts/npu_kv260.dtsi`，对齐 `3.3` `LinuxUioBackend` 与 PM `#23 P0-6`）
+
+> **单一真源声明**：本文件为全仓唯一权威 KV260 设备树叠加层（`sw/runtime` 直接引用本文件，不另起副本），同时声明 `edge-npu@a0000000`（`generic-uio`）与 `udmabuf0`（64 MiB CMA 连续物理内存池，`sync-mode = <1>`）。
 
 ```dts
 /dts-v1/;
@@ -261,10 +269,23 @@ set_property USE_DSP YES     [get_cells -hier -filter {NAME =~ *u_mxu*/*mac_prod
             };
         };
     };
+
+    fragment@2 {
+        target-path = "/";
+        __overlay__ {
+            udmabuf0 {
+                compatible = "ikwzm,u-dma-buf";
+                device-name = "udmabuf0";
+                size = <0x04000000>;                   /* 64 MiB 连续物理 DMA 池 */
+                sync-mode = <1>;                       /* Non-coherent O_SYNC + 内核 DMA Cache Sync */
+                status = "okay";
+            };
+        };
+    };
 };
 ```
 
-> **内核启动参数要求（`/boot/firmware/extlinux/extlinux.conf` 或 kernel cmdline）**：须包含 `uio_pdrv_genirq.of_id=generic-uio` 及 `cma=256M`（为 Iter-1 权重/指令/激活 Arena 预留足够连续物理内存）。
+> **内核启动参数要求（`/boot/firmware/extlinux/extlinux.conf` 或 kernel cmdline）**：须包含 `uio_pdrv_genirq.of_id=generic-uio` 及 `cma=256M`（为 `udmabuf0` 64 MiB 连续物理内存池预留充裕 CMA 空间，并确保已加载 `u-dma-buf` 内核模块）。
 
 ### 3.4 KV260 实板地址映射与端到端冒烟流程伪码
 
@@ -274,12 +295,14 @@ set_property USE_DSP YES     [get_cells -hier -filter {NAME =~ *u_mxu*/*mac_prod
 sudo xmutil unloadapp || true
 sudo xmutil loadapp npu_kv260_iter1
 
-# Step 2: 校验 UIO 节点与中断绑定
+# Step 2: 校验 UIO 节点、udmabuf0 连续 DMA 节点与中断绑定
 test -e /dev/uio0
+test -e /dev/udmabuf0
 grep -q "edge-npu" /sys/class/uio/uio0/name
-# 确认 MMIO 地址 0xA000_0000、大小 0x10000
+# 确认 MMIO 地址 0xA000_0000、大小 0x10000，以及 udmabuf0 大小 64 MiB (0x04000000)
 cat /sys/class/uio/uio0/maps/map0/addr  # 期望: 0x00000000a0000000
 cat /sys/class/uio/uio0/maps/map0/size  # 期望: 0x0000000000010000
+cat /sys/class/u-dma-buf/udmabuf0/size  # 期望: 67108864 (64 MiB)
 
 # Step 3: 只读探测寄存器校验（经 npu_mlp_smoke --probe-only）
 #   期望: CSU_ISA_VER == 0x01010000
