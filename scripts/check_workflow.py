@@ -76,7 +76,9 @@ def main() -> int:
         files,
         ("docs/chip_design_master.md", "docs/fpga_bringup.md"),
     ) or any(p.startswith("rtl/") and p.endswith(".md") for p in files)
-    sw_doc_changed = has_prefix(files, ("docs/software_design_master.md",))
+    sw_doc_changed = has_prefix(files, ("docs/software_design_master.md",)) or any(
+        p.startswith("sw/") and p.endswith(".md") for p in files
+    )
     verif_changed = has_prefix(files, ("verif/", "docs/test_design_master.md"))
 
     rtl_code_changed = any(

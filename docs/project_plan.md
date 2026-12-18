@@ -2,7 +2,7 @@
 
 [TOC]
 
-Status: **Active / Reviewed（项目管理总入口 · Iter-0 / G1 契约已冻结，待在 Google Antigravity New Worktree Mode 中按独立多 Agent 分工正式启动 Iter-1）**
+Status: **Active / Reviewed（项目管理总入口 · Iter-1 Stage 1 全模块详设已过独立红队 `PASS` 冻结，正在 Google Antigravity Worktree 物理隔离下推进 Iter-1 Stage 2 编码与闭环验证）**
 Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architecture_rationale_4t_20t.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
 ---
@@ -216,7 +216,8 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | :--- | :--- | :--- | :--- |
 | **`2026-12`（G0 收口）** | PM + 架构团队 + 红队 | • 完成顶层架构、7 大竞品剖析、Roofline 推导与 `ISA v1.0` 39 条草案<br>• 完成 22 席编队、`agents/` 15 份角色手册、全新干净仓目录初始化与历史 v0 归档<br>• 统一 `M0×K0×N0 = 16×8×16` 记法与 `PHYS_K0=2/4` KV260 折叠方案 | 已闭环，转入 `Iter-0` |
 | **`2026-12-17`（Iter-0 / G1 冻结）** | 架构 `1.1–1.4` + PM + 红队 | • 冻结 `arch/configs/npu_isa_v1.jsonc`（39 条 ISA）与 `npu_sku_params.jsonc`（301 KB 精确 SRAM / 2,535 kGE 预算）<br>• 落地 `scripts/gen_ssot_headers.py` 一键生成 `.svh/.h/.py` 三语头文件（`ISA=8c353a80f6c3`, `SKU=8fd5f61f0c09`）<br>• 清理 `arch/specs/transformer/` 等历史遗留文件，保持零历史包袱干净仓 | 已签核过 `G1`，转入 `Iter-1` |
-| **`2026-12-17`（规则固化与 Iter-1 单干回退）** | PM + 用户 | • 将“人类可监控、Coding-Before-LLD、A vs B 决策留痕、策略不擅自作主、每轮分模块 LOC 统计、**绝对禁止 PM 一人包办 + Antigravity Worktree 物理隔离**”写入 Skill、`AGENTS.md`、`agents/README.md`、`0.1_project_manager.md`、`scripts/check_workflow.py` 与 `scripts/count_loc.py`<br>• 按用户要求，已彻底回退主 Agent 单上下文包办产出的 Iter-1 业务代码与详设，仓库恢复至 `Iter-0 / G1` 干净基线 | **下一步**：在 **Google Antigravity（New Worktree Mode）** 中按独立多 Agent 分工正式重开 **`Iter-1`（Stage 1 LLD → Stage 2 实现与验证 → Stage 3 综合与复盘）** |
+| **`2026-12-17`（规则固化与 Iter-1 单干回退）** | PM + 用户 | • 将“人类可监控、Coding-Before-LLD、A vs B 决策留痕、策略不擅自作主、每轮分模块 LOC 统计、**绝对禁止 PM 一人包办 + Antigravity Worktree 物理隔离**”写入 Skill、`AGENTS.md`、`agents/README.md`、`0.1_project_manager.md`、`scripts/check_workflow.py` 与 `scripts/count_loc.py`<br>• 按用户要求，已彻底回退主 Agent 单上下文包办产出的 Iter-1 业务代码与详设，仓库恢复至 `Iter-0 / G1` 干净基线 | 已闭环，转入 `Iter-1 Stage 1` |
+| **`2026-12-18`（Iter-1 Stage 1 全模块详设冻结）** | PM + 5 独立 Worktree 团队 + `5.1` 红队 | • 并行拉起 5 个独立 Git Worktree 团队（`chip-rtl`、`sw-compiler`、`sw-runtime`、`verif-qa`、`ppa-ca`）落盘 7 份编码级详设（共 5,552 行）：`rtl/docs/p1_mas_pinlist.md`、`fpga/kv260/kv260_bringup_lld.md`、`sw/kernels/docs/p1_kernels_lld.md`、`sw/compiler/docs/p1_compiler_lld.md`、`sw/runtime/docs/p1_runtime_hal_lld.md`、`verif/docs/p1_verif_lld.md`、`verif/ca_model/p1_ca_model_lld.md`<br>• PM 裁决并锁定 19 条 Iter-1 P1 指令集、`PPU_STORE` Option A 精确舍入、`BG=line_addr[12:11]` L1 映射、单真源 `npu_sim_bridge.h` / `pv_worker.py` IPC / `npu_kv260.dtsi` 与闭式 `T_mxu` 周期公式<br>• 独立只读 `5.1 红队` 首轮拦截 **6 P0 + 6 P1 + 3 P2** 跨团队漏洞，全员在各自 Worktree 修订后复审 **`PASS`**（零目录越界、零越权编码），已合入 `main` | **下一步**：进入 **`Iter-1 Stage 2`**（Wave 2A 五团队并行编码自测 → 合入 `main` → Wave 2B 真 ONNX → `.npub` → Verilator `PV == Sim (K0=8 & K0=2)` 闭环 + `CA` `<15%` 校准） |
 
 ### 5.2 每轮迭代结束后的量化复盘标准（一图还原 + 问题剖析 + 团队对比）
 
