@@ -497,11 +497,33 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
     t_preload = prof.mxu_acc_preload_cycles
     t_acc_rw = (t_flush + t_preload) if acc_en else t_flush
     w4_extra = prof.mxu_w4_dequant_fill if eff_wgt_dtype in (int(DType.INT4), int(DType.UINT4)) else 0
-    t_start = max(prof.mxu_fill_cycles + w4_extra, t_preload if acc_en else 0)
 
-    nominal = float(
-        t_start + t_comp + (n_out_eff - 1) * max(t_comp, t_acc_rw) + t_flush + prof.mxu_drain_cycles
-    )
+    # Iter-1 2KB IBUF_A capacity threshold (mxu_top.sv a_fast_mode_q: a_row_lines <= 4)
+    if prof.mxu_ibuf_a_fast_max_stride > 0 and a_row_lines > prof.mxu_ibuf_a_fast_max_stride:
+        # Slow mode: per output tile fetches 16 lines at 1 line/cyc for each 4-k_t block
+        k_blocks = math.ceil(k_eff / 4)
+        t_tile_slow = k_blocks * prof.mxu_slow_a_block_cycles + t_comp
+        t_start = max(prof.mxu_fill_cycles + w4_extra, t_preload if acc_en else 0)
+        nominal = float(
+            t_start
+            + t_tile_slow
+            + (n_out_eff - 1) * max(t_tile_slow, t_acc_rw)
+            + t_flush
+            + prof.mxu_drain_cycles
+        )
+    else:
+        a_fill_cyc = math.ceil((sku.m0 * a_row_lines) / 4) if prof.mxu_fast_a_refill_per_mt else 0
+        t_fill_eff = max(prof.mxu_fill_cycles + w4_extra, a_fill_cyc + 2 if a_fill_cyc > 0 else 0)
+        t_start = max(t_fill_eff, t_preload if acc_en else 0)
+        mt_refill_extra = (m_tiles - 1) * a_fill_cyc if (prof.mxu_fast_a_refill_per_mt and m_tiles > 1) else 0
+        nominal = float(
+            t_start
+            + t_comp
+            + (n_out_eff - 1) * max(t_comp, t_acc_rw)
+            + mt_refill_extra
+            + t_flush
+            + prof.mxu_drain_cycles
+        )
 
     # L1 bank hits: A reused N_tiles times across output columns, B reused M_tiles times across rows
     hits = [0] * sku.l1_num_banks
@@ -584,7 +606,7 @@ def _build_ppu_store_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem
         validate_l1_range(insn.pc, l1_bias, 1, bias_lines, bias_lines, sku, allow_lut=False)
         accumulate_2d_bank_hits(hits, l1_bias, 1, bias_lines, bias_lines, sku, prof.l1_bank_map_mode, 1)
         read_lines += bias_lines
-        l_bias = math.ceil(bias_lines / max(1, prof.ppu_bias_lines_per_cyc))
+        l_bias = math.ceil(bias_lines / max(1, prof.ppu_bias_lines_per_cyc)) * prof.ppu_param_cycles_per_line
 
     # Per #15 ruling: gran=1 ALWAYS reads both scale (N_t lines) & zp (N_t lines); NEVER special-case zp_l1_addr==0
     l_qparam = 0
@@ -595,7 +617,7 @@ def _build_ppu_store_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem
         accumulate_2d_bank_hits(hits, scale_l1_addr, 1, q_lines, q_lines, sku, prof.l1_bank_map_mode, 1)
         accumulate_2d_bank_hits(hits, zp_l1_addr, 1, q_lines, q_lines, sku, prof.l1_bank_map_mode, 1)
         read_lines += 2 * q_lines
-        l_qparam = 2 * q_lines
+        l_qparam = 2 * q_lines * prof.ppu_param_cycles_per_line
 
     l_res = 0
     if res_add_en:
@@ -610,7 +632,8 @@ def _build_ppu_store_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem
         l_res = 0 if prof.ppu_overlap_res_read else 1
 
     w_ppu = max(1, min(prof.ppu_elems_per_cyc, int((prof.ppu_wr_lines_per_cyc * sku.l1_line_bytes) // eb_out)))
-    stream_cycles = n_out * math.ceil((sku.m0 * sku.n0) / w_ppu)
+    row_cyc = prof.ppu_cycles_per_row + (prof.ppu_res_extra_cycles_per_row if res_add_en else 0)
+    stream_cycles = n_out * math.ceil((sku.m0 * sku.n0) / w_ppu) * row_cyc
     nominal = float(l_bias + l_qparam + l_res + stream_cycles + prof.ppu_pipe_stages)
 
     l1_prof = make_l1_profile(hits, read_lines=read_lines, write_lines=write_lines, nominal_cycles=nominal)
@@ -725,7 +748,9 @@ def _build_vec_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
         b_row = math.ceil(vec_len / w_eff)
 
         if mnem in ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_MAX"):
-            nominal = float(prof.vec_alu_pipe_stages + rows * b_row)
+            src1_is_s = ((insn.flags >> 4) & 0x1) == 1 or is_sreg_addr(src1)
+            cyc_per_beat = prof.vec_scalar_src1_cycles_per_beat if src1_is_s else prof.vec_cycles_per_beat
+            nominal = float(prof.vec_alu_pipe_stages + rows * b_row * cyc_per_beat)
         elif mnem == "VEC_FMA":
             nominal = float(prof.vec_fma_pipe_stages + rows * b_row)
         elif mnem == "VEC_REDUCE":
@@ -1076,7 +1101,7 @@ def run_simulation(
     state = CoreTimingState(sku, prof, meta)
 
     t_now: float = (
-        state.axi.schedule_ifetch_cold_fill(len(insns) * 8)
+        state.axi.schedule_ifetch_cold_fill(len(insns) * 8) + float(prof.ifetch_cold_start_cycles)
         if (prof.model_ifetch_axi and len(insns) > 0)
         else 0.0
     )

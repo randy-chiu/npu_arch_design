@@ -240,6 +240,7 @@ class MicroarchTimingProfile:
     wait_wake_latency: int = 0
     halt_drain_overhead: int = 1
     model_ifetch_axi: bool = True
+    ifetch_cold_start_cycles: int = 0          # Additional CSU->IFETCH->InstFIFO->Decode startup latency (Iter-1 RTL: 9 cyc)
     # MXU (2x ping-pong hot acc_tile_reg + 512b ACC SRAM, #24 P1-2)
     mxu_fill_cycles: int = 4
     mxu_drain_cycles: int = 2
@@ -248,12 +249,18 @@ class MicroarchTimingProfile:
     mxu_l1_rd_lines_per_cyc: int = 8
     mxu_overlap_l1_compute: bool = True
     mxu_w4_dequant_fill: int = 2
+    mxu_ibuf_a_fast_max_stride: int = 0        # 0: ideal unlimited IBUF_A; 4: Iter-1 2KB IBUF_A fast/slow mode threshold
+    mxu_slow_a_block_cycles: int = 18          # Iter-1 slow mode: 16 lines @ 1 line/cyc + 2 FSM cycles per 4-k_t block
+    mxu_fast_a_refill_per_mt: bool = False     # True: account for 4-line/cyc IBUF_A reload on each m_t band
     # PPU (16 elems/cyc, 3-stage pipe, bias preload = 2*N_tiles)
     ppu_elems_per_cyc: int = 16
     ppu_pipe_stages: int = 3
     ppu_bias_lines_per_cyc: int = 1
     ppu_wr_lines_per_cyc: int = 1
     ppu_overlap_res_read: bool = True
+    ppu_cycles_per_row: int = 1                # 1: pipelined 16 elems/cyc target; 4: Iter-1 sequential row FSM
+    ppu_res_extra_cycles_per_row: int = 0      # 0: overlapped res read; 2: Iter-1 RES_REQ/RES_RSP states
+    ppu_param_cycles_per_line: int = 1         # 1: pipelined preload; 2: Iter-1 REQ/RSP per param line
     # VEC (16 elems/cyc INT8/FP16, 8 elems/cyc INT32, 2-stage ALU)
     vec_alu_pipe_stages: int = 2
     vec_fma_pipe_stages: int = 3
@@ -262,6 +269,8 @@ class MicroarchTimingProfile:
     vec_sfu_lanes: int = 8
     vec_scalar_latency: int = 2
     vec_pack_int8_to_32b: bool = False
+    vec_cycles_per_beat: int = 1               # 1: pipelined SIMD target; 6: Iter-1 sequential RD0/RD1/EXEC/WR FSM
+    vec_scalar_src1_cycles_per_beat: int = 1   # 1: pipelined; 4: Iter-1 sequential RD0/EXEC/WR when src1 is scalar
     # TMA & AXI4
     axi_max_burst_beats: int = 16
     axi_4kb_boundary_bytes: int = 4096
@@ -269,8 +278,14 @@ class MicroarchTimingProfile:
     axi_wr_bresp_latency_cycles: int = 6
     axi_ddr_eff_bw_gbps: float = 0.0
     axi_port_count_override: Optional[int] = 1
+    axi_outstanding_override: Optional[int] = None  # None: use sku.axi_outstanding; 1: Iter-1 single-burst-in-flight FSM
     tma_coalesce_contiguous: bool = True
     tma_l1_tail_cycles: int = 1
+    tma_ld_burst_setup_cycles: int = 0         # Iter-1 LD_AR + turnaround overhead per burst (2 cyc)
+    tma_ld_row_overhead_cycles: int = 0        # Iter-1 LD_ROW_CHK overhead per row (1 cyc)
+    tma_ld_l1_wr_serial: bool = False          # True: Iter-1 LD_WR_L1 runs serially after LD_R_BEAT (+1 cyc/line)
+    tma_st_serial_per_line: bool = False       # True: Iter-1 ST_RD_L1 -> AW -> W -> BRESP serialized per 32B line
+    tma_st_row_overhead_cycles: int = 0        # Iter-1 ST_ROW_CHK overhead per row (1 cyc)
     tma_copy_l1_pipe_stages: int = 2
     # L1 Crossbar (block-partitioned BG + Per-Bank RR)
     l1_bank_map_mode: Literal["block_bg", "low_interleave"] = "block_bg"
@@ -288,6 +303,37 @@ PRESET_ITER1_VERILATOR = MicroarchTimingProfile(
     axi_wr_bresp_latency_cycles=6,
     axi_ddr_eff_bw_gbps=0.0,
     axi_port_count_override=1,
+    isa_subset_mode="iter1_19",
+)
+
+PRESET_ITER1_RTL_CALIBRATED = MicroarchTimingProfile(
+    profile_name="iter1_rtl_wave2b_calibrated",
+    # Calibrated strictly from first-principles FSM state counts in rtl/{core_frontend,mxu,ppu,tma,vector}/*.sv
+    ifetch_cold_start_cycles=9,
+    axi_rd_latency_cycles=0,
+    axi_wr_bresp_latency_cycles=0,
+    axi_ddr_eff_bw_gbps=0.0,
+    axi_port_count_override=1,
+    axi_outstanding_override=1,
+    tma_coalesce_contiguous=False,
+    tma_l1_tail_cycles=0,
+    tma_ld_burst_setup_cycles=2,
+    tma_ld_row_overhead_cycles=1,
+    tma_ld_l1_wr_serial=True,
+    tma_st_serial_per_line=True,
+    tma_st_row_overhead_cycles=1,
+    mxu_fill_cycles=4,
+    mxu_drain_cycles=2,
+    mxu_ibuf_a_fast_max_stride=4,
+    mxu_slow_a_block_cycles=18,
+    mxu_fast_a_refill_per_mt=True,
+    ppu_pipe_stages=1,
+    ppu_cycles_per_row=4,
+    ppu_res_extra_cycles_per_row=2,
+    ppu_param_cycles_per_line=2,
+    vec_alu_pipe_stages=0,
+    vec_cycles_per_beat=6,
+    vec_scalar_src1_cycles_per_beat=4,
     isa_subset_mode="iter1_19",
 )
 

@@ -155,9 +155,14 @@ class AxiSubsystemModel:
         )
         # Single-port full-duplex (Iter-1 npu_top): IFETCH & TMA_LD share rd_ch; TMA_ST owns wr_ch.
         # Multi-port (GEN1_4T full 2-port): IFETCH has dedicated read bandwidth, TMA_LD/ST full outstanding.
-        self.rd_ch = _AxiChannelState(sku.axi_outstanding)
-        self.wr_ch = _AxiChannelState(sku.axi_outstanding)
-        self.ifetch_ch = self.rd_ch if self.eff_ports == 1 else _AxiChannelState(sku.axi_outstanding)
+        eff_outst = (
+            prof.axi_outstanding_override
+            if prof.axi_outstanding_override is not None
+            else sku.axi_outstanding
+        )
+        self.rd_ch = _AxiChannelState(eff_outst)
+        self.wr_ch = _AxiChannelState(eff_outst)
+        self.ifetch_ch = self.rd_ch if self.eff_ports == 1 else _AxiChannelState(eff_outst)
 
         self.read_bytes: int = 0
         self.write_bytes: int = 0
@@ -242,15 +247,20 @@ class AxiSubsystemModel:
         )
         self.boundary_4kb_splits += splits
         self.read_bytes += rows * row_bytes
+        rd_lat = float(self.prof.axi_rd_latency_cycles + self.prof.tma_ld_burst_setup_cycles)
         done = self.rd_ch.schedule_bursts(
             bursts,
             start_cycle,
             is_write=False,
-            rd_latency=float(self.prof.axi_rd_latency_cycles),
+            rd_latency=rd_lat,
             wr_bresp_latency=float(self.prof.axi_wr_bresp_latency_cycles),
             ddr_bytes_per_cyc=self.ddr_bytes_per_cyc,
         )
-        return done + self.prof.tma_l1_tail_cycles
+        extra = float(rows * self.prof.tma_ld_row_overhead_cycles)
+        if self.prof.tma_ld_l1_wr_serial:
+            total_lines = rows * math.ceil(row_bytes / self.sku.l1_line_bytes) if row_bytes > 0 else 0
+            extra += float(total_lines)
+        return done + extra + self.prof.tma_l1_tail_cycles
 
     def schedule_tma_store(
         self,
@@ -272,6 +282,20 @@ class AxiSubsystemModel:
         )
         self.boundary_4kb_splits += splits
         self.write_bytes += rows * row_bytes
+        if self.prof.tma_st_serial_per_line:
+            # Iter-1 serial TMA_ST FSM: per 32B L1 line = 2(L1 RD) + 1(AW) + 2*beats_per_line(W) + 1(BRESP+wr_lat)
+            row_lines = math.ceil(row_bytes / self.sku.l1_line_bytes) if row_bytes > 0 else 0
+            total_lines = rows * row_lines
+            beats_per_line = max(1, math.ceil(self.sku.l1_line_bytes / self.sku.axi_beat_bytes))
+            cyc_per_line = 3 + 2 * beats_per_line + self.prof.axi_wr_bresp_latency_cycles
+            t_start = max(start_cycle, self.wr_ch.bus_free_cycle)
+            done = t_start + float(total_lines * cyc_per_line + rows * self.prof.tma_st_row_overhead_cycles + 3)
+            self.wr_ch.bus_free_cycle = done
+            self.wr_ch.last_done_cycle = max(self.wr_ch.last_done_cycle, done)
+            self.wr_ch.total_bursts += max(len(bursts), total_lines)
+            self.wr_ch.peak_outstanding = max(self.wr_ch.peak_outstanding, 1)
+            self.wr_ch.total_latency_sum += float(total_lines * cyc_per_line)
+            return done
         return self.wr_ch.schedule_bursts(
             bursts,
             start_cycle,

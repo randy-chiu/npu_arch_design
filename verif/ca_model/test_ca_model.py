@@ -42,6 +42,7 @@ from verif.ca_model.npu_ca_model import (
     CaNpubFormatError,
     MicroarchTimingProfile,
     PRESET_ASIC_GEN1_4T,
+    PRESET_ITER1_RTL_CALIBRATED,
     PRESET_ITER1_VERILATOR,
     PRESET_KV260_BOARD,
     RtlPerfSnapshot,
@@ -714,6 +715,51 @@ class TestCaModelP1(unittest.TestCase):
         rep_fail = CaModel.calibrate_against_rtl(res, rtl_fail, workload_name="mlp_fail")
         self.assertFalse(rep_fail.passed_15pct_gate)
         self.assertGreaterEqual(rep_fail.total_cycle_rel_error, 0.15)
+
+    def test_tc_perf_cal_wave2b_real_onnx_rtl_calibration(self) -> None:
+        """TC-PERF-CAL-01..06: Verify <15% cycle error vs Wave 2B Verilator RTL snapshots on K0=8 & K0=2."""
+        from sw.compiler.backend.codegen import compile_onnx_to_npub
+        from sw.compiler.frontend import build_mlp_2layer_onnx
+
+        def _det_w(n: int, seed: int, scale: float = 0.08) -> List[float]:
+            out, x = [], seed
+            for _ in range(n):
+                x = (1103515245 * x + 12345) & 0x7FFF_FFFF
+                out.append((((x % 2001) - 1000) / 1000.0) * scale)
+            return out
+
+        m_k8 = CaModel.from_sku("GEN1_4T", profile=PRESET_ITER1_RTL_CALIBRATED)
+        m_k2 = CaModel.from_sku("KV260_ITER1_K2", profile=PRESET_ITER1_RTL_CALIBRATED)
+
+        # Locked Wave 2B Verilator npu_top RTL measurements (cross-checked with verif-qa #46)
+        mlp_rtl_baselines = [
+            ("mlp_16x64x64_res", 16, 64, 64, 64, False, 1798, (1064, 179, 174, 706, 0), 2292, (1416, 243, 324, 706, 0)),
+            ("mlp_13x48x48_tail", 13, 48, 32, 48, False, 1142, (531, 146, 113, 458, 0), 1333, (673, 172, 154, 458, 0)),
+            ("mlp_13x37x53_postrelu", 13, 37, 45, 53, True, 1237, (643, 162, 152, 506, 0), 1540, (842, 206, 222, 506, 0)),
+            ("mlp_32x128x128_res", 32, 128, 128, 128, False, 6387, (3792, 675, 676, 2690, 0), 9197, (5136, 931, 2212, 2690, 0)),
+            ("mlp_64x192x192_res", 64, 192, 192, 192, False, 29771, (13872, 4242, 13260, 7878, 0), 41863, (18960, 5778, 20172, 7878, 0)),
+        ]
+        for name, m, di, dh, do, post_relu, rtl8, pb8, rtl2, pb2 in mlp_rtl_baselines:
+            w1, b1 = _det_w(di * dh, 11), _det_w(dh, 12)
+            w2, b2 = _det_w(dh * do, 13), _det_w(do, 14)
+            onnx_blob = build_mlp_2layer_onnx(
+                m, di, dh, do, w1, b1, w2, b2, residual=(di == do), post_res_relu=post_relu, trans_b=True
+            )
+            npub_blob = compile_onnx_to_npub(onnx_blob, [{"X": _det_w(m * di, 15, scale=0.8)}])[0]
+            meta = WorkloadMeta(name=name, effective_macs=m * di * dh + m * dh * do)
+
+            ca8 = m_k8.simulate_npub(npub_blob, meta=meta)
+            ca2 = m_k2.simulate_npub(npub_blob, meta=meta)
+            rep8 = CaModel.calibrate_against_rtl(
+                ca8, RtlPerfSnapshot("GEN1_4T", 8, rtl8, pb8), workload_name=f"{name}_k8"
+            )
+            rep2 = CaModel.calibrate_against_rtl(
+                ca2, RtlPerfSnapshot("KV260_ITER1_K2", 2, rtl2, pb2), workload_name=f"{name}_k2"
+            )
+            self.assertTrue(rep8.passed_15pct_gate, f"{name} K8 failed <15%: err={rep8.total_cycle_rel_error:.3f}")
+            self.assertTrue(rep2.passed_15pct_gate, f"{name} K2 failed <15%: err={rep2.total_cycle_rel_error:.3f}")
+            self.assertEqual(ca8.l1.total_conflict_stall_cycles, 0)
+            self.assertEqual(ca2.l1.total_conflict_stall_cycles, 0)
 
 
 if __name__ == "__main__":
