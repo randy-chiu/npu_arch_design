@@ -2,17 +2,17 @@
 
 [TOC]
 
-- **文档版本**：`v1.0`（Iter-1 Stage 1 — Coding-Before-LLD 冻结稿）
-- **归属席位**：`3.3 Host CPU 侧软件工程师`（Host Driver, Job-Level `NpuHal`, Runtime & KV260 UIO/CMA/DTS）
-- **工作包覆盖**：`WP-15a`（Job-Level `NpuHal` 多态框架、`PVBackend`、`LinuxUioBackend` + KV260 `.dts`/CMA/Cache、Host Runtime C API & `.npub` 加载器）+ `WP-15b`（与 `4.1` 联签的 `SimBackend` C++/DPI-C 桥接 ABI）
-- **目录边界**：本文档仅指导 `sw/runtime/`（`hal/`、`core/`、`dts/`、`tests/`）的实现；**严禁修改**已冻结的 G1 SSOT 头文件 `sw/runtime/include/npu_hal.h`、`sw/runtime/include/npu_isa_v1.h`、`sw/runtime/include/npu_sku_params.h`
+- **文档版本**：`v1.1`（Iter-1 Stage 1 — 已清零 Red-Team `#22` / PM `#23` 全部 `P0-1 / P0-2 / P0-6` 跨团队契约收敛项）
+- **归属席位**：`3.3 Host CPU 侧软件工程师`（Host Driver, Job-Level `NpuHal`, Runtime & KV260 UIO/CMA）
+- **工作包覆盖**：`WP-15a`（Job-Level `NpuHal` 多态框架、`PVBackend`、`LinuxUioBackend` + KV260 CMA/Cache 协同、Host Runtime C API & `.npub` 加载器）+ `WP-15b`（与 `4.1` 联签的 `SimBackend` C++/DPI-C 桥接 ABI）
+- **目录边界**：本文档仅指导 `sw/runtime/`（`hal/`、`core/`、`tests/`）的实现；KV260 唯一权威设备树 Overlay 归属 `fpga/kv260/dts/npu_kv260.dtsi`（`2.3` 维护、`3.3` 只读引用）；**严禁修改**已冻结的 G1 SSOT 头文件 `sw/runtime/include/npu_hal.h`、`sw/runtime/include/npu_isa_v1.h`、`sw/runtime/include/npu_sku_params.h`
 - **上游锁定真源（G1 Frozen SSOT & PM Iter-1 联合签核）**：
   1. `sw/runtime/include/npu_hal.h`（冻结 Job-Level `npu_hal_ops_t` 与 6 个 Host Runtime C API）
   2. `sw/runtime/include/npu_isa_v1.h`（由 `arch/configs/npu_isa_v1.jsonc` 自动派生，`sha256: 8c353a80f6c30c89`）
   3. `sw/runtime/include/npu_sku_params.h`（由 `arch/configs/npu_sku_params.jsonc` 自动派生，`sha256: 8fd5f61f0c09539e`）
   4. `sw/compiler/ir/npub_format.py`（冻结 128B `.npub` Header 与 `zlib.crc32` IEEE 802.3 校验规范）
   5. `arch/specs/npu_isa_v1.md`（§2.3 `Global CSU` MMIO 寄存器规范 & 表 2-3 `EXT_BASE_0..7` ABI）
-  6. 跨团队 Iter-1 联签结论：`@coordinator` #15、`@chip-rtl` #14（KV260 UIO `0xA000_0000` / SPI 89 / `CSU_SKU_GEOM=0x10400448` / `CSU_SOFT_RESET`）、`@sw-compiler` #12（`EXT_BASE_0..7` 绑定）、`@verif-qa` #13（`npu_sim_bridge.h` & `pv_worker.py` 协议）
+  6. 跨团队 Iter-1 联签结论：`@coordinator` #15 / #23、`@chip-rtl` #14 / #27（KV260 UIO `0xA000_0000` / SPI 89 / `npu_kv260.dtsi` / `CSU_SKU_GEOM=0x10400448` / `CSU_SOFT_RESET`）、`@sw-compiler` #12（`EXT_BASE_0..7` 绑定）、`@verif-qa` #13 / #26（权威 `sw/runtime/hal/npu_sim_bridge.h` & `pv_worker.py` IPC 协议）
 
 ---
 
@@ -66,18 +66,16 @@ sw/runtime/
 │   └── npu_sku_params.h               # 自动派生 M0/K0/N0/L1/EXT_ADDR_BITS 等硬件参数
 ├── hal/                               # [Stage 2 实现 — 多态 HAL 层]
 │   ├── npu_hal_internal.h             # 内部公共定义：后端注册符号、48b 校验宏、csu_mmio_ops_t
-│   ├── npu_sim_bridge.h               # [3.3 & 4.1 联签 C ABI] SimBackend <-> Verilator 桥接头文件
+│   ├── npu_sim_bridge.h               # [唯一权威 C ABI] SimBackend <-> 4.1 Verilator 桥接（verif/ 通过 -Isw/runtime/hal 引用）
 │   ├── npu_pv_ipc.h                   # [3.3 & 4.1 联签 IPC] PVBackend <-> pv_worker.py 帧协议定义
 │   ├── csu_mmio_helper.c              # 共享 Global CSU 寄存器驱动（submit_and_wait / soft_reset / query_caps）
 │   ├── pv_backend.c                   # [Mac + KV260] 持久化 Python Worker + POSIX mmap 后端
 │   ├── sim_backend.cpp                # [Mac 专用] Verilator 桥接后端（48b 稀疏分配器 + strict_cache）
-│   └── linux_uio_backend.c            # [KV260 ARM64 专用] /dev/uio0 + udmabuf/CMA + ARM64 Cache 维护
+│   └── linux_uio_backend.c            # [KV260 ARM64 专用] /dev/uio0 + udmabuf/CMA + ARM64 Cache 维护（配套 fpga/kv260/dts/npu_kv260.dtsi）
 ├── core/                              # [Stage 2 实现 — 与硬件后端 100% 解耦的 Runtime 核心]
 │   ├── npu_crc32.h / npu_crc32.c      # CRC-32 IEEE 802.3 (0xEDB88320) 查表实现（对齐 zlib.crc32）
 │   ├── npub_loader.h / npub_loader.c  # 128B Header 解析、CRC32、CAP/边界校验
 │   └── npu_runtime.c                  # npu_ctx_create/destroy, npu_model_load/unload, npu_kv_bind_table, npu_session_run
-├── dts/                               # [Stage 2 实现 — KV260 Linux 设备树 Overlay]
-│   └── kv260_npu_uio.dts              # Global CSU (0xA000_0000, 64KB) + GIC SPI 89 + udmabuf CMA Overlay
 ├── tests/                             # [Stage 2 实现 — 3.3 开发者自测单测]
 │   ├── test_runtime_unit.c            # CRC32 / .npub 负面校验 / Mock MMIO / RW1C / 48b 边界 / soft_reset
 │   └── test_pv_sim_parity.cpp         # 同进程 PVBackend vs SimBackend(PHYS_K0=8/2) 逐比特对拍冒烟
@@ -340,12 +338,12 @@ struct npu_model {
 };
 ```
 
-### 2.4 与 `@verif-qa` 联签的 `SimBackend` C ABI（`sw/runtime/hal/npu_sim_bridge.h`）
+### 2.4 与 `@verif-qa` 联签的唯一权威 `SimBackend` C ABI（`sw/runtime/hal/npu_sim_bridge.h`）
 
-以下 `extern "C"` 接口已与 `4.1 HW DV`（#11, #13, #15）双向锁死，彻底解耦 `3.3` 的 `sim_backend.cpp` 与 `4.1` 的 Verilator `Vnpu_top` AXI4/AXI4-Lite C++ 驱动（RTL 保持 100% 纯可综合 SystemVerilog，零 DPI-C 污染）：
+以下 `extern "C"` 头文件为全仓唯一权威定义（Stage 2 由 `sw/runtime/hal/npu_sim_bridge.h` 落地，`verif/ut/common/npu_sim_bridge.cpp` 通过 `-Isw/runtime/hal` 直接引用，严禁出现重复副本），已与 `4.1 HW DV`（#13 / #26）及 PM（#23 `P0-2`）逐字锁死：
 
 ```c
-/* sw/runtime/hal/npu_sim_bridge.h — Co-signed by 3.3 (sw-runtime) & 4.1 (verif-qa) */
+/* sw/runtime/hal/npu_sim_bridge.h — Single Canonical C ABI (3.3 sw-runtime & 4.1 verif-qa) */
 #ifndef NPU_SIM_BRIDGE_H
 #define NPU_SIM_BRIDGE_H
 
@@ -356,105 +354,104 @@ struct npu_model {
 extern "C" {
 #endif
 
-/* AXI 响应码（严格对齐 AMBA AXI4 RRESP/BRESP） */
+/* AXI4 response codes (matching AMBA AXI4 RRESP / BRESP) */
 #define NPU_SIM_AXI_OKAY    0
 #define NPU_SIM_AXI_SLVERR  2
 #define NPU_SIM_AXI_DECERR  3
 
-/* 连续字节段 48-bit DDR 回调：Verilator AXI Slave 将 WSTRB 拆分为连续字节跨度后回调 */
-typedef int (*npu_sim_ddr_read_fn)(void *user_ctx, uint64_t paddr48, uint8_t *dst, size_t len);
-typedef int (*npu_sim_ddr_write_fn)(void *user_ctx, uint64_t paddr48, const uint8_t *src, size_t len);
+/* Contiguous byte-span callbacks: Verilator AXI slave decomposes WSTRB before calling wr. */
+typedef int  (*npu_sim_ddr_read_fn)(void *user_ctx, uint64_t paddr48, uint8_t *dst, size_t len);
+typedef int  (*npu_sim_ddr_write_fn)(void *user_ctx, uint64_t paddr48, const uint8_t *src, size_t len);
+/* Optional write-completion hook for L2 Epoch Scoreboard (fired on AXI B-channel handshake). */
+typedef void (*npu_sim_bresp_hook_fn)(void *user_ctx, uint64_t paddr48, const uint8_t *data, size_t len);
 
-/*
- * cfg_str 键值对（逗号分隔，可为 NULL 使用默认值）：
- *   "phys_k0=8" | "phys_k0=2"   (选择编译入桥接的对应配置)
- *   "trace=/path/to/wave.fst"   (可选 FST 波形导出)
- *   "strict_cache=1"            (仅 SimBackend 消费，桥接忽略未知键)
- *   "seed=42,max_stall=8"       (可选 AXI 随机背压)
- * 返回值：0=成功，负值=失败（映射到 npu_status_t）
- */
-int  npu_sim_create(const char *cfg_str, void **out_sim_handle);
-void npu_sim_destroy(void *sim_handle);
+/* Unified cfg keys: phys_k0=<8|2>,fst=<path>,seed=<u32>,max_stall=<u32>,axi_check=<0|1>
+ * (SimBackend consumes optional strict_cache=<0|1> locally and forwards unified keys to bridge.)
+ * Runs initial 4-cycle active-low rst_n=0 reset sequence before returning. */
+int      npu_sim_create(const char *cfg, void **out_h);
+void     npu_sim_destroy(void *h);
 
-/* 注册 SimBackend 的 48-bit DDR 读写回调（必须在任何 MMIO DOORBELL 之前调用） */
-int  npu_sim_register_mem_cbs(void *sim_handle, void *user_ctx,
-                              npu_sim_ddr_read_fn rd_fn,
-                              npu_sim_ddr_write_fn wr_fn);
+/* Returns 0 on success, -1 (NPU_ERR_INVALID_ARG) on NULL handle/callback. */
+int      npu_sim_register_mem_cbs(void *h, void *user_ctx,
+                                  npu_sim_ddr_read_fn rd, npu_sim_ddr_write_fn wr);
+int      npu_sim_register_bresp_hook(void *h, void *user_ctx, npu_sim_bresp_hook_fn hook);
 
-/* AXI4-Lite Slave 32-bit 寄存器读写（驱动 Vnpu_top s_axil_* 端口） */
-int  npu_sim_mmio_write32(void *sim_handle, uint32_t offset, uint32_t val);
-int  npu_sim_mmio_read32(void *sim_handle, uint32_t offset, uint32_t *out_val);
+/* AXI4-Lite Master helpers driving Global CSU MMIO (0=OK, -1=invalid arg, -6=AXI err) */
+int      npu_sim_mmio_write32(void *h, uint32_t offset, uint32_t val);
+int      npu_sim_mmio_read32(void *h, uint32_t offset, uint32_t *out_val);
 
-/* 推进时钟直至 irq_out==1 或达到 max_cycles；*out_irq_asserted=1 表示中断到达，0 表示超时 */
-int  npu_sim_step_until_irq(void *sim_handle, uint64_t max_cycles,
-                            int *out_irq_asserted, uint64_t *out_cycles_run);
+/* Clock stepping & IRQ wait:
+ * step_until_irq returns 0 with *out_irq=1 when irq_out==1,
+ * or -5 (NPU_ERR_TIMEOUT) with *out_irq=0 when max_cycles expires. */
+int      npu_sim_step_cycles(void *h, uint64_t n_cycles);
+int      npu_sim_step_until_irq(void *h, uint64_t max_cycles, int *out_irq, uint64_t *out_cycles);
 
-/* 固定推进 n 个时钟周期（用于硬复位释放、以及写 CSU_SOFT_RESET 后等待 AXI 排空进入 IDLE） */
-int  npu_sim_step_cycles(void *sim_handle, uint64_t cycles);
-
-/* 可选：故障与随机背压注入配置（4.1 / 4.4 测试用；默认 max_stall_cyc=0, fault_addr=0） */
-void npu_sim_set_axi_profile(void *sim_handle, uint32_t seed,
-                             uint32_t max_stall_cyc, uint64_t fault_addr_or_0);
+/* DV backpressure / fault injection & AXI4 protocol checker counter */
+void     npu_sim_set_axi_profile(void *h, uint32_t seed, uint32_t max_stall_cyc, uint64_t fault_addr_or_0);
+uint32_t npu_sim_get_axi_violations(void *h);
 
 #ifdef __cplusplus
 }
 #endif
-
 #endif /* NPU_SIM_BRIDGE_H */
 ```
 
-### 2.5 与 `@verif-qa` 联签的 `PVBackend` IPC 二进制协议（`sw/runtime/hal/npu_pv_ipc.h`）
+### 2.5 与 `@verif-qa` 联签的 `PVBackend` IPC 二进制协议（`sw/runtime/hal/npu_pv_ipc.h`，`P0-1` 锁定）
 
-`pv_backend.c` 在 `open()` 时拉起持久化子进程 `python3 -m verif.pv_model.pv_worker --shm <shm_path> --shm-size <bytes> --iter1-p1`（或读取环境变量 `NPU_PV_WORKER_CMD`），经 `stdin/stdout` 传输 Little-Endian 定长帧头 `<II`（`msg_type`, `payload_len`）：
+`pv_backend.c` 在 `open()` 时拉起持久化子进程 **`python3 verif/pv_model/pv_worker.py --shm <file_path> --shm-size <bytes> --iter1-p1`**（可通过环境变量 `NPU_PV_WORKER_CMD` 覆盖脚本/解释器路径，**不使用** `MAP_SHM`/`UNMAP_SHM` 消息），经 `stdin/stdout` 传输 Little-Endian 定长帧头 `<II`（`msg_type`, `payload_len`），**所有响应帧强制置位最高位 `msg_type | 0x8000_0000`**：
 
 | `msg_type` | 方向 | Payload 精确二进制布局（Little-Endian，`struct` 格式） | 说明 |
 | :---: | :---: | :--- | :--- |
-| `0x0001` (`PV_MSG_QUERY_CAPS`) | C → Py | 空（`payload_len = 0`） | 查询 `PV Model` 模拟硬件规格 |
-| `0x8001` (`PV_RSP_QUERY_CAPS`) | Py → C | `<i I Q I I I I`（`status, isa_ver, cap_mask, sku_geom, num_cores, l1_kb, l2_kb` = 32B） | 填充 `npu_hw_caps_t`（Iter-1: `0x01010000`, `0x1`, `0x10400448`, `1, 256, 0`） |
-| `0x0002` (`PV_MSG_SUBMIT_JOB`) | C → Py | 头部 `<I Q I I 8Q I`（`core_mask, cmd_paddr, cmd_len_bytes, timeout_ms, ext_base[0..7], num_regions` = 88B）+ `num_regions` × `<Q Q Q`（`dma_paddr48, size_bytes, shm_offset` = 24B/项） | Worker 直接通过已 `mmap` 的共享文件零拷贝读写对应 48-bit 地址区间 |
-| `0x8002` (`PV_RSP_SUBMIT_JOB`) | Py → C | `<i Q 5I I I I`（`status, total_cycles, pipe_busy[0..4], comp_code, irq_status, fault_pc` = 44B） | 精确回填 `npu_job_result_t`（含非法指令/越界异常码与 `fault_pc`） |
-| `0x0003` (`PV_MSG_SOFT_RESET`) | C → Py | `<I`（`core_mask` = 4B） | 复位 `PV Model` 核内状态（EVT/Loop/AGU/Shadow CSR/L1） |
-| `0x8003` (`PV_RSP_SOFT_RESET`) | Py → C | `<i`（`status` = 4B） | 返回 `NPU_OK(0)` |
-| `0x0004` (`PV_MSG_SHUTDOWN`) | C → Py | 空（`payload_len = 0`） | 优雅退出 Worker 进程，`close()` 中 `waitpid()` 回收防僵尸进程 |
+| `0x0000_0001` (`PV_MSG_QUERY_CAPS`) | C → Py | 空（`payload_len = 0`） | 查询 `PV Model` 模拟硬件规格 |
+| `0x8000_0001` (`PV_RSP_QUERY_CAPS`) | Py → C | `<i I Q I I I I`（`status, isa_ver, cap_mask, sku_geom, num_cores, l1_kb, l2_kb` = 32B） | 填充 `npu_hw_caps_t`（Iter-1: `0x01010000`, `0x1`, `0x10400448`, `1, 256, 0`） |
+| `0x0000_0002` (`PV_MSG_SUBMIT_JOB`) | C → Py | 头部 `<I Q I I 8Q I`（`core_mask, cmd_paddr, cmd_len_bytes, timeout_ms, ext_base[0..7], num_regions` = 88B）+ `num_regions` × `<Q Q Q`（`dma_paddr48, size_bytes, shm_offset` = 24B/项；总长 `88 + 24*N` B） | Worker 直接通过 `--shm` 已 `mmap` 的共享文件零拷贝读写对应 48-bit 地址区间 |
+| `0x8000_0002` (`PV_RSP_SUBMIT_JOB`) | Py → C | `<i Q 5I I I I`（`status, total_cycles, pipe_busy[0..4], comp_code, irq_status, fault_pc` = 44B） | 精确回填 `npu_job_result_t`（含非法指令/越界异常码与 `fault_pc`） |
+| `0x0000_0003` (`PV_MSG_SOFT_RESET`) | C → Py | `<I`（`reset_word` = 4B：**`0x8000_0000` = `GLOBAL_RST`，`bits[3:0]` = `CORE_RST_MASK`**） | 复位 `PV Model` 核内状态（EVT/Loop/AGU/Shadow CSR/L1）；`pv_backend.c` 将调用方 `core_mask == 0 \|\| 0xFFFFFFFFu \|\| (core_mask & 0x80000000u)` 统一归一化为 `0x8000_0000u` 后发送 |
+| `0x8000_0003` (`PV_RSP_SOFT_RESET`) | Py → C | `<i`（`status` = 4B） | 返回 `NPU_OK(0)` |
+| `0x0000_0004` (`PV_MSG_SHUTDOWN`) | C → Py | 空（`payload_len = 0`） | 优雅退出 Worker 进程（可选返回 `0x8000_0004` `<i` 状态后 EOF），`close()` 中 `waitpid()` 回收防僵尸进程 |
 
 - **进程内可选 C 回调钩子**（供 `4.4` Python `ctypes` 直接驱动 `libnpu_runtime` 时免起第二份 Python 进程）：
   `void npu_pv_set_inproc_callback(npu_hal_ctx_t *ctx, void *user_ctx, npu_pv_inproc_exec_fn fn);`（仅当 `ctx->kind == NPU_BACKEND_PV` 生效）。
 
-### 2.6 与 `@chip-rtl` 联签的 KV260 设备树 Overlay 规范（`sw/runtime/dts/kv260_npu_uio.dts`）
+### 2.6 与 `@chip-rtl` 联签的唯一权威 KV260 设备树 Overlay 契约（引用 `fpga/kv260/dts/npu_kv260.dtsi`，`P0-6` 锁定）
 
-严格对齐 `@chip-rtl` #14 与 PM #15 锁定的 ZynqMP 地址与中断映射（`M_AXI_HPM0_FPD @ 0xA000_0000, 64 KB`，`pl_ps_irq0[0]` = GIC SPI 89 高电平触发；`udmabuf` 提供 64 MiB 连续 CMA 物理内存供 Iter-1 冒烟）：
+KV260 设备树 Overlay 全仓唯一真源归属 `2.3` 的 **`fpga/kv260/dts/npu_kv260.dtsi`**（`sw/runtime/` 不再单独维护重复 `.dts` 文件）。`LinuxUioBackend` 严格消费以下经 `@chip-rtl`（#27）与 PM（#23 `P0-6`）锁定的节点拓扑（`/dev/uio0` 匹配 `edge-npu@a0000000` 64 KB + GIC SPI 89；`/dev/udmabuf0` 提供 64 MiB CMA 连续物理内存）：
 
 ```dts
+/* Authoritative Reference: fpga/kv260/dts/npu_kv260.dtsi (Owned by 2.3 chip-rtl, consumed by 3.3 LinuxUioBackend) */
 /dts-v1/;
 /plugin/;
-
 / {
-    fragment@0 {
-        target = <&amba_pl>;
+    fragment@0 { target-path = "/fpga-full"; __overlay__ { firmware-name = "npu_kv260_iter1.bit.bin"; }; };
+    fragment@1 {
+        target-path = "/axi";
         __overlay__ {
-            #address-cells = <2>;
-            #size-cells = <2>;
-
-            npu_csu_uio: npu@a0000000 {
+            #address-cells = <2>; #size-cells = <2>;
+            edge_npu0: edge-npu@a0000000 {
                 compatible = "generic-uio";
-                reg = <0x0 0xa0000000 0x0 0x10000>;
+                reg = <0x0 0xa0000000 0x0 0x00010000>;
                 interrupt-parent = <&gic>;
-                interrupts = <0 89 4>; /* SPI 89 (pl_ps_irq0[0]), active-high level-sensitive */
+                interrupts = <0 89 4>;
                 status = "okay";
             };
-
+        };
+    };
+    fragment@2 {
+        target-path = "/";
+        __overlay__ {
             udmabuf0 {
                 compatible = "ikwzm,u-dma-buf";
                 device-name = "udmabuf0";
-                size = <0x04000000>;   /* 64 MiB contiguous CMA buffer for Iter-1 */
-                sync-mode = <1>;       /* Enable explicit DMA cache sync via sysfs/ioctl */
+                size = <0x04000000>;
+                sync-mode = <1>;
+                status = "okay";
             };
         };
     };
 };
 ```
 
-> **内核启动参数要求（KV260 Ubuntu）**：`/etc/default/grub` 或 `bootargs` 中需包含 `uio_pdrv_genirq.of_id=generic-uio` 与 `cma=256M`（KV260 官方 Ubuntu 22.04/24.04 默认已启用 `cma`，`udmabuf` 可由 `xmutil` / `insmod u-dma-buf.ko` 加载；若无 `udmabuf`，`LinuxUioBackend` 支持备选 `/dev/dma_heap/linux,cma` + `DMA_BUF_IOCTL_SYNC`）。
+> **内核启动参数与设备发现契约（KV260 Ubuntu）**：`/etc/default/grub` 或 `bootargs` 中需包含 `uio_pdrv_genirq.of_id=generic-uio` 与 `cma=256M`；`LinuxUioBackend::open()` 打开 `dev_path`（默认 `/dev/uio0`）后校验 `/sys/class/uio/uio0/name` 包含 `edge-npu`、`/sys/class/uio/uio0/maps/map0/addr == 0xa0000000` 且 `size == 0x10000`，并打开 `/dev/udmabuf0`（校验 `size == 67108864` B；若系统未加载 `u-dma-buf.ko`，支持备选 `/dev/dma_heap/linux,cma` + `DMA_BUF_IOCTL_SYNC`）。
 
 ---
 
@@ -753,9 +750,9 @@ ALGORITHM csu_helper_submit_and_wait(ops, priv, caps, job, out_res):
 
 ```text
 ALGORITHM csu_helper_soft_reset(ops, priv, core_mask):
-    1. 构造复位字:
-       IF core_mask == 0 OR core_mask == 0xFFFFFFFFu:
-           rst_word = CSU_SOFT_RESET_GLOBAL         // bit[31]=1: 全片复位（含 IRQ_ENABLE 清零）
+    1. 构造复位字（与 CSU_SOFT_RESET 硬件位域及 PVBackend P0-1 协议统一）：
+       IF core_mask == 0 OR core_mask == 0xFFFFFFFFu OR (core_mask & CSU_SOFT_RESET_GLOBAL) != 0:
+           rst_word = CSU_SOFT_RESET_GLOBAL         // 0x8000_0000 (bit[31]=1): 全片复位（含 IRQ_ENABLE 清零）
            is_global = true
        ELSE:
            IF (core_mask & ~CSU_SOFT_RESET_CORE_MASK) != 0:
@@ -767,7 +764,7 @@ ALGORITHM csu_helper_soft_reset(ops, priv, core_mask):
        CHECK(ops->mmio_write32(priv, CSU_SOFT_RESET, rst_word))
        ops->write_barrier(priv)
 
-    3. 轮询等待目标核完成 AXI 排空并回到 IDLE (STATE == 0):
+    3. 轮询等待目标核完成 AXI 排空并回到 IDLE (STATE == 0; P0-5 保证 RESET_DRAIN 对外映射为 RUN=1 而非 IDLE):
        FOR attempt = 0 TO 10000: // 最长 100 ms (UIO: 10us/次) 或 100k cycles (Sim: 10 cyc/次)
            ops->poll_delay(priv)
            all_idle = true
@@ -1033,7 +1030,7 @@ ALGORITHM npu_session_run(model, input_buf, output_buf, seq_pos, out_res):
 | `TC-PARITY-01` | `PVBackend` vs `SimBackend(PHYS_K0=8)` | 同进程加载 `3.2` 编译的 2-Layer INT8 MLP `.npub`（含非 16 对齐尾块、Bias+ReLU+Residual），48-bit `>4GB` 地址运行 | 输出张量 **100% 逐字节（0 ULP）一致**，`comp_code` 一致 |
 | `TC-PARITY-02` | `SimBackend(PHYS_K0=8)` vs `SimBackend(PHYS_K0=2)` | 同一 `.npub` 在满血与 KV260 折叠配置下对拍（验证 `CSU_SKU_GEOM` 透明不变、`PHYS_K0=2` 周期增长但结果 0 误差） | 输出张量 **100% 逐字节一致**；`CSU_PERF_CYCLE` 反映折叠比例 |
 | `TC-PARITY-03` | `PVBackend` vs `SimBackend`（负面异常对拍） | 故意注入非法 Opcode / `L1_OOB` 指令流，对比两后端 `npu_status_t`、`irq_status`、`fault_pc` 与软复位后继续跑正常 MLP 的恢复能力 | 两后端均返回 `NPU_ERR_HW_FAULT`、相同 `irq_status` 位、软复位后恢复 `NPU_OK` |
-| `TC-KV260-01` | `LinuxUioBackend` vs `PVBackend`（KV260 实板） | 加载 `kv260_npu_uio.dts` 与 `PHYS_K0=2 @ 100 MHz` Bitstream，同进程运行 2-Layer MLP Test Bundle（含 CMA 分配、`DC CVAC/CIVAC` / `udmabuf` 同步、SPI 89 中断与软复位压测） | `LinuxUioBackend == PVBackend` **100% 逐字节一致**，零 AXI 挂死/Cache 脏数 |
+| `TC-KV260-01` | `LinuxUioBackend` vs `PVBackend`（KV260 实板） | 加载权威 `fpga/kv260/dts/npu_kv260.dtsi` 与 `PHYS_K0=2 @ 100 MHz` Bitstream，同进程运行 2-Layer MLP Test Bundle（含 CMA 分配、`DC CVAC/CIVAC` / `udmabuf` 同步、SPI 89 中断与软复位压测） | `LinuxUioBackend == PVBackend` **100% 逐字节一致**，零 AXI 挂死/Cache 脏数 |
 
 ---
 
@@ -1041,10 +1038,10 @@ ALGORITHM npu_session_run(model, input_buf, output_buf, seq_pos, out_res):
 
 1. **Stage 2 编码顺序**（待 `5.1 red-team` 过审与 `@coordinator` 放行）：
    - Step 1：`core/npu_crc32.c` + `core/npub_loader.c` + `hal/csu_mmio_helper.c` + `core/npu_runtime.c` + `tests/test_runtime_unit.c`（先过全套无依赖纯 C 单测）；
-   - Step 2：`hal/pv_backend.c` 对接 `4.1` `verif/pv_model/pv_worker.py`；
-   - Step 3：`hal/sim_backend.cpp` 链接 `4.1` Verilator `libnpu_sim_bridge.a`（`PHYS_K0=8` 与 `PHYS_K0=2` 双配置）跑通 `TC-PARITY-01/02/03`；
-   - Step 4：`hal/linux_uio_backend.c` + `dts/kv260_npu_uio.dts`（完成语法/交叉编译审计，待实板环境跑 `TC-KV260-01`）。
+   - Step 2：`hal/pv_backend.c` 对接 `4.1` `verif/pv_model/pv_worker.py`（按 `P0-1` 锁定 `<II` + `0x8000_0000` 响应标志 + `--shm` CLI）；
+   - Step 3：`hal/npu_sim_bridge.h` + `hal/sim_backend.cpp` 链接 `4.1` Verilator `libnpu_sim_bridge.a`（`PHYS_K0=8` 与 `PHYS_K0=2` 双配置，按 `P0-2` 单头文件 ABI）跑通 `TC-PARITY-01/02/03`；
+   - Step 4：`hal/linux_uio_backend.c` 对接 `2.3` 权威 `fpga/kv260/dts/npu_kv260.dtsi`（按 `P0-6` 锁定 `edge-npu@a0000000` + `udmabuf0`，完成语法/交叉编译审计，待实板环境跑 `TC-KV260-01`）。
 2. **Stage 1 自检核对**：
    - [x] 严守目录边界：仅新建 `sw/runtime/docs/p1_runtime_hal_lld.md`，零修改冻结头文件与其他团队目录；
    - [x] 全部 5 项 Coding-Before-LLD 必备要素 + 6 项 A vs B 量化留痕完整落地；
-   - [x] 与 `@coordinator`（#15）、`@chip-rtl`（#14）、`@sw-compiler`（#12）、`@verif-qa`（#13）全部契约 100% 逐字段对齐，无未决歧义。
+   - [x] Red-Team `#22` / PM `#23` 全部指派项（`P0-1`、`P0-2`、`P0-6`）已逐字清零，与 `@chip-rtl`（#27）及 `@verif-qa`（#26）100% 逐字节对齐。
