@@ -1,33 +1,167 @@
 #!/usr/bin/env python3
-"""4.4 Sys & E2E QA: Driver & Runtime Robustness (TC-CPUSW-DRV-* & TC-CPUSW-RT-*)."""
+"""4.4 Sys & E2E QA: Driver & Runtime Robustness (TC-CPUSW-DRV-* & TC-CPUSW-RT-*) on PV & SimBackend."""
 from __future__ import annotations
 
+import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
+from typing import Dict, List, Tuple
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from sw.compiler.ir.npu_isa_v1 import CSU_IRQ_BITS, CsuMmio
+from sw.compiler.ir.npu_isa_v1 import CsuMmio
 from sw.compiler.ir.npub_format import unpack_npub
-from verif.core_isg.npu_isg import NpuIsg
+from verif.core_isg.npu_isg import IsgTestCase, NpuIsg
+from verif.core_isg.test_l2_core_isg import RTL_SV_FILES, build_l2_runner, run_case_on_verilator
 from verif.e2e.bundle_schema import build_mlp2_golden_bundle, run_bundle_on_pv
 from verif.pv_model.npu_pv_model import (
-    AXI_RESP_SLVERR,
     NPU_ERR_HW_FAULT,
-    NPU_ERR_TIMEOUT,
     NPU_OK,
     PVModel,
     PvMemoryModel,
 )
 
+NPU_TOP_SV = REPO_ROOT / "rtl" / "soc_top" / "npu_top.sv"
+RUNTIME_C = REPO_ROOT / "sw" / "runtime" / "core" / "npu_runtime.c"
+COMPILER_CODEGEN = REPO_ROOT / "sw" / "compiler" / "backend" / "codegen.py"
+
+
+def _env() -> dict[str, str]:
+    env = dict(os.environ)
+    env["PATH"] = f"/opt/homebrew/bin:{env.get('PATH', '')}"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _det_w(n: int, seed: int, scale: float = 0.08) -> List[float]:
+    out: List[float] = []
+    x = seed
+    for _ in range(n):
+        x = (1103515245 * x + 12345) & 0x7FFF_FFFF
+        out.append((((x % 2001) - 1000) / 1000.0) * scale)
+    return out
+
+
+def _compile_mlp_to_files(
+    td: pathlib.Path,
+    name: str,
+    m: int,
+    di: int,
+    dh: int,
+    do: int,
+    res: bool,
+    post_relu: bool,
+    seed: int,
+) -> Dict[str, pathlib.Path | int]:
+    from sw.compiler.backend.codegen import compile_onnx_to_npub
+    from sw.compiler.frontend.onnx_proto import build_mlp_2layer_onnx
+    from sw.compiler.midend.graph_interpreter import eval_graph_int8
+
+    w1, b1 = _det_w(di * dh, seed + 1), _det_w(dh, seed + 2)
+    w2, b2 = _det_w(dh * do, seed + 3), _det_w(do, seed + 4)
+    x_f = _det_w(m * di, seed + 5, scale=1.0)
+    onnx_b = build_mlp_2layer_onnx(
+        m, di, dh, do, w1, b1, w2, b2, residual=res, post_res_relu=post_relu
+    )
+    npub, art = compile_onnx_to_npub(onnx_b, [{"X": x_f}])
+    _, cmd, wgt, const = unpack_npub(npub)
+
+    sx = art.graph_ir.tensors["X"].quant.scale[0]
+    zx = art.graph_ir.tensors["X"].quant.zero_point[0]
+    x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
+    y_ref = eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"]
+
+    npub_p = td / f"{name}.npub"
+    in_p = td / f"{name}_in.bin"
+    exp_p = td / f"{name}_exp.bin"
+    cmd_p = td / f"{name}_cmd.bin"
+    wgt_p = td / f"{name}_wgt.bin"
+    const_p = td / f"{name}_const.bin"
+    npub_p.write_bytes(npub)
+    in_p.write_bytes(bytes(v & 0xFF for v in x_q))
+    exp_p.write_bytes(bytes(v & 0xFF for v in y_ref))
+    cmd_p.write_bytes(cmd)
+    wgt_p.write_bytes(wgt)
+    if const:
+        const_p.write_bytes(const)
+    return {
+        "npub": npub_p,
+        "inp": in_p,
+        "exp": exp_p,
+        "cmd": cmd_p,
+        "wgt": wgt_p,
+        "const": const_p if const else pathlib.Path("-"),
+        "arena_size": art.arena_size,
+    }
+
+
+def build_robustness_sim_binary(phys_k0: int, axi_data_w: int) -> pathlib.Path:
+    """Build real libnpu_runtime_mac.a + Verilator Vnpu_top + test_drv_robustness_sim."""
+    rt_build = REPO_ROOT / "build" / "verif_sw_runtime_lib"
+    lib_mac = rt_build / "libnpu_runtime_mac.a"
+    if not lib_mac.exists():
+        subprocess.run(
+            ["make", "-C", str(REPO_ROOT / "sw" / "runtime"), f"BUILD_DIR={rt_build}", "lib_mac"],
+            check=True,
+            env=_env(),
+        )
+
+    sim_build = REPO_ROOT / "build" / f"verif_drv_robust_k{phys_k0}"
+    exe = sim_build / "Vnpu_top"
+    src_cpp = REPO_ROOT / "verif" / "e2e" / "test_drv_robustness_sim.cpp"
+    if exe.exists() and exe.stat().st_mtime >= src_cpp.stat().st_mtime:
+        return exe
+    sim_build.mkdir(parents=True, exist_ok=True)
+    sv_paths = [str(REPO_ROOT / p) for p in RTL_SV_FILES if (REPO_ROOT / p).exists()]
+    cmd = [
+        "verilator",
+        "--cc",
+        "--exe",
+        "--build",
+        "-j",
+        "0",
+        "--top-module",
+        "npu_top",
+        f"-GPHYS_K0={phys_k0}",
+        f"-GAXI_DATA_W={axi_data_w}",
+        "--x-initial",
+        "unique",
+        "--x-assign",
+        "unique",
+        "-Wno-DECLFILENAME",
+        "-Wno-WIDTHEXPAND",
+        "-Wno-WIDTHTRUNC",
+        "-Wno-UNUSEDSIGNAL",
+        f"-I{REPO_ROOT / 'rtl' / 'include'}",
+        f"-I{REPO_ROOT / 'rtl' / 'common'}",
+        "--Mdir",
+        str(sim_build),
+        "-CFLAGS",
+        (
+            f"-std=c++17 -O2 -DNPU_AXI_DATA_W={axi_data_w} "
+            f"-I{REPO_ROOT / 'sw' / 'runtime' / 'include'} "
+            f"-I{REPO_ROOT / 'sw' / 'runtime' / 'hal'} "
+            f"-I{REPO_ROOT / 'sw' / 'runtime' / 'core'} "
+            f"-I{REPO_ROOT / 'verif' / 'ut' / 'common'}"
+        ),
+        "-LDFLAGS",
+        f"{lib_mac} -pthread",
+        str(REPO_ROOT / "verif" / "ut" / "common" / "npu_sim_bridge.cpp"),
+        str(src_cpp),
+        *sv_paths,
+    ]
+    subprocess.run(cmd, check=True, env=_env())
+    return exe
+
 
 class TestDriverAndRuntimeRobustness(unittest.TestCase):
     def test_tc_cpusw_drv_02_gt4gb_48bit_dma(self) -> None:
-        """TC-CPUSW-DRV-02: Identical 2-Layer MLP bit-exact at low (<4GB) vs high (>4GB, 0x000F_0000_0000)."""
+        """TC-CPUSW-DRV-02: Identical 2-Layer MLP bit-exact at low (<4GB) vs high (>4GB, 0x000F_1234_0000) on PV."""
         with tempfile.TemporaryDirectory() as td:
             bundle = build_mlp2_golden_bundle(
                 pathlib.Path(td) / "b_48b",
@@ -41,15 +175,87 @@ class TestDriverAndRuntimeRobustness(unittest.TestCase):
             self.assertEqual(y_lo, bundle.expected_output_bytes)
             self.assertEqual(y_hi, bundle.expected_output_bytes)
 
+    @unittest.skipUnless(
+        NPU_TOP_SV.exists() and COMPILER_CODEGEN.exists(),
+        "Requires merged rtl/ and sw/compiler/",
+    )
+    def test_tc_cpusw_drv_02b_gt4gb_48bit_dma_pv_and_sim_k8_k2(self) -> None:
+        """4.4 High 48-bit (>4GB) Physical Addressing: PV == Sim(K0=8) == Sim(K0=2) across 4 bases up to 0x00AB_CD00_0000."""
+        exe_k8 = build_l2_runner(phys_k0=8, axi_data_w=256)
+        exe_k2 = build_l2_runner(phys_k0=2, axi_data_w=128)
+        pv = PVModel()
+
+        with tempfile.TemporaryDirectory() as td:
+            f = _compile_mlp_to_files(pathlib.Path(td), "mlp_48b", 13, 48, 32, 48, True, False, seed=31)
+            cmd = pathlib.Path(f["cmd"]).read_bytes()
+            wgt = pathlib.Path(f["wgt"]).read_bytes()
+            inp = pathlib.Path(f["inp"]).read_bytes()
+            exp = pathlib.Path(f["exp"]).read_bytes()
+            arena_sz = int(f["arena_size"])
+            const_p = pathlib.Path(f["const"])
+            const = b"" if str(const_p) == "-" else const_p.read_bytes()
+            out_len = len(exp)
+
+            bases_to_test: List[Tuple[str, int]] = [
+                ("low_lt4gb", 0x0000_1000_0000),
+                ("boundary_4gb", 0x0001_0000_0000),
+                ("high_48b_0x000F", 0x000F_1234_0000),
+                ("high_48b_0x00AB", 0x00AB_CD00_0000),
+            ]
+            for tag, base in bases_to_test:
+                with self.subTest(addr_region=tag, base=hex(base)):
+                    cmd_p = base
+                    bw = base + 0x10_0000
+                    ba = base + 0x20_0000
+                    binp = base + 0x30_0000
+                    bout = base + 0x40_0000
+                    bconst = base + 0x50_0000
+                    ext_bases = [bw, ba, 0, 0, binp, bout, bconst, 0]
+
+                    # 1. PVModel at this 48-bit physical base
+                    mem = PvMemoryModel()
+                    mem.write_bytes(cmd_p, cmd)
+                    mem.write_bytes(bw, wgt)
+                    mem.write_bytes(ba, bytes(max(64, arena_sz)))
+                    mem.write_bytes(binp, inp)
+                    mem.write_bytes(bout, bytes([0xDE] * (out_len + 64)))
+                    if const:
+                        mem.write_bytes(bconst, const)
+                    pv_res = pv.run_job(mem, cmd_p, len(cmd), ext_bases)
+                    self.assertEqual(pv_res.status, NPU_OK)
+                    self.assertEqual(mem.read_bytes(bout, out_len), exp)
+                    self.assertEqual(mem.read_bytes(bout + out_len, 64), bytes([0xDE] * 64))
+
+                    # 2. Verilator SimBackend (K0=8 & K0=2) at the exact same 48-bit physical base
+                    ddr_init = [
+                        (bw, wgt),
+                        (ba, bytes(max(64, arena_sz))),
+                        (binp, inp),
+                        (bout, bytes([0xDE] * (out_len + 64))),
+                    ]
+                    if const:
+                        ddr_init.append((bconst, const))
+                    tc = IsgTestCase(0, f"addr48_{tag}", cmd_p, cmd, ext_bases, ddr_init, [(bout, out_len + 64)])
+                    for lbl, exe, cfg in (
+                        ("K0=8", exe_k8, "phys_k0=8,seed=17,max_stall=4,axi_check=1"),
+                        ("K0=2", exe_k2, "phys_k0=2,seed=17,max_stall=4,axi_check=1"),
+                    ):
+                        sim = run_case_on_verilator(exe, tc, cfg)
+                        self.assertEqual(sim["rc"], 0, msg=f"{tag} {lbl} timeout")
+                        self.assertEqual(sim["axi_violations"], 0, msg=f"{tag} {lbl} AXI violation")
+                        self.assertEqual(sim["irq_status"], 1)
+                        self.assertEqual(sim["out_blobs"][0][:out_len], exp, msg=f"{tag} {lbl} != golden")
+                        self.assertEqual(sim["out_blobs"][0][out_len:], bytes([0xDE] * 64))
+
     def test_tc_cpusw_drv_03_all_faults_and_soft_reset_recovery(self) -> None:
-        """TC-CPUSW-DRV-03: Fault injection -> soft_reset -> immediate clean MLP recovery."""
+        """TC-CPUSW-DRV-03: Fault injection -> soft_reset -> immediate clean MLP recovery on PV."""
         with tempfile.TemporaryDirectory() as td:
             bundle = build_mlp2_golden_bundle(
                 pathlib.Path(td) / "b_rec",
                 bundle_id="mlp2_rec",
                 m=16, d_in=32, d_hid=32, d_out=32, seed=22,
             )
-            hdr, cmd, wgt, _ = unpack_npub(bundle.npub_bytes)
+            _, cmd, wgt, _ = unpack_npub(bundle.npub_bytes)
             pv = PVModel()
 
             for kind in ("ILLEGAL_INSN", "L1_OOB", "EVENT_OVF", "LOOP_STACK_ERR"):
@@ -58,12 +264,10 @@ class TestDriverAndRuntimeRobustness(unittest.TestCase):
                 self.assertEqual(fres.status, NPU_ERR_HW_FAULT)
                 self.assertEqual(fres.irq_status, 1 << ftc.expected_irq_bit)
 
-                # Soft reset via MMIO GLOBAL_RST
                 pv.mmio_write32(int(CsuMmio.CSU_SOFT_RESET), 0x8000_0000)
                 self.assertEqual(pv.mmio_read32(int(CsuMmio.CSU_IRQ_STATUS)), 0)
                 self.assertEqual((pv.mmio_read32(int(CsuMmio.CSU_CORE0_BASE) + int(CsuMmio.CSU_CORE_STATUS_OFF)) >> 30) & 3, 0)
 
-                # Immediately run clean MLP on the SAME PVModel instance
                 ddr = PvMemoryModel()
                 ddr.write_bytes(0x10000, cmd)
                 ddr.write_bytes(0x20000, wgt)
@@ -71,6 +275,70 @@ class TestDriverAndRuntimeRobustness(unittest.TestCase):
                 res = pv.run_job(ddr, 0x10000, len(cmd), [0x20000, 0x40000, 0, 0, 0x30000, 0x50000, 0, 0])
                 self.assertEqual(res.status, NPU_OK, msg=f"Recovery failed after {kind}")
                 self.assertEqual(ddr.read_bytes(0x50000, len(bundle.expected_output_bytes)), bundle.expected_output_bytes)
+
+    @unittest.skipUnless(
+        NPU_TOP_SV.exists() and RUNTIME_C.exists() and COMPILER_CODEGEN.exists(),
+        "Requires merged rtl/, sw/runtime/, and sw/compiler/",
+    )
+    def test_tc_cpusw_drv_03b_fault_soft_reset_recovery_dual_pv_and_sim_k8_k2(self) -> None:
+        """4.4 Dual-Backend Fault->Soft-Reset->Valid .npub Recovery on PVBackend & SimBackend (K0=8 & K0=2)."""
+        exe_k8 = build_robustness_sim_binary(phys_k0=8, axi_data_w=256)
+        exe_k2 = build_robustness_sim_binary(phys_k0=2, axi_data_w=128)
+        worker_py = REPO_ROOT / "verif" / "pv_model" / "pv_worker.py"
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            mf = _compile_mlp_to_files(td_p, "valid_rec", 16, 64, 64, 64, True, False, seed=41)
+            for kind in ("ILLEGAL_INSN", "L1_OOB", "EVENT_OVF", "LOOP_STACK_ERR"):
+                ftc = NpuIsg(7).generate_fault_case(kind)
+                fcmd_p = td_p / f"fault_{kind}.bin"
+                fcmd_p.write_bytes(ftc.cmd_bytes)
+                for k0, exe in ((8, exe_k8), (2, exe_k2)):
+                    with self.subTest(fault=kind, phys_k0=k0):
+                        proc = subprocess.run(
+                            [
+                                str(exe),
+                                "fault-recover",
+                                str(mf["npub"]),
+                                str(mf["inp"]),
+                                str(mf["exp"]),
+                                str(fcmd_p),
+                                str(ftc.expected_irq_bit),
+                                str(worker_py),
+                                str(k0),
+                                kind,
+                            ],
+                            capture_output=True,
+                            text=True,
+                            env=_env(),
+                        )
+                        self.assertEqual(
+                            proc.returncode,
+                            0,
+                            msg=f"fault-recover({kind}, K0={k0}) failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+                        )
+
+            # Also verify AXI_BUS_ERR (SLVERR injected on DMA read) -> Soft-Reset -> clean .npub recovery
+            for k0, exe in ((8, exe_k8), (2, exe_k2)):
+                with self.subTest(fault="AXI_BUS_ERR", phys_k0=k0):
+                    proc = subprocess.run(
+                        [
+                            str(exe),
+                            "axi-fault-recover",
+                            str(mf["npub"]),
+                            str(mf["inp"]),
+                            str(mf["exp"]),
+                            str(k0),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        env=_env(),
+                    )
+                    self.assertEqual(
+                        proc.returncode,
+                        0,
+                        msg=f"axi-fault-recover(K0={k0}) failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+                    )
 
     def test_tc_cpusw_rt_01_back_to_back_context_isolation(self) -> None:
         """TC-CPUSW-RT-01: Run Bundle A -> Bundle B (tail) -> Bundle A on same PVModel, zero crosstalk."""
@@ -95,6 +363,97 @@ class TestDriverAndRuntimeRobustness(unittest.TestCase):
             self.assertEqual(y_a1, b_a.expected_output_bytes)
             self.assertEqual(y_b, b_b.expected_output_bytes)
             self.assertEqual(y_a2, y_a1)
+
+    @unittest.skipUnless(
+        NPU_TOP_SV.exists() and RUNTIME_C.exists() and COMPILER_CODEGEN.exists(),
+        "Requires merged rtl/, sw/runtime/, and sw/compiler/",
+    )
+    def test_tc_cpusw_rt_01b_multimodel_alternating_zero_crosstalk_pv_and_sim_k8_k2(self) -> None:
+        """4.4 Multi-Model Alternating Inference (Large 32x128 / Small Tail 13x37 / Multi-Tile Arena>0 48x128)
+        back-to-back without soft_reset on PVBackend & SimBackend (K0=8 & K0=2)."""
+        exe_k8 = build_robustness_sim_binary(phys_k0=8, axi_data_w=256)
+        exe_k2 = build_robustness_sim_binary(phys_k0=2, axi_data_w=128)
+        worker_py = REPO_ROOT / "verif" / "pv_model" / "pv_worker.py"
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            m0 = _compile_mlp_to_files(td_p, "m0_large_32x128", 32, 128, 128, 128, True, False, seed=101)
+            m1 = _compile_mlp_to_files(td_p, "m1_small_tail_13x37", 13, 37, 45, 37, True, True, seed=202)
+            m2 = _compile_mlp_to_files(td_p, "m2_arena_48x64x128", 48, 64, 128, 64, False, False, seed=303)
+            self.assertEqual(m0["arena_size"], 0)
+            self.assertGreater(int(m2["arena_size"]), 0)
+
+            for k0, exe in ((8, exe_k8), (2, exe_k2)):
+                with self.subTest(phys_k0=k0):
+                    proc = subprocess.run(
+                        [
+                            str(exe),
+                            "multi-model",
+                            str(worker_py),
+                            str(k0),
+                            str(m0["npub"]), str(m0["inp"]), str(m0["exp"]),
+                            str(m1["npub"]), str(m1["inp"]), str(m1["exp"]),
+                            str(m2["npub"]), str(m2["inp"]), str(m2["exp"]),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        env=_env(),
+                    )
+                    self.assertEqual(
+                        proc.returncode,
+                        0,
+                        msg=f"multi-model (K0={k0}) failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+                    )
+
+    @unittest.skipUnless(
+        NPU_TOP_SV.exists() and RUNTIME_C.exists() and COMPILER_CODEGEN.exists(),
+        "Requires merged rtl/, sw/runtime/, and sw/compiler/",
+    )
+    def test_tc_cpusw_drv_04_strict_cache_dirty_failure_negative_self_check(self) -> None:
+        """4.4 strict_cache=1 Negative Self-Check: deliberately omitting H2D CLEAN or D2H INVALIDATE
+        MUST fail golden match, and restoring sync_cache or using npu_session_run MUST pass 0-ULP (K0=8 & K0=2)."""
+        exe_k8 = build_robustness_sim_binary(phys_k0=8, axi_data_w=256)
+        exe_k2 = build_robustness_sim_binary(phys_k0=2, axi_data_w=128)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            mf = _compile_mlp_to_files(td_p, "cache_neg", 16, 64, 64, 64, True, False, seed=77)
+            for k0, exe in ((8, exe_k8), (2, exe_k2)):
+                with self.subTest(phys_k0=k0):
+                    proc = subprocess.run(
+                        [
+                            str(exe),
+                            "strict-cache-neg",
+                            str(mf["npub"]),
+                            str(mf["inp"]),
+                            str(mf["exp"]),
+                            str(mf["cmd"]),
+                            str(mf["wgt"]),
+                            str(mf["arena_size"]),
+                            str(mf["const"]),
+                            str(k0),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        env=_env(),
+                    )
+                    self.assertEqual(
+                        proc.returncode,
+                        0,
+                        msg=f"strict-cache-neg (K0={k0}) failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+                    )
+
+    def test_44_sys_e2e_sufficiency_scorecard(self) -> None:
+        """4.4 Sufficiency Scorecard: verify all 4 mandatory system-robustness pillars exist in this suite."""
+        required_methods = {
+            "test_tc_cpusw_drv_02b_gt4gb_48bit_dma_pv_and_sim_k8_k2",
+            "test_tc_cpusw_drv_03b_fault_soft_reset_recovery_dual_pv_and_sim_k8_k2",
+            "test_tc_cpusw_rt_01b_multimodel_alternating_zero_crosstalk_pv_and_sim_k8_k2",
+            "test_tc_cpusw_drv_04_strict_cache_dirty_failure_negative_self_check",
+        }
+        present = {m for m in dir(self) if m.startswith("test_")}
+        self.assertTrue(required_methods.issubset(present), msg=f"Missing 4.4 pillars: {required_methods - present}")
+        self.assertTrue((REPO_ROOT / "verif" / "e2e" / "test_drv_robustness_sim.cpp").exists())
 
 
 if __name__ == "__main__":

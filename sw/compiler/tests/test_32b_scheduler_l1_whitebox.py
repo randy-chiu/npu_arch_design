@@ -1,0 +1,532 @@
+"""White-box unit tests for 3.2b Scheduler & L1 Planning (cost_model, tiler, weight_packer, l1_allocator, loop_agu_lower)."""
+from __future__ import annotations
+
+import struct
+import unittest
+from typing import List
+
+from sw.compiler.backend.cost_model import (
+    K0,
+    L1_LINE_BYTES,
+    M0,
+    N0,
+    estimate_gemm_tile_cost,
+    estimate_t_mxu,
+    next_pow2,
+    pp_span,
+)
+from sw.compiler.backend.l1_allocator import L1ArenaAllocator, allocate_ddr_arena
+from sw.compiler.backend.loop_agu_lower import lower_to_schedule_ir
+from sw.compiler.backend.pipe_scheduler import verify_static_gates
+from sw.compiler.backend.tiler import TilePlan, plan_tiling
+from sw.compiler.backend.weight_packer import pack_fractal_weight_int8, pack_weights_for_subgraph
+from sw.compiler.frontend import (
+    OnnxGraph,
+    OnnxModel,
+    OnnxNode,
+    OnnxTensor,
+    OnnxValueInfo,
+    TensorDataStore,
+    build_mlp_2layer_onnx,
+    encode_onnx_model,
+    import_onnx,
+)
+from sw.compiler.frontend.onnx_proto import ONNX_DTYPE_FLOAT
+from sw.compiler.ir.graph_ir import OpNode, QuantParam, Subgraph, TensorDesc
+from sw.compiler.ir.npu_isa_v1 import CsrId, DType, PipeId
+from sw.compiler.ir.schedule_ir import L1Slice
+from sw.compiler.isa_spec import CompilerError, IsaSpec
+from sw.compiler.midend import QuantConfig, fuse_graph, quantize_graph
+from sw.kernels.base import (
+    agu_alias,
+    agu_init_l1,
+    agu_step,
+    cfg_seti,
+    halt_op,
+    loop_begin,
+    loop_end,
+    pack_csr_tma_shape,
+    pack_csr_tma_stride,
+    tma_load_2d_lit,
+)
+
+
+def _det_vals(n: int, seed: int = 19, scale: float = 0.1) -> List[float]:
+    out: List[float] = []
+    x = seed
+    for _ in range(n):
+        x = (1103515245 * x + 12345) & 0x7FFF_FFFF
+        out.append((((x % 2001) - 1000) / 1000.0) * scale)
+    return out
+
+
+class Test32bCostModelWhitebox(unittest.TestCase):
+    def setUp(self) -> None:
+        self.isa = IsaSpec.load_default()
+        self.sku_4t = self.isa.get_sku("GEN1_4T")
+        self.sku_k2 = self.isa.get_sku("KV260_ITER1_K2")
+        self.sku_k4 = self.isa.get_sku("KV260_ITER3A_K4")
+
+    def test_roofline_compute_bound_vs_memory_bound_discrimination(self) -> None:
+        # 1) Memory-Bound regime on GEN1_4T (low arithmetic intensity: 16x16x64, small M_t*N_t)
+        #    TMA_LD loads A(1024B) + B(1024B) = 2048B -> 2048/32 + 16 = 80 cyc
+        #    MXU (1,1,8, phys_k0=8, acc=0) = 30 cyc -> t_tma_ld (80) > t_mxu_first (30): MEMORY BOUND!
+        c_mem = estimate_gemm_tile_cost(16, 16, 256, 16, 16, 64, self.sku_4t)
+        self.assertEqual(c_mem.t_tma_ld, 80)
+        self.assertEqual(c_mem.t_mxu_first, 30)
+        self.assertGreater(c_mem.t_tma_ld, c_mem.t_mxu_first)
+        self.assertGreater(c_mem.t_tma_ld, c_mem.t_mxu_acc)
+        self.assertGreater(c_mem.est_mfu, 0.0)
+        self.assertLess(c_mem.est_mfu, 0.5)
+
+        # 2) Compute-Bound regime on KV260_ITER1_K2 (high arithmetic intensity: 64x64x128, phys_k0=2)
+        #    A=8192B, B=16*4*128=8192B -> TMA_LD (16B/cyc) = 1024 + 16 = 1040 cyc
+        #    MXU (4,4,16, phys_k0=2, acc=0): t_comp=64, 4 + 64 + 15*64 + 18 = 1046 cyc > 1040 -> COMPUTE BOUND!
+        c_comp_k2 = estimate_gemm_tile_cost(64, 64, 256, 64, 64, 128, self.sku_k2)
+        self.assertGreater(c_comp_k2.t_mxu_first, c_comp_k2.t_tma_ld)
+        self.assertGreater(c_comp_k2.t_mxu_acc, c_comp_k2.t_tma_ld)
+
+        # 3) Compute/ACC-Bound regime on GEN1_4T with acc_en=1 (64x64x64: A=4096B, B=4096B -> TMA_LD=272 cyc)
+        #    t_mxu_first=270 (just memory-bound), t_mxu_acc=522 >> 272 (strongly compute/ACC-bound!)
+        c_4t = estimate_gemm_tile_cost(64, 64, 256, 64, 64, 64, self.sku_4t)
+        self.assertEqual(c_4t.t_tma_ld, 272)
+        self.assertEqual(c_4t.t_mxu_first, 270)
+        self.assertEqual(c_4t.t_mxu_acc, 522)
+        self.assertGreater(c_4t.t_mxu_acc, c_4t.t_tma_ld)
+
+    def test_phys_k0_folding_anchors_and_double_buffer_overlap(self) -> None:
+        # Cross-SKU folding anchors: phys_k0 = 8, 4, 2 on (4, 4, 8)
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=8, acc_en=0), 270)  # t_comp=8 < 16
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=4, acc_en=0), 278)  # t_comp=16 == 16
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=2, acc_en=0), 534)  # t_comp=32 > 16
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=4, acc_en=1), 530)  # t_comp=16 < 32
+
+        # k_chunks == 1 vs k_chunks == 4: verify pp_span L1 doubling & exact overlap formula
+        c1 = estimate_gemm_tile_cost(32, 32, 64, 32, 32, 64, self.sku_4t, bias_en=True, res_add_en=True, per_channel=True)
+        c4 = estimate_gemm_tile_cost(32, 32, 256, 32, 32, 64, self.sku_4t, bias_en=True, res_add_en=True, per_channel=True)
+        self.assertEqual(c1.total_cycles, c1.t_tma_ld + c1.t_mxu_first + c1.t_ppu + c1.t_tma_st)
+        expected_c4 = (
+            c4.t_tma_ld
+            + max(c4.t_tma_ld, c4.t_mxu_first)
+            + 2 * max(c4.t_tma_ld, c4.t_mxu_acc)
+            + c4.t_mxu_acc
+            + c4.t_ppu
+            + c4.t_tma_st
+        )
+        self.assertEqual(c4.total_cycles, expected_c4)
+        # Double-buffering increases l1_peak_lines by pp_span(a)+pp_span(b) - (a+b)
+        a_lines = 32 * (64 // L1_LINE_BYTES)  # 64
+        b_lines = 8 * 2 * 4  # 64
+        self.assertEqual(c4.l1_peak_lines - c1.l1_peak_lines, (pp_span(a_lines) - a_lines) + (pp_span(b_lines) - b_lines))
+        self.assertEqual(next_pow2(0), 1)
+        self.assertEqual(next_pow2(1), 1)
+        self.assertEqual(next_pow2(17), 32)
+
+
+class Test32bTilerAndDdrSpillWhitebox(unittest.TestCase):
+    def setUp(self) -> None:
+        self.isa = IsaSpec.load_default()
+        self.sku_4t = self.isa.get_sku("GEN1_4T")
+
+    def test_large_tensor_multitile_and_ddr_arena_spill(self) -> None:
+        # 2-Layer MLP with large dims: M=96, D_in=192, D_hid=256, D_out=192
+        # Exceeds 16KB ACC per bank (64x64 max) -> forces multi-tile m_chunks>1, n_chunks>1, k_chunks>1
+        # AND disables L1 cascading so intermediate tensor spills to DDR EXT_BASE_1 (arena_size > 0)!
+        m, di, dh, do = 96, 192, 256, 192
+        blob = build_mlp_2layer_onnx(
+            m, di, dh, do,
+            _det_vals(di * dh, 1), _det_vals(dh, 2),
+            _det_vals(dh * do, 3), _det_vals(do, 4),
+            residual=True,
+        )
+        gir, ds = fuse_graph(*import_onnx(blob))
+        qg, qd = quantize_graph(gir, ds, [{"X": _det_vals(m * di, 5, scale=1.0)}])
+        sg = qg.subgraphs[0]
+
+        plans = plan_tiling(sg, qg.tensors, self.sku_4t)
+        self.assertEqual(len(plans), 2)
+        for p in plans:
+            self.assertGreater(p.m_chunks * p.n_chunks, 1)
+            self.assertFalse(p.cascade_out_l1)
+            self.assertFalse(p.cascade_in_l1)
+            # ACC bank 16KB invariant
+            self.assertLessEqual((p.m_tile // M0) * (p.n_tile // N0), 16)
+
+        sched, wgt_layout, arena_size = lower_to_schedule_ir(sg, qg.tensors, qd, sku_name="GEN1_4T", isa=self.isa)
+        self.assertGreater(arena_size, 0)
+        self.assertEqual(arena_size % 64, 0)
+        self.assertGreaterEqual(arena_size, m * dh)
+        # Verify intermediate tensor is explicitly mapped to EXT_BASE_1
+        ext1_allocs = [ba for ba in sched.ddr_allocs if ba.ext_base_id == 1]
+        self.assertEqual(len(ext1_allocs), 1)
+        self.assertEqual(ext1_allocs[0].ext_offset_bytes, 0)
+
+    def test_small_single_tile_cascades_in_l1_with_zero_arena_and_3axis_clamping(self) -> None:
+        # Unaligned small 2-layer MLP: M=7, D_in=13, D_hid=19, D_out=13 -> 3-axis clamping keeps tiles tight!
+        m, di, dh, do = 7, 13, 19, 13
+        blob = build_mlp_2layer_onnx(
+            m, di, dh, do,
+            _det_vals(di * dh, 10), _det_vals(dh, 11),
+            _det_vals(dh * do, 12), _det_vals(do, 13),
+            residual=True,
+        )
+        gir, ds = fuse_graph(*import_onnx(blob))
+        qg, qd = quantize_graph(gir, ds, [{"X": _det_vals(m * di, 14, scale=1.0)}])
+        sg = qg.subgraphs[0]
+        plans = plan_tiling(sg, qg.tensors, self.sku_4t)
+        # Layer 1: M=7->16, N=19->32, K=13->16 (clamped, NOT inflated to 64!)
+        self.assertEqual((plans[0].m_tile, plans[0].n_tile, plans[0].k_tile), (16, 32, 16))
+        # Layer 2: M=7->16, N=13->16, K=19->24
+        self.assertEqual((plans[1].m_tile, plans[1].n_tile, plans[1].k_tile), (16, 16, 24))
+        # Both have L1 row stride = ceil(32/32)=1 and ceil(24/32)=1 -> eligible for L1 cascading!
+        self.assertTrue(plans[0].cascade_out_l1)
+        self.assertTrue(plans[1].cascade_in_l1)
+        _, _, arena_size = lower_to_schedule_ir(sg, qg.tensors, qd, sku_name="GEN1_4T", isa=self.isa)
+        self.assertEqual(arena_size, 0)
+
+    def test_multi_consumer_disables_cascading_and_tight_l1_triggers_oom(self) -> None:
+        # Multi-consumer intermediate h1 (used by Relu AND ResidualAdd) cannot cascade in L1 -> arena_size > 0
+        m, d = 16, 32
+        g = OnnxGraph(
+            name="multicons_spill",
+            nodes=[
+                OnnxNode("MatMul", ["X", "W"], ["h1"], name="mm1"),
+                OnnxNode("Relu", ["h1"], ["r1"], name="relu1"),
+                OnnxNode("Add", ["r1", "h1"], ["Y"], name="add1"),
+            ],
+            initializers=[OnnxTensor("W", [d, d], ONNX_DTYPE_FLOAT, _det_vals(d * d, 21))],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, d])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, d])],
+        )
+        gir, ds = fuse_graph(*import_onnx(encode_onnx_model(OnnxModel(graph=g))))
+        qg, qd = quantize_graph(gir, ds, [{"X": _det_vals(m * d, 22, scale=1.0)}])
+        sg = qg.subgraphs[0]
+        plans = plan_tiling(sg, qg.tensors, self.sku_4t)
+        self.assertFalse(plans[0].cascade_out_l1)
+        _, _, arena_size = lower_to_schedule_ir(sg, qg.tensors, qd, sku_name="GEN1_4T", isa=self.isa)
+        self.assertGreater(arena_size, 0)
+
+        # Tiny synthetic L1 (1 KB = 32 lines -> 8 lines/BG) triggers E_SCH_L1_OOM for both GEMM and VEC
+        tiny_sku = dict(self.sku_4t, l1_kb=1)
+        with self.assertRaises(CompilerError) as c_oom:
+            plan_tiling(sg, qg.tensors, tiny_sku)
+        self.assertEqual(c_oom.exception.code, "E_SCH_L1_OOM")
+
+        # Wide VEC tile respects ACC 16KB cap (ceil(m_t/16)*ceil(n_t/16) <= 16)
+        vec_sg = Subgraph(
+            "sg_vec", "NPU", ["X"], ["Y"],
+            [OpNode("r", "Relu", ("X",), ("Y",))],
+        )
+        vec_tensors = {
+            "X": TensorDesc("X", (40, 300), "INT8", quant=QuantParam("per_tensor", (0.1,), (0,))),
+            "Y": TensorDesc("Y", (40, 300), "INT8", quant=QuantParam("per_tensor", (0.1,), (0,))),
+        }
+        v_plans = plan_tiling(vec_sg, vec_tensors, self.sku_4t)
+        self.assertEqual((v_plans[0].m_tile, v_plans[0].n_tile), (16, 256))
+        self.assertEqual((v_plans[0].m_chunks, v_plans[0].n_chunks), (3, 2))
+
+
+class Test32bWeightPackerWhitebox(unittest.TestCase):
+    def test_fractal_weight_packing_unaligned_k_n_exact_layout_and_zero_padding(self) -> None:
+        # Unaligned multi-chunk K=29, N=53 with k_tile=16 (k_chunks=2 -> k_pad=32), n_tile=32 (n_chunks=2 -> n_pad=64)
+        k_tot, n_tot = 29, 53
+        k_tile, n_tile = 16, 32
+        k_chunks, n_chunks = 2, 2
+        # Include extreme signed INT8 values: -128, -1, 0, +127
+        w_q = [((k * 37 + n * 53) % 256) - 128 for k in range(k_tot) for n in range(n_tot)]
+        w_q[0] = -128
+        w_q[1] = -1
+        w_q[2] = 127
+        w_q[k_tot * n_tot - 1] = -128
+
+        packed = pack_fractal_weight_int8(w_q, k_tot, n_tot, k_tile, n_tile, k_chunks, n_chunks)
+        self.assertEqual(len(packed), n_chunks * k_chunks * k_tile * n_tile)
+
+        k_sub_cnt = k_tile // K0
+        n_sub_cnt = n_tile // N0
+        pos = 0
+        padded_zeros_checked = 0
+        valid_elems_checked = 0
+        for n_mac in range(n_chunks):
+            for k_mac in range(k_chunks):
+                for k_sub in range(k_sub_cnt):
+                    for n_sub in range(n_sub_cnt):
+                        for k0 in range(K0):
+                            kr = k_mac * k_tile + k_sub * K0 + k0
+                            for n0 in range(N0):
+                                nc = n_mac * n_tile + n_sub * N0 + n0
+                                byte_val = packed[pos]
+                                pos += 1
+                                if kr < k_tot and nc < n_tot:
+                                    expected_u8 = w_q[kr * n_tot + nc] & 0xFF
+                                    self.assertEqual(byte_val, expected_u8, f"Mismatch at (k={kr}, n={nc})")
+                                    valid_elems_checked += 1
+                                else:
+                                    self.assertEqual(byte_val, 0, f"Non-zero pad at out-of-bounds (k={kr}, n={nc})")
+                                    padded_zeros_checked += 1
+
+        self.assertEqual(valid_elems_checked, k_tot * n_tot)
+        self.assertEqual(padded_zeros_checked, (k_chunks * k_tile) * (n_chunks * n_tile) - k_tot * n_tot)
+
+    def test_pack_weights_for_subgraph_64b_alignment_and_bias_scale_zp_padding(self) -> None:
+        # Unaligned N=21 -> n_tile=32, n_chunks=1, n_pad=32 (11 padded channels)
+        k_tot, n_tot = 13, 21
+        w_q = [((i % 19) - 9) for i in range(k_tot * n_tot)]
+        b_q = [100 + i for i in range(n_tot)]
+        sc_q = [33000 + i for i in range(n_tot)]
+        zp_q = [-7] * n_tot
+
+        sg = Subgraph(
+            "sg0", "NPU", ["X", "W", "B", "SC", "ZP"], ["Y"],
+            [
+                OpNode(
+                    "fc0", "Linear", ("X", "W", "B"), ("Y",),
+                    attrs={"bias_en": True, "quant_gran": 1, "quant_scale_tensor": "SC", "quant_zp_tensor": "ZP"},
+                )
+            ],
+        )
+        tensors = {
+            "X": TensorDesc("X", (16, k_tot), "INT8"),
+            "W": TensorDesc("W", (k_tot, n_tot), "INT8", is_const=True),
+            "B": TensorDesc("B", (n_tot,), "INT32", is_const=True),
+            "SC": TensorDesc("SC", (n_tot,), "INT16", is_const=True),
+            "ZP": TensorDesc("ZP", (n_tot,), "INT16", is_const=True),
+            "Y": TensorDesc("Y", (16, n_tot), "INT8"),
+        }
+        plans = [TilePlan("fc0", "gemm_int8", 16, n_tot, k_tot, 16, 32, 16, 1, 1, 1)]
+        data = TensorDataStore(int_tensors={"W": w_q, "B": b_q, "SC": sc_q, "ZP": zp_q})
+        layout = pack_weights_for_subgraph(sg, plans, tensors, data)
+
+        self.assertEqual(len(layout.wgt_bytes) % 64, 0)
+        for name in ("W", "B", "SC", "ZP"):
+            self.assertEqual(layout.offsets[name] % 64, 0, f"{name} offset not 64B aligned")
+
+        # Verify Bias zero-padding from 21..31
+        b_off = layout.offsets["B"]
+        b_unpacked = list(struct.unpack("<32i", layout.wgt_bytes[b_off : b_off + 32 * 4]))
+        self.assertEqual(b_unpacked[:n_tot], b_q)
+        self.assertEqual(b_unpacked[n_tot:], [0] * (32 - n_tot))
+
+        # Verify Per-Ch Scale zero-padding & ZP pad_zp fill from 21..31
+        sc_off = layout.offsets["SC"]
+        sc_unpacked = list(struct.unpack("<32H", layout.wgt_bytes[sc_off : sc_off + 32 * 2]))
+        self.assertEqual(sc_unpacked[:n_tot], sc_q)
+        self.assertEqual(sc_unpacked[n_tot:], [0] * (32 - n_tot))
+
+        zp_off = layout.offsets["ZP"]
+        zp_unpacked = list(struct.unpack("<32h", layout.wgt_bytes[zp_off : zp_off + 32 * 2]))
+        self.assertEqual(zp_unpacked, [-7] * 32)
+        self.assertEqual(layout.k_step_bytes["W"], (16 // K0) * (32 // N0) * 128)
+
+
+class Test32bL1AllocatorWhitebox(unittest.TestCase):
+    def test_tight_l1_bank_group_isolation_spill_and_oom(self) -> None:
+        # Tight 16 KB L1 = 512 lines -> 4 BGs × 128 lines/BG
+        alloc = L1ArenaAllocator(l1_kb=16, num_bank_groups=4)
+        self.assertEqual(alloc.bg_lines, 128)
+
+        # Allocate 128 lines in preferred BG 0, 1, 2, 3 -> zero conflict (each hits its own BG)
+        s0 = alloc.alloc_slice(128, preferred_bg=0)
+        s1 = alloc.alloc_slice(128, preferred_bg=1)
+        s2 = alloc.alloc_slice(128, preferred_bg=2)
+        self.assertEqual((s0.bank_group, s1.bank_group, s2.bank_group), (0, 1, 2))
+        self.assertEqual((s0.base_line, s1.base_line, s2.base_line), (0, 128, 256))
+
+        # Request preferred_bg=0 when BG0/1/2 are full -> automatically spills to BG3 without OOM!
+        s3 = alloc.alloc_slice(128, preferred_bg=0)
+        self.assertEqual(s3.bank_group, 3)
+        self.assertEqual(s3.base_line, 384)
+
+        # Now all 4 BGs are 100% full -> next 1-line allocation MUST raise E_SCH_L1_OOM
+        with self.assertRaises(CompilerError) as c_oom:
+            alloc.alloc_slice(1, preferred_bg=0)
+        self.assertEqual(c_oom.exception.code, "E_SCH_L1_OOM")
+
+        # Invalid non-positive line_count -> E_SCH_L1_OOM
+        with self.assertRaises(CompilerError) as c_neg:
+            alloc.alloc_slice(0, preferred_bg=0)
+        self.assertEqual(c_neg.exception.code, "E_SCH_L1_OOM")
+
+    def test_pp_xor_carry_free_alignment_and_fragmented_hole_reuse(self) -> None:
+        # Test non-power-of-2 line counts on 256 KB L1 (2048 lines/BG)
+        for lc in (1, 3, 5, 7, 17, 33, 65, 100, 255, 513, 1024):
+            alloc = L1ArenaAllocator(l1_kb=256, num_bank_groups=4)
+            # Occupy an awkward unaligned prefix [0..13) in BG0 first to stress alignment!
+            prefix = alloc.alloc_slice(13, preferred_bg=0, is_ping_pong=False)
+            sl = alloc.alloc_slice(lc, preferred_bg=0, is_ping_pong=True)
+            # Verify carry-free XOR invariants:
+            self.assertEqual(sl.pp_xor, next_pow2(lc))
+            self.assertEqual(sl.base_line & sl.pp_xor, 0, f"base_line collides with pp_xor for lc={lc}")
+            self.assertEqual((sl.base_line + lc - 1) & sl.pp_xor, 0, f"carry into pp_xor bit for lc={lc}")
+            pong_base = sl.base_line ^ sl.pp_xor
+            self.assertGreaterEqual(pong_base, sl.base_line + lc)
+            # Both Ping and Pong remain strictly within the same Bank Group
+            bg_lo = sl.bank_group * alloc.bg_lines
+            bg_hi = bg_lo + alloc.bg_lines
+            self.assertGreaterEqual(sl.base_line, bg_lo)
+            self.assertLessEqual(pong_base + lc, bg_hi)
+            # No overlap with prefix if in same BG
+            if sl.bank_group == prefix.bank_group:
+                self.assertGreaterEqual(sl.base_line, prefix.base_line + prefix.line_count)
+
+        # Oversized ping-pong (1025 lines -> pp_xor=2048, span=4096 > 2048 lines/BG) -> E_SCH_L1_OOM
+        alloc_big = L1ArenaAllocator(l1_kb=256, num_bank_groups=4)
+        with self.assertRaises(CompilerError) as c_pp_oom:
+            alloc_big.alloc_slice(1025, preferred_bg=0, is_ping_pong=True)
+        self.assertEqual(c_pp_oom.exception.code, "E_SCH_L1_OOM")
+
+        # Fragmented hole reuse: pin [0..10) and [64..80) in BG0, release ephemeral, then alloc pp lc=16 (align=32)
+        # MUST land cleanly inside the [32..64) hole (Ping [32..48), Pong [48..64))!
+        alloc_hole = L1ArenaAllocator(l1_kb=256, num_bank_groups=4)
+        p1 = alloc_hole.alloc_slice(10, preferred_bg=0)
+        tmp = alloc_hole.alloc_slice(54, preferred_bg=0)  # occupies [10..64)
+        p2 = alloc_hole.alloc_slice(16, preferred_bg=0)   # occupies [64..80)
+        alloc_hole.pin_slice("p1", p1)
+        alloc_hole.pin_slice("p2", p2)
+        alloc_hole.reset_unpinned()  # frees [10..64)
+        self.assertEqual(tmp.base_line, 10)
+        hole_pp = alloc_hole.alloc_slice(16, preferred_bg=0, is_ping_pong=True)
+        self.assertEqual(hole_pp.base_line, 32)
+        self.assertEqual(hole_pp.pp_xor, 16)
+        self.assertEqual(hole_pp.ranges(), [(32, 48), (48, 64)])
+
+    def test_ddr_arena_greedy_interval_coloring_reuse_and_io_limits(self) -> None:
+        # 4-layer non-cascaded chain: X -> t1 -> t2 -> t3 -> Y
+        # Live intervals: t1=[0,1], t2=[1,2], t3=[2,3] -> t3 MUST reuse t1's offset 0!
+        sg = Subgraph(
+            "sg0", "NPU", ["X"], ["Y"],
+            [
+                OpNode("n0", "Relu", ("X",), ("t1",)),
+                OpNode("n1", "Relu", ("t1",), ("t2",)),
+                OpNode("n2", "Relu", ("t2",), ("t3",)),
+                OpNode("n3", "Relu", ("t3",), ("Y",)),
+            ],
+        )
+        tensors = {k: TensorDesc(k, (16, 16), "INT8") for k in ("X", "t1", "t2", "t3", "Y")}
+        plans = [TilePlan(f"n{i}", "relu_int8", 16, 16, 1, 16, 16, 1, 1, 1, 1, False, False) for i in range(4)]
+        allocs, arena_size = allocate_ddr_arena(sg, tensors, plans)
+        by_name = {a.tensor_name: a for a in allocs}
+        self.assertEqual(by_name["t1"].ext_offset_bytes, 0)
+        self.assertEqual(by_name["t2"].ext_offset_bytes, 256)
+        self.assertEqual(by_name["t3"].ext_offset_bytes, 0)  # Reused t1's slot!
+        self.assertEqual(arena_size, 512)  # 2 * 256B, NOT 3 * 256B!
+
+        # >2 user inputs -> E_SCH_IO_UNSUPPORTED
+        bad_in_sg = Subgraph("bad", "NPU", ["X0", "X1", "X2"], ["Y"], [OpNode("n0", "Relu", ("X0",), ("Y",))])
+        bad_tensors = {k: TensorDesc(k, (16, 16), "INT8") for k in ("X0", "X1", "X2", "Y")}
+        with self.assertRaises(CompilerError) as c_in:
+            allocate_ddr_arena(bad_in_sg, bad_tensors, [plans[0]])
+        self.assertEqual(c_in.exception.code, "E_SCH_IO_UNSUPPORTED")
+
+        # != 1 user outputs -> E_SCH_IO_UNSUPPORTED
+        bad_out_sg = Subgraph("bad", "NPU", ["X0"], ["Y0", "Y1"], [OpNode("n0", "Relu", ("X0",), ("Y0",))])
+        bad_tensors2 = {k: TensorDesc(k, (16, 16), "INT8") for k in ("X0", "Y0", "Y1")}
+        with self.assertRaises(CompilerError) as c_out:
+            allocate_ddr_arena(bad_out_sg, bad_tensors2, [plans[0]])
+        self.assertEqual(c_out.exception.code, "E_SCH_IO_UNSUPPORTED")
+
+
+class Test32bLoopAguLowerWhitebox(unittest.TestCase):
+    def setUp(self) -> None:
+        self.isa = IsaSpec.load_default()
+
+    def test_k_chunks_loop_agu_slot_allocation_and_acc_bank_alternation(self) -> None:
+        # Force k_chunks >= 3 and m_chunks*n_chunks >= 4: M=64, K=320, N=128 on GEN1_4T
+        m, k, n = 64, 320, 128
+        g = OnnxGraph(
+            name="deep_k_multitile",
+            nodes=[OnnxNode("MatMul", ["X", "W"], ["Y"], name="fc")],
+            initializers=[OnnxTensor("W", [k, n], ONNX_DTYPE_FLOAT, _det_vals(k * n, 91))],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, k])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, n])],
+        )
+        gir, ds = fuse_graph(*import_onnx(encode_onnx_model(OnnxModel(graph=g))))
+        qg, qd = quantize_graph(gir, ds, [{"X": _det_vals(m * k, 92, scale=1.0)}])
+        sched, _, _ = lower_to_schedule_ir(qg.subgraphs[0], qg.tensors, qd, sku_name="GEN1_4T", isa=self.isa)
+
+        self.assertGreaterEqual(len(sched.tiles), 2)
+        # Verify alternating ACC banks 0, 1, 0, 1... across output tiles
+        for idx, tile in enumerate(sched.tiles):
+            self.assertEqual(tile.acc_bank_id, idx & 1)
+            if tile.k_chunks >= 3:
+                self.assertEqual(tile.agu_slots, (0, 1, 2, 3, 4, 5))
+                self.assertGreater(tile.l1_bufs["a"].pp_xor, 0)
+                self.assertGreater(tile.l1_bufs["b"].pp_xor, 0)
+            elif tile.k_chunks == 2:
+                self.assertEqual(tile.agu_slots, ())
+                self.assertGreater(tile.l1_bufs["a"].pp_xor, 0)
+            else:
+                self.assertEqual(tile.agu_slots, ())
+                self.assertEqual(tile.l1_bufs["a"].pp_xor, 0)
+
+        # If k_chunks >= 3, LoopSpec and AguSpec must be emitted cleanly per tile
+        if sched.tiles[0].k_chunks >= 3:
+            self.assertEqual(len(sched.loops), len(sched.tiles))
+            self.assertEqual(len(sched.agus), len(sched.tiles))
+            for lp, tile in zip(sched.loops, sched.tiles):
+                self.assertEqual(lp.level, 0)
+                self.assertEqual(lp.count, tile.k_chunks - 2)
+
+    def test_cascaded_layer_bg_swap_and_standalone_bias_agu_slots(self) -> None:
+        # 2-Layer single-tile MLP: Layer 1 out in BG2 pinned -> Layer 2 a reuses BG2 and out swaps to BG0!
+        m, d = 16, 64
+        blob = build_mlp_2layer_onnx(
+            m, d, d, d,
+            _det_vals(d * d, 1), _det_vals(d, 2),
+            _det_vals(d * d, 3), _det_vals(d, 4),
+            residual=False,
+        )
+        gir, ds = fuse_graph(*import_onnx(blob))
+        qg, qd = quantize_graph(gir, ds, [{"X": _det_vals(m * d, 5, scale=1.0)}])
+        sched, _, arena_size = lower_to_schedule_ir(qg.subgraphs[0], qg.tensors, qd, sku_name="GEN1_4T", isa=self.isa)
+        self.assertEqual(arena_size, 0)
+        t0, t1 = sched.tiles[0], sched.tiles[1]
+        self.assertEqual(t0.l1_bufs["out"].bank_group, 2)
+        self.assertEqual(t1.l1_bufs["a"], t0.l1_bufs["out"])
+        self.assertEqual(t1.l1_bufs["out"].bank_group, 0)  # Swapped BG2 -> BG0!
+
+        # Standalone BiasAdd: m_valid == 1 -> agu_slots == (), m_valid > 1 -> agu_slots == (0, 1)
+        for m_val, expected_agu in ((1, ()), (5, (0, 1))):
+            sg_b = Subgraph("sg_b", "NPU", ["X", "B"], ["Y"], [OpNode("ba", "BiasAdd", ("X", "B"), ("Y",))])
+            ts_b = {
+                "X": TensorDesc("X", (m_val, 32), "INT8", quant=QuantParam("per_tensor", (0.1,), (0,))),
+                "B": TensorDesc("B", (32,), "INT8", is_const=True),
+                "Y": TensorDesc("Y", (m_val, 32), "INT8", quant=QuantParam("per_tensor", (0.1,), (0,))),
+            }
+            ds_b = TensorDataStore(int_tensors={"B": [1] * 32})
+            sc_b, _, _ = lower_to_schedule_ir(sg_b, ts_b, ds_b, sku_name="GEN1_4T", isa=self.isa)
+            self.assertEqual(sc_b.tiles[0].agu_slots, expected_agu)
+
+    def test_four_level_nested_hw_loop_with_agu_reset_on_exit_and_slot_reuse(self) -> None:
+        # White-box boundary check of 4-level HW loops (max depth=4) + AGU reset_on_exit + slot reuse
+        # Outer lvl=0 (2x) -> lvl=1 (2x) -> lvl=2 (2x) -> inner lvl=3 (2x)
+        # AGU0 advances +16 lines per lvl=3 iter, resets on exit of lvl=3 (reset_on_exit=1, reset_lvl=3)!
+        # Without reset_on_exit, 16 total iters * 16 lines = 256 lines; WITH reset_on_exit, max addr = 0x10 + 16 = 0x20!
+        ops = [
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 32, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+            agu_init_l1(0, 0x0010, pp_xor=0x0040, pp_lvl_mask=1 << 3, reset_on_exit=1, reset_lvl=3),
+            agu_step(0, 3, 16),
+            loop_begin(0, 2, end_pc_off=8),
+            loop_begin(1, 2, end_pc_off=6),
+            loop_begin(2, 2, end_pc_off=4),
+            loop_begin(3, 2, end_pc_off=2),
+            tma_load_2d_lit(4, agu_alias(0), 0),
+            loop_end(3, agu_update_mask=1 << 0),
+            loop_end(2, agu_update_mask=0),
+            loop_end(1, agu_update_mask=0),
+            loop_end(0, agu_update_mask=0),
+            # Reuse AGU slot 0 after 4-level loop completes with fresh base=0x0100
+            agu_init_l1(0, 0x0100, pp_xor=0, pp_lvl_mask=0),
+            tma_load_2d_lit(4, agu_alias(0), 0),
+            halt_op(),
+        ]
+        rep = verify_static_gates(ops, self.isa)
+        self.assertTrue(rep.passed)
+        self.assertEqual(rep.max_loop_depth, 4)
+        # Reused AGU0 at 0x0100 + 16 lines = 0x0110; inside 4-level loop max was (0x10+0x10)^0x40 + 16 = 0x70
+        self.assertEqual(rep.max_l1_line_used, 0x0100 + 16)
+
+
+if __name__ == "__main__":
+    unittest.main()

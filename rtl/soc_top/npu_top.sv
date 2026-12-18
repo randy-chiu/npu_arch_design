@@ -489,6 +489,7 @@ module npu_top #(
       .clk_core           (clk_core),
       .rst_core_n         (rst_core_n),
       .soft_rst_i         (core_soft_rst_req),
+      .drain_req_i        (core_stop_fetch),
       .cmd_ld_valid_i     (cmd_ld_v),
       .cmd_ld_ready_o     (cmd_ld_r),
       .cmd_ld_i           (cmd_ld),

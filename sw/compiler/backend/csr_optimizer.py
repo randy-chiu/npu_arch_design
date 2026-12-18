@@ -50,6 +50,34 @@ def _recompute_loop_offsets(ops: List[KernelOp]) -> List[KernelOp]:
     return out
 
 
+def _csr_may_be_read_by(cid: int, op: KernelOp) -> bool:
+    """Return True if `op` may consume (or conservatively alias) Shadow CSR `cid`."""
+    m = op.mnemonic
+    if m in ("NOP", "SET_EVENT", "WAIT_EVENT", "AGU_INIT", "AGU_STEP", "MOVI", "CFG_SETI", "HALT"):
+        return False
+    if m in ("LOOP_BEGIN", "LOOP_END", "CFG_SET"):
+        return True
+    if 0x08 <= cid <= 0x0F:
+        return m in ("PPU_STORE", "VEC_QUANT")
+    if cid == 0x10:
+        return m in ("TMA_LOAD_2D", "TMA_LOAD_IM2COL", "TMA_GATHER", "TMA_STORE_2D", "TMA_KV_APPEND", "TMA_SCATTER")
+    if cid == 0x11:
+        return m == "MXU_GEMM"
+    if cid in (0x12, 0x13):
+        return m == "TMA_KV_APPEND"
+    if 0x18 <= cid <= 0x1D:
+        return m in ("TMA_LOAD_2D", "TMA_LOAD_IM2COL", "TMA_RESIZE", "TMA_GATHER")
+    if 0x20 <= cid <= 0x22:
+        return m in ("TMA_STORE_2D", "TMA_COPY_L1", "TMA_SCATTER")
+    if cid == 0x28:
+        return m in ("MXU_GEMM", "PPU_STORE", "ACC_RESCALE")
+    if cid == 0x29:
+        return m == "PPU_STORE"
+    if cid == 0x30:
+        return m.startswith("VEC_")
+    return True
+
+
 def optimize_csrs(ops: List[KernelOp], isa: IsaSpec) -> List[KernelOp]:
     """Run G0 host-only write check + Pass A (LICM) + Pass B (Kill-set differential elimination)."""
     # 0. Strict G0 / Iter-1 CSR legality check before any transformation
@@ -74,15 +102,16 @@ def optimize_csrs(ops: List[KernelOp], isa: IsaSpec) -> List[KernelOp]:
                 if op.mnemonic == "CFG_SETI":
                     cid = op.csr_id if op.csr_id is not None else int(op.flags["csr_id"])
                     writes_by_csr.setdefault(cid, []).append(j)
-            # Hoist any CSR written with a single constant value across the entire loop body
-            # (only if no nested op inside relies on an earlier value of the same CSR before j)
+            # Hoist any CSR written with a single constant value across the entire loop body,
+            # ONLY if no consumer of that CSR executes inside the loop before the first write
+            # (otherwise iteration 0 would observe the hoisted value instead of the pre-loop value).
             hoist_indices: List[int] = []
             for cid, idxs in writes_by_csr.items():
                 vals = {cur[k].imm48 for k in idxs}
                 if len(vals) == 1:
-                    # Safe to hoist when the first write occurs before any exec op in the loop
-                    # or all exec ops in the loop expect that unique invariant value
-                    hoist_indices.extend(idxs)
+                    first_w = idxs[0]
+                    if not any(_csr_may_be_read_by(cid, cur[k]) for k in range(b_idx + 1, first_w)):
+                        hoist_indices.extend(idxs)
             if hoist_indices:
                 hoist_set = set(hoist_indices)
                 # Keep one canonical CFG_SETI per hoisted csr_id right before LOOP_BEGIN
@@ -114,14 +143,22 @@ def optimize_csrs(ops: List[KernelOp], isa: IsaSpec) -> List[KernelOp]:
         loop_kills[b_idx] = ks
 
     shadow: Dict[int, Optional[int]] = {}
+    loop_stack: List[Tuple[int, bool]] = []
     out: List[KernelOp] = []
     for i, op in enumerate(cur):
         if op.mnemonic == "LOOP_BEGIN":
+            may_skip = op.dst == 0 or bool(op.flags.get("dyn_sreg_cnt", 0))
+            loop_stack.append((i, may_skip))
             # Invalidate every CSR modified anywhere inside the loop before entering body
             for cid in loop_kills.get(i, ()):
                 shadow[cid] = None
             out.append(op)
         elif op.mnemonic == "LOOP_END":
+            b_idx, may_skip = loop_stack.pop()
+            # If the loop may execute 0 times (cnt==0 or dyn_sreg_cnt==1), post-loop CSR values are unknown
+            if may_skip:
+                for cid in loop_kills.get(b_idx, ()):
+                    shadow[cid] = None
             out.append(op)
         elif op.mnemonic == "CFG_SETI":
             cid = op.csr_id if op.csr_id is not None else int(op.flags["csr_id"])

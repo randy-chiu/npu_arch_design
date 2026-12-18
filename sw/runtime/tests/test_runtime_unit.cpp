@@ -1,5 +1,23 @@
-/* sw/runtime/tests/test_runtime_unit.cpp — Comprehensive Wave 2A Unit & Parity Self-Tests
- * Covers UT-RT-01 through UT-RT-09 from sw/runtime/docs/p1_runtime_hal_lld.md §6.
+/* sw/runtime/tests/test_runtime_unit.cpp — Comprehensive 3.3 White-Box Unit & Parity Self-Tests
+ *
+ * Covers:
+ *   UT-RT-01: IEEE CRC-32 & Python-packed .npub fixture cross-check
+ *   UT-RT-02: .npub parser full robustness boundaries (bad magic, unsupported version/caps,
+ *             truncated header/payload, tampered header/payload CRC32, OOB/unaligned/overflow
+ *             segment offset/size, empty entry table / zero cmd_size, NULL guards)
+ *   UT-RT-03: 48-bit (>4GB) high physical address split into EXT_BASE_LO/HI & CMD_BASE_LO/HI,
+ *             MMIO write barrier & RW1C invariants, and 48-bit overflow/alignment rejection
+ *   UT-RT-04: All 6 hardware faults, host timeout, OOB AXI DECERR, post-fault soft_reset state
+ *             clearing (RESET_DRAIN -> IDLE, IRQ_ENABLE re-arm) & clean recovery rerun
+ *   UT-RT-05: NpuHal strict_cache=1 contract (missing cache_clean on input/cmd detected,
+ *             missing cache_invalidate on output detected, valid CLEAN/INVALIDATE/CLEAN_INVAL
+ *             passes, npu_session_run auto-sync passes, invalid sync_cache args rejected)
+ *   UT-RT-06: Runtime session lifecycle, external KV binding & < 5 us seq_pos host fast-path
+ *   UT-RT-07: Polymorphic NpuHal vtables, PVBackend subprocess IPC, SimBackend K0=8/K0=2 parity
+ *             and PVBackend fault -> soft_reset -> recovery rerun
+ *   UT-RT-08: Portable CMA pool sub-allocator (48-bit base, hole reuse, OOM, double-free) & UIO stub
+ *   UT-RT-09: Multi-context / multi-session lifecycle zero-leak proof (with mid-load alloc/sync
+ *             fault injection) & full NULL-pointer / invalid-argument crash defense
  */
 #include "npu_hal.h"
 #include "npu_crc32.h"
@@ -51,6 +69,17 @@ static void put_le64(uint8_t *p, uint64_t v) {
     put_le32(p + 4, static_cast<uint32_t>(v >> 32u));
 }
 
+static void recompute_npub_crcs(std::vector<uint8_t> &blob) {
+    if (blob.size() < NPUB_HEADER_SIZE) {
+        return;
+    }
+    uint32_t pcrc = npu_crc32_ieee(blob.data() + NPUB_HEADER_SIZE, blob.size() - NPUB_HEADER_SIZE);
+    put_le32(blob.data() + 84u, pcrc);
+    put_le32(blob.data() + 80u, 0u);
+    uint32_t hcrc = npu_crc32_ieee(blob.data(), NPUB_HEADER_SIZE);
+    put_le32(blob.data() + 80u, hcrc);
+}
+
 /* Helper to construct a valid 128B-header .npub blob matching sw/compiler/ir/npub_format.py */
 static std::vector<uint8_t> build_npub(uint64_t cmd_word0,
                                        const std::vector<uint8_t> &wgt,
@@ -58,7 +87,8 @@ static std::vector<uint8_t> build_npub(uint64_t cmd_word0,
                                        uint64_t req_cap = NPU_CAP_BIT_INT8,
                                        uint64_t arena_size = 0ULL,
                                        uint64_t kv_size = 0ULL,
-                                       uint16_t isa_major = 1u) {
+                                       uint16_t isa_major = 1u,
+                                       uint16_t isa_minor = 0u) {
     std::vector<uint8_t> cmd(16u, 0u);
     put_le64(cmd.data(), cmd_word0);
     auto align64 = [](size_t n) { return (n + 63u) & ~static_cast<size_t>(63u); };
@@ -76,32 +106,29 @@ static std::vector<uint8_t> build_npub(uint64_t cmd_word0,
     payload.insert(payload.end(), wgt_pad, 0u);
     payload.insert(payload.end(), cnst.begin(), cnst.end());
 
-    uint32_t payload_crc = npu_crc32_ieee(payload.data(), payload.size());
-
     std::vector<uint8_t> blob(128u, 0u);
     std::memcpy(blob.data(), "NPUB", 4u);
-    put_le16(blob.data() + 4, isa_major);
-    put_le16(blob.data() + 6, 0u);
-    put_le64(blob.data() + 8, req_cap);
-    put_le64(blob.data() + 16, cmd_off);
-    put_le64(blob.data() + 24, cmd.size());
-    put_le64(blob.data() + 32, wgt_off);
-    put_le64(blob.data() + 40, wgt.size());
-    put_le64(blob.data() + 48, const_off);
-    put_le64(blob.data() + 56, cnst.size());
-    put_le64(blob.data() + 64, arena_size);
-    put_le64(blob.data() + 72, kv_size);
-    put_le32(blob.data() + 80, 0u);
-    put_le32(blob.data() + 84, payload_crc);
-
-    uint32_t hdr_crc = npu_crc32_ieee(blob.data(), 128u);
-    put_le32(blob.data() + 80, hdr_crc);
-
+    put_le16(blob.data() + 4u, isa_major);
+    put_le16(blob.data() + 6u, isa_minor);
+    put_le64(blob.data() + 8u, req_cap);
+    put_le64(blob.data() + 16u, cmd_off);
+    put_le64(blob.data() + 24u, cmd.size());
+    put_le64(blob.data() + 32u, wgt_off);
+    put_le64(blob.data() + 40u, wgt.size());
+    put_le64(blob.data() + 48u, const_off);
+    put_le64(blob.data() + 56u, cnst.size());
+    put_le64(blob.data() + 64u, arena_size);
+    put_le64(blob.data() + 72u, kv_size);
     blob.insert(blob.end(), payload.begin(), payload.end());
+    recompute_npub_crcs(blob);
     return blob;
 }
 
+/* ============================================================================
+ * UT-RT-01: IEEE CRC-32 & Python-packed .npub fixture cross-check
+ * ============================================================================ */
 static void ut_rt_01_crc32_and_python_fixture(const char *fixture_path) {
+    EXPECT_EQ(npu_crc32_ieee(nullptr, 0u), 0u);
     EXPECT_EQ(npu_crc32_ieee("", 0u), 0u);
     EXPECT_EQ(npu_crc32_ieee("123456789", 9u), 0xCBF43926u);
 
@@ -110,7 +137,7 @@ static void ut_rt_01_crc32_and_python_fixture(const char *fixture_path) {
     EXPECT_TRUE(ifs.good());
     std::vector<uint8_t> py_blob((std::istreambuf_iterator<char>(ifs)),
                                  std::istreambuf_iterator<char>());
-    EXPECT_TRUE(py_blob.size() >= 128u);
+    EXPECT_TRUE(py_blob.size() >= NPUB_HEADER_SIZE);
 
     npu_hw_caps_t caps = { 0x01010000u, NPU_CAP_BIT_INT8, 0x10400448u, 1u, 256u, 0u };
     npub_header_t hdr;
@@ -124,84 +151,461 @@ static void ut_rt_01_crc32_and_python_fixture(const char *fixture_path) {
     ++g_pass;
 }
 
-static void ut_rt_02_and_03_npub_loader_positive_and_negative() {
+/* ============================================================================
+ * UT-RT-02: .npub Parser Full Robustness Boundaries
+ * ============================================================================ */
+static void ut_rt_02_npub_loader_full_robustness() {
     npu_hw_caps_t caps = { 0x01010000u, NPU_CAP_BIT_INT8, 0x10400448u, 1u, 256u, 0u };
     npub_header_t hdr;
 
-    /* Empty wgt/const/arena/kv must succeed */
+    /* Positive: minimal blob (empty wgt/const/arena/kv) & full blob & non-zero isa_minor */
     auto min_blob = build_npub(0xDEADBEEF00000001ULL, {}, {});
     EXPECT_EQ(npub_parse_and_validate(min_blob.data(), min_blob.size(), &caps, &hdr), NPU_OK);
     EXPECT_EQ(hdr.wgt_size, 0ULL);
+    EXPECT_EQ(hdr.const_size, 0ULL);
 
-    /* 1. Truncated < 128B */
-    EXPECT_EQ(npub_parse_and_validate(min_blob.data(), 64u, &caps, &hdr), NPU_ERR_INVALID_ARG);
+    auto full_blob = build_npub(0xDEADBEEF00000001ULL,
+                                std::vector<uint8_t>(64u, 0x5Au),
+                                std::vector<uint8_t>(64u, 0x33u),
+                                NPU_CAP_BIT_INT8, 512ULL, 256ULL, 1u, 3u);
+    EXPECT_EQ(npub_parse_and_validate(full_blob.data(), full_blob.size(), &caps, &hdr), NPU_OK);
+    EXPECT_EQ(hdr.isa_minor, 3u);
 
-    /* 2. Bad magic */
-    auto bad_magic = min_blob;
-    bad_magic[0] = 'X';
-    EXPECT_EQ(npub_parse_and_validate(bad_magic.data(), bad_magic.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+    /* 1. NULL pointers & zero size */
+    EXPECT_EQ(npub_parse_and_validate(nullptr, full_blob.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+    EXPECT_EQ(npub_parse_and_validate(full_blob.data(), full_blob.size(), nullptr, &hdr), NPU_ERR_INVALID_ARG);
+    EXPECT_EQ(npub_parse_and_validate(full_blob.data(), full_blob.size(), &caps, nullptr), NPU_ERR_INVALID_ARG);
+    EXPECT_EQ(npub_parse_and_validate(full_blob.data(), 0u, &caps, &hdr), NPU_ERR_INVALID_ARG);
 
-    /* 3. Flipped header bit (CRC32 mismatch) */
-    auto bad_hcrc = min_blob;
-    bad_hcrc[127] ^= 0x01u;
-    EXPECT_EQ(npub_parse_and_validate(bad_hcrc.data(), bad_hcrc.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+    /* 2. Invalid Magic variants (single-byte flip, zeroed, reversed "BUPN") */
+    {
+        auto b = full_blob;
+        b[0] = 'X';
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+        std::memset(b.data(), 0, 4u);
+        recompute_npub_crcs(b);
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+        std::memcpy(b.data(), "BUPN", 4u);
+        recompute_npub_crcs(b);
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+    }
 
-    /* 4. Flipped payload bit (CRC32 mismatch) */
-    auto bad_pcrc = min_blob;
-    bad_pcrc.back() ^= 0x80u;
-    EXPECT_EQ(npub_parse_and_validate(bad_pcrc.data(), bad_pcrc.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+    /* 3. Unsupported Version & Hardware Capability Mismatches */
+    {
+        auto v0 = build_npub(0xDEADBEEF00000001ULL, {}, {}, NPU_CAP_BIT_INT8, 0ULL, 0ULL, 0u, 0u);
+        EXPECT_EQ(npub_parse_and_validate(v0.data(), v0.size(), &caps, &hdr), NPU_ERR_CAP_MISMATCH);
 
-    /* 5. Unaligned section offset (with recomputed valid CRCs) */
-    auto unaligned = min_blob;
-    put_le64(unaligned.data() + 16, 132ULL); /* not 64B aligned */
-    put_le32(unaligned.data() + 80, 0u);
-    put_le32(unaligned.data() + 80, npu_crc32_ieee(unaligned.data(), 128u));
-    EXPECT_EQ(npub_parse_and_validate(unaligned.data(), unaligned.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+        auto v2 = build_npub(0xDEADBEEF00000001ULL, {}, {}, NPU_CAP_BIT_INT8, 0ULL, 0ULL, 2u, 0u);
+        EXPECT_EQ(npub_parse_and_validate(v2.data(), v2.size(), &caps, &hdr), NPU_ERR_CAP_MISMATCH);
 
-    /* 6. Integer overflow in offset + size */
-    auto overflow = min_blob;
-    put_le64(overflow.data() + 40, 0xFFFFFFFFFFFFFFF0ULL);
-    put_le32(overflow.data() + 80, 0u);
-    put_le32(overflow.data() + 80, npu_crc32_ieee(overflow.data(), 128u));
-    EXPECT_EQ(npub_parse_and_validate(overflow.data(), overflow.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+        auto v_max = build_npub(0xDEADBEEF00000001ULL, {}, {}, NPU_CAP_BIT_INT8, 0ULL, 0ULL, 0xFFFFu, 0u);
+        EXPECT_EQ(npub_parse_and_validate(v_max.data(), v_max.size(), &caps, &hdr), NPU_ERR_CAP_MISMATCH);
 
-    /* 7. cmd_size not a multiple of 8 bytes */
-    auto bad_cmd_sz = min_blob;
-    put_le64(bad_cmd_sz.data() + 24, 12ULL);
-    put_le32(bad_cmd_sz.data() + 80, 0u);
-    put_le32(bad_cmd_sz.data() + 80, npu_crc32_ieee(bad_cmd_sz.data(), 128u));
-    EXPECT_EQ(npub_parse_and_validate(bad_cmd_sz.data(), bad_cmd_sz.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+        auto cap_miss = build_npub(0xDEADBEEF00000001ULL, {}, {}, NPU_CAP_BIT_INT8 | NPU_CAP_BIT_W4A8);
+        EXPECT_EQ(npub_parse_and_validate(cap_miss.data(), cap_miss.size(), &caps, &hdr), NPU_ERR_CAP_MISMATCH);
 
-    /* 8. Capability mismatch (requests W4A8 on INT8-only hardware) */
-    auto cap_miss = build_npub(0xDEADBEEF00000001ULL, {}, {}, NPU_CAP_BIT_INT8 | NPU_CAP_BIT_W4A8);
-    EXPECT_EQ(npub_parse_and_validate(cap_miss.data(), cap_miss.size(), &caps, &hdr), NPU_ERR_CAP_MISMATCH);
+        npu_hw_caps_t zero_cores = caps;
+        zero_cores.num_cores = 0u;
+        EXPECT_EQ(npub_parse_and_validate(full_blob.data(), full_blob.size(), &zero_cores, &hdr), NPU_ERR_CAP_MISMATCH);
 
-    /* 9. ISA major mismatch */
-    auto isa_miss = build_npub(0xDEADBEEF00000001ULL, {}, {}, NPU_CAP_BIT_INT8, 0ULL, 0ULL, 2u);
-    EXPECT_EQ(npub_parse_and_validate(isa_miss.data(), isa_miss.size(), &caps, &hdr), NPU_ERR_CAP_MISMATCH);
+        npu_hw_caps_t zero_l1 = caps;
+        zero_l1.l1_kb = 0u;
+        EXPECT_EQ(npub_parse_and_validate(full_blob.data(), full_blob.size(), &zero_l1, &hdr), NPU_ERR_CAP_MISMATCH);
+    }
+
+    /* 4. Truncated Header (< 128B) & Truncated Payload */
+    {
+        const size_t trunc_hdr_lens[] = { 1u, 4u, 64u, 127u };
+        for (size_t len : trunc_hdr_lens) {
+            EXPECT_EQ(npub_parse_and_validate(full_blob.data(), len, &caps, &hdr), NPU_ERR_INVALID_ARG);
+        }
+        /* Header only (128B), missing payload */
+        EXPECT_EQ(npub_parse_and_validate(full_blob.data(), NPUB_HEADER_SIZE, &caps, &hdr), NPU_ERR_INVALID_ARG);
+        /* Payload chopped by 1B and by 64B */
+        EXPECT_EQ(npub_parse_and_validate(full_blob.data(), full_blob.size() - 1u, &caps, &hdr), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npub_parse_and_validate(full_blob.data(), full_blob.size() - 64u, &caps, &hdr), NPU_ERR_INVALID_ARG);
+        /* Payload truncated WITH recomputed valid CRCs so bounds check catches it */
+        auto trunc_re_crc = full_blob;
+        trunc_re_crc.resize(full_blob.size() - 1u);
+        recompute_npub_crcs(trunc_re_crc);
+        EXPECT_EQ(npub_parse_and_validate(trunc_re_crc.data(), trunc_re_crc.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+    }
+
+    /* 5. Tampered Header CRC32 & Tampered Payload CRC32 */
+    {
+        /* Direct flip in header_crc32 field */
+        auto b1 = full_blob;
+        b1[80] ^= 0x01u;
+        EXPECT_EQ(npub_parse_and_validate(b1.data(), b1.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        /* Flip in header reserved byte without updating header_crc32 */
+        auto b2 = full_blob;
+        b2[127] ^= 0x80u;
+        EXPECT_EQ(npub_parse_and_validate(b2.data(), b2.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        /* Direct flip in payload_crc32 field with VALID header_crc32 (isolates payload CRC check) */
+        auto b3 = full_blob;
+        b3[84] ^= 0xFFu;
+        put_le32(b3.data() + 80u, 0u);
+        put_le32(b3.data() + 80u, npu_crc32_ieee(b3.data(), NPUB_HEADER_SIZE));
+        EXPECT_EQ(npub_parse_and_validate(b3.data(), b3.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        /* Bit flips in cmd, wgt, and const payload regions */
+        auto b4 = full_blob;
+        b4[NPUB_HEADER_SIZE] ^= 0x01u; /* cmd byte */
+        EXPECT_EQ(npub_parse_and_validate(b4.data(), b4.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        auto b5 = full_blob;
+        b5[NPUB_HEADER_SIZE + 64u] ^= 0x04u; /* wgt byte */
+        EXPECT_EQ(npub_parse_and_validate(b5.data(), b5.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        auto b6 = full_blob;
+        b6.back() ^= 0x80u; /* const last byte */
+        EXPECT_EQ(npub_parse_and_validate(b6.data(), b6.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+    }
+
+    /* 6. Out-of-bounds, unaligned & integer-overflow Segment Offset / Size (with valid CRCs) */
+    {
+        /* cmd_offset inside header (< 128) */
+        auto b = full_blob;
+        put_le64(b.data() + 16u, 64ULL);
+        recompute_npub_crcs(b);
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        /* cmd_offset unaligned (not multiple of 64B) */
+        b = full_blob;
+        put_le64(b.data() + 16u, 132ULL);
+        recompute_npub_crcs(b);
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        /* cmd_offset + cmd_size exceeds file size */
+        b = full_blob;
+        put_le64(b.data() + 24u, full_blob.size());
+        recompute_npub_crcs(b);
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        /* cmd_size not multiple of 8 bytes */
+        const uint64_t bad_cmd_sizes[] = { 1ULL, 7ULL, 12ULL };
+        for (uint64_t sz : bad_cmd_sizes) {
+            b = full_blob;
+            put_le64(b.data() + 24u, sz);
+            recompute_npub_crcs(b);
+            EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+        }
+
+        /* cmd_size > UINT32_MAX */
+        b = full_blob;
+        put_le64(b.data() + 24u, 0x0000000100000008ULL);
+        recompute_npub_crcs(b);
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        /* wgt_offset unaligned / OOB / uint64 overflow in wgt_size */
+        b = full_blob;
+        put_le64(b.data() + 32u, 196ULL);
+        recompute_npub_crcs(b);
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        b = full_blob;
+        put_le64(b.data() + 32u, 4096ULL);
+        recompute_npub_crcs(b);
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        b = full_blob;
+        put_le64(b.data() + 40u, 0xFFFFFFFFFFFFFFF0ULL);
+        recompute_npub_crcs(b);
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        /* const_offset inside header / unaligned / OOB / uint64 overflow in const_size */
+        b = full_blob;
+        put_le64(b.data() + 48u, 64ULL);
+        recompute_npub_crcs(b);
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        b = full_blob;
+        put_le64(b.data() + 48u, 260ULL);
+        recompute_npub_crcs(b);
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        b = full_blob;
+        put_le64(b.data() + 56u, 0xFFFFFFFFFFFFFFF0ULL);
+        recompute_npub_crcs(b);
+        EXPECT_EQ(npub_parse_and_validate(b.data(), b.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+    }
+
+    /* 7. Empty Entry Table / Empty Command Stream (cmd_size == 0) */
+    {
+        /* Header-only 128B with cmd_size=0, valid CRCs */
+        std::vector<uint8_t> empty_entry(NPUB_HEADER_SIZE, 0u);
+        std::memcpy(empty_entry.data(), "NPUB", 4u);
+        put_le16(empty_entry.data() + 4u, 1u);
+        put_le64(empty_entry.data() + 8u, NPU_CAP_BIT_INT8);
+        put_le64(empty_entry.data() + 16u, NPUB_HEADER_SIZE); /* cmd_offset = 128 */
+        put_le64(empty_entry.data() + 24u, 0ULL);             /* cmd_size = 0 (empty entry) */
+        put_le64(empty_entry.data() + 32u, NPUB_HEADER_SIZE);
+        put_le64(empty_entry.data() + 40u, 0ULL);
+        put_le64(empty_entry.data() + 48u, NPUB_HEADER_SIZE);
+        put_le64(empty_entry.data() + 56u, 0ULL);
+        recompute_npub_crcs(empty_entry);
+        EXPECT_EQ(npub_parse_and_validate(empty_entry.data(), empty_entry.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+
+        /* Non-empty payload with cmd_size == 0 and valid CRCs */
+        auto zero_cmd = full_blob;
+        put_le64(zero_cmd.data() + 24u, 0ULL);
+        recompute_npub_crcs(zero_cmd);
+        EXPECT_EQ(npub_parse_and_validate(zero_cmd.data(), zero_cmd.size(), &caps, &hdr), NPU_ERR_INVALID_ARG);
+    }
 
     ++g_pass;
 }
 
-static void ut_rt_04_and_05_sim_backend_mmio_faults_and_reset() {
-    npu_runtime_ctx_t *ctx = nullptr;
-    EXPECT_EQ(npu_ctx_create(&npu_hal_sim_ops, "phys_k0=8,axi_check=1", &ctx), NPU_OK);
+/* ============================================================================
+ * White-box MMIO Spy for csu_mmio_helper.c (48-bit LO/HI split & soft_reset)
+ * ============================================================================ */
+struct MmioSpy {
+    uint32_t ext_lo[8]        = {};
+    uint32_t ext_hi[8]        = {};
+    uint32_t cmd_lo           = 0u;
+    uint32_t cmd_hi           = 0u;
+    uint32_t cmd_len          = 0u;
+    uint32_t irq_status       = 0u;
+    uint32_t irq_enable       = 0u;
+    uint32_t core_status      = 0u;
+    uint32_t comp_code        = 0x00A5u;
+    uint64_t perf_cycle       = 0ULL;
+    uint32_t pipe_busy[5]     = { 1u, 2u, 3u, 4u, 5u };
+    uint32_t last_soft_reset  = 0u;
+    uint32_t drain_polls_left = 0u;
+    uint32_t drain_init_polls = 3u;
+    uint32_t next_irq_bits    = NPU_IRQ_BIT_ALL_DONE;
+    bool     stuck_in_reset   = false;
+    bool     simulate_timeout = false;
+    bool     arm_before_db    = false;
+    bool     barrier_before_db = false;
+    uint32_t armed_cnt        = 0u;
+    uint32_t barrier_cnt      = 0u;
+    uint32_t doorbell_cnt     = 0u;
+    uint32_t rw1c_last_val    = 0u;
+    uint32_t soft_reset_cnt   = 0u;
+};
 
-    /* Load valid model with weights + arena + const */
-    std::vector<uint8_t> wgt(64u, 7u);
-    std::vector<uint8_t> cnst(64u, 3u);
-    auto good_blob = build_npub(0xDEADBEEF00000001ULL, wgt, cnst, NPU_CAP_BIT_INT8, 256ULL, 0ULL);
+static npu_status_t spy_read32(void *priv, uint32_t off, uint32_t *out) {
+    auto *s = static_cast<MmioSpy *>(priv);
+    if (off == CSU_ISA_VER)        { *out = 0x01010000u; return NPU_OK; }
+    if (off == CSU_CAP_MASK_LO)    { *out = 0x00000001u; return NPU_OK; }
+    if (off == CSU_CAP_MASK_HI)    { *out = 0x00000000u; return NPU_OK; }
+    if (off == CSU_SKU_GEOM)       { *out = 0x10400448u; return NPU_OK; }
+    if (off == CSU_IRQ_STATUS)     { *out = s->irq_status; return NPU_OK; }
+    if (off == CSU_IRQ_ENABLE)     { *out = s->irq_enable; return NPU_OK; }
+    if (off == CSU_CORE0_BASE + CSU_CORE_STATUS_OFF)    { *out = s->core_status; return NPU_OK; }
+    if (off == CSU_CORE0_BASE + CSU_CORE_COMP_CODE_OFF) { *out = s->comp_code; return NPU_OK; }
+    if (off == CSU_PERF_CYCLE_LO)  { *out = static_cast<uint32_t>(s->perf_cycle & 0xFFFFFFFFULL); return NPU_OK; }
+    if (off == CSU_PERF_CYCLE_HI)  { *out = static_cast<uint32_t>(s->perf_cycle >> 32u); return NPU_OK; }
+    if (off >= CSU_PERF_PIPE_BUSY0 && off < CSU_PERF_PIPE_BUSY0 + 5u * CSU_PERF_PIPE_BUSY_STRIDE) {
+        *out = s->pipe_busy[(off - CSU_PERF_PIPE_BUSY0) / CSU_PERF_PIPE_BUSY_STRIDE];
+        return NPU_OK;
+    }
+    *out = 0u;
+    return NPU_OK;
+}
 
-    npu_model_t *model = nullptr;
-    EXPECT_EQ(npu_model_load(ctx, good_blob.data(), good_blob.size(), &model), NPU_OK);
+static npu_status_t spy_write32(void *priv, uint32_t off, uint32_t val) {
+    auto *s = static_cast<MmioSpy *>(priv);
+    if (off >= CSU_EXT_BASE0_LO && off < CSU_EXT_BASE0_LO + 8u * CSU_EXT_BASE_STRIDE) {
+        uint32_t rel = off - CSU_EXT_BASE0_LO;
+        uint32_t slot = rel / CSU_EXT_BASE_STRIDE;
+        if ((rel % CSU_EXT_BASE_STRIDE) == 0u) {
+            s->ext_lo[slot] = val;
+        } else {
+            s->ext_hi[slot] = val;
+        }
+        return NPU_OK;
+    }
+    if (off == CSU_CORE0_BASE + CSU_CORE_CMD_BASE_LO_OFF) { s->cmd_lo = val; return NPU_OK; }
+    if (off == CSU_CORE0_BASE + CSU_CORE_CMD_BASE_HI_OFF) { s->cmd_hi = val; return NPU_OK; }
+    if (off == CSU_CORE0_BASE + CSU_CORE_CMD_LEN_OFF)     { s->cmd_len = val; return NPU_OK; }
+    if (off == CSU_IRQ_STATUS) {
+        s->rw1c_last_val = val;
+        s->irq_status &= ~val;
+        return NPU_OK;
+    }
+    if (off == CSU_IRQ_ENABLE) {
+        s->irq_enable = val;
+        return NPU_OK;
+    }
+    if (off == CSU_SOFT_RESET) {
+        s->soft_reset_cnt++;
+        s->last_soft_reset = val;
+        s->core_status = (CSU_CORE_STATE_RUN << CSU_CORE_STATE_SHIFT) | 0x55u;
+        s->drain_polls_left = s->drain_init_polls;
+        if ((val & CSU_SOFT_RESET_GLOBAL) != 0u) {
+            s->irq_status = 0u;
+            s->irq_enable = 0u; /* HW clears IRQ_ENABLE on global reset */
+            std::memset(s->ext_lo, 0, sizeof(s->ext_lo));
+            std::memset(s->ext_hi, 0, sizeof(s->ext_hi));
+            s->perf_cycle = 0ULL;
+        }
+        return NPU_OK;
+    }
+    if (off == CSU_CORE0_BASE + CSU_CORE_DOORBELL_OFF) {
+        s->doorbell_cnt++;
+        s->arm_before_db = (s->armed_cnt >= s->doorbell_cnt);
+        s->barrier_before_db = (s->barrier_cnt >= s->doorbell_cnt);
+        if (!s->simulate_timeout) {
+            s->irq_status = s->next_irq_bits;
+            s->perf_cycle = 0x0000000200000033ULL; /* exercises 64-bit cycle counter */
+            s->core_status = ((s->next_irq_bits & NPU_IRQ_FAULT_MASK) ? (CSU_CORE_STATE_FAULT << 30u) : (CSU_CORE_STATE_HALT << 30u)) | 0x123u;
+        } else {
+            s->irq_status = 0u;
+            s->core_status = (CSU_CORE_STATE_RUN << 30u) | 0x77u;
+        }
+        return NPU_OK;
+    }
+    return NPU_OK;
+}
 
-    /* Allocate I/O buffers via SimBackend (>4GB 48-bit physical addresses!) */
+static npu_status_t spy_arm_irq(void *priv) {
+    static_cast<MmioSpy *>(priv)->armed_cnt++;
+    return NPU_OK;
+}
+static npu_status_t spy_wait_irq(void *priv, uint32_t) {
+    auto *s = static_cast<MmioSpy *>(priv);
+    return s->simulate_timeout ? NPU_ERR_TIMEOUT : NPU_OK;
+}
+static npu_status_t spy_poll_delay(void *priv) {
+    auto *s = static_cast<MmioSpy *>(priv);
+    if (!s->stuck_in_reset && s->drain_polls_left > 0u) {
+        s->drain_polls_left--;
+        if (s->drain_polls_left == 0u) {
+            s->core_status = (CSU_CORE_STATE_IDLE << CSU_CORE_STATE_SHIFT);
+        }
+    }
+    return NPU_OK;
+}
+static void spy_write_barrier(void *priv) {
+    static_cast<MmioSpy *>(priv)->barrier_cnt++;
+}
+
+static const csu_mmio_ops_t g_spy_ops = {
+    spy_read32, spy_write32, spy_arm_irq, spy_wait_irq, spy_poll_delay, spy_write_barrier
+};
+
+/* ============================================================================
+ * UT-RT-03: 48-bit (>4GB) High Physical Address Split & CSU MMIO Bounds
+ * ============================================================================ */
+static void ut_rt_03_48bit_ext_base_split_and_mmio_bounds() {
+    MmioSpy spy;
+    spy.irq_status = NPU_IRQ_BIT_L1_OOB; /* stale IRQ before init */
+
+    npu_hw_caps_t caps;
+    EXPECT_EQ(csu_helper_init_device(&g_spy_ops, &spy, &caps), NPU_OK);
+    EXPECT_EQ(spy.irq_status, 0u);
+    EXPECT_EQ(spy.irq_enable, NPU_IRQ_ALL_EN_MASK);
+
+    /* Distinct >4GB 48-bit physical addresses across cmd_paddr and all 8 EXT_BASE slots */
+    npu_job_desc_t job;
+    std::memset(&job, 0, sizeof(job));
+    job.core_mask     = 0x1u;
+    job.cmd_paddr     = 0x0000A5B6C7D8E040ULL;
+    job.cmd_len_bytes = 64u;
+    job.ext_base[0]   = 0x0000123456789000ULL;
+    job.ext_base[1]   = 0x0000ABCDEF012340ULL;
+    job.ext_base[2]   = 0x0000000100000040ULL; /* just above 4 GiB boundary */
+    job.ext_base[3]   = 0x0000FFFFFFFFFC00ULL; /* near 256 TiB 48-bit ceiling */
+    job.ext_base[4]   = 0x0000000800000000ULL; /* KV260 HP0 DDR_HIGH (32 GiB) */
+    job.ext_base[5]   = 0x00007F0080000080ULL;
+    job.ext_base[6]   = 0x0000000000000000ULL; /* unused zero slot */
+    job.ext_base[7]   = 0x0000DEADBEEF00C0ULL;
+    job.timeout_ms    = 200u;
+
+    npu_job_result_t res;
+    EXPECT_EQ(csu_helper_submit_and_wait(&g_spy_ops, &spy, &caps, &job, &res), NPU_OK);
+
+    /* Verify exact 32b LO / 16b HI register splitting for every single EXT_BASE slot */
+    for (uint32_t k = 0u; k < NPU_EXT_BASE_SLOTS; ++k) {
+        uint32_t exp_lo = static_cast<uint32_t>(job.ext_base[k] & 0xFFFFFFFFULL);
+        uint32_t exp_hi = static_cast<uint32_t>((job.ext_base[k] >> 32u) & 0xFFFFULL);
+        EXPECT_EQ(spy.ext_lo[k], exp_lo);
+        EXPECT_EQ(spy.ext_hi[k], exp_hi);
+    }
+    EXPECT_EQ(spy.cmd_lo, 0xC7D8E040u);
+    EXPECT_EQ(spy.cmd_hi, 0x0000A5B6u);
+    EXPECT_EQ(spy.cmd_len, 64u);
+    EXPECT_TRUE(spy.arm_before_db);
+    EXPECT_TRUE(spy.barrier_before_db);
+    EXPECT_EQ(spy.rw1c_last_val, NPU_IRQ_BIT_ALL_DONE);
+    EXPECT_EQ(spy.irq_status, 0u);
+    EXPECT_EQ(res.total_cycles, 0x0000000200000033ULL);
+    EXPECT_EQ(res.comp_code, 0x00A5u);
+    EXPECT_EQ(res.fault_pc, 0x123u);
+
+    /* Negative 48-bit & alignment & argument boundaries */
+    npu_job_desc_t bad = job;
+    bad.cmd_paddr = (1ULL << 48u); /* 49-bit address */
+    EXPECT_EQ(csu_helper_submit_and_wait(&g_spy_ops, &spy, &caps, &bad, &res), NPU_ERR_INVALID_ARG);
+
+    bad = job;
+    bad.cmd_paddr = (1ULL << 48u) - 64ULL;
+    bad.cmd_len_bytes = 128u; /* crosses 48-bit ceiling */
+    EXPECT_EQ(csu_helper_submit_and_wait(&g_spy_ops, &spy, &caps, &bad, &res), NPU_ERR_INVALID_ARG);
+
+    bad = job;
+    bad.cmd_paddr = 0x0000000100000020ULL; /* not 64B aligned */
+    EXPECT_EQ(csu_helper_submit_and_wait(&g_spy_ops, &spy, &caps, &bad, &res), NPU_ERR_INVALID_ARG);
+
+    bad = job;
+    bad.ext_base[5] = (1ULL << 48u) | 0x40ULL; /* 49-bit EXT_BASE */
+    EXPECT_EQ(csu_helper_submit_and_wait(&g_spy_ops, &spy, &caps, &bad, &res), NPU_ERR_INVALID_ARG);
+
+    bad = job;
+    bad.ext_base[4] = 0x0000000100000008ULL; /* not 64B aligned */
+    EXPECT_EQ(csu_helper_submit_and_wait(&g_spy_ops, &spy, &caps, &bad, &res), NPU_ERR_INVALID_ARG);
+
+    bad = job;
+    bad.core_mask = 0u;
+    EXPECT_EQ(csu_helper_submit_and_wait(&g_spy_ops, &spy, &caps, &bad, &res), NPU_ERR_INVALID_ARG);
+
+    bad = job;
+    bad.core_mask = 0x2u; /* core 1 does not exist on 1-core Gen-1 */
+    EXPECT_EQ(csu_helper_submit_and_wait(&g_spy_ops, &spy, &caps, &bad, &res), NPU_ERR_INVALID_ARG);
+
+    bad = job;
+    bad.cmd_len_bytes = 0u;
+    EXPECT_EQ(csu_helper_submit_and_wait(&g_spy_ops, &spy, &caps, &bad, &res), NPU_ERR_INVALID_ARG);
+
+    bad = job;
+    bad.cmd_len_bytes = 12u; /* not 8B multiple */
+    EXPECT_EQ(csu_helper_submit_and_wait(&g_spy_ops, &spy, &caps, &bad, &res), NPU_ERR_INVALID_ARG);
+
+    /* Spurious IRQ (wait returns OK but irq_status == 0) -> NPU_ERR_IO */
+    spy.next_irq_bits = 0u;
+    EXPECT_EQ(csu_helper_submit_and_wait(&g_spy_ops, &spy, &caps, &job, &res), NPU_ERR_IO);
+
+    /* Global soft_reset clears EXT_BASE_LO/HI, drains to IDLE, and re-arms IRQ_ENABLE */
+    spy.irq_status = NPU_IRQ_BIT_AXI_BUS_ERR;
+    EXPECT_EQ(csu_helper_soft_reset(&g_spy_ops, &spy, CSU_SOFT_RESET_GLOBAL), NPU_OK);
+    EXPECT_EQ(spy.last_soft_reset, CSU_SOFT_RESET_GLOBAL);
+    EXPECT_EQ(spy.core_status, 0u);
+    EXPECT_EQ(spy.irq_status, 0u);
+    EXPECT_EQ(spy.irq_enable, NPU_IRQ_ALL_EN_MASK);
+    EXPECT_EQ(spy.ext_lo[0], 0u);
+    EXPECT_EQ(spy.ext_hi[0], 0u);
+
+    /* Invalid core_mask & stuck RESET_DRAIN timeout */
+    EXPECT_EQ(csu_helper_soft_reset(&g_spy_ops, &spy, 0x10u), NPU_ERR_INVALID_ARG);
+    spy.stuck_in_reset = true;
+    EXPECT_EQ(csu_helper_soft_reset(&g_spy_ops, &spy, 0x1u), NPU_ERR_TIMEOUT);
+    spy.stuck_in_reset = false;
+
+    ++g_pass;
+}
+
+/* ============================================================================
+ * UT-RT-04: All 6 Faults, Host Timeout, OOB AXI DECERR & Soft-Reset Recovery
+ * ============================================================================ */
+static void ut_rt_04_faults_soft_reset_state_clear_and_recovery() {
     npu_hal_ctx_t *hctx = nullptr;
-    EXPECT_EQ(npu_hal_sim_ops.open("phys_k0=8", &hctx), NPU_OK);
-    npu_hal_sim_ops.close(hctx);
+    EXPECT_EQ(npu_hal_sim_ops.open("phys_k0=8,axi_check=1", &hctx), NPU_OK);
 
-    /* Use runtime's own HAL context via a dedicated SimBackend test for all 6 faults + timeout */
-    EXPECT_EQ(npu_hal_sim_ops.open("phys_k0=8", &hctx), NPU_OK);
     npu_hw_caps_t caps;
     EXPECT_EQ(npu_hal_sim_ops.query_caps(hctx, &caps), NPU_OK);
     EXPECT_EQ(caps.isa_ver, 0x01010000u);
@@ -222,7 +626,7 @@ static void ut_rt_04_and_05_sim_backend_mmio_faults_and_reset() {
     EXPECT_TRUE(in_buf.dma_paddr >= 0x000100000000ULL);
     EXPECT_TRUE(out_buf.dma_paddr >= 0x000100000000ULL);
 
-    /* Test all 6 hardware fault bits (b1..b5 -> HW_FAULT, b6 WDT -> TIMEOUT) + host timeout */
+    /* All 6 hardware fault bits (b1..b5 -> HW_FAULT, b6 WDT -> TIMEOUT), each auto-recovers */
     for (uint32_t bit = 1u; bit <= 6u; ++bit) {
         put_le64(static_cast<uint8_t *>(cmd_buf.cpu_vaddr), 0xFA00000000000000ULL | bit);
         npu_job_desc_t job;
@@ -253,13 +657,13 @@ static void ut_rt_04_and_05_sim_backend_mmio_faults_and_reset() {
     EXPECT_EQ(npu_hal_sim_ops.submit_and_wait(hctx, &hang_job, &hang_res), NPU_ERR_TIMEOUT);
     EXPECT_EQ(hang_res.fault_pc, 0x42u);
 
-    /* Explicit global soft_reset (0x8000_0000) clears IRQ_ENABLE in HW; driver must re-arm it! */
+    /* Explicit global soft_reset (0x8000_0000) zeroes IRQ_ENABLE in HW; driver must re-arm it */
     EXPECT_EQ(npu_hal_sim_ops.soft_reset(hctx, CSU_SOFT_RESET_GLOBAL), NPU_OK);
 
-    /* Immediately submit a healthy job after faults + global reset -> must succeed! */
+    /* Recovery rerun: healthy job right after faults + global reset -> must succeed with clean IRQ */
     put_le64(static_cast<uint8_t *>(cmd_buf.cpu_vaddr), 0xDEADBEEF00000001ULL);
     for (size_t i = 0u; i < 64u; ++i) {
-        static_cast<uint8_t *>(in_buf.cpu_vaddr)[i] = static_cast<uint8_t>(i);
+        static_cast<uint8_t *>(in_buf.cpu_vaddr)[i] = static_cast<uint8_t>(i + 10u);
     }
     npu_job_desc_t ok_job;
     std::memset(&ok_job, 0, sizeof(ok_job));
@@ -272,30 +676,146 @@ static void ut_rt_04_and_05_sim_backend_mmio_faults_and_reset() {
 
     npu_job_result_t ok_res;
     EXPECT_EQ(npu_hal_sim_ops.submit_and_wait(hctx, &ok_job, &ok_res), NPU_OK);
+    EXPECT_EQ(ok_res.irq_status, NPU_IRQ_BIT_ALL_DONE);
     EXPECT_EQ(ok_res.comp_code, 0x1234u);
     EXPECT_EQ(ok_res.total_cycles, 100ULL);
     EXPECT_EQ(ok_res.pipe_busy[2], 40u);
-    EXPECT_EQ(static_cast<uint8_t *>(out_buf.cpu_vaddr)[5], 5u);
+    EXPECT_EQ(static_cast<uint8_t *>(out_buf.cpu_vaddr)[5], 15u);
 
-    /* Out-of-bounds guard-gap DMA -> AXI DECERR -> AXI_BUS_ERR fault */
+    /* Out-of-bounds guard-gap DMA -> AXI DECERR -> AXI_BUS_ERR, followed by clean recovery rerun */
     put_le64(static_cast<uint8_t *>(cmd_buf.cpu_vaddr), 0xFA000000000000EEULL);
     npu_job_result_t oob_res;
     EXPECT_EQ(npu_hal_sim_ops.submit_and_wait(hctx, &ok_job, &oob_res), NPU_ERR_HW_FAULT);
     EXPECT_EQ(oob_res.irq_status, NPU_IRQ_BIT_AXI_BUS_ERR);
 
+    put_le64(static_cast<uint8_t *>(cmd_buf.cpu_vaddr), 0xDEADBEEF00000001ULL);
+    std::memset(out_buf.cpu_vaddr, 0, 64u);
+    EXPECT_EQ(npu_hal_sim_ops.submit_and_wait(hctx, &ok_job, &ok_res), NPU_OK);
+    EXPECT_EQ(ok_res.irq_status, NPU_IRQ_BIT_ALL_DONE);
+    EXPECT_EQ(static_cast<uint8_t *>(out_buf.cpu_vaddr)[5], 15u);
+
+    /* AXI fault address injection via diagnostic helper + recovery after clearing fault_addr */
+    npu_sim_backend_set_axi_profile(hctx, 42u, 4u, in_buf.dma_paddr);
+    EXPECT_EQ(npu_hal_sim_ops.submit_and_wait(hctx, &ok_job, &oob_res), NPU_ERR_HW_FAULT);
+    EXPECT_EQ(oob_res.irq_status, NPU_IRQ_BIT_AXI_BUS_ERR);
+    npu_sim_backend_set_axi_profile(hctx, 42u, 0u, 0ULL);
+    EXPECT_EQ(npu_hal_sim_ops.submit_and_wait(hctx, &ok_job, &ok_res), NPU_OK);
+    EXPECT_EQ(npu_sim_backend_get_axi_violations(hctx), 0u);
+
     npu_hal_sim_ops.free_dma(hctx, &out_buf);
     npu_hal_sim_ops.free_dma(hctx, &in_buf);
     npu_hal_sim_ops.free_dma(hctx, &cmd_buf);
     npu_hal_sim_ops.close(hctx);
-
-    npu_model_unload(model);
-    npu_ctx_destroy(ctx);
     ++g_pass;
 }
 
+/* ============================================================================
+ * UT-RT-05: strict_cache=1 Contract (Missing CLEAN, Missing INVALIDATE, Valid)
+ * ============================================================================ */
+static void ut_rt_05_strict_cache_contract_all_paths() {
+    npu_hal_ctx_t *hctx = nullptr;
+    EXPECT_EQ(npu_hal_sim_ops.open("phys_k0=2,strict_cache=1", &hctx), NPU_OK);
+
+    /* Allocator edge validation: 0 size & non-pow2 align fail; size=13 rounds up to 64B */
+    npu_dma_buf_t bad_buf, small_buf, cmd_buf, in_buf, out_buf;
+    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 0u, 64u, &bad_buf), NPU_ERR_INVALID_ARG);
+    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 64u, 48u, &bad_buf), NPU_ERR_INVALID_ARG);
+    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 13u, 16u, &small_buf), NPU_OK);
+    EXPECT_EQ(small_buf.size_bytes, 64u);
+    EXPECT_EQ(small_buf.dma_paddr & 63ULL, 0ULL);
+    EXPECT_TRUE(small_buf.dma_paddr >= 0x000100000000ULL);
+
+    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 64u, 64u, &cmd_buf), NPU_OK);
+    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 64u, 64u, &in_buf), NPU_OK);
+    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 64u, 64u, &out_buf), NPU_OK);
+
+    npu_job_desc_t job;
+    std::memset(&job, 0, sizeof(job));
+    job.core_mask     = 0x1u;
+    job.cmd_paddr     = cmd_buf.dma_paddr;
+    job.cmd_len_bytes = 16u;
+    job.ext_base[4]   = in_buf.dma_paddr;
+    job.ext_base[5]   = out_buf.dma_paddr;
+    job.timeout_ms    = 100u;
+
+    /* Path A: Missing cache_clean on command buffer -> device reads 0xA5 poison -> ILLEGAL_INSN */
+    put_le64(static_cast<uint8_t *>(cmd_buf.cpu_vaddr), 0xDEADBEEF00000001ULL);
+    npu_job_result_t res;
+    EXPECT_EQ(npu_hal_sim_ops.submit_and_wait(hctx, &job, &res), NPU_ERR_HW_FAULT);
+    EXPECT_EQ(res.irq_status, NPU_IRQ_BIT_ILLEGAL_INSN);
+
+    /* Now CLEAN cmd_buf so command fetch succeeds */
+    EXPECT_EQ(npu_hal_sim_ops.sync_cache(hctx, &cmd_buf, NPU_CACHE_CLEAN), NPU_OK);
+
+    /* Path B: Missing cache_clean on input buffer -> device reads poisoned 0xA5 shadow */
+    std::memset(in_buf.cpu_vaddr, 0x11, 64u);
+    EXPECT_EQ(npu_hal_sim_ops.submit_and_wait(hctx, &job, &res), NPU_OK);
+    EXPECT_EQ(res.total_cycles, 200ULL); /* phys_k0=2 folding reflected */
+    EXPECT_EQ(npu_hal_sim_ops.sync_cache(hctx, &out_buf, NPU_CACHE_INVALIDATE), NPU_OK);
+    EXPECT_EQ(static_cast<uint8_t *>(out_buf.cpu_vaddr)[0], 0xA5u); /* Caught missing CLEAN! */
+
+    /* Path C: Missing cache_invalidate on output buffer -> CPU reads stale sentinel 0xCD! */
+    std::memset(in_buf.cpu_vaddr, 0x3C, 64u);
+    EXPECT_EQ(npu_hal_sim_ops.sync_cache(hctx, &in_buf, NPU_CACHE_CLEAN), NPU_OK);
+    std::memset(out_buf.cpu_vaddr, 0xCD, 64u); /* Stale host cache line */
+    EXPECT_EQ(npu_hal_sim_ops.submit_and_wait(hctx, &job, &res), NPU_OK);
+    /* Read BEFORE sync_cache(INVALIDATE): host MUST still see stale 0xCD, proving detection! */
+    for (size_t i = 0u; i < 64u; ++i) {
+        EXPECT_EQ(static_cast<uint8_t *>(out_buf.cpu_vaddr)[i], 0xCDu);
+    }
+
+    /* Path D: Proper sync_cache(INVALIDATE) refreshes host buffer to exact device output 0x3C */
+    EXPECT_EQ(npu_hal_sim_ops.sync_cache(hctx, &out_buf, NPU_CACHE_INVALIDATE), NPU_OK);
+    for (size_t i = 0u; i < 64u; ++i) {
+        EXPECT_EQ(static_cast<uint8_t *>(out_buf.cpu_vaddr)[i], 0x3Cu);
+    }
+
+    /* Path E: NPU_CACHE_CLEAN_INVAL pushes new input to device shadow cleanly */
+    std::memset(in_buf.cpu_vaddr, 0x55, 64u);
+    EXPECT_EQ(npu_hal_sim_ops.sync_cache(hctx, &in_buf, NPU_CACHE_CLEAN_INVAL), NPU_OK);
+    EXPECT_EQ(npu_hal_sim_ops.submit_and_wait(hctx, &job, &res), NPU_OK);
+    EXPECT_EQ(npu_hal_sim_ops.sync_cache(hctx, &out_buf, NPU_CACHE_INVALIDATE), NPU_OK);
+    EXPECT_EQ(static_cast<uint8_t *>(out_buf.cpu_vaddr)[0], 0x55u);
+
+    /* Path F: Invalid sync_cache arguments (invalid dir, unknown handle, NULL) */
+    EXPECT_EQ(npu_hal_sim_ops.sync_cache(hctx, &in_buf, static_cast<npu_cache_dir_t>(3)), NPU_ERR_INVALID_ARG);
+    npu_dma_buf_t bogus = in_buf;
+    bogus.handle = 0xDEADu;
+    EXPECT_EQ(npu_hal_sim_ops.sync_cache(hctx, &bogus, NPU_CACHE_CLEAN), NPU_ERR_INVALID_ARG);
+
+    npu_hal_sim_ops.free_dma(hctx, &out_buf);
+    npu_hal_sim_ops.free_dma(hctx, &in_buf);
+    npu_hal_sim_ops.free_dma(hctx, &cmd_buf);
+    npu_hal_sim_ops.free_dma(hctx, &small_buf);
+    npu_hal_sim_ops.close(hctx);
+
+    /* Path G: Full npu_session_run under strict_cache=1 auto-performs CLEAN & INVALIDATE */
+    npu_runtime_ctx_t *rctx = nullptr;
+    EXPECT_EQ(npu_ctx_create(&npu_hal_sim_ops, "phys_k0=8,strict_cache=1", &rctx), NPU_OK);
+    auto blob = build_npub(0xDEADBEEF00000001ULL, std::vector<uint8_t>(64u, 4u), {});
+    npu_model_t *m = nullptr;
+    EXPECT_EQ(npu_model_load(rctx, blob.data(), blob.size(), &m), NPU_OK);
+
+    npu_hal_ctx_t *rh = npu_runtime_get_hal_ctx(rctx);
+    npu_dma_buf_t r_in, r_out;
+    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(rh, 64u, 64u, &r_in), NPU_OK);
+    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(rh, 64u, 64u, &r_out), NPU_OK);
+    std::memset(r_in.cpu_vaddr, 0x20, 64u);
+    std::memset(r_out.cpu_vaddr, 0xEE, 64u); /* uncleaned input & stale output */
+    EXPECT_EQ(npu_session_run(m, &r_in, &r_out, 5u, &res), NPU_OK);
+    EXPECT_EQ(static_cast<uint8_t *>(r_out.cpu_vaddr)[0], static_cast<uint8_t>(0x20u + 4u + 5u));
+
+    npu_hal_sim_ops.free_dma(rh, &r_out);
+    npu_hal_sim_ops.free_dma(rh, &r_in);
+    npu_model_unload(m);
+    npu_ctx_destroy(rctx);
+    ++g_pass;
+}
+
+/* ============================================================================
+ * UT-RT-06: Runtime Session Lifecycle, KV Bind & < 5 us seq_pos Latency
+ * ============================================================================ */
 static void ut_rt_06_session_run_kv_bind_and_seq_pos_latency() {
-    /* Use PV inproc mode with a lightweight mock callback to verify < 5 us seq_pos host path
-     * and full npu_ctx / npu_model / npu_kv_bind_table / npu_session_run lifecycle. */
     struct InprocState {
         uint32_t last_seq_pos = 0u;
         uint32_t last_max_seq = 0u;
@@ -326,7 +846,6 @@ static void ut_rt_06_session_run_kv_bind_and_seq_pos_latency() {
     EXPECT_EQ(npu_hal_pv_ops.open("inproc=1,shm_mb=2", &pv_hctx), NPU_OK);
     EXPECT_EQ(npu_pv_set_inproc_callback(pv_hctx, &st, exec_cb), NPU_OK);
 
-    /* Wrap through full Runtime API via custom thin ops forwarding to pv_hctx */
     static npu_hal_ctx_t *g_shared_hctx = nullptr;
     g_shared_hctx = pv_hctx;
     npu_hal_ops_t wrap_ops = npu_hal_pv_ops;
@@ -346,7 +865,6 @@ static void ut_rt_06_session_run_kv_bind_and_seq_pos_latency() {
     EXPECT_EQ(npu_hal_pv_ops.alloc_dma(pv_hctx, 64u, 64u, &in_buf), NPU_OK);
     EXPECT_EQ(npu_hal_pv_ops.alloc_dma(pv_hctx, 64u, 64u, &out_buf), NPU_OK);
 
-    /* Bind external KV table (must replace & free internal pre-allocated KV) */
     EXPECT_EQ(npu_kv_bind_table(model, &kv_ext, 2048u), NPU_OK);
 
     auto t0 = std::chrono::steady_clock::now();
@@ -372,61 +890,24 @@ static void ut_rt_06_session_run_kv_bind_and_seq_pos_latency() {
     ++g_pass;
 }
 
-static void ut_rt_07_strict_cache_and_48b_allocator_edges() {
-    npu_hal_ctx_t *hctx = nullptr;
-    EXPECT_EQ(npu_hal_sim_ops.open("phys_k0=2,strict_cache=1", &hctx), NPU_OK);
+/* ============================================================================
+ * UT-RT-07: Polymorphic Backends, PV Subprocess IPC Parity & PV Recovery Rerun
+ * ============================================================================ */
+static void ut_rt_07_polymorphic_backends_and_cross_parity(const char *fixture_path,
+                                                           const char *worker_path) {
+    /* Verify all 3 polymorphic HAL vtables expose complete 8-slot ops */
+    const npu_hal_ops_t *all_ops[3] = { &npu_hal_pv_ops, &npu_hal_sim_ops, &npu_hal_uio_ops };
+    for (const npu_hal_ops_t *ops : all_ops) {
+        EXPECT_TRUE(ops->open != nullptr);
+        EXPECT_TRUE(ops->close != nullptr);
+        EXPECT_TRUE(ops->query_caps != nullptr);
+        EXPECT_TRUE(ops->alloc_dma != nullptr);
+        EXPECT_TRUE(ops->free_dma != nullptr);
+        EXPECT_TRUE(ops->sync_cache != nullptr);
+        EXPECT_TRUE(ops->submit_and_wait != nullptr);
+        EXPECT_TRUE(ops->soft_reset != nullptr);
+    }
 
-    /* Edge validation: 0 size and non-pow2 align must fail; size=13 rounds up to 64B */
-    npu_dma_buf_t bad_buf, small_buf, cmd_buf, in_buf, out_buf;
-    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 0u, 64u, &bad_buf), NPU_ERR_INVALID_ARG);
-    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 64u, 48u, &bad_buf), NPU_ERR_INVALID_ARG);
-    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 13u, 16u, &small_buf), NPU_OK);
-    EXPECT_EQ(small_buf.size_bytes, 64u);
-    EXPECT_EQ(small_buf.dma_paddr & 63ULL, 0ULL);
-
-    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 64u, 64u, &cmd_buf), NPU_OK);
-    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 64u, 64u, &in_buf), NPU_OK);
-    EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 64u, 64u, &out_buf), NPU_OK);
-
-    put_le64(static_cast<uint8_t *>(cmd_buf.cpu_vaddr), 0xDEADBEEF00000001ULL);
-    EXPECT_EQ(npu_hal_sim_ops.sync_cache(hctx, &cmd_buf, NPU_CACHE_CLEAN), NPU_OK);
-
-    /* Write input to CPU vaddr WITHOUT calling sync_cache(CLEAN):
-     * strict_cache=1 dev_shadow holds poison 0xA5, so output must see 0xA5 instead of 0x11! */
-    std::memset(in_buf.cpu_vaddr, 0x11, 64u);
-    npu_job_desc_t job;
-    std::memset(&job, 0, sizeof(job));
-    job.core_mask     = 0x1u;
-    job.cmd_paddr     = cmd_buf.dma_paddr;
-    job.cmd_len_bytes = 16u;
-    job.ext_base[4]   = in_buf.dma_paddr;
-    job.ext_base[5]   = out_buf.dma_paddr;
-    job.timeout_ms    = 100u;
-
-    npu_job_result_t res;
-    EXPECT_EQ(npu_hal_sim_ops.submit_and_wait(hctx, &job, &res), NPU_OK);
-    EXPECT_EQ(res.total_cycles, 200ULL); /* phys_k0=2 folding reflected in cycle count */
-    EXPECT_EQ(npu_hal_sim_ops.sync_cache(hctx, &out_buf, NPU_CACHE_INVALIDATE), NPU_OK);
-    EXPECT_EQ(static_cast<uint8_t *>(out_buf.cpu_vaddr)[0], 0xA5u); /* Caught missing CLEAN! */
-
-    /* Now properly CLEAN input -> output sees exact 0x11! */
-    EXPECT_EQ(npu_hal_sim_ops.sync_cache(hctx, &in_buf, NPU_CACHE_CLEAN), NPU_OK);
-    EXPECT_EQ(npu_hal_sim_ops.submit_and_wait(hctx, &job, &res), NPU_OK);
-    EXPECT_EQ(npu_hal_sim_ops.sync_cache(hctx, &out_buf, NPU_CACHE_INVALIDATE), NPU_OK);
-    EXPECT_EQ(static_cast<uint8_t *>(out_buf.cpu_vaddr)[0], 0x11u);
-
-    npu_hal_sim_ops.free_dma(hctx, &out_buf);
-    npu_hal_sim_ops.free_dma(hctx, &in_buf);
-    npu_hal_sim_ops.free_dma(hctx, &cmd_buf);
-    npu_hal_sim_ops.free_dma(hctx, &small_buf);
-    npu_hal_sim_ops.close(hctx);
-    ++g_pass;
-}
-
-static void ut_rt_08_pv_worker_ipc_and_cross_backend_parity(const char *fixture_path,
-                                                            const char *worker_path) {
-    /* Load real Python-packed .npub fixture into BOTH PVBackend (real Python subprocess + mmap)
-     * and SimBackend (K0=8 & K0=2) in the SAME PROCESS and assert bit-exact output parity! */
     std::ifstream ifs(fixture_path, std::ios::binary);
     EXPECT_TRUE(ifs.good());
     std::vector<uint8_t> npub((std::istreambuf_iterator<char>(ifs)),
@@ -446,7 +927,6 @@ static void ut_rt_08_pv_worker_ipc_and_cross_backend_parity(const char *fixture_
     EXPECT_EQ(npu_model_load(sim8_ctx, npub.data(), npub.size(), &s8_m), NPU_OK);
     EXPECT_EQ(npu_model_load(sim2_ctx, npub.data(), npub.size(), &s2_m), NPU_OK);
 
-    /* Full Runtime C API end-to-end parity: PVBackend == SimBackend(K0=8) == SimBackend(K0=2) */
     auto run_runtime_e2e = [&](const npu_hal_ops_t *ops, npu_runtime_ctx_t *rctx,
                                npu_model_t *m, std::vector<uint8_t> &out_vec,
                                npu_job_result_t &res) {
@@ -455,6 +935,7 @@ static void ut_rt_08_pv_worker_ipc_and_cross_backend_parity(const char *fixture_
         npu_dma_buf_t inb, outb;
         EXPECT_EQ(ops->alloc_dma(h, 64u, 64u, &inb), NPU_OK);
         EXPECT_EQ(ops->alloc_dma(h, 64u, 64u, &outb), NPU_OK);
+        EXPECT_TRUE(inb.dma_paddr >= 0x000100000000ULL);
         for (size_t i = 0u; i < 64u; ++i) {
             static_cast<uint8_t *>(inb.cpu_vaddr)[i] = static_cast<uint8_t>((i * 3u + 1u) & 0xFFu);
         }
@@ -478,11 +959,33 @@ static void ut_rt_08_pv_worker_ipc_and_cross_backend_parity(const char *fixture_
     EXPECT_EQ(r_s8.total_cycles, 100ULL);
     EXPECT_EQ(r_s2.total_cycles, 200ULL);
 
-    /* Test PVBackend SOFT_RESET P0-1 global mask 0x8000_0000 */
+    /* PVBackend fault injection -> soft_reset -> healthy recovery rerun */
+    auto fault_blob = build_npub(0xFA00000000000002ULL, {}, {}); /* L1_OOB fault */
+    npu_model_t *pv_fault_m = nullptr;
+    EXPECT_EQ(npu_model_load(pv_ctx, fault_blob.data(), fault_blob.size(), &pv_fault_m), NPU_OK);
+
     npu_hal_ctx_t *h_pv = npu_runtime_get_hal_ctx(pv_ctx);
+    npu_dma_buf_t pin, pout;
+    EXPECT_EQ(npu_hal_pv_ops.alloc_dma(h_pv, 64u, 64u, &pin), NPU_OK);
+    EXPECT_EQ(npu_hal_pv_ops.alloc_dma(h_pv, 64u, 64u, &pout), NPU_OK);
+    npu_job_result_t fres;
+    EXPECT_EQ(npu_session_run(pv_fault_m, &pin, &pout, 0u, &fres), NPU_ERR_HW_FAULT);
+    EXPECT_EQ(fres.irq_status, NPU_IRQ_BIT_L1_OOB);
+
     EXPECT_EQ(npu_hal_pv_ops.soft_reset(h_pv, 0u), NPU_OK);
     EXPECT_EQ(npu_hal_pv_ops.soft_reset(h_pv, 0x1u), NPU_OK);
     EXPECT_EQ(npu_hal_pv_ops.soft_reset(h_pv, CSU_SOFT_RESET_GLOBAL), NPU_OK);
+    EXPECT_EQ(npu_hal_pv_ops.soft_reset(h_pv, 0x10u), NPU_ERR_INVALID_ARG);
+    EXPECT_EQ(npu_hal_pv_ops.sync_cache(h_pv, &pin, static_cast<npu_cache_dir_t>(3)), NPU_ERR_INVALID_ARG);
+
+    /* Rerun healthy model on PVBackend after fault + reset */
+    std::memset(pin.cpu_vaddr, 0x10, 64u);
+    EXPECT_EQ(npu_session_run(pv_m, &pin, &pout, 2u, &r_pv), NPU_OK);
+    EXPECT_EQ(static_cast<uint8_t *>(pout.cpu_vaddr)[0], static_cast<uint8_t>(0x10u + 7u + 2u));
+
+    npu_hal_pv_ops.free_dma(h_pv, &pout);
+    npu_hal_pv_ops.free_dma(h_pv, &pin);
+    npu_model_unload(pv_fault_m);
 
     npu_model_unload(s2_m);
     npu_model_unload(s8_m);
@@ -493,7 +996,10 @@ static void ut_rt_08_pv_worker_ipc_and_cross_backend_parity(const char *fixture_
     ++g_pass;
 }
 
-static void ut_rt_09_cma_pool_suballocator() {
+/* ============================================================================
+ * UT-RT-08: Portable CMA Pool Sub-Allocator & UIO Non-Linux Stub
+ * ============================================================================ */
+static void ut_rt_08_cma_pool_and_uio_edges() {
     npu_cma_pool_t pool;
     npu_cma_pool_init(&pool, 0x0000000800000000ULL, 1024u);
 
@@ -508,22 +1014,334 @@ static void ut_rt_09_cma_pool_suballocator() {
     EXPECT_EQ(off2, 256u);
     EXPECT_EQ(sz2, 256u);
 
-    /* Free first block and verify reuse in hole [0, 256) */
+    /* Free first block and verify hole reuse in [0, 256) */
     EXPECT_TRUE(npu_cma_pool_free(&pool, h1));
+    EXPECT_TRUE(!npu_cma_pool_free(&pool, h1)); /* double free returns false */
+    EXPECT_TRUE(!npu_cma_pool_free(&pool, 0ULL));
     EXPECT_EQ(npu_cma_pool_alloc(&pool, 192u, 64u, &off3, &sz3, &h3), NPU_OK);
     EXPECT_EQ(off3, 0u);
     EXPECT_EQ(sz3, 192u);
 
-    /* Exceeding pool size returns NO_MEM */
+    /* Exceeding pool size returns NO_MEM; invalid align/size returns INVALID_ARG */
     size_t dummy_off = 0u, dummy_sz = 0u;
     uint64_t dummy_h = 0ULL;
     EXPECT_EQ(npu_cma_pool_alloc(&pool, 2048u, 64u, &dummy_off, &dummy_sz, &dummy_h), NPU_ERR_NO_MEM);
+    EXPECT_EQ(npu_cma_pool_alloc(&pool, 0u, 64u, &dummy_off, &dummy_sz, &dummy_h), NPU_ERR_INVALID_ARG);
+    EXPECT_EQ(npu_cma_pool_alloc(&pool, 64u, 30u, &dummy_off, &dummy_sz, &dummy_h), NPU_ERR_INVALID_ARG);
 
-    /* Non-Linux UIO open cleanly returns NPU_ERR_IO on macOS */
+    /* Pool near 48-bit ceiling cannot wrap past 2^48 */
+    npu_cma_pool_t hi_pool;
+    npu_cma_pool_init(&hi_pool, (1ULL << 48u) - 128ULL, 256u);
+    EXPECT_EQ(npu_cma_pool_alloc(&hi_pool, 256u, 64u, &dummy_off, &dummy_sz, &dummy_h), NPU_ERR_NO_MEM);
+    EXPECT_EQ(npu_cma_pool_alloc(&hi_pool, 64u, 64u, &dummy_off, &dummy_sz, &dummy_h), NPU_OK);
+
 #ifndef __linux__
     npu_hal_ctx_t *u = nullptr;
     EXPECT_EQ(npu_hal_uio_ops.open("/dev/uio0", &u), NPU_ERR_IO);
+    EXPECT_EQ(u, nullptr);
+    npu_hw_caps_t uc;
+    npu_dma_buf_t ub;
+    npu_job_desc_t uj;
+    npu_job_result_t ur;
+    EXPECT_EQ(npu_hal_uio_ops.query_caps(nullptr, &uc), NPU_ERR_IO);
+    EXPECT_EQ(npu_hal_uio_ops.alloc_dma(nullptr, 64u, 64u, &ub), NPU_ERR_IO);
+    EXPECT_EQ(npu_hal_uio_ops.sync_cache(nullptr, &ub, NPU_CACHE_CLEAN), NPU_ERR_IO);
+    EXPECT_EQ(npu_hal_uio_ops.submit_and_wait(nullptr, &uj, &ur), NPU_ERR_IO);
+    EXPECT_EQ(npu_hal_uio_ops.soft_reset(nullptr, 1u), NPU_ERR_IO);
+    npu_hal_uio_ops.free_dma(nullptr, nullptr);
+    npu_hal_uio_ops.close(nullptr);
 #endif
+    ++g_pass;
+}
+
+/* ============================================================================
+ * UT-RT-09: Multi-Context / Multi-Session Zero-Leak & NULL-Pointer Defense
+ * ============================================================================ */
+struct LeakTracker {
+    int    open_cnt         = 0;
+    int    close_cnt        = 0;
+    int    alloc_cnt        = 0;
+    int    free_cnt         = 0;
+    size_t live_bytes       = 0u;
+    int    fail_alloc_at    = 0; /* 1-based; 0 = disabled */
+    int    fail_sync_at     = 0; /* 1-based; 0 = disabled */
+    int    alloc_call_seq   = 0;
+    int    sync_call_seq    = 0;
+};
+
+static LeakTracker g_trk;
+
+static npu_status_t trk_open(const char *dev, npu_hal_ctx_t **out) {
+    npu_status_t rc = npu_hal_sim_ops.open(dev, out);
+    if (rc == NPU_OK) { g_trk.open_cnt++; }
+    return rc;
+}
+static void trk_close(npu_hal_ctx_t *ctx) {
+    if (ctx != nullptr) { g_trk.close_cnt++; }
+    npu_hal_sim_ops.close(ctx);
+}
+static npu_status_t trk_query_caps(npu_hal_ctx_t *ctx, npu_hw_caps_t *caps) {
+    return npu_hal_sim_ops.query_caps(ctx, caps);
+}
+static npu_status_t trk_alloc_dma(npu_hal_ctx_t *ctx, size_t sz, size_t align, npu_dma_buf_t *buf) {
+    g_trk.alloc_call_seq++;
+    if (g_trk.fail_alloc_at > 0 && g_trk.alloc_call_seq == g_trk.fail_alloc_at) {
+        return NPU_ERR_NO_MEM;
+    }
+    npu_status_t rc = npu_hal_sim_ops.alloc_dma(ctx, sz, align, buf);
+    if (rc == NPU_OK) {
+        g_trk.alloc_cnt++;
+        g_trk.live_bytes += buf->size_bytes;
+    }
+    return rc;
+}
+static void trk_free_dma(npu_hal_ctx_t *ctx, npu_dma_buf_t *buf) {
+    if (ctx != nullptr && buf != nullptr && buf->handle != 0ULL) {
+        g_trk.free_cnt++;
+        g_trk.live_bytes -= buf->size_bytes;
+    }
+    npu_hal_sim_ops.free_dma(ctx, buf);
+}
+static npu_status_t trk_sync_cache(npu_hal_ctx_t *ctx, const npu_dma_buf_t *buf, npu_cache_dir_t dir) {
+    g_trk.sync_call_seq++;
+    if (g_trk.fail_sync_at > 0 && g_trk.sync_call_seq == g_trk.fail_sync_at) {
+        return NPU_ERR_IO;
+    }
+    return npu_hal_sim_ops.sync_cache(ctx, buf, dir);
+}
+static npu_status_t trk_submit_and_wait(npu_hal_ctx_t *ctx, const npu_job_desc_t *job, npu_job_result_t *res) {
+    return npu_hal_sim_ops.submit_and_wait(ctx, job, res);
+}
+static npu_status_t trk_soft_reset(npu_hal_ctx_t *ctx, uint32_t mask) {
+    return npu_hal_sim_ops.soft_reset(ctx, mask);
+}
+
+static const npu_hal_ops_t g_trk_ops = {
+    trk_open, trk_close, trk_query_caps, trk_alloc_dma,
+    trk_free_dma, trk_sync_cache, trk_submit_and_wait, trk_soft_reset
+};
+
+static void ut_rt_09_multi_ctx_session_zero_leak_and_null_defense() {
+    /* 1. Comprehensive NULL-pointer & invalid-arg crash defense */
+    {
+        npu_runtime_ctx_t *ctx = nullptr;
+        npu_model_t *model = nullptr;
+        npu_dma_buf_t buf;
+        std::memset(&buf, 0, sizeof(buf));
+        npu_job_result_t res;
+
+        npu_hal_ops_t partial_ops = npu_hal_sim_ops;
+        partial_ops.soft_reset = nullptr;
+
+        EXPECT_EQ(npu_ctx_create(nullptr, "", &ctx), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_ctx_create(&partial_ops, "", &ctx), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_ctx_create(&npu_hal_sim_ops, "", nullptr), NPU_ERR_INVALID_ARG);
+        npu_ctx_destroy(nullptr);
+        EXPECT_EQ(npu_runtime_get_hal_ctx(nullptr), nullptr);
+
+        EXPECT_EQ(npu_model_load(nullptr, &buf, 128u, &model), NPU_ERR_INVALID_ARG);
+        npu_model_unload(nullptr);
+        EXPECT_EQ(npu_kv_bind_table(nullptr, &buf, 128u), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_session_run(nullptr, &buf, &buf, 0u, &res), NPU_ERR_INVALID_ARG);
+
+        /* HAL NULL guards */
+        npu_hw_caps_t caps;
+        npu_job_desc_t job;
+        std::memset(&job, 0, sizeof(job));
+        const npu_hal_ops_t *hal_list[2] = { &npu_hal_sim_ops, &npu_hal_pv_ops };
+        for (const npu_hal_ops_t *ops : hal_list) {
+            EXPECT_EQ(ops->open("", nullptr), NPU_ERR_INVALID_ARG);
+            ops->close(nullptr);
+            EXPECT_EQ(ops->query_caps(nullptr, &caps), NPU_ERR_INVALID_ARG);
+            EXPECT_EQ(ops->alloc_dma(nullptr, 64u, 64u, &buf), NPU_ERR_INVALID_ARG);
+            ops->free_dma(nullptr, &buf);
+            ops->free_dma(nullptr, nullptr);
+            EXPECT_EQ(ops->sync_cache(nullptr, &buf, NPU_CACHE_CLEAN), NPU_ERR_INVALID_ARG);
+            EXPECT_EQ(ops->submit_and_wait(nullptr, &job, &res), NPU_ERR_INVALID_ARG);
+            EXPECT_EQ(ops->soft_reset(nullptr, 1u), NPU_ERR_INVALID_ARG);
+        }
+
+        /* Helper NULL guards */
+        npu_sim_backend_set_axi_profile(nullptr, 0u, 0u, 0ULL);
+        EXPECT_EQ(npu_sim_backend_get_axi_violations(nullptr), 0u);
+        EXPECT_EQ(npu_pv_set_inproc_callback(nullptr, nullptr, nullptr), NPU_ERR_INVALID_ARG);
+        npu_cma_pool_init(nullptr, 0ULL, 0u);
+        size_t o = 0u, s = 0u;
+        uint64_t h = 0ULL;
+        EXPECT_EQ(npu_cma_pool_alloc(nullptr, 64u, 64u, &o, &s, &h), NPU_ERR_INVALID_ARG);
+        EXPECT_TRUE(!npu_cma_pool_free(nullptr, 1ULL));
+
+        /* Valid context/model with NULL/bad sub-arguments */
+        EXPECT_EQ(npu_ctx_create(&npu_hal_sim_ops, "phys_k0=8", &ctx), NPU_OK);
+        auto blob = build_npub(0xDEADBEEF00000001ULL, {}, {});
+        EXPECT_EQ(npu_model_load(ctx, nullptr, blob.size(), &model), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_model_load(ctx, blob.data(), blob.size(), nullptr), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_model_load(ctx, blob.data(), blob.size(), &model), NPU_OK);
+
+        npu_hal_ctx_t *hctx = npu_runtime_get_hal_ctx(ctx);
+        npu_dma_buf_t valid_io;
+        EXPECT_EQ(npu_hal_sim_ops.alloc_dma(hctx, 64u, 64u, &valid_io), NPU_OK);
+
+        npu_dma_buf_t bad_align = valid_io;
+        bad_align.dma_paddr += 8ULL;
+        npu_dma_buf_t bad_49b = valid_io;
+        bad_49b.dma_paddr = (1ULL << 48u);
+        npu_dma_buf_t bad_zero = valid_io;
+        bad_zero.size_bytes = 0u;
+
+        EXPECT_EQ(npu_kv_bind_table(model, nullptr, 128u), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_kv_bind_table(model, &valid_io, 0u), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_kv_bind_table(model, &bad_align, 128u), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_kv_bind_table(model, &bad_49b, 128u), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_kv_bind_table(model, &bad_zero, 128u), NPU_ERR_INVALID_ARG);
+
+        EXPECT_EQ(npu_session_run(model, nullptr, &valid_io, 0u, &res), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_session_run(model, &valid_io, nullptr, 0u, &res), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_session_run(model, &valid_io, &valid_io, 0u, nullptr), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_session_run(model, &bad_align, &valid_io, 0u, &res), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_session_run(model, &valid_io, &bad_49b, 0u, &res), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(npu_session_run(model, &bad_zero, &valid_io, 0u, &res), NPU_ERR_INVALID_ARG);
+
+        npu_hal_sim_ops.free_dma(hctx, &valid_io);
+        npu_model_unload(model);
+        npu_ctx_destroy(ctx);
+    }
+
+    /* 2. Mid-load alloc_dma & sync_cache failure injection -> 0 leaked DMA buffers! */
+    {
+        g_trk = LeakTracker{};
+        npu_runtime_ctx_t *ctx = nullptr;
+        EXPECT_EQ(npu_ctx_create(&g_trk_ops, "phys_k0=8,strict_cache=1", &ctx), NPU_OK);
+
+        /* Full model exercises all 6 DMA allocations: cmd, wgt, arena, kv, ctrl_slot, const */
+        auto full_blob = build_npub(0xDEADBEEF00000001ULL,
+                                    std::vector<uint8_t>(64u, 3u),
+                                    std::vector<uint8_t>(64u, 5u),
+                                    NPU_CAP_BIT_INT8, 256ULL, 128ULL);
+
+        for (int fail_idx = 1; fail_idx <= 6; ++fail_idx) {
+            g_trk.alloc_call_seq = 0;
+            g_trk.fail_alloc_at = fail_idx;
+            g_trk.fail_sync_at = 0;
+            npu_model_t *m = nullptr;
+            EXPECT_EQ(npu_model_load(ctx, full_blob.data(), full_blob.size(), &m), NPU_ERR_NO_MEM);
+            EXPECT_EQ(m, nullptr);
+            EXPECT_EQ(g_trk.alloc_cnt, g_trk.free_cnt);
+            EXPECT_EQ(g_trk.live_bytes, 0u);
+        }
+
+        for (int fail_idx = 1; fail_idx <= 6; ++fail_idx) {
+            g_trk.sync_call_seq = 0;
+            g_trk.fail_alloc_at = 0;
+            g_trk.fail_sync_at = fail_idx;
+            npu_model_t *m = nullptr;
+            EXPECT_EQ(npu_model_load(ctx, full_blob.data(), full_blob.size(), &m), NPU_ERR_IO);
+            EXPECT_EQ(m, nullptr);
+            EXPECT_EQ(g_trk.alloc_cnt, g_trk.free_cnt);
+            EXPECT_EQ(g_trk.live_bytes, 0u);
+        }
+
+        g_trk.fail_alloc_at = 0;
+        g_trk.fail_sync_at = 0;
+        npu_ctx_destroy(ctx);
+        EXPECT_EQ(g_trk.open_cnt, g_trk.close_cnt);
+        EXPECT_EQ(g_trk.alloc_cnt, g_trk.free_cnt);
+        EXPECT_EQ(g_trk.live_bytes, 0u);
+    }
+
+    /* 3. Multi-context (4 simultaneous) & multi-model interleaved sessions -> exact zero leak */
+    {
+        g_trk = LeakTracker{};
+        constexpr size_t kNumCtx = 4u;
+        npu_runtime_ctx_t *ctxs[kNumCtx] = {};
+        npu_model_t *m_a[kNumCtx] = {};
+        npu_model_t *m_b[kNumCtx] = {};
+        npu_dma_buf_t in_b[kNumCtx] = {};
+        npu_dma_buf_t out_b[kNumCtx] = {};
+        npu_dma_buf_t ext_kv[kNumCtx] = {};
+
+        auto blob_a = build_npub(0xDEADBEEF00000001ULL, std::vector<uint8_t>(64u, 2u), {},
+                                 NPU_CAP_BIT_INT8, 128ULL, 128ULL);
+        auto blob_b = build_npub(0xDEADBEEF00000001ULL, std::vector<uint8_t>(64u, 9u),
+                                 std::vector<uint8_t>(64u, 1u),
+                                 NPU_CAP_BIT_INT8, 64ULL, 0ULL);
+
+        for (size_t c = 0u; c < kNumCtx; ++c) {
+            const char *cfg = (c % 2u == 0u) ? "phys_k0=8,strict_cache=1" : "phys_k0=2,strict_cache=1";
+            EXPECT_EQ(npu_ctx_create(&g_trk_ops, cfg, &ctxs[c]), NPU_OK);
+            EXPECT_EQ(npu_model_load(ctxs[c], blob_a.data(), blob_a.size(), &m_a[c]), NPU_OK);
+            EXPECT_EQ(npu_model_load(ctxs[c], blob_b.data(), blob_b.size(), &m_b[c]), NPU_OK);
+
+            npu_hal_ctx_t *h = npu_runtime_get_hal_ctx(ctxs[c]);
+            EXPECT_EQ(g_trk_ops.alloc_dma(h, 64u, 64u, &in_b[c]), NPU_OK);
+            EXPECT_EQ(g_trk_ops.alloc_dma(h, 64u, 64u, &out_b[c]), NPU_OK);
+            EXPECT_EQ(g_trk_ops.alloc_dma(h, 256u, 64u, &ext_kv[c]), NPU_OK);
+
+            /* Bind external KV twice (first replaces internal KV, second replaces external KV) */
+            EXPECT_EQ(npu_kv_bind_table(m_a[c], &ext_kv[c], 512u), NPU_OK);
+            EXPECT_EQ(npu_kv_bind_table(m_a[c], &ext_kv[c], 1024u), NPU_OK);
+        }
+
+        /* Interleaved execution across all 4 contexts and 8 loaded models */
+        for (size_t c = 0u; c < kNumCtx; ++c) {
+            npu_job_result_t r1, r2;
+            std::memset(in_b[c].cpu_vaddr, static_cast<int>(10u + c), 64u);
+            EXPECT_EQ(npu_session_run(m_a[c], &in_b[c], &out_b[c], static_cast<uint32_t>(c), &r1), NPU_OK);
+            EXPECT_EQ(static_cast<uint8_t *>(out_b[c].cpu_vaddr)[0],
+                      static_cast<uint8_t>((10u + c) + 2u + c));
+
+            EXPECT_EQ(npu_session_run(m_b[c], &in_b[c], &out_b[c], static_cast<uint32_t>(c + 1u), &r2), NPU_OK);
+            EXPECT_EQ(static_cast<uint8_t *>(out_b[c].cpu_vaddr)[0],
+                      static_cast<uint8_t>((10u + c) + 9u + (c + 1u)));
+        }
+
+        /* Reverse/mixed order teardown */
+        for (size_t i = 0u; i < kNumCtx; ++i) {
+            size_t c = kNumCtx - 1u - i;
+            npu_hal_ctx_t *h = npu_runtime_get_hal_ctx(ctxs[c]);
+            npu_model_unload(m_b[c]);
+            npu_model_unload(m_a[c]);
+            g_trk_ops.free_dma(h, &ext_kv[c]);
+            g_trk_ops.free_dma(h, &out_b[c]);
+            g_trk_ops.free_dma(h, &in_b[c]);
+            npu_ctx_destroy(ctxs[c]);
+        }
+
+        EXPECT_EQ(g_trk.open_cnt, static_cast<int>(kNumCtx));
+        EXPECT_EQ(g_trk.close_cnt, static_cast<int>(kNumCtx));
+        EXPECT_EQ(g_trk.alloc_cnt, g_trk.free_cnt);
+        EXPECT_EQ(g_trk.live_bytes, 0u);
+    }
+
+    /* 4. Repeated 20-cycle create/load/run/unload/destroy stress loop */
+    {
+        g_trk = LeakTracker{};
+        auto blob = build_npub(0xDEADBEEF00000001ULL, std::vector<uint8_t>(64u, 1u), {});
+        for (int iter = 0; iter < 20; ++iter) {
+            npu_runtime_ctx_t *ctx = nullptr;
+            npu_model_t *m = nullptr;
+            EXPECT_EQ(npu_ctx_create(&g_trk_ops, "phys_k0=8,strict_cache=1", &ctx), NPU_OK);
+            EXPECT_EQ(npu_model_load(ctx, blob.data(), blob.size(), &m), NPU_OK);
+            npu_hal_ctx_t *h = npu_runtime_get_hal_ctx(ctx);
+            npu_dma_buf_t ib, ob;
+            EXPECT_EQ(g_trk_ops.alloc_dma(h, 64u, 64u, &ib), NPU_OK);
+            EXPECT_EQ(g_trk_ops.alloc_dma(h, 64u, 64u, &ob), NPU_OK);
+            std::memset(ib.cpu_vaddr, iter & 0x7F, 64u);
+            npu_job_result_t r;
+            EXPECT_EQ(npu_session_run(m, &ib, &ob, static_cast<uint32_t>(iter), &r), NPU_OK);
+            EXPECT_EQ(static_cast<uint8_t *>(ob.cpu_vaddr)[0],
+                      static_cast<uint8_t>(((iter & 0x7F) + 1 + iter) & 0xFF));
+            g_trk_ops.free_dma(h, &ob);
+            g_trk_ops.free_dma(h, &ib);
+            npu_model_unload(m);
+            npu_ctx_destroy(ctx);
+        }
+        EXPECT_EQ(g_trk.open_cnt, 20);
+        EXPECT_EQ(g_trk.close_cnt, 20);
+        EXPECT_EQ(g_trk.alloc_cnt, g_trk.free_cnt);
+        EXPECT_EQ(g_trk.live_bytes, 0u);
+    }
+
     ++g_pass;
 }
 
@@ -535,14 +1353,16 @@ int main(int argc, char **argv) {
     const char *fixture_path = argv[1];
     const char *worker_path  = argv[2];
 
-    std::printf("Running Edge-AI NPU Host Runtime & NpuHal Unit Tests...\n");
+    std::printf("Running Edge-AI NPU Host Runtime & NpuHal White-Box Unit Tests...\n");
     ut_rt_01_crc32_and_python_fixture(fixture_path);
-    ut_rt_02_and_03_npub_loader_positive_and_negative();
-    ut_rt_04_and_05_sim_backend_mmio_faults_and_reset();
+    ut_rt_02_npub_loader_full_robustness();
+    ut_rt_03_48bit_ext_base_split_and_mmio_bounds();
+    ut_rt_04_faults_soft_reset_state_clear_and_recovery();
+    ut_rt_05_strict_cache_contract_all_paths();
     ut_rt_06_session_run_kv_bind_and_seq_pos_latency();
-    ut_rt_07_strict_cache_and_48b_allocator_edges();
-    ut_rt_08_pv_worker_ipc_and_cross_backend_parity(fixture_path, worker_path);
-    ut_rt_09_cma_pool_suballocator();
+    ut_rt_07_polymorphic_backends_and_cross_parity(fixture_path, worker_path);
+    ut_rt_08_cma_pool_and_uio_edges();
+    ut_rt_09_multi_ctx_session_zero_leak_and_null_defense();
 
     std::printf("SUMMARY: %d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;

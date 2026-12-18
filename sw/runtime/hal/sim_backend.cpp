@@ -368,6 +368,9 @@ static npu_status_t sim_sync_cache(npu_hal_ctx_t *hctx, const npu_dma_buf_t *buf
     if (hctx == nullptr || buf == nullptr || buf->cpu_vaddr == nullptr || buf->size_bytes == 0u) {
         return NPU_ERR_INVALID_ARG;
     }
+    if (dir != NPU_CACHE_CLEAN && dir != NPU_CACHE_INVALIDATE && dir != NPU_CACHE_CLEAN_INVAL) {
+        return NPU_ERR_INVALID_ARG;
+    }
     auto *ctx = reinterpret_cast<sim_hal_ctx_t *>(hctx);
     if (!ctx->strict_cache) {
         std::atomic_thread_fence(std::memory_order_seq_cst);

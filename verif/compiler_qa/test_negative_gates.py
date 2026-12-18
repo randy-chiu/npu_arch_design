@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""4.3 Compiler QA: 12-Class Negative-Injection Static Gate Matrix (TC-NPUSW-NEG-01..12)."""
+"""4.3 Compiler QA: Full Negative-Injection Static Gate Matrix (12 IR/PV + 23/23 CompilerError Codes)."""
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 import unittest
+from typing import Callable, Dict, Set
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from sw.compiler.ir.graph_ir import GraphIR, OpNode, Subgraph, TensorDesc
 from sw.compiler.ir.machine_ir import EventSlotBudget, MachineInsn, MachineProgram
 from sw.compiler.ir.npu_isa_v1 import CSU_IRQ_BITS, CsrId, InsnClass, INSTRUCTIONS
 from sw.compiler.ir.npub_format import pack_npub, unpack_npub
@@ -40,6 +44,287 @@ def _run_pv(words: list[int]):
     blob = b"".join(w.to_bytes(8, "little") for w in words)
     ddr.write_bytes(0x1000, blob)
     return PVModel().run_job(ddr, 0x1000, len(blob), [0] * 8, max_steps=300)
+
+
+def discover_compiler_error_codes() -> Set[str]:
+    """Scan production sw/compiler/**/*.py (excluding test_*.py) for all CompilerError codes."""
+    codes: Set[str] = set()
+    compiler_dir = REPO_ROOT / "sw" / "compiler"
+    for p in sorted(compiler_dir.rglob("*.py")):
+        if p.name.startswith("test_"):
+            continue
+        text = p.read_text(encoding="utf-8")
+        for m in re.finditer(r'CompilerError\(\s*"(E_[A-Z0-9_]+)"', text):
+            codes.add(m.group(1))
+    return codes
+
+
+def build_all_23_compiler_error_triggers() -> Dict[str, Callable[[], None]]:
+    """Independent negative trigger registry covering 100% (23/23) of sw/compiler CompilerError codes."""
+    from sw.compiler.backend.codegen import assemble_ops, compile_onnx_to_npub
+    from sw.compiler.backend.l1_allocator import L1ArenaAllocator, allocate_ddr_arena
+    from sw.compiler.backend.pipe_scheduler import verify_static_gates
+    from sw.compiler.backend.tiler import plan_tiling
+    from sw.compiler.frontend.onnx_importer import import_onnx
+    from sw.compiler.frontend.onnx_proto import (
+        OnnxGraph,
+        OnnxModel,
+        OnnxNode,
+        OnnxTensor,
+        OnnxValueInfo,
+        build_mlp_2layer_onnx,
+        decode_onnx_bytes,
+        encode_onnx_model,
+    )
+    from sw.compiler.frontend.partitioner import CapabilityTable, partition_graph_acyclic
+    from sw.compiler.ir.npu_isa_v1 import DType, PipeId
+    from sw.compiler.isa_spec import IsaSpec
+    from sw.compiler.midend.quantizer import derive_fixed_point_scale
+    from sw.kernels.base import (
+        KernelOp,
+        cfg_seti,
+        halt_op,
+        loop_begin,
+        loop_end,
+        mxu_gemm,
+        pack_csr_mxu_shape,
+        pack_csr_tma_shape,
+        pack_csr_tma_stride,
+        set_event,
+        tma_load_2d_lit,
+        wait_event,
+    )
+
+    isa = IsaSpec.load_default()
+
+    def _valid_tiny_onnx() -> bytes:
+        return build_mlp_2layer_onnx(
+            16, 16, 16, 16,
+            [0.05] * 256, [0.01] * 16,
+            [0.05] * 256, [0.01] * 16,
+            residual=False,
+        )
+
+    def _trig_e_cg_acc_oob() -> None:
+        verify_static_gates(
+            [
+                cfg_seti(CsrId.CSR_MXU_SHAPE, pack_csr_mxu_shape(1, 1, 1, DType.INT8)),
+                mxu_gemm(0xC200, 0x0000, 0x0800),
+                halt_op(),
+            ],
+            isa,
+            iter1_p1_only=True,
+        )
+
+    def _trig_e_cg_data_race() -> None:
+        # TMA_LD writes L1[0x0000..0x0010), MXU immediately reads L1[0x0000..0x0010) with NO sync event!
+        verify_static_gates(
+            [
+                cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 32, 0)),
+                cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+                tma_load_2d_lit(4, 0x0000, 0),
+                cfg_seti(CsrId.CSR_MXU_SHAPE, pack_csr_mxu_shape(1, 1, 1, DType.INT8)),
+                mxu_gemm(0xC000, 0x0000, 0x0800),
+                halt_op(),
+            ],
+            isa,
+            iter1_p1_only=True,
+        )
+
+    def _trig_e_cg_evt_deadlock() -> None:
+        verify_static_gates(
+            [
+                wait_event(PipeId.TMA_LD, 1 << 1, consume=1),
+                set_event(PipeId.TMA_LD, 1 << 0),
+                wait_event(PipeId.MXU, 1 << 0, consume=1),
+                set_event(PipeId.MXU, 1 << 1),
+                halt_op(),
+            ],
+            isa,
+            iter1_p1_only=True,
+        )
+
+    def _trig_e_cg_evt_ovf() -> None:
+        verify_static_gates(
+            [set_event(PipeId.TMA_LD, 1 << 0) for _ in range(16)] + [halt_op()],
+            isa,
+            iter1_p1_only=True,
+        )
+
+    def _trig_e_cg_evt_unbalanced() -> None:
+        verify_static_gates([set_event(PipeId.TMA_LD, 1 << 3), halt_op()], isa, iter1_p1_only=True)
+
+    def _trig_e_cg_host_csr_write() -> None:
+        verify_static_gates([cfg_seti(CsrId.CSR_EXT_BASE_0, 0x1000), halt_op()], isa, iter1_p1_only=True)
+
+    def _trig_e_cg_l1_oob() -> None:
+        verify_static_gates(
+            [
+                cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 32, 0)),
+                cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+                tma_load_2d_lit(4, 0x1FF8, 0),
+                halt_op(),
+            ],
+            isa,
+            iter1_p1_only=True,
+        )
+
+    def _trig_e_cg_loop_err() -> None:
+        verify_static_gates(
+            [
+                loop_begin(0, 2, end_pc_off=3),
+                loop_begin(0, 2, end_pc_off=1),
+                loop_end(0, 0),
+                loop_end(0, 0),
+                halt_op(),
+            ],
+            isa,
+            iter1_p1_only=True,
+        )
+
+    def _trig_e_cg_missing_halt() -> None:
+        verify_static_gates([KernelOp("NOP")], isa, iter1_p1_only=True)
+
+    def _trig_e_cg_opcode_disallowed() -> None:
+        assemble_ops([KernelOp("TMA_LOAD_IM2COL"), halt_op()], isa, iter1_p1_only=True)
+
+    def _trig_e_cg_rsvd_nonzero() -> None:
+        assemble_ops([KernelOp("NOP", src1=1), halt_op()], isa, iter1_p1_only=True)
+
+    def _trig_e_cg_sreg_ro() -> None:
+        # MOVI writing read-only scalar slot 0xF000 (SREG_0..3 are RO!)
+        verify_static_gates(
+            [KernelOp("MOVI", flags={}, dst=0xF000, src0=0, src1=1), halt_op()],
+            isa,
+            iter1_p1_only=True,
+        )
+
+    def _trig_e_cg_ssot_drift() -> None:
+        import sw.compiler.isa_spec as isa_mod
+
+        saved = IsaSpec._default_instance
+        try:
+            IsaSpec._default_instance = None
+            with mock.patch.object(isa_mod, "ISA_SHA256", "0" * 64):
+                IsaSpec.load_default()
+        finally:
+            IsaSpec._default_instance = saved
+
+    def _trig_e_fe_cycle_graph() -> None:
+        tensors = {
+            "a": TensorDesc("a", (16, 16), "FP32"),
+            "b": TensorDesc("b", (16, 16), "FP32"),
+        }
+        cyc = GraphIR(
+            "cyclic_model",
+            tensors,
+            [
+                Subgraph(
+                    "sg0",
+                    "NPU",
+                    ["a"],
+                    ["b"],
+                    [
+                        OpNode("r1", "Relu", ("b",), ("a",)),
+                        OpNode("r2", "Relu", ("a",), ("b",)),
+                    ],
+                )
+            ],
+        )
+        partition_graph_acyclic(cyc, CapabilityTable(isa))
+
+    def _trig_e_fe_dynamic_shape() -> None:
+        m = OnnxModel(
+            ir_version=8,
+            opset_version=13,
+            graph=OnnxGraph(
+                name="dyn_shape",
+                inputs=[OnnxValueInfo("X", 1, [0, 16])],  # dim 0 -> dynamic/non-positive
+                outputs=[OnnxValueInfo("Y", 1, [0, 16])],
+                nodes=[OnnxNode(op_type="Relu", name="r0", inputs=["X"], outputs=["Y"])],
+                initializers=[],
+            ),
+        )
+        import_onnx(encode_onnx_model(m))
+
+    def _trig_e_fe_proto_corrupt() -> None:
+        decode_onnx_bytes(b"\x80\x80\x80")  # truncated protobuf varint
+
+    def _trig_e_fe_unsupported_op() -> None:
+        m = OnnxModel(
+            ir_version=8,
+            opset_version=13,
+            graph=OnnxGraph(
+                name="unsupp_softmax",
+                inputs=[OnnxValueInfo("X", 1, [16, 16])],
+                outputs=[OnnxValueInfo("Y", 1, [16, 16])],
+                nodes=[OnnxNode(op_type="Softmax", name="sm0", inputs=["X"], outputs=["Y"])],
+                initializers=[],
+            ),
+        )
+        compile_onnx_to_npub(encode_onnx_model(m), [{"X": [0.1] * 256}])
+
+    def _trig_e_mid_calib_empty() -> None:
+        compile_onnx_to_npub(_valid_tiny_onnx(), calib_inputs=[])
+
+    def _trig_e_mid_quant_overflow() -> None:
+        derive_fixed_point_scale(70000.0)
+
+    def _trig_e_sch_io_unsupported() -> None:
+        tensors = {
+            "x0": TensorDesc("x0", (16, 16), "INT8"),
+            "x1": TensorDesc("x1", (16, 16), "INT8"),
+            "x2": TensorDesc("x2", (16, 16), "INT8"),
+            "y": TensorDesc("y", (16, 16), "INT8"),
+        }
+        sg = Subgraph(
+            "sg0",
+            "NPU",
+            ["x0", "x1", "x2"],  # >2 user inputs disallowed in Iter-1
+            ["y"],
+            [OpNode("r0", "Relu", ("x0",), ("y",))],
+        )
+        allocate_ddr_arena(sg, tensors, [])
+
+    def _trig_e_sch_l1_oom() -> None:
+        L1ArenaAllocator(l1_kb=256).alloc_slice(4096, preferred_bg=0, is_ping_pong=True)
+
+    def _trig_e_sch_pp_xor_align() -> None:
+        # Fault-inject misaligned base into defensive pp_xor carry-bit check in L1ArenaAllocator
+        import sw.compiler.backend.l1_allocator as l1_mod
+
+        alloc = L1ArenaAllocator(l1_kb=256)
+        with mock.patch.object(l1_mod, "_align_up", return_value=0x10):
+            alloc.alloc_slice(16, preferred_bg=0, is_ping_pong=True)
+
+    def _trig_e_sch_unknown_sku() -> None:
+        isa.get_sku("NONEXISTENT_SKU_99T")
+
+    return {
+        "E_CG_ACC_OOB": _trig_e_cg_acc_oob,
+        "E_CG_DATA_RACE": _trig_e_cg_data_race,
+        "E_CG_EVT_DEADLOCK": _trig_e_cg_evt_deadlock,
+        "E_CG_EVT_OVF": _trig_e_cg_evt_ovf,
+        "E_CG_EVT_UNBALANCED": _trig_e_cg_evt_unbalanced,
+        "E_CG_HOST_CSR_WRITE": _trig_e_cg_host_csr_write,
+        "E_CG_L1_OOB": _trig_e_cg_l1_oob,
+        "E_CG_LOOP_ERR": _trig_e_cg_loop_err,
+        "E_CG_MISSING_HALT": _trig_e_cg_missing_halt,
+        "E_CG_OPCODE_DISALLOWED": _trig_e_cg_opcode_disallowed,
+        "E_CG_RSVD_NONZERO": _trig_e_cg_rsvd_nonzero,
+        "E_CG_SREG_RO": _trig_e_cg_sreg_ro,
+        "E_CG_SSOT_DRIFT": _trig_e_cg_ssot_drift,
+        "E_FE_CYCLE_GRAPH": _trig_e_fe_cycle_graph,
+        "E_FE_DYNAMIC_SHAPE": _trig_e_fe_dynamic_shape,
+        "E_FE_PROTO_CORRUPT": _trig_e_fe_proto_corrupt,
+        "E_FE_UNSUPPORTED_OP": _trig_e_fe_unsupported_op,
+        "E_MID_CALIB_EMPTY": _trig_e_mid_calib_empty,
+        "E_MID_QUANT_OVERFLOW": _trig_e_mid_quant_overflow,
+        "E_SCH_IO_UNSUPPORTED": _trig_e_sch_io_unsupported,
+        "E_SCH_L1_OOM": _trig_e_sch_l1_oom,
+        "E_SCH_PP_XOR_ALIGN": _trig_e_sch_pp_xor_align,
+        "E_SCH_UNKNOWN_SKU": _trig_e_sch_unknown_sku,
+    }
 
 
 class TestCompilerNegativeGates(unittest.TestCase):
@@ -155,25 +440,19 @@ class TestCompilerNegativeGates(unittest.TestCase):
     def test_neg_12_malformed_npub_binaries(self) -> None:
         """TC-NPUSW-NEG-12: Bad magic, truncated, unaligned cmd, corrupted header/payload CRC32."""
         valid = pack_npub(MachineProgram("sg0", [MachineInsn("HALT", InsnClass.SYS, 0x3F)]).to_bytes())
-        # 1. Bad magic
         b1 = bytearray(valid); b1[0:4] = b"NPXX"
         with self.assertRaises(ValueError):
             unpack_npub(bytes(b1))
-        # 2. Truncated < 128B
         with self.assertRaises(ValueError):
             unpack_npub(valid[:64])
-        # 3. cmd_bytes not multiple of 8
         with self.assertRaises(ValueError):
             pack_npub(b"\x00" * 7)
-        # 4. Header 1-bit flip
         b4 = bytearray(valid); b4[8] ^= 0x01
         with self.assertRaises(ValueError):
             unpack_npub(bytes(b4))
-        # 5. Payload 1-bit flip
         b5 = bytearray(valid); b5[-1] ^= 0x01
         with self.assertRaises(ValueError):
             unpack_npub(bytes(b5))
-        # 6. Unsupported req_cap_mask (FP16 bit 1 on INT8-only SKU)
         hdr, _, _, _ = unpack_npub(pack_npub(valid[128:136], req_cap_mask=0x2))
         hw_cap = PVModel().query_caps()["cap_mask"]
         self.assertNotEqual(hdr.req_cap_mask & ~hw_cap, 0)
@@ -182,94 +461,97 @@ class TestCompilerNegativeGates(unittest.TestCase):
         (REPO_ROOT / "sw" / "compiler" / "backend" / "pipe_scheduler.py").exists(),
         "Wave 2B gate requires merged sw/compiler/backend/pipe_scheduler.py",
     )
-    def test_wave2b_real_compiler_static_gate_catches_negative_injections(self) -> None:
-        """Wave 2B: Prove REAL sw/compiler verify_static_gates & assemble_ops reject all blind faults."""
-        from sw.compiler.backend.codegen import assemble_ops
-        from sw.compiler.backend.pipe_scheduler import verify_static_gates
-        from sw.compiler.ir.npu_isa_v1 import DType, PipeId
-        from sw.compiler.isa_spec import CompilerError, IsaSpec
-        from sw.kernels.base import (
-            KernelOp,
-            cfg_seti,
-            halt_op,
-            loop_begin,
-            loop_end,
-            mxu_gemm,
-            pack_csr_mxu_shape,
-            pack_csr_tma_shape,
-            pack_csr_tma_stride,
-            set_event,
-            tma_load_2d_lit,
-            wait_event,
+    def test_all_23_compiler_error_codes_hit_and_100pct_scorecard(self) -> None:
+        """4.3 Full Negative Matrix: 100% (23/23) of sw/compiler CompilerError codes independently triggered & verified."""
+        from sw.compiler.isa_spec import CompilerError
+
+        live_codes = discover_compiler_error_codes()
+        triggers = build_all_23_compiler_error_triggers()
+
+        missing = live_codes - set(triggers.keys())
+        self.assertEqual(
+            missing,
+            set(),
+            msg=f"Uncovered CompilerError codes in sw/compiler/: {sorted(missing)}",
         )
 
-        isa = IsaSpec.load_default()
-        bad_gate_programs = [
-            (
-                "E_CG_L1_OOB",
-                [
-                    cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 32, 0)),
-                    cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
-                    tma_load_2d_lit(4, 0x1FF8, 0),
-                    halt_op(),
-                ],
-            ),
-            (
-                "E_CG_ACC_OOB",
-                [
-                    cfg_seti(CsrId.CSR_MXU_SHAPE, pack_csr_mxu_shape(1, 1, 1, DType.INT8)),
-                    mxu_gemm(0xC200, 0x0000, 0x0800),
-                    halt_op(),
-                ],
-            ),
-            (
-                "E_CG_EVT_OVF",
-                [set_event(PipeId.TMA_LD, 1 << 0) for _ in range(16)] + [halt_op()],
-            ),
-            (
-                "E_CG_EVT_UNBALANCED",
-                [set_event(PipeId.TMA_LD, 1 << 3), halt_op()],
-            ),
-            (
-                "E_CG_EVT_DEADLOCK",
-                [
-                    wait_event(PipeId.TMA_LD, 1 << 1, consume=1),
-                    set_event(PipeId.TMA_LD, 1 << 0),
-                    wait_event(PipeId.MXU, 1 << 0, consume=1),
-                    set_event(PipeId.MXU, 1 << 1),
-                    halt_op(),
-                ],
-            ),
-            (
-                "E_CG_HOST_CSR_WRITE",
-                [cfg_seti(CsrId.CSR_EXT_BASE_0, 0x1000), halt_op()],
-            ),
-            (
-                "E_CG_LOOP_ERR",
-                [
-                    loop_begin(0, 2, end_pc_off=3),
-                    loop_begin(0, 2, end_pc_off=1),
-                    loop_end(0, 0),
-                    loop_end(0, 0),
-                    halt_op(),
-                ],
-            ),
-        ]
-        for expected_code, ops in bad_gate_programs:
-            with self.subTest(fault=expected_code):
+        hit_codes: Set[str] = set()
+        for expected_code, fn in sorted(triggers.items()):
+            with self.subTest(error_code=expected_code):
                 with self.assertRaises(CompilerError) as ctx:
-                    verify_static_gates(ops, isa, iter1_p1_only=True)
-                self.assertEqual(ctx.exception.code, expected_code)
+                    fn()
+                self.assertEqual(
+                    ctx.exception.code,
+                    expected_code,
+                    msg=f"Expected {expected_code}, got {ctx.exception.code} ({ctx.exception})",
+                )
+                hit_codes.add(ctx.exception.code)
 
-        # Illegal P2 opcode rejected by assemble_ops under iter1_p1_only=True
-        with self.assertRaises(CompilerError) as ctx_p2:
-            assemble_ops([KernelOp("TMA_LOAD_IM2COL"), halt_op()], isa, iter1_p1_only=True)
-        self.assertEqual(ctx_p2.exception.code, "E_CG_OPCODE_DISALLOWED")
+        self.assertEqual(hit_codes, live_codes)
+        self.assertGreaterEqual(len(hit_codes), 23)
 
-        # Non-zero rsvd(0) in NOP rejected by assemble_ops
-        with self.assertRaises(CompilerError) as ctx_rsvd:
-            assemble_ops([KernelOp("NOP", src1=1), halt_op()], isa, iter1_p1_only=True)
-        self.assertEqual(ctx_rsvd.exception.code, "E_CG_RSVD_NONZERO")
+    @unittest.skipUnless(
+        (REPO_ROOT / "sw" / "compiler" / "backend" / "pipe_scheduler.py").exists(),
+        "Wave 2B gate requires merged sw/compiler/backend/pipe_scheduler.py",
+    )
+    def test_extra_negative_edge_cases_nan_calib_war_race_and_csr_opt_loop_err(self) -> None:
+        """4.3 Extra Negative Edges: NaN calibration, 5-level loop overflow, CSR optimizer mismatch, 2-output IO."""
+        from sw.compiler.backend.codegen import compile_onnx_to_npub
+        from sw.compiler.backend.csr_optimizer import optimize_csrs
+        from sw.compiler.backend.l1_allocator import allocate_ddr_arena
+        from sw.compiler.backend.pipe_scheduler import verify_static_gates
+        from sw.compiler.frontend.onnx_proto import build_mlp_2layer_onnx
+        from sw.compiler.isa_spec import CompilerError, IsaSpec
+        from sw.kernels.base import halt_op, loop_begin, loop_end
+
+        isa = IsaSpec.load_default()
+        tiny_onnx = build_mlp_2layer_onnx(
+            16, 16, 16, 16, [0.05] * 256, [0.0] * 16, [0.05] * 256, [0.0] * 16, residual=False
+        )
+
+        # 1. NaN in calibration data -> E_MID_QUANT_OVERFLOW
+        with self.assertRaises(CompilerError) as c_nan:
+            compile_onnx_to_npub(tiny_onnx, [{"X": [float("nan")] * 256}])
+        self.assertEqual(c_nan.exception.code, "E_MID_QUANT_OVERFLOW")
+
+        # 2. Wrong calibration tensor length -> E_MID_CALIB_EMPTY
+        with self.assertRaises(CompilerError) as c_len:
+            compile_onnx_to_npub(tiny_onnx, [{"X": [0.1] * 10}])
+        self.assertEqual(c_len.exception.code, "E_MID_CALIB_EMPTY")
+
+        # 3. 5-level hardware loop nesting (exceeds HW_LOOP_LEVELS=4) -> E_CG_LOOP_ERR
+        five_lvl = [
+            loop_begin(0, 2, end_pc_off=9),
+            loop_begin(1, 2, end_pc_off=7),
+            loop_begin(2, 2, end_pc_off=5),
+            loop_begin(3, 2, end_pc_off=3),
+            loop_begin(0, 2, end_pc_off=1),
+            loop_end(0, 0),
+            loop_end(3, 0),
+            loop_end(2, 0),
+            loop_end(1, 0),
+            loop_end(0, 0),
+            halt_op(),
+        ]
+        with self.assertRaises(CompilerError) as c_loop5:
+            verify_static_gates(five_lvl, isa, iter1_p1_only=True)
+        self.assertEqual(c_loop5.exception.code, "E_CG_LOOP_ERR")
+
+        # 4. Unclosed LOOP_BEGIN in csr_optimizer -> E_CG_LOOP_ERR
+        with self.assertRaises(CompilerError) as c_unclosed:
+            optimize_csrs([loop_begin(0, 2, end_pc_off=1), halt_op()], isa)
+        self.assertEqual(c_unclosed.exception.code, "E_CG_LOOP_ERR")
+
+        # 5. Subgraph with 2 user outputs -> E_SCH_IO_UNSUPPORTED
+        tensors = {
+            "x": TensorDesc("x", (16, 16), "INT8"),
+            "y0": TensorDesc("y0", (16, 16), "INT8"),
+            "y1": TensorDesc("y1", (16, 16), "INT8"),
+        }
+        sg_2out = Subgraph("sg0", "NPU", ["x"], ["y0", "y1"], [OpNode("r0", "Relu", ("x",), ("y0",))])
+        with self.assertRaises(CompilerError) as c_2out:
+            allocate_ddr_arena(sg_2out, tensors, [])
+        self.assertEqual(c_2out.exception.code, "E_SCH_IO_UNSUPPORTED")
 
 
 if __name__ == "__main__":

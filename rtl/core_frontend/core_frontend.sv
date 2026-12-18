@@ -99,14 +99,21 @@ module core_frontend (
   logic [29:0] win_base_q;
   logic [9:0]  win_cnt_q;      // number of valid instructions in inst_mem (0..512)
   logic [9:0]  fetch_target_q; // number of instructions expected in current refill
+  logic        insn_valid_q;   // 1 when inst_mem_rdata_q holds valid instruction at pc_q
   logic        halt_notify_q;
   logic [15:0] comp_code_q;
   logic        fault_valid_q;
   logic [6:0]  fault_mask_q;
 
-  // 4 KB Instruction Window Buffer (512 x 64-bit)
+  // 4 KB Instruction Window Buffer (512 x 64-bit, Single-Port Synchronous BRAM)
   (* ram_style = "block" *)
   logic [63:0] inst_mem [0:INST_BUF_DEPTH-1];
+  logic        inst_mem_we;
+  logic        inst_mem_re;
+  logic        inst_mem_en;
+  logic [8:0]  inst_mem_raddr;
+  logic [8:0]  inst_mem_addr;
+  logic [63:0] inst_mem_rdata_q;
 
   // Scalar RF Instance
   logic        sreg_movi_wr_en;
@@ -249,7 +256,7 @@ module core_frontend (
   assign pc_oob    = (pc_q >= total_insns_q);
   assign pc_in_win = (!pc_oob) && (pc_q >= win_base_q) && (({2'd0, pc_q} - {2'd0, win_base_q}) < {22'd0, win_cnt_q});
   assign win_idx   = pc_q[8:0] - win_base_q[8:0];
-  assign cur_insn  = inst_mem[win_idx];
+  assign cur_insn  = inst_mem_rdata_q;
 
   // Instruction Bitfield Extraction
   logic [3:0]  dec_class;
@@ -377,7 +384,7 @@ module core_frontend (
                                                                        agu_eff[4], agu_eff[5], agu_eff[6], agu_eff[7])
                                       : {dec_dst, dec_src0};
 
-    if ((fe_state_q == FE_RUN) && pc_in_win && !stop_fetch_i) begin
+    if ((fe_state_q == FE_RUN) && pc_in_win && insn_valid_q && !stop_fetch_i) begin
       case (dec_class)
         NPU_CLASS_SYS: begin
           case (dec_op)
@@ -676,7 +683,7 @@ module core_frontend (
     end
   end
 
-  assign issue_fire = (fe_state_q == FE_RUN) && pc_in_win && !stop_fetch_i &&
+  assign issue_fire = (fe_state_q == FE_RUN) && pc_in_win && insn_valid_q && !stop_fetch_i &&
                       !dec_illegal && !dec_loop_err && !issue_stall;
 
   // Per-Pipe FIFO Pop & Event Scoreboard Combinational Arbitration
@@ -785,13 +792,63 @@ module core_frontend (
   assign fault_valid_o      = fault_valid_q;
   assign fault_irq_mask_o   = fault_mask_q;
   assign cur_pc_o           = pc_q;
-  assign issue_active_o     = issue_fire || (fe_state_q == FE_FETCH_REQ) || (fe_state_q == FE_FETCH_WAIT);
+  assign issue_active_o     = issue_fire || (fe_state_q == FE_FETCH_REQ) || (fe_state_q == FE_FETCH_WAIT) ||
+                              ((fe_state_q == FE_RUN) && !insn_valid_q);
 
-  // Main Sequential State Machine
+  // Main Sequential State Machine Helpers & Single-Port Synchronous BRAM (inst_mem)
   logic        do_reset_core;
   logic [31:0] loop_begin_cnt;
   assign do_reset_core  = soft_rst_i || start_valid_i;
   assign loop_begin_cnt = dec_flags[2] ? sreg_loop_rd_data : {16'd0, dec_dst};
+
+  logic [29:0] pc_next;
+  logic        pc_next_in_win;
+  logic        is_halt_insn;
+  always_comb begin
+    pc_next      = pc_q + 30'd1;
+    is_halt_insn = (dec_class == NPU_CLASS_SYS) && (dec_op == NPU_OP_HALT);
+    if (dec_class == NPU_CLASS_LOOP) begin
+      if ((dec_op == NPU_OP_LOOP_BEGIN) && (loop_begin_cnt == 32'd0)) begin
+        pc_next = pc_q + 30'd1 + {14'd0, dec_src0};
+      end else if ((dec_op == NPU_OP_LOOP_END) && (loop_cnt_q[dec_flags[1:0]] > 32'd1)) begin
+        pc_next = loop_start_pc_q[dec_flags[1:0]];
+      end
+    end
+    pc_next_in_win = (pc_next < total_insns_q) && (pc_next >= win_base_q) &&
+                     (({2'd0, pc_next} - {2'd0, win_base_q}) < {22'd0, win_cnt_q});
+  end
+
+  assign inst_mem_we = !do_reset_core && !evt_ovf_comb &&
+                       (fe_state_q == FE_FETCH_WAIT) &&
+                       ifetch_rsp_valid_i && ifetch_rsp_ready_o && !ifetch_rsp_err_i;
+
+  always_comb begin
+    inst_mem_re    = 1'b0;
+    inst_mem_raddr = win_idx;
+    if (!do_reset_core && !evt_ovf_comb && (fe_state_q == FE_RUN) && !stop_fetch_i) begin
+      if (pc_in_win && !insn_valid_q) begin
+        inst_mem_re    = 1'b1;
+        inst_mem_raddr = win_idx;
+      end else if (issue_fire && !is_halt_insn && pc_next_in_win) begin
+        inst_mem_re    = 1'b1;
+        inst_mem_raddr = pc_next[8:0] - win_base_q[8:0];
+      end
+    end
+  end
+
+  assign inst_mem_en   = inst_mem_we || inst_mem_re;
+  assign inst_mem_addr = inst_mem_we ? win_cnt_q[8:0] : inst_mem_raddr;
+
+  // Reset-free single-port synchronous BRAM (synthesizes cleanly to $mem_v2 / BRAM36)
+  always_ff @(posedge clk_core) begin
+    if (inst_mem_en) begin
+      if (inst_mem_we) begin
+        inst_mem[inst_mem_addr] <= ifetch_rsp_data_i;
+      end else begin
+        inst_mem_rdata_q <= inst_mem[inst_mem_addr];
+      end
+    end
+  end
 
   always_ff @(posedge clk_core or negedge rst_core_n) begin
     if (!rst_core_n) begin
@@ -802,6 +859,7 @@ module core_frontend (
       win_base_q           <= 30'd0;
       win_cnt_q            <= 10'd0;
       fetch_target_q       <= 10'd0;
+      insn_valid_q         <= 1'b0;
       halt_notify_q        <= 1'b0;
       comp_code_q          <= 16'd0;
       fault_valid_q        <= 1'b0;
@@ -858,6 +916,7 @@ module core_frontend (
       win_base_q           <= 30'd0;
       win_cnt_q            <= 10'd0;
       fetch_target_q       <= 10'd0;
+      insn_valid_q         <= 1'b0;
       halt_notify_q        <= 1'b0;
       comp_code_q          <= 16'd0;
       fault_valid_q        <= 1'b0;
@@ -930,6 +989,7 @@ module core_frontend (
       end
 
       if (evt_ovf_comb) begin
+        insn_valid_q  <= 1'b0;
         fault_valid_q <= 1'b1;
         fault_mask_q  <= (7'd1 << IRQ_BIT_EVENT_OVF);
         fe_state_q    <= FE_FAULT;
@@ -939,11 +999,13 @@ module core_frontend (
 
           FE_FETCH_REQ: begin
             if (stop_fetch_i) begin
-              fe_state_q <= FE_FAULT;
+              insn_valid_q <= 1'b0;
+              fe_state_q   <= FE_FAULT;
             end else if (ifetch_req_valid_o && ifetch_req_ready_i) begin
               win_base_q     <= pc_q;
               win_cnt_q      <= 10'd0;
               fetch_target_q <= refill_insns;
+              insn_valid_q   <= 1'b0;
               fe_state_q     <= FE_FETCH_WAIT;
             end
           end
@@ -951,14 +1013,15 @@ module core_frontend (
           FE_FETCH_WAIT: begin
             if (ifetch_rsp_valid_i && ifetch_rsp_ready_o) begin
               if (ifetch_rsp_err_i) begin
+                insn_valid_q  <= 1'b0;
                 fault_valid_q <= 1'b1;
                 fault_mask_q  <= (7'd1 << IRQ_BIT_AXI_BUS_ERR);
                 fe_state_q    <= FE_FAULT;
               end else begin
-                inst_mem[win_cnt_q[8:0]] <= ifetch_rsp_data_i;
-                win_cnt_q                <= win_cnt_q + 10'd1;
+                win_cnt_q <= win_cnt_q + 10'd1;
                 if ((win_cnt_q + 10'd1) >= fetch_target_q) begin
-                  fe_state_q <= FE_RUN;
+                  insn_valid_q <= 1'b0;
+                  fe_state_q   <= FE_RUN;
                 end
               end
             end
@@ -966,24 +1029,33 @@ module core_frontend (
 
           FE_RUN: begin
             if (stop_fetch_i) begin
-              fe_state_q <= FE_FAULT;
+              insn_valid_q <= 1'b0;
+              fe_state_q   <= FE_FAULT;
             end else if (pc_oob) begin
+              insn_valid_q  <= 1'b0;
               fault_valid_q <= 1'b1;
               fault_mask_q  <= (7'd1 << IRQ_BIT_ILLEGAL_INSN);
               fe_state_q    <= FE_FAULT;
             end else if (!pc_in_win) begin
-              fe_state_q <= FE_FETCH_REQ;
+              insn_valid_q <= 1'b0;
+              fe_state_q   <= FE_FETCH_REQ;
+            end else if (!insn_valid_q) begin
+              // 1-cycle synchronous BRAM read latency for window-start instruction
+              insn_valid_q <= 1'b1;
             end else if (dec_illegal) begin
+              insn_valid_q  <= 1'b0;
               fault_valid_q <= 1'b1;
               fault_mask_q  <= (7'd1 << IRQ_BIT_ILLEGAL_INSN);
               fe_state_q    <= FE_FAULT;
             end else if (dec_loop_err) begin
+              insn_valid_q  <= 1'b0;
               fault_valid_q <= 1'b1;
               fault_mask_q  <= (7'd1 << IRQ_BIT_LOOP_STACK_ERR);
               fe_state_q    <= FE_FAULT;
             end else if (!issue_stall) begin
-              // Default sequential PC increment
-              pc_q <= pc_q + 30'd1;
+              // Advance PC and track whether next instruction was prefetched from BRAM
+              pc_q         <= pc_next;
+              insn_valid_q <= (!is_halt_insn) && pc_next_in_win;
 
               // Control / CFG / LOOP / AGU state updates
               if (dec_class == NPU_CLASS_SYS && dec_op == NPU_OP_HALT) begin
@@ -993,9 +1065,7 @@ module core_frontend (
               end else if (dec_class == NPU_CLASS_LOOP) begin
                 case (dec_op)
                   NPU_OP_LOOP_BEGIN: begin
-                    if (loop_begin_cnt == 32'd0) begin
-                      pc_q <= pc_q + 30'd1 + {14'd0, dec_src0};
-                    end else begin
+                    if (loop_begin_cnt != 32'd0) begin
                       loop_active_q[dec_flags[1:0]]   <= 1'b1;
                       loop_start_pc_q[dec_flags[1:0]] <= pc_q + 30'd1;
                       loop_cnt_q[dec_flags[1:0]]      <= loop_begin_cnt;
@@ -1023,7 +1093,6 @@ module core_frontend (
                           end
                         end
                       end
-                      pc_q <= loop_start_pc_q[dec_flags[1:0]]; // 0-bubble jump
                     end else begin
                       loop_active_q[dec_flags[1:0]] <= 1'b0;
                       for (int s = 0; s < 8; s = s + 1) begin

@@ -127,12 +127,13 @@ class TestE2EWp17a(unittest.TestCase):
         pv = PVModel()
 
         workloads = [
-            ("onnx_mlp_16x64x64_res", 16, 64, 64, 64, True, False),
-            ("onnx_mlp_13x48x48_tail", 13, 48, 32, 48, True, False),
-            ("onnx_mlp_13x37x37_post_res_relu", 13, 37, 45, 37, True, True),
-            ("onnx_mlp_32x128x128_res", 32, 128, 128, 128, True, False),
+            ("onnx_mlp_16x64x64_res", 16, 64, 64, 64, True, False, 0x0001_0000_0000),
+            ("onnx_mlp_13x48x48_tail", 13, 48, 32, 48, True, False, 0x0001_0000_0000),
+            ("onnx_mlp_13x37x37_post_res_relu", 13, 37, 45, 37, True, True, 0x000F_1234_0000),
+            ("onnx_mlp_32x128x128_res", 32, 128, 128, 128, True, False, 0x0001_0000_0000),
+            ("onnx_mlp_48x64x128_arena_gt0_high48b", 48, 64, 128, 64, False, False, 0x000F_1234_0000),
         ]
-        for name, m, di, dh, do, res_en, post_relu in workloads:
+        for name, m, di, dh, do, res_en, post_relu, base in workloads:
             with self.subTest(workload=name):
                 w1, b1 = _det_w(di * dh, 11), _det_w(dh, 12)
                 w2, b2 = _det_w(dh * do, 13), _det_w(do, 14)
@@ -142,6 +143,8 @@ class TestE2EWp17a(unittest.TestCase):
                 )
                 npub, art = compile_onnx_to_npub(onnx_b, [{"X": x_f}])
                 _, cmd, wgt, const = unpack_npub(npub)
+                if "arena_gt0" in name:
+                    self.assertGreater(art.arena_size, 0)
 
                 sx = art.graph_ir.tensors["X"].quant.scale[0]
                 zx = art.graph_ir.tensors["X"].quant.zero_point[0]
@@ -150,7 +153,6 @@ class TestE2EWp17a(unittest.TestCase):
                 x_bytes = bytes(v & 0xFF for v in x_q)
                 out_len = len(y_ref)
 
-                base = 0x0001_0000_0000
                 cmd_p, bw, ba, binp, bout, bconst = (
                     base,
                     base + 0x10_0000,

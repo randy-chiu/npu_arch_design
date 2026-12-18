@@ -145,9 +145,12 @@ def quantize_graph(
             s = amax / 127.0
             z = 0
         else:
-            span = max(hi - lo, 1e-8)
+            # Affine INT8 requires 0.0 in [lo_q, hi_q] so zero_point fits in [-128, 127] without clipping the tail
+            lo_q = min(lo, 0.0)
+            hi_q = max(hi, 0.0)
+            span = max(hi_q - lo_q, 1e-8)
             s = span / 255.0
-            z = _clamp_int(_round_rne(-lo / s) - 128, -128, 127)
+            z = _clamp_int(_round_rne(-lo_q / s) - 128, -128, 127)
         for m in members:
             act_scale[m] = s
             act_zp[m] = z
