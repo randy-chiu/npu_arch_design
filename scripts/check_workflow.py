@@ -153,6 +153,21 @@ def check_human_first_lld_quality(changed: set[str], errors: list[str]) -> None:
             )
 
 
+def check_rendered_html_integrity(errors: list[str]) -> None:
+    """Ensure rendered HTML pages in build/docs_html/ do not contain unparsed Markdown pipe tables."""
+    html_root = ROOT / "build" / "docs_html"
+    if not html_root.exists():
+        return
+    unparsed_table_re = re.compile(r"<p>\s*\|[^\n<]*\|\s*:?-+")
+    for hp in sorted(html_root.rglob("*.html")):
+        txt = hp.read_text(encoding="utf-8", errors="ignore")
+        if unparsed_table_re.search(txt):
+            rel = hp.relative_to(ROOT).as_posix()
+            errors.append(
+                f"HTML Render Gate: '{rel}' contains an unparsed Markdown pipe table (<p>| ... | :-...). Re-run scripts/render_docs_html.py and check table syntax."
+            )
+
+
 def require(condition: bool, message: str, errors: list[str]) -> None:
     if not condition:
         errors.append(message)
@@ -161,6 +176,7 @@ def require(condition: bool, message: str, errors: list[str]) -> None:
 def main() -> int:
     errors: list[str] = []
     check_master_index_coverage(errors)
+    check_rendered_html_integrity(errors)
 
     files = changed_files()
     if not files:

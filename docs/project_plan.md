@@ -118,6 +118,16 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | **Iter-3A**<br>（KV260 时序收敛验收） | **YOLOv8s + Qwen2.5-3B 切片** | Gen-1 全量 35 条 | KV260（`PHYS_K0=4`，`16×4×16`）完成 Vivado **150–200 MHz 时序收敛**（WNS ≥ 0、CDC 零未约束路径）；同一 Test Bundle 实板双模态验收 | **G4 签核**：双模态实板零误差验收 + Gen-1 最终 PPA 闭环报告 |
 | **Iter-3B**<br>（Gen-2 20T 四核集群） | **10B LLM 切片（TP4）+ 4 路视觉（DP4）** | **激活 P3（`BARRIER` 等 4 条）** | `NPU Core` 零重构复制 4 核 + `Shared L2`（2–4 MB）+ 广播 NoC；编译器支持 TP4/DP4 切分；验证 4 核一致性与防慢核死锁 | **Gen-2 签核**：4 核线性扩展效率与 L2 广播命中率达标 |
 
+**表 3-2：分阶段全通路数据类型（DataType）与量化 / 反量化硬件及编译器落地矩阵表**
+
+| 迭代阶段 | `MXU`（矩阵乘阵列）输入 × 权重 → `ACC` | `PPU`（出站融合重量化 / 反量化） | `VEC / SFU`（向量与片上量化 / 反量化） | 本阶段解决的核心精度与量化/反量化场景 |
+| :--- | :--- | :--- | :--- | :--- |
+| **`Iter-1`（当前已实现基线）** | **`INT8 × INT8 → INT32`** | `INT32 + Bias(INT32) → Requant(scale_u16, shift) → INT8`（含 `INT8` 残差） | `INT8`、`INT32`（`VEC_ADD/SUB/MUL/MAX` + 标量） | 纯 `INT8` MLP 静态定点闭环（随路重量化融合在 `PPU_STORE`，暂未开浮点反量化通路） |
+| **`Iter-2A`（视觉 YOLOv8s）** | `INT8 × INT8 → INT32`（补 Im2Col 非对称 `act_zp` 边界填充） | `INT32 → INT8 / UINT8`（补 Per-Channel / 非对称 ZP / `RELU6` / `CLAMP`）+ **`INT32 → FP16` 出站直出反量化** | `INT8 / UINT8 / INT16 / INT32 / FP16`（补 `VEC_FMA` 用于 DWConv、`VEC_CAST`） | 视觉 Per-Channel / 非对称激活 PTQ & QAT 导入；检测头/混合精度分支 `PPU_STORE(out=FP16)` 出站反量化 |
+| **`Iter-2B`（3B LLM + 4T 完备）** | 新增 **① `W4A8`（`INT4/UINT4` 权重在 `IBUF_B` 随路分组反量化 × `INT8` 激活 → `INT32`）**<br>新增 **② `FP16 × FP16 → FP32` & `BF16 × BF16 → FP32`**（1,024 FP16 MAC 及 `W4A16`） | 新增 `FP32 ACC → FP16 / BF16`、`ACC_RESCALE (FP32)`、`INT32 ACC → FP16`（`scale_is_fp16=1`） | 全开 **`FP16 / BF16 / FP32 / INT16 / INT8`** + **`VEC_QUANT(is_dequant=0/1)` 双向片上量化/反量化** + `VEC_REDUCE (FP32)` + `VEC_SFU` | LLM 全闭环：`W4A8 MXU → PPU(反量化出 FP16) → VEC(FP16 RMSNorm/RoPE/SwiGLU/Softmax) → VEC_QUANT(动态量化回 INT8) → 下一层 MXU` |
+| **`Iter-3A`（KV260 实板终验）** | 同 `Iter-2B`（仅 `PHYS_K0=4` 时分折叠，DataType 100% 满血不裁切） | 同 `Iter-2B` | 同 `Iter-2B` | 实板跑通 INT8 YOLOv8s + W4A8/FP16 Qwen2.5-3B |
+| **`Iter-3B / Gen-2`（20T & 扩展）** | 同上 + 可选 `CAP_FP8`（`FP8_E4M3 / E5M2 → FP32`） | 同上 + `FP8` 出站 | 同上 + `VEC_TOPK` | 10B LLM (TP4) 与高吞吐混合精度演进 |
+
 ---
 
 ### 3.2 各阶段工作包（WBS）与无环并行依赖
@@ -228,7 +238,7 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 
 ### 5.2 每轮迭代结束后的量化复盘标准（一图还原 + 问题剖析 + 团队对比）
 
-每轮迭代（`Iter-0 / Iter-1 / Iter-2A / Iter-2B / Iter-3A / Iter-3B`）准出前，PM 必须完成以下 **4 项强制量化复盘交付**，缺少任何一项不得签核进入下一轮：
+每轮迭代（`Iter-0 / Iter-1 / Iter-2A / Iter-2B / Iter-3A / Iter-3B`）准出前，PM 必须完成以下 **5 项强制量化复盘交付**（含代码量统计与测试用例/覆盖率统计），缺少任何一项不得签核进入下一轮：
 
 1. **一图还原投入分布（时间/精力可视化图）**：
    - 每轮复盘必须生成一张 **迭代投入与问题还原图**（Mermaid / SVG 堆叠条形图 + 饼图，归档至 `docs/assets/retro_iter_<N>.svg` 或内嵌 Mermaid），精确还原：**本轮每个工作包（WP）与每个团队实际投入了多少时间/精力（轮次/人时占比）**，并拆清 **“正向设计编码” vs. “联调排障” vs. “返工消耗”** 的比例，一眼看出精力花在了哪里、哪里存在隐蔽黑洞。
@@ -349,6 +359,38 @@ xychart-beta
 | 14. Master Docs & Playbooks (`docs/`, `agents/`) | 0 | 0 | 29 | 2,351 |
 | Other（根目录 `AGENTS.md` / `README.md`） | 0 | 0 | 2 | 110 |
 | **合计** | **137** | **34,550** | **45** | **9,064** |
+
+#### （5）每轮迭代全栈测试用例统计与覆盖率实测总表（强制必报）
+
+**表 5-5：`Iter-1`（v1.3 验证补强收口）全栈测试用例统计、特性命中率与 RTL 代码覆盖率总表**
+
+| 测试层级 / 归属席位 | 测试套件路径 | 测试方法 / 套件数 | 子向量 / 随机跑次 | 实测结果 | 关键功能与边界覆盖情况 |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **编译器白盒自测（`3.2 Dev`）** | `sw/compiler/test_*.py` + `sw/compiler/tests/` | **63** | 200+ 断言 | **63/63 PASS** | `3.2a/3.2b/3.2c` 全模块内部算法边界、39 条全量 ISA 编解码往返、捕获修复 5 个隐藏 Bug |
+| **算子库白盒自测（`3.1 Dev`）** | `sw/kernels/` | **14** | 40+ 组合 | **14/14 PASS** | `gemm_int8` 三分支（`k_chunks=1/2/≥3`）事件守恒、`validate()` 6 条硬约束与向量微核 |
+| **Runtime 白盒自测（`3.3 Dev`）** | `sw/runtime/tests/test_runtime_unit.cpp` + `npu_mlp_smoke` | **9** | 120+ 注入点 | **9/9 PASS** | ASan+UBSan 0 报错；`.npub` 全畸形边界、48-bit MMIO、`strict_cache=1`、20 轮零泄漏与 CLI 实测 |
+| **黄金功能模型自测（`4.1 PV`）** | `verif/pv_model/test_pv_model.py` | **8** | 30+ 场景 | **8/8 PASS** | 19 条 Iter-1 指令、精确舍入与 6 类硬件异常行为模型 |
+| **周期精确模型校准（`1.4 CA`）** | `verif/ca_model/test_ca_model.py` | **18** | 24 组 RTL 标定点 | **18/18 PASS** | 24/24 点 vs. Verilator RTL 误差 `< 15%`（最大 `9.11%`，均值 `2.65%`） |
+| **芯片 L1 七模块单测（`4.1 DV`）** | `verif/ut/run_l1_ut.py` (`ut_l1_suite.cpp`) | **4**（含 7 模块 30+ 子项） | `K0=8` & `K0=2` × 多 Seed 反压 | **4/4 PASS** | 7 大 RTL 模块独立边界（含中途 `CSU_SOFT_RESET`、多拍 `AXI_SLVERR`、4-Master 同 BG 争抢、`WDT=512`），**0 AXI4 违例** |
+| **芯片 L2 多模板 ISG（`4.1 DV`）** | `verif/core_isg/test_l2_core_isg.py` | **3** | `60 K8 + 20 K2`（另 CLI 200 seeds）+ 7 异常恢复 + 3 态 X-init | **3/3 PASS** | A/B/C/D 四模板（含真并发 `TMA_LD\|\|MXU` `pp_xor` 重叠、4 级嵌套循环、`VEC` 4 算子 + `TMA_COPY_L1`），**19/19 ISA RTL 100% 命中**，**6/6 异常 + Soft-Reset 双端 `PV==RTL` 100%** |
+| **独立算子盲测（`4.2 Kernel QA`）** | `verif/kernel_qa/test_kernel_qa.py` | **8** | 56 次真实 RTL 运行 | **8/8 PASS** | 独立 FP64/`Fraction` == `PV` == `RTL(K0=8)` == `RTL(K0=2)` 0-ULP；覆盖 `k_chunks=1/2/3/5`、非对齐尾块、8/8 后处理真值表 |
+| **独立编译器盲测（`4.3 Compiler QA`）** | `verif/compiler_qa/test_*.py` | **24** | 60+ 模型/注入图 | **24/24 PASS** | **`23/23 (100%)` `CompilerError` 静态门禁错误码全命中**；尾块、`arena=0/>0` 双路径、防成环、3 次编译 SHA-256 确定性 |
+| **驱动与端到端系统 QA（`4.4 E2E`）** | `verif/e2e/test_*.py` | **12** | 30+ 跨栈对拍 | **12/12 PASS** | `48-bit >4GB` 寻址、5/5 硬件异常软复位恢复重跑、3 模型 6 轮交替零串扰、`strict_cache=1` 反向自检、真 ONNX→`.npub` 三端对拍 |
+| **全仓回归总计** | **10 大测试套件** | **`163 / 163 PASS`** | **`0 FAIL / 0 SKIP`** | **100% 全绿** | **0 AXI4 协议违例 · 捕获并闭环修复 2 个 P0 RTL 死锁 + 5 个编译器隐藏缺陷** |
+
+**表 5-6：`Iter-1` Verilator 实测 RTL 代码覆盖率与硬件特性命中计分卡（`verif/ut/run_coverage.py --seeds 60 --k2-seeds 20`）**
+
+| 覆盖维度 / RTL 模块 | 实测分子 / 分母 | 实测覆盖率 | 当前阶段评价与后续演进目标 |
+| :--- | :---: | :---: | :--- |
+| **Iter-1 活性 ISA 指令 RTL 命中率** | `19 / 19` | **`100.0%`** | 全部 19 条 P1 指令均在 Verilator RTL 实测执行并经字节级 SCB 比对 |
+| **硬件异常中断 + Soft-Reset 恢复 RTL 命中率** | `6 / 6`（另含 P3 `BARRIER` 陷阱） | **`100.0%`** | `ILLEGAL_INSN / L1_OOB / AXI_BUS_ERR / EVENT_OVF / LOOP_STACK_ERR / WDT_TIMEOUT` 双端 `PV == RTL` 全闭环 |
+| **全芯片 RTL 汇总（12 个已编译 `.sv`）** | Line `1,138 / 1,334` · Toggle `44,198 / 66,546` | **Line `85.31%` · Toggle `66.42%`** | Iter-1 基线已实测透明化；G3（Iter-2B）准出红线为 Line ≥ 95% / Toggle ≥ 90% |
+| ↳ `mxu_top.sv` / `acc_dual_bank_32kb.sv` | `159/168` / `19/19` | **Line `94.64%` / `100.00%`** | `PHYS_K0=8/2` 与双 Bank `ACC` 主路径高覆盖 |
+| ↳ `l1_xbar.sv` / `sp_sram_512x256.sv` | `78/88` / `8/8` | **Line `88.64%` / `100.00%`** | 4-Master 同 BG RR 争抢与越界保护已覆盖（Toggle `88.38%` / `100%`） |
+| ↳ `global_csu.sv` / `npu_top.sv` | `206/234` / `6/6` | **Line `88.03%` / `100.00%`** | MMIO / Doorbell / IRQ / WDT / 中途 Soft-Reset 排空均已命中 |
+| ↳ `vector_top.sv` / `ppu_top.sv` | `69/81` / `75/89` | **Line `85.19%` / `84.27%`** | 4 算子 + `row_bcast` + RNE/RTZ + Bias/Act/Res 全组合已命中 |
+| ↳ `core_frontend.sv` / `scalar_rf_256x32.sv` | `233/286` / `11/11` | **Line `81.47%` / `100.00%`** | 4 级嵌套循环/`cnt==0`/`pp_xor`/6 类陷阱已命中（Iter-2A 补 `>512` 跨窗重填拉升至 ≥90%） |
+| ↳ `tma_top.sv` / `axi4_4kb_splitter.sv` | `272/342` / `2/2` | **Line `79.53%` / `100.00%`** | 4KB 拆包、`TMA_COPY_L1` 1D/2D、多拍 `SLVERR` 与 `drain_req` 已命中（Iter-2A 持续拉升） |
 
 ---
 

@@ -284,7 +284,7 @@ def is_table_separator(line: str) -> bool:
     if "|" not in stripped:
         return False
     cells = split_table_row(stripped)
-    return bool(cells) and all(re.fullmatch(r":?-{2,}:?", c) for c in cells)
+    return bool(cells) and all(re.fullmatch(r":?-{1,}:?", c) for c in cells)
 
 
 def parse_alignments(sep_line: str) -> list[str]:
