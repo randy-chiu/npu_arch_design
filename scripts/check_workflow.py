@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that architecture/RTL/compiler/PPA edits carry owning design and verification updates."""
+"""Check that architecture/RTL/compiler/PPA edits carry owning design, LLD, and verification updates."""
 
 from __future__ import annotations
 
@@ -31,7 +31,6 @@ def changed_files() -> set[str]:
         for line in (tracked.stdout + untracked.stdout).splitlines()
         if line.strip()
     }
-    # Ignore read-only legacy archive and pure directory placeholder .gitkeep files
     return {
         p for p in raw
         if not p.startswith("archive/") and not p.endswith(".gitkeep")
@@ -40,6 +39,15 @@ def changed_files() -> set[str]:
 
 def has_prefix(files: set[str], prefixes: tuple[str, ...]) -> bool:
     return any(path.startswith(prefixes) for path in files)
+
+
+def has_lld_doc(dir_path: Path) -> bool:
+    if not dir_path.exists():
+        return False
+    return any(
+        p.is_file() and (p.name.endswith("_lld.md") or "mas" in p.name.lower())
+        for p in dir_path.rglob("*.md")
+    )
 
 
 def require(condition: bool, message: str, errors: list[str]) -> None:
@@ -72,7 +80,7 @@ def main() -> int:
     verif_changed = has_prefix(files, ("verif/", "docs/test_design_master.md"))
 
     rtl_code_changed = any(
-        p.startswith("rtl/") and p.endswith((".sv", ".svh", ".v"))
+        p.startswith("rtl/") and not p.startswith("rtl/include/") and p.endswith((".sv", ".v"))
         for p in files
     )
     arch_config_changed = any(
@@ -80,9 +88,25 @@ def main() -> int:
         for p in files
     )
     arch_spec_changed = has_prefix(files, ("arch/specs/",))
-    sw_code_changed = any(
-        p.startswith(("sw/kernels/", "sw/compiler/", "sw/runtime/"))
-        and p.endswith((".py", ".c", ".cc", ".cpp", ".h", ".hpp"))
+    kernel_code_changed = any(
+        p.startswith("sw/kernels/") and p.endswith(".py") for p in files
+    )
+    compiler_code_changed = any(
+        p.startswith("sw/compiler/") and not p.startswith("sw/compiler/ir/") and p.endswith(".py")
+        for p in files
+    )
+    runtime_code_changed = any(
+        p.startswith("sw/runtime/") and not p.startswith("sw/runtime/include/")
+        and p.endswith((".py", ".c", ".cc", ".cpp"))
+        for p in files
+    )
+    sw_code_changed = kernel_code_changed or compiler_code_changed or runtime_code_changed or any(
+        p.startswith(("sw/compiler/ir/", "sw/runtime/include/"))
+        and p.endswith((".py", ".h", ".hpp"))
+        for p in files
+    )
+    verif_code_changed = any(
+        p.startswith("verif/") and p.endswith((".py", ".c", ".cc", ".cpp", ".sv"))
         for p in files
     )
     ppa_code_changed = any(
@@ -90,7 +114,13 @@ def main() -> int:
         for p in files
     )
 
+    # Coding-Before-LLD hard gates
     if rtl_code_changed:
+        require(
+            has_lld_doc(ROOT / "rtl" / "docs"),
+            "Coding-Before-LLD: RTL code requires a frozen MAS/LLD doc under rtl/docs/.",
+            errors,
+        )
         require(
             chip_doc_changed,
             "RTL changed without an owning chip design / MAS doc update.",
@@ -99,6 +129,34 @@ def main() -> int:
         require(
             verif_changed,
             "RTL changed without a verif/ or test_design_master.md update.",
+            errors,
+        )
+
+    if kernel_code_changed:
+        require(
+            has_lld_doc(ROOT / "sw" / "kernels" / "docs"),
+            "Coding-Before-LLD: sw/kernels/ code requires a module LLD doc (*_lld.md) under sw/kernels/docs/.",
+            errors,
+        )
+
+    if compiler_code_changed:
+        require(
+            has_lld_doc(ROOT / "sw" / "compiler" / "docs"),
+            "Coding-Before-LLD: sw/compiler/ code requires a module LLD doc (*_lld.md) under sw/compiler/docs/.",
+            errors,
+        )
+
+    if runtime_code_changed:
+        require(
+            has_lld_doc(ROOT / "sw" / "runtime" / "docs"),
+            "Coding-Before-LLD: sw/runtime/ code requires a module LLD doc (*_lld.md) under sw/runtime/docs/.",
+            errors,
+        )
+
+    if verif_code_changed:
+        require(
+            has_lld_doc(ROOT / "verif" / "docs"),
+            "Coding-Before-LLD: verif/ code requires a module LLD doc (*_lld.md) under verif/docs/.",
             errors,
         )
 
@@ -147,7 +205,7 @@ def main() -> int:
         print("See AGENTS.md and agents/README.md.")
         return 1
 
-    print(f"PASS workflow check: reviewed {len(files)} active changed files")
+    print(f"PASS workflow check: reviewed {len(files)} active changed files (incl. Coding-Before-LLD gates)")
     return 0
 
 

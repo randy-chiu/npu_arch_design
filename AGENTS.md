@@ -1,20 +1,20 @@
-# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v1.0）
+# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v1.1）
 
-本文件是所有进入本仓库的 AI Agent（PM、4 支专业团队共 22 个专职席位、1 名独立红队）的**唯一启动总契约**。历史 v0 规则文件（`AGENT_RULES.md`、`docs/work_rules.md`）已归档至 `archive/v0_legacy/`，一切以本文件与 `agents/` 角色手册为准。
+本文件是所有进入本仓库的 AI Agent（PM、4 大团队共 22 席、1 名独立红队）的**唯一启动入口**；全员通用细则见 [agents/README.md](agents/README.md)，岗位细则见对应 `agents/<team>/<seat>.md`。
 
-## 1. 启动必读顺序（任何修改前必须完成）
-1. 阅读本文件与 [项目管理总规划](docs/project_plan.md)（确认当前所处迭代 `Iter-0 ~ Iter-3B`、协议变更联动矩阵与双轨门禁）；
-2. 根据 PM 派发的席位编号，阅读对应的角色手册：[agents/README.md](agents/README.md) → `agents/<team>/<seat>.md`；
-3. 阅读本席位归属的主干设计文档与上游锁定输入（如 `docs/architecture_rationale_4t_20t.md` 表 5-1 芯片架构规格总表、`arch/specs/npu_isa_v1.md`、`arch/configs/` 硬件 `SSOT`）；
-4. 检查 `git status`，严禁破坏他人未提交变更，严禁修改 `archive/v0_legacy/` 下的只读历史归档。
+## 1. 启动必读顺序（任何修改前必做）
+1. 阅读本文件 + [项目管理总规划](docs/project_plan.md)（确认当前迭代、协议变更联动矩阵与准出门禁）；
+2. 阅读全员公共宪章 [agents/README.md](agents/README.md) 与本席位手册 `agents/<team>/<seat>.md`；
+3. 阅读上游锁定真源（`arch/configs/` 硬件 SSOT、`arch/specs/npu_isa_v1.md`、归属总设文档）；
+4. 检查 `git status`，严禁修改 `archive/v0_legacy/` 与他人目录。
 
-## 2. 六条全局硬铁律
-1. **先设计后编码（Design Before Code）**：任何新模块、跨层协议或 RTL/编译器改动必须先在归属主文档/MAS 中写清目标、分析、接口契约与测试方案，经评审通过再写代码。
-2. **单一真源（SSOT）**：所有 39 条 ISA 编码、CSR 位域、SKU 参数、`.npub` Schema 与错误码均维护在唯一真源（`arch/configs/` 与 `sw/compiler/ir/`）并自动派生代码，严禁在 RTL/软件/测试中手写硬编码魔数。
-3. **统一四段式文档闭环**：各席位维护各自归属章节，统一按 **① 职责与目标 → ② 分析与竞分/风险 → ③ 核心结论与图/表/契约基线 → ④ 下一步工作计划** 组织。
-4. **Dev / QA 独立并行**：`4.1 ~ 4.4` 严格依据冻结的 ISA/MAS/契约独立编写 `PV Model` 与测试，不照抄 RTL 或编译器实现。
-5. **双轨不阻塞主线**：`1.1 / 1.2 / 1.3` 的持续追踪与竞分提案统一登记进演进池，仅在每轮迭代末尾（Iter Gate）由 PM 主持、`1.4 PPA` 把关门禁决定是否立项，严禁迭代中途插队。
-6. **完结必过三门禁**：任何文档或代码提交前必须执行：
+## 2. 六条全局硬铁律（细则见 `agents/README.md` 第六章）
+1. **严禁 PM 一人包办 + 多 Agent Worktree 物理隔离**：PM 仅可修改治理文件（`docs/project_plan.md`、`AGENTS.md`、`agents/README.md`、`agents/pm/`、`scripts/`），**绝不代写任何业务代码/LLD 或自扮红队**。业务团队必须在 **Google Antigravity（New Worktree Mode）** 下独立并行并严守目录边界：`chip-rtl`（`rtl/`、`fpga/`）、`sw-compiler`（`sw/kernels/`、`sw/compiler/`）、`sw-runtime`（`sw/runtime/`）、`verif-qa`（`verif/`，盲写防同源共错）、`red-team`（只读审查）。遇工具权限阻塞无法派独立 Agent 时，PM 必须立即停下汇报用户。
+2. **先详设后编码 + A vs B 留痕（Coding-Before-LLD）**：所有模块动笔写代码前必须先落盘人类可直接对照编码的模块详设（`*_lld.md` / MAS），写清多方案“为什么选 A 而不是 B”。
+3. **分级决策升级链（Agent → PM → 人类）**：任何团队 Agent 在做概要方向性设计（HLD）或编码级详细设计（LLD）时拿不准，**先停下来咨询 PM**；PM 按冻结基线仍拿不准时，**必须停下来问人类（用户）拍板**，绝不擅自作主。
+4. **单一真源（SSOT）**：39 条 ISA、CSR、SKU 参数与 `.npub` Schema 仅维护在 `arch/configs/` 与 `sw/compiler/ir/` 并自动派生，严禁各层硬编码魔数。
+5. **Dev / QA 盲测并行 & 双轨不插队**：`4.1–4.4` 仅凭冻结契约与 LLD 独立建模测试；架构雷达提案仅在 Iter Gate 统一评审，严禁迭代中途插队。
+6. **完结必过三门禁**：
    ```bash
    python3 scripts/audit_svgs.py
    python3 scripts/render_docs_html.py

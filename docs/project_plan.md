@@ -2,7 +2,7 @@
 
 [TOC]
 
-Status: **Active / Reviewed（项目管理总入口 · G0 已收口，下一步进入 Iter-0 / G1 契约冻结）**
+Status: **Active / Reviewed（项目管理总入口 · Iter-0 / G1 契约已冻结，待在 Google Antigravity New Worktree Mode 中按独立多 Agent 分工正式启动 Iter-1）**
 Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architecture_rationale_4t_20t.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
 ---
@@ -56,6 +56,20 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 4. **架构团队 `CA Model` 与测试团队 `PV Model` 各自管什么？**
    - **`PV Model`（HW DV 拥有）**：只管“算得对不对”（逐比特功能真值，速度快），用来给 RTL、算子库、编译器和实板对拍；
    - **`CA Model`（PPA 守护者拥有）**：管“跑得快不快、有没有气泡”（周期精确性能模型），每轮迭代与 RTL 实测对齐（要求周期误差 `<15%`），定位带宽/流水瓶颈。
+
+---
+
+### 1.3 多 Agent 物理隔离执行铁律（Google Antigravity New Worktree Mode · 绝对禁止 PM 一人包办）
+
+- **PM（0.1）绝对禁止越位包办**：PM 仅负责排期、任务派发、契约对齐、门禁审核、分支合入与量化复盘，**唯一允许直接修改的文件仅限 `docs/project_plan.md`、`AGENTS.md`、`agents/README.md`、`agents/pm/` 与 `scripts/` 治理脚本**；严禁 PM 代写任何业务模块 LLD/MAS、RTL、算子、编译器、Runtime、PV/CA 或测试代码，严禁 PM 在同一上下文自写自审冒充 `5.1 独立红队`。
+- **强制独立 Agent + Git Worktree 隔离**：每轮迭代必须在 **Google Antigravity（New Worktree Mode）** 下为各专业团队拉起独立 Agent 会话与独立 Git Worktree 分支，严禁越界修改他人目录：
+  - `chip-rtl`（`2.1–2.3`）：仅改 `rtl/`、`fpga/`；
+  - `sw-compiler`（`3.1–3.2`）：仅改 `sw/kernels/`、`sw/compiler/`；
+  - `sw-runtime`（`3.3`）：仅改 `sw/runtime/`；
+  - `verif-qa`（`4.1–4.4`）：仅改 `verif/`（按冻结契约与 LLD 盲写测试，物理隔离未合并源码，防同源共错）；
+  - `red-team`（`5.1`）：只读审查、出具 `PASS / REVISE / BLOCK` 报告，不改任何业务代码。
+- **分级决策升级链（Agent → PM → 人类）**：任何团队 Agent 在做概要方向性设计（HLD）或编码级详细设计（LLD）遇到拿不准之处，**先停下来咨询 PM**；PM 若按冻结基线仍拿不准，**必须停下来问人类（用户）拍板**，绝不擅自作主。
+- **环境阻塞立即停下汇报**：若任何运行环境无法派发具备本地仓库读写权限的独立 Agent，PM **必须立刻停下来汇报用户**，绝不允许擅自退化为主 Agent 一人单干。
 
 ---
 
@@ -124,9 +138,14 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 >   2. **`*.h`（C/C++ 头文件，位于 `sw/runtime/include/`）**：给 **Host 驱动/Runtime（`3.3`）和 Verilator C++ 仿真验证（`4.1`）** `#include` 用；里面是完全同值的 `#define` 和 `enum`，保证驱动往 `CSU_DOORBELL` 写的偏移地址和芯片硬件接线的地址一模一样。
 >   3. **`*.py`（Python 常量模块，位于 `sw/compiler/ir/`）**：给 **编译器后端（`3.2c`）、算子库（`3.1`）、功能仿真器 `PV Model`（`4.1`）和性能模型 `CA Model`（`1.4`）** `import` 用；保证编译器吐出来的 64-bit 二进制机器码、PV Model 译出来的指令、RTL 硬件跑起来的指令三方 **100% 逐比特一致**。
 
-#### Iter-1（G1 → G2-P1）：2-Layer INT8 MLP 端到端闭环 + 首次 KV260 冒烟 — 【解耦无环并行】
+#### Iter-1（G1 → G2-P1）：2-Layer INT8 MLP 端到端闭环 + 首次 KV260 冒烟 — 【三阶段显式推进】
 
-> **关键路径拆分说明**：`WP-15` 拆分为 `15a`（G1 后立即可并行）与 `15b`（等 `WP-12` 顶层集成后接通 DPI-C）；`WP-17` 拆分为 `17a`（`PV == Sim` 仿真门禁，先于上板）与 `17b`（上板后追加 `LinuxUioBackend` 验收），彻底消除“Bitstream 等实板验收”的循环依赖。
+> **Iter-1 三阶段执行拆解（所有阶段先落盘计划再推进，不临时切段）**：
+> - **Stage 1（Coding-Before-LLD 全模块详设冻结）**：芯片 `2.1`、算子 `3.1`、编译器 `3.2a/3.2b/3.2c`、Runtime `3.3` 与测试 `4.1–4.4` 必须先在各自目录落盘人类可直接对照编码的模块级详设（`*_lld.md` / `p1_mas_pinlist.md`），写清精确接口、算法/状态机伪码、A vs B 决策留痕与单测矩阵。
+> - **Stage 2（全栈编码 + 真 ONNX 编译链 + Verilator `PV == Sim` 闭环 + `CA` 对齐）**：按 LLD 实现真实 `.onnx` → `GraphIR` → `Fusion` → `Tiling/L1` → `3.1 Kernel` → `PipeScheduler/Codegen` → `.npub` 全链、7 模块 P1 RTL（支持 `PHYS_K0=8` 与 `PHYS_K0=2`）、Verilator C++ `SimBackend` 双配置对拍、`1.4 CA Model` 周期校准、全套 QA（含负面注入）以及 KV260 `PHYS_K0=2` 工程与设备树打包。
+> - **Stage 3（Yosys 语法综合审计 + 全量门禁 + Iter-1 量化复盘与分模块代码量统计）**：运行 Yosys 可综合审计、全量回归与 `scripts/count_loc.py`，填写 5.1/5.2 节复盘与分模块 LOC 表后整包向用户汇报（待用户确认实板环境后在 KV260 真机运行冒烟脚本）。
+>
+> **关键路径拆分说明**：`WP-15` 拆分为 `15a`（G1 后立即可并行）与 `15b`（等 `WP-12` 顶层集成后接通 Verilator `SimBackend`）；`WP-17` 拆分为 `17a`（`PV == Sim` 仿真门禁，先于上板）与 `17b`（上板后追加 `LinuxUioBackend` 验收），彻底消除“Bitstream 等实板验收”的循环依赖。
 
 | 并行泳道 | WP 编号 | 负责 Agent | 核心交付物 | 精确前置依赖 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -195,7 +214,9 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 
 | 日期 / 节点 | 涉及团队 / Agent | 当前进展 / 关键协调事项 | 遗留阻塞 / 下一步动作 |
 | :--- | :--- | :--- | :--- |
-| **`2026-12`（G0 收口）** | PM + 架构团队 + 红队 | • 完成顶层架构、7 大竞品剖析、Roofline 推导与 `ISA v1.0` 39 条草案<br>• 完成 22 席编队、`agents/` 15 份角色手册、全新干净仓目录初始化与历史 v0 归档<br>• 统一 `M0×K0×N0 = 16×8×16` 记法与 `PHYS_K0=2/4` KV260 折叠方案<br>• 明确架构 `1.2` 三大输出（微架构框图 + 4T/20T 规格总表 + `ISA v1.0`）直接作为芯片团队输入 | **下一步启动 `Iter-0`（WP-01 ~ WP-04）**：冻结 `ISA v1.0`、`arch/configs/` 硬件 SSOT、软件契约与 PPA 预算，冲刺 `G1` 签核 |
+| **`2026-12`（G0 收口）** | PM + 架构团队 + 红队 | • 完成顶层架构、7 大竞品剖析、Roofline 推导与 `ISA v1.0` 39 条草案<br>• 完成 22 席编队、`agents/` 15 份角色手册、全新干净仓目录初始化与历史 v0 归档<br>• 统一 `M0×K0×N0 = 16×8×16` 记法与 `PHYS_K0=2/4` KV260 折叠方案 | 已闭环，转入 `Iter-0` |
+| **`2026-12-17`（Iter-0 / G1 冻结）** | 架构 `1.1–1.4` + PM + 红队 | • 冻结 `arch/configs/npu_isa_v1.jsonc`（39 条 ISA）与 `npu_sku_params.jsonc`（301 KB 精确 SRAM / 2,535 kGE 预算）<br>• 落地 `scripts/gen_ssot_headers.py` 一键生成 `.svh/.h/.py` 三语头文件（`ISA=8c353a80f6c3`, `SKU=8fd5f61f0c09`）<br>• 清理 `arch/specs/transformer/` 等历史遗留文件，保持零历史包袱干净仓 | 已签核过 `G1`，转入 `Iter-1` |
+| **`2026-12-17`（规则固化与 Iter-1 单干回退）** | PM + 用户 | • 将“人类可监控、Coding-Before-LLD、A vs B 决策留痕、策略不擅自作主、每轮分模块 LOC 统计、**绝对禁止 PM 一人包办 + Antigravity Worktree 物理隔离**”写入 Skill、`AGENTS.md`、`agents/README.md`、`0.1_project_manager.md`、`scripts/check_workflow.py` 与 `scripts/count_loc.py`<br>• 按用户要求，已彻底回退主 Agent 单上下文包办产出的 Iter-1 业务代码与详设，仓库恢复至 `Iter-0 / G1` 干净基线 | **下一步**：在 **Google Antigravity（New Worktree Mode）** 中按独立多 Agent 分工正式重开 **`Iter-1`（Stage 1 LLD → Stage 2 实现与验证 → Stage 3 综合与复盘）** |
 
 ### 5.2 每轮迭代结束后的量化复盘标准（一图还原 + 问题剖析 + 团队对比）
 
@@ -222,7 +243,7 @@ xychart-beta
     bar [0, 0, 0, 0, 0, 0]
 ```
 
-*(注：正式迭代收官时由 PM 用本轮实测数据替换上述占位值，并同步补充按 6 大问题类型统计的占比图与耗时 Top-3 典型案例。)*
+*(注：正式迭代收官时由 PM 用本轮各独立 Agent 实测数据替换上述占位值，并同步补充按 6 大问题类型统计的占比与 Top-3 典型案例。)*
 
 #### （2）每轮迭代问题分类统计与典型案例剖析表（`待每轮结束由 PM 填充`）
 
@@ -230,8 +251,8 @@ xychart-beta
 
 | 迭代节点 | 问题总数 | 主要问题类型与数量占比（6 类拆解） | Top-3 典型问题举例（现象 → 根因 → 耗时损失 → 防复发门禁） |
 | :--- | :---: | :--- | :--- |
-| **`Iter-0`（G1 冻结）** | `待统计` | `协议歧义 / 工具链 / 其他（待填）` | `待 Iter-0 结束举例填充` |
-| **`Iter-1`（MLP + 首次上板）** | `待统计` | `协议 / 死锁 / 精度 / 工具 / 漏同步 / PPA` | `待 Iter-1 结束举例填充` |
+| **`Iter-0`（G1 冻结）** | 3 | 协议/参数口径 2（67%）、历史目录残留 1（33%） | 1. **L1/SRAM/逻辑预算多文档口径漂移** → 统一以 `npu_sku_params.jsonc` 为 SSOT（301 KB 精确 SRAM / 2,535 kGE）并纳入 `check_workflow.py`。<br>2. **仓库残留 `arch/specs/transformer/` 旧文** → 彻底清理，强化零历史包袱审查。 |
+| **`Iter-1`（MLP + 首次上板）** | `待统计` | `待 Iter-1 结束填充` | `待 Iter-1 结束填充` |
 | **`Iter-2A`（视觉 YOLOv8s）** | `待统计` | `同上 6 类量化占比` | `待 Iter-2A 结束举例填充` |
 | **`Iter-2B`（LLM 3B + 4T PPA）** | `待统计` | `同上 6 类量化占比` | `待 Iter-2B 结束举例填充` |
 | **`Iter-3A/3B`（KV260 + 20T）** | `待统计` | `同上 6 类量化占比` | `待 Iter-3 结束举例填充` |
@@ -242,11 +263,15 @@ xychart-beta
 
 | 迭代节点 | 表现领先团队/席位<br>（按期率 / 一次过审率 / 亮点） | 相对滞后团队/席位<br>（返工次数 / 阻塞耗时 / 短板根因） | 精力投入占比异常点<br>（正向 vs. 联调 vs. 返工） | 固化改进措施<br>（含 `agents/` Skill 修订 + CI 门禁 · 责任人 · 核销节点） |
 | :--- | :---: | :---: | :---: | :---: |
-| **`Iter-0`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
-| **`Iter-1`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
+| **`Iter-0`** | **`1.2` 芯片微架构 & ISA**：SSOT 双 JSONC + `gen_ssot_headers.py` 一次性通过校验 | **PM（初期）**：未在 `project_plan.md` 中用大白话讲透自动生成 `.svh/.h/.py` 的用途 | 正向 88% / 返工 12% | 在 `project_plan.md` 补齐大白话解释段；所有参数收敛到 SSOT（已核销） |
+| **`Iter-1`** | `待 Iter-1 结束由 PM 按各独立 Agent 实绩量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
 | **`Iter-2A`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
 | **`Iter-2B`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
 | **`Iter-3A/3B`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
+
+#### （4）每轮迭代各模块代码量（LOC）与文档行数统计表（由 `python3 scripts/count_loc.py` 实测生成）
+
+*(注：每轮 Iter 收口时由 PM 运行 `python3 scripts/count_loc.py` 自动输出并登记 RTL、算子、编译器、Runtime、PV/CA 与全部测试模块的有效代码行与文档行数，严禁手工估算。)*
 
 ---
 
