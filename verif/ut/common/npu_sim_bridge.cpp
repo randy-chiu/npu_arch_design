@@ -409,23 +409,28 @@ int npu_sim_mmio_write32(void *handle, uint32_t offset, uint32_t val) {
     h->dut->s_axil_wstrb   = 0xF;
     h->dut->s_axil_wvalid  = 1;
     h->dut->s_axil_bready  = 1;
+    h->dut->eval();
 
     bool aw_done = false, w_done = false;
     for (int cyc = 0; cyc < 128; ++cyc) {
+        bool aw_hs = (!aw_done && h->dut->s_axil_awvalid && h->dut->s_axil_awready);
+        bool w_hs  = (!w_done  && h->dut->s_axil_wvalid  && h->dut->s_axil_wready);
+        bool b_hs  = (h->dut->s_axil_bvalid && h->dut->s_axil_bready);
+        int  b_resp = h->dut->s_axil_bresp;
         h->step_one_cycle();
-        if (!aw_done && h->dut->s_axil_awready) {
+        if (aw_hs) {
             aw_done = true;
             h->dut->s_axil_awvalid = 0;
         }
-        if (!w_done && h->dut->s_axil_wready) {
+        if (w_hs) {
             w_done = true;
             h->dut->s_axil_wvalid = 0;
         }
-        if (aw_done && w_done && h->dut->s_axil_bvalid) {
-            int resp = h->dut->s_axil_bresp;
-            h->step_one_cycle();
-            return (resp == 0) ? 0 : -6;
+        if (b_hs) {
+            h->dut->eval();
+            return (b_resp == 0) ? 0 : -6;
         }
+        h->dut->eval();
     }
     h->dut->s_axil_awvalid = 0;
     h->dut->s_axil_wvalid  = 0;
@@ -438,20 +443,25 @@ int npu_sim_mmio_read32(void *handle, uint32_t offset, uint32_t *out_val) {
     h->dut->s_axil_araddr  = static_cast<uint16_t>(offset & 0xFFFFu);
     h->dut->s_axil_arvalid = 1;
     h->dut->s_axil_rready  = 1;
+    h->dut->eval();
 
     bool ar_done = false;
     for (int cyc = 0; cyc < 128; ++cyc) {
+        bool ar_hs = (!ar_done && h->dut->s_axil_arvalid && h->dut->s_axil_arready);
+        bool r_hs  = (h->dut->s_axil_rvalid && h->dut->s_axil_rready);
+        uint32_t r_data = h->dut->s_axil_rdata;
+        int      r_resp = h->dut->s_axil_rresp;
         h->step_one_cycle();
-        if (!ar_done && h->dut->s_axil_arready) {
+        if (ar_hs) {
             ar_done = true;
             h->dut->s_axil_arvalid = 0;
         }
-        if (ar_done && h->dut->s_axil_rvalid) {
-            *out_val = h->dut->s_axil_rdata;
-            int resp = h->dut->s_axil_rresp;
-            h->step_one_cycle();
-            return (resp == 0) ? 0 : -6;
+        if (r_hs) {
+            *out_val = r_data;
+            h->dut->eval();
+            return (r_resp == 0) ? 0 : -6;
         }
+        h->dut->eval();
     }
     h->dut->s_axil_arvalid = 0;
     return -5;

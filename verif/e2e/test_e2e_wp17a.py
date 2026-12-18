@@ -104,6 +104,97 @@ class TestE2EWp17a(unittest.TestCase):
                     self.assertEqual(raw_out[out_len:], bytes([0xDE] * 64), msg=f"{bid} {lbl} tail overwrite")
                 self.assertGreater(s2["total_cycles"], s8["total_cycles"])
 
+    @unittest.skipUnless(
+        NPU_TOP_SV.exists() and BRIDGE_HDR.exists() and (REPO_ROOT / "sw" / "compiler" / "backend" / "codegen.py").exists(),
+        "Wave 2B full-stack gate requires merged rtl/, sw/runtime/, and sw/compiler/",
+    )
+    def test_wp17a_real_onnx_compiler_pv_eq_sim_k8_eq_sim_k2(self) -> None:
+        """WP-17a Full Vertical Gate: real .onnx -> sw/compiler -> .npub -> PV == Sim(K0=8) == Sim(K0=2)."""
+        from sw.compiler.backend.codegen import compile_onnx_to_npub
+        from sw.compiler.frontend.onnx_proto import build_mlp_2layer_onnx
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+        from verif.pv_model.npu_pv_model import PVModel, PvMemoryModel
+
+        def _det_w(n: int, seed: int, scale: float = 0.08):
+            out, x = [], seed
+            for _ in range(n):
+                x = (1103515245 * x + 12345) & 0x7FFF_FFFF
+                out.append((((x % 2001) - 1000) / 1000.0) * scale)
+            return out
+
+        exe_k8 = build_l2_runner(phys_k0=8, axi_data_w=256)
+        exe_k2 = build_l2_runner(phys_k0=2, axi_data_w=128)
+        pv = PVModel()
+
+        workloads = [
+            ("onnx_mlp_16x64x64_res", 16, 64, 64, 64, True, False),
+            ("onnx_mlp_13x48x48_tail", 13, 48, 32, 48, True, False),
+            ("onnx_mlp_13x37x37_post_res_relu", 13, 37, 45, 37, True, True),
+            ("onnx_mlp_32x128x128_res", 32, 128, 128, 128, True, False),
+        ]
+        for name, m, di, dh, do, res_en, post_relu in workloads:
+            with self.subTest(workload=name):
+                w1, b1 = _det_w(di * dh, 11), _det_w(dh, 12)
+                w2, b2 = _det_w(dh * do, 13), _det_w(do, 14)
+                x_f = _det_w(m * di, 15, scale=1.0)
+                onnx_b = build_mlp_2layer_onnx(
+                    m, di, dh, do, w1, b1, w2, b2, residual=res_en, post_res_relu=post_relu
+                )
+                npub, art = compile_onnx_to_npub(onnx_b, [{"X": x_f}])
+                _, cmd, wgt, const = unpack_npub(npub)
+
+                sx = art.graph_ir.tensors["X"].quant.scale[0]
+                zx = art.graph_ir.tensors["X"].quant.zero_point[0]
+                x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
+                y_ref = bytes(v & 0xFF for v in eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"])
+                x_bytes = bytes(v & 0xFF for v in x_q)
+                out_len = len(y_ref)
+
+                base = 0x0001_0000_0000
+                cmd_p, bw, ba, binp, bout, bconst = (
+                    base,
+                    base + 0x10_0000,
+                    base + 0x20_0000,
+                    base + 0x40_0000,
+                    base + 0x50_0000,
+                    base + 0x60_0000,
+                )
+                bases = [bw, ba, 0, 0, binp, bout, bconst, 0]
+
+                mem = PvMemoryModel()
+                mem.write_bytes(cmd_p, cmd)
+                mem.write_bytes(bw, wgt)
+                mem.write_bytes(ba, bytes(max(64, art.arena_size)))
+                mem.write_bytes(binp, x_bytes)
+                mem.write_bytes(bout, bytes([0xDE] * (out_len + 64)))
+                if const:
+                    mem.write_bytes(bconst, const)
+                pv_res = pv.run_job(mem, cmd_p, len(cmd), bases)
+                self.assertEqual(pv_res.status, NPU_OK)
+                pv_out = mem.read_bytes(bout, out_len)
+                self.assertEqual(pv_out, y_ref, msg=f"{name}: PV != compiler INT8 ref")
+                self.assertEqual(mem.read_bytes(bout + out_len, 64), bytes([0xDE] * 64))
+
+                ddr_init = [
+                    (bw, wgt),
+                    (ba, bytes(max(64, art.arena_size))),
+                    (binp, x_bytes),
+                    (bout, bytes([0xDE] * (out_len + 64))),
+                ]
+                if const:
+                    ddr_init.append((bconst, const))
+                tc = IsgTestCase(0, name, cmd_p, cmd, bases, ddr_init, [(bout, out_len + 64)])
+                s8 = run_case_on_verilator(exe_k8, tc, "phys_k0=8,seed=17,max_stall=4,axi_check=1")
+                s2 = run_case_on_verilator(exe_k2, tc, "phys_k0=2,seed=17,max_stall=4,axi_check=1")
+                for lbl, sim in (("K0=8", s8), ("K0=2", s2)):
+                    self.assertEqual(sim["rc"], 0, msg=f"{name} {lbl} timeout")
+                    self.assertEqual(sim["axi_violations"], 0, msg=f"{name} {lbl} AXI violation")
+                    self.assertEqual(sim["irq_status"], 1)
+                    raw_out = sim["out_blobs"][0]
+                    self.assertEqual(raw_out[:out_len], pv_out, msg=f"{name} {lbl} != PV")
+                    self.assertEqual(raw_out[out_len:], bytes([0xDE] * 64), msg=f"{name} {lbl} tail overwrite")
+                self.assertGreater(s2["total_cycles"], s8["total_cycles"])
+
 
 if __name__ == "__main__":
     unittest.main()
