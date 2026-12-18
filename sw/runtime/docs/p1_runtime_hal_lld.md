@@ -2,7 +2,7 @@
 
 [TOC]
 
-- **文档版本**：`Iter-1 v1.3 Coding-Ready 详细设计（Human-First 详尽工程版 · Seat 3.3 独立交付）`
+- **文档版本**：`Iter-1 v1.4 Coding-Ready 详细设计（Human-First 详尽工程版 · Seat 3.3 独立交付）`
 - **归属席位**：`3.3 Host CPU 侧软件工程师`（Host Runtime、Job-Level 用户态 `NpuHal` 三后端、板端 C SDK 与 `npu_mlp_smoke` 工具）
 - **对应源码与构建入口**：`sw/runtime/Makefile` · `sw/runtime/include/{npu_hal.h,npu_isa_v1.h,npu_sku_params.h}` · `sw/runtime/hal/{npu_hal_internal.h,npu_sim_bridge.h,npu_pv_ipc.h,csu_mmio_helper.c,pv_backend.c,sim_backend.cpp,linux_uio_backend.c}` · `sw/runtime/core/{npu_crc32.c,npub_loader.c,npu_runtime.c}` · `sw/runtime/tools/npu_mlp_smoke.cpp` · `sw/runtime/tests/test_runtime_unit.cpp`
 - **上游冻结真源**：[硬件 SSOT 配置说明](../../../arch/configs/README.md) · [64-bit ISA v1.0 规范](../../../arch/specs/npu_isa_v1.md) · [软件与编译器总设计（第三章）](../../../docs/software_design_master.md) · [FPGA 仿真与上板指南](../../../docs/fpga_bringup.md)
@@ -197,16 +197,16 @@ npu_model_unload(model); npu_ctx_destroy(ctx);
 
 ```mermaid
 flowchart TD
-    APP["客户板端 C/C++ 应用 / npu_mlp_smoke / 4.4 E2E 验收套件"]
-    CORE["Host Runtime Core (sw/runtime/core/)\n零后端分支: npu_ctx / npub_loader (双 CRC32) / EXT_BASE_0..7 绑定 / <5us seq_pos"]
-    VTABLE["冻结 8 原语 Job-Level NpuHal 虚表 (npu_hal_ops_t)\nopen / close / query_caps / alloc_dma / free_dma / sync_cache / submit_and_wait / soft_reset"]
+    APP["上层应用与验板工具<br/>业务进程 / npu_mlp_smoke"]
+    CORE["Host Runtime Core<br/>双 CRC32 加载与 8 槽重定位"]
+    VTABLE["8 原语 Job-Level NpuHal<br/>npu_hal_ops_t 多态虚表"]
 
-    PV["PVBackend (hal/pv_backend.c)\n常驻 pv_worker.py 子进程\n<II 二进制管道帧 + POSIX 共享 mmap (>4GB 48b)"]
-    SIM["SimBackend (hal/sim_backend.cpp)\nextern C npu_sim_bridge.h -> 4.1 Verilator\n>4GB 稀疏分配器 + 4KB 保护页 + strict_cache 毒化镜像"]
-    UIO["LinuxUioBackend (hal/linux_uio_backend.c)\n/dev/uio0 (0xA0000000, SPI 89)\n/dev/udmabuf0 64MiB CMA + sysfs/EL0 Cache Sync"]
-    DRM["LinuxAccelDrmBackend (Gen-2 量产演进)\n/dev/accel/accel0 DRM/GEM + SMMU IOVA\nDMA-BUF 零拷贝导入 + drm_sched 多进程隔离"]
+    PV["PVBackend 黄金模型<br/>管道 IPC + POSIX 共享内存"]
+    SIM["SimBackend 周期仿真<br/>Verilator 桥 + 毒化影子内存"]
+    UIO["LinuxUioBackend 实板<br/>uio0 MMIO + udmabuf0 CMA"]
+    DRM["LinuxAccelDrmBackend<br/>Gen-2 DRM/GEM 量产演进"]
 
-    CSU["共享寄存器与恢复引擎 (hal/csu_mmio_helper.c)\n48b LO/HI 拆分 / arm_irq / dsb sy / DOORBELL / 单一 RW1C / AXI 排空软复位"]
+    CSU["csu_mmio_helper.c<br/>共享寄存器序列与排空复位"]
 
     APP --> CORE --> VTABLE
     VTABLE --> PV
@@ -216,6 +216,14 @@ flowchart TD
     SIM --> CSU
     UIO --> CSU
 ```
+
+**图 2-1：Host Runtime Core 与 8 原语 Job-Level `NpuHal` 多态后端分层架构图**
+
+图 2-1 中自顶向下的模块分工与共享机制拆解如下：
+- **上层业务与运行时核心（`APP → CORE`）**：客户 C/C++ 应用、`npu_mlp_smoke` 与 `4.4` 验收套件统一调用 `sw/runtime/core/`；`core/` 层零平台条件分支，专注管理 `npu_ctx`、零信任 `.npub` 双 CRC-32 加载、`EXT_BASE_0..7` 8 槽物理重定位以及 `< 5 us` `seq_pos` 动态控制槽更新。
+- **冻结 8 原语虚表防火墙（`VTABLE`）**：`npu_hal_ops_t` 仅暴露 `open / close / query_caps / alloc_dma / free_dma / sync_cache / submit_and_wait / soft_reset` 8 个作业级函数指针，彻底屏蔽底层传输介质差异。
+- **四大同进程多态后端（`PV / SIM / UIO / DRM`）**：① `PVBackend` 通过 `<II` 二进制管道帧 + `> 4 GiB` POSIX 共享 `mmap` 驱动常驻 `pv_worker.py`；② `SimBackend` 通过 `npu_sim_bridge.h` 直连 `4.1` Verilator RTL，内建 `4 KB` 保护页稀疏分配器与 `strict_cache=1` 毒化影子内存；③ `LinuxUioBackend` 对接 KV260 `/dev/uio0`（`0xA000_0000`, GIC SPI 89）与 `/dev/udmabuf0` `64 MiB` CMA 池；④ `LinuxAccelDrmBackend` 为 Gen-2 量产 `/dev/accel/accel0`（DRM/GEM + SMMU IOVA + `DMA-BUF` 零拷贝 + `drm_sched` 多进程隔离）预留零重写切换槽位。
+- **内部共享寄存器引擎（`CSU`）**：`SimBackend` 与 `LinuxUioBackend` 复用同一份 `hal/csu_mmio_helper.c`，统一执行 48-bit `LO/HI` 拆分、`arm_irq`、`dsb sy` 屏障、`DOORBELL` 点火、唯一所有权 `RW1C` 清灯与在途 AXI 排空软复位。
 
 #### （1）`PVBackend` 跨进程零拷贝共享内存与 `<II` 二进制帧协议（`hal/pv_backend.c` & `hal/npu_pv_ipc.h`）
 
@@ -307,13 +315,23 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    IN["输入: npub_data, npub_size"] --> G1["1. 尺寸与字节序读取\nsize >= 128, 逐字节 LE 解包\n(零未对齐指针强转 UB)"]
-    G1 --> G2["2. Magic 与双 CRC-32\nmagic == NPUB\nheader_crc32 & payload_crc32"]
-    G2 --> G3["3. 硬件能力门禁\nisa_major == hw_major(1)\n(req_cap & ~hw_cap) == 0"]
-    G3 --> G4["4. 防回绕边界与对齐\ncmd_size > 0 且 8B 倍数\noff >= 128, 64B 对齐, sz <= total-off"]
-    G4 --> G5["5. 事务型 48b DMA 分配\ncmd + EXT_BASE_0/1/2/3/6\n任一步失败 goto fail 全回滚"]
-    G5 --> G6["6. 加载期 Cache Clean\n全部常驻段 NPU_CACHE_CLEAN\n输出就绪 npu_model_t"]
+    IN["输入字节流<br/>npub_data, npub_size"] --> G1["1. 头部安全解包<br/>size>=128 逐字节 LE 读取"]
+    G1 --> G2["2. 魔数与双 CRC32<br/>Header + Payload 校验"]
+    G2 --> G3["3. 硬件能力门禁<br/>ISA 版本与 cap_mask 匹配"]
+    G3 --> G4["4. 防回绕边界审计<br/>64B 对齐与无溢出减法判据"]
+    G4 --> G5["5. 事务型 DMA 分配<br/>48-bit 池分配与失败回滚"]
+    G5 --> G6["6. 常驻段刷洗就绪<br/>NPU_CACHE_CLEAN 输出模型"]
 ```
+
+**图 3-1：零信任 `.npub` 六级加载校验与事务型 48-bit DMA 分配流水线**
+
+图 3-1 六道加载关卡的校验不变量与失败处置如下：
+1. **尺寸与字节序读取（`G1`）**：先断言 `npub_size >= 128`，再用逐字节移位的 `read_le16/32/64` 解包 128B 头部，彻底根除未对齐指针强转引发的未定义行为（UB）。
+2. **魔数与分级双 CRC-32（`G2`）**：核验 `magic == "NPUB"`，先以 `< 1 us` 完成前 128B `header_crc32` 快验，通过后再校验偏移 `128..npub_size-1` 的 `payload_crc32`（分配任何 DMA 前拦截一切损坏包）。
+3. **硬件能力门禁（`G3`）**：核对 `isa_major == ((hw_caps.isa_ver >> 16) & 0xFF)`（Iter-1 为 `1`）且 `(req_cap_mask & ~hw_caps.cap_mask) == 0`，失配返回 `NPU_ERR_CAP_MISMATCH(-3)`。
+4. **防回绕边界与对齐审计（`G4`）**：强制 `cmd_size > 0` 且为 `8 B` 整数倍；各非空段起始偏移 `off >= 128`、满足 `64 B` 对齐且通过无溢出减法不等式 `sz <= npub_size - off`。
+5. **事务型 48-bit DMA 分配（`G5`）**：依次为 `cmd_buf`、`EXT_BASE_0 (wgt)`、`EXT_BASE_1 (arena)`、`EXT_BASE_2 (kv)`、`EXT_BASE_3 (64B ctrl_slot)` 与 `EXT_BASE_6 (const)` 申请 64B 对齐 `< 2^48` 物理缓冲，中途任一步 `NO_MEM` 立即 `goto fail` 逆序全额回滚。
+6. **加载期常驻段刷洗（`G6`）**：对已装载字节的常驻段一次性执行 `NPU_CACHE_CLEAN` 落盘物理 DRAM，产出只读就绪的 `npu_model_t` 句柄。
 
 #### （1）128B `.npub` Header 精确字节契约与防整数回绕数学不等式
 
@@ -343,9 +361,9 @@ $$\text{ValidSection}(off, sz, N) \iff (off \bmod 64 = 0) \;\land\; (128 \le off
 
 $$\text{REG\_LO} = \text{uint32\_t}(\text{paddr} \mathbin{\&} \text{0xFFFF\_FFFF}), \qquad \text{REG\_HI} = \text{uint32\_t}((\text{paddr} \gg 32) \mathbin{\&} \text{0x0000\_FFFF})$$
 
-**表 3-3：`EXT_BASE_0..7` 跨团队槽位 ABI、生命周期与 `> 4 GiB` 高位地址重定位手算实例**
+以加载 `verif/e2e/fixtures/mlp2_16x64x64_res.npub`（2 层残差 INT8 MLP：两层矩阵乘维度均为 `(M, K, N) = (16, 64, 64)`，层间中间激活 `H[16, 64]` 在片上 `L1[0x1000]` 直接常驻级联故 `arena_size = 0 B`；`cmd_size = 52 × 8 B = 416 B` 按 64B Cache Line 向上圆整分配 `(416 + 63) & ~63 = 448 B`；`wgt_size = 2 × (4,096 B 分形权重 + 256 B INT32 Bias) = 8,704 B` 恰好 `136 × 64 B` 对齐；输入 `X[16, 64] = 1,024 B`，输出 `Y[16, 64] = 1,024 B`）并分配在 `> 4 GiB` 高位物理基址 `0x000F_1234_0000` 为例，加载后 `npu_model_t` 内存实例与 `Global CSU` 重定位寄存器的精确拆分值如下：
 
-以加载 `verif/e2e/fixtures/mlp2_16x64x64_res.npub`（2 层残差 INT8 MLP：两层矩阵乘维度均为 `(M, K, N) = (16, 64, 64)`，层间在片上 `L1[0x1000]` 直接级联故 `arena_size = 0`，`cmd_size = 416 B`，`wgt_size = 8,704 B`，输入 `X[16, 64] = 1,024 B`，输出 `Y[16, 64] = 1,024 B`）并分配在 `> 4 GiB` 高位地址基址 `0x000F_1234_0000` 为例，加载后 `npu_model_t` 内存实例与 `Global CSU` 重定位寄存器的精确拆分值如下：
+**表 3-3：`EXT_BASE_0..7` 跨团队槽位 ABI、生命周期与 `> 4 GiB` 高位地址重定位手算实例**
 
 | 槽位 / 寄存器组 | MMIO 偏移 (`LO / HI`) | 生命周期与 NPU 权限 | 来源数据段与示例字节大小 | 分配的 48-bit 物理地址 (`dma_paddr`) | 写入 `LO` (`32-bit`) | 写入 `HI` (`16-bit`) |
 | :--- | :---: | :--- | :--- | :---: | :---: | :---: |
@@ -405,17 +423,24 @@ $$\text{REG\_LO} = \text{uint32\_t}(\text{paddr} \mathbin{\&} \text{0xFFFF\_FFFF
 
 ```mermaid
 flowchart LR
-    subgraph LOCK_DAG["三层严格无环锁层级 (严禁逆序加锁)"]
-        L1["1. submit_lock\n(npu_runtime_ctx)"] --> L2["2. hw_lock\n(npu_hal_ctx: MMIO / Step)"] --> L3["3. dma_lock\n(npu_hal_ctx: CMA / udmabuf sysfs / Sim DDR CB)"]
+    subgraph LOCK_DAG["三层严格无环锁层级 (DAG)"]
+        L1["1. submit_lock<br/>npu_runtime_ctx 提交锁"] --> L2["2. hw_lock<br/>npu_hal_ctx 寄存器与步进锁"] --> L3["3. dma_lock<br/>CMA / sysfs / 仿真回调锁"]
     end
 
-    subgraph CACHE_SIM["KV260 物理通路 vs SimBackend strict_cache=1 镜像毒化模型"]
-        CPU["Host CPU 视图 (cpu_vaddr)\nKV260: ARM A53 L1/L2 Write-Back Cache\nSim: 宿主机缓冲 (D2H 预填 0xCD/0xCE 脏哨兵)"]
-        DRAM["NPU 设备可见视图 (dev_shadow / DRAM)\nKV260: 物理 DDR4 (S_AXI_HP0 非一致性直访)\nSim: 设备影子缓冲 (alloc 时预毒化为 0xA5)"]
-        CPU -- "H2D: NPU_CACHE_CLEAN\nudmabuf sync_for_device 或 dc cvac\nSim: memcpy(dev_shadow, cpu_vaddr)" --> DRAM
-        DRAM -- "D2H: NPU_CACHE_INVALIDATE\nudmabuf sync_for_cpu 或 dc civac\nSim: memcpy(cpu_vaddr, dev_shadow)" --> CPU
+    subgraph CACHE_SIM["PS-PL 缓存通路与 strict_cache 毒化镜像"]
+        CPU["Host CPU 缓存视图<br/>cpu_vaddr (D2H 预填 0xCD)"]
+        DRAM["NPU 设备物理视图<br/>DRAM / dev_shadow (预填 0xA5)"]
+        CPU -->|"H2D: NPU_CACHE_CLEAN"| DRAM
+        DRAM -->|"D2H: NPU_CACHE_INVALIDATE"| CPU
     end
 ```
+
+**图 4-1：三层无环互斥锁序与 PS–PL / `strict_cache=1` 双向 DMA 缓存同步机制**
+
+图 4-1 所示的锁序不变量与双端缓存镜像映射关系如下：
+- **三层无环锁序（`LOCK_DAG`）**：全局加锁方向严格单向锁定为 `submit_lock (npu_runtime_ctx) → hw_lock (MMIO 下发与 Verilator 时钟步进) → dma_lock (CMA 池分配、udmabuf0 4 文件 sysfs 同步与 Sim DDR 读写回调)`，彻底消除多线程并发与同线程仿真重入死锁。
+- **H2D 刷洗通路（`NPU_CACHE_CLEAN`）**：KV260 实板通过 `udmabuf0` `sync_for_device`（或 EL0 `dc cvac + dsb sy`）将 ARM Cortex-A53 L1/L2 Write-Back 脏行回写至物理 DDR4；`SimBackend(strict_cache=1)` 则执行 `memcpy(dev_shadow, cpu_vaddr)`，覆盖 `alloc_dma` 期预填的 `0xA5` 毒化初值。
+- **D2H 失效通路（`NPU_CACHE_INVALIDATE`）**：NPU 经非一致性 `S_AXI_HP0` 写完物理 DDR4 后，KV260 实板通过 `sync_for_cpu`（或 EL0 `dc civac + dsb sy`）作废 ARM 滞留旧缓存行；`SimBackend(strict_cache=1)` 则执行 `memcpy(cpu_vaddr, dev_shadow)`，替换掉推理前预填的 `0xCD / 0xCE` 脏缓存哨兵。
 
 为避免“直到把代码烧进 KV260 才发现某处漏写了 `sync_cache`”，`SimBackend` 设计了 **`strict_cache=1` 影子内存双向毒化捕获机制**（通过 `dev_path="phys_k0=8,strict_cache=1"` 开启，已在 `UT-RT-05` 与 `4.4` `TC-CPUSW-DRV-04` 常态化使能）：
 
@@ -494,6 +519,13 @@ sequenceDiagram
     end
 ```
 
+**图 5-1：`npu_session_run` 门铃提交、中断回收与故障自动软复位时序图**
+
+图 5-1 关键握手阶段与硬件保序边界说明如下：
+- **门铃前四步严格保序（步骤 1–6）**：① 更新 `EXT_BASE_3` 64B `seq_pos` 控制槽并对 `ctrl_slot / in_buf` 执行 H2D `CLEAN`；② 持 `submit_lock → hw_lock` 下发 `EXT_BASE0..7_LO/HI` 与 `CMD_BASE/LEN`；③ 清残余状态、写 `CSU_IRQ_ENABLE = 0x7F` 并提前调用 `uio_arm_irq` 解除 GIC SPI 89 屏蔽；④ 执行 `dsb sy` 全系统写屏障后写 `CORE0_DOORBELL = 1` 点火。
+- **单一所有权快照与清灯（步骤 7–9）**：收到硬件 `irq_out` 后，先在软复位前一次性锁存 `IRQ_STATUS`、`CORE_STATUS (fault_pc)`、`COMP_CODE` 及 64-bit `PERF_CYCLE / PIPE_BUSY0..4`，再将原锁存值 `irq_st` 写回 `CSU_IRQ_STATUS` 完成全局唯一 `RW1C` 清灯。
+- **双分支确定性收口（步骤 10a / 10b–11）**：若命中任一故障位 `bits[6:1]` 或宿主等待超时，自动写 `CSU_SOFT_RESET = 0x8000_0000`、轮询 `STATE == IDLE` 确认在途 AXI 突发排空并重配 `IRQ_ENABLE = 0x7F`；若 `ALL_DONE == 1` 正常退休，则对 `out_buf` 执行 D2H `INVALIDATE` 后向业务进程返回 `NPU_OK`。
+
 `csu_mmio_helper.c` 中确保上述时序零竞态的核心控制骨架如下（10 行概念伪码）：
 
 ```text
@@ -545,12 +577,13 @@ if (wait_rc == NPU_ERR_TIMEOUT || (irq_st & 0x7Eu) != 0u) {
    - 加锁 `hw_lock`；向 `0x0100..0x013C` 连续写入 16 个 32-bit 字（如 `MMIO[0x0100]=0x12342000, MMIO[0x0104]=0x0000000F` ... `MMIO[0x0128]=0x1234A000, MMIO[0x012C]=0x0000000F`，未用槽 `1/2/6/7` 写 `0`）；
    - 向 Core 0 命令寄存器写入：`MMIO[0x0040] = 0x12340000`（`CMD_BASE_LO`）、`MMIO[0x0044] = 0x0000000F`（`CMD_BASE_HI`）、`MMIO[0x0048] = 0x000001A0`（`CMD_LEN = 416 B`）；
    - 读 `MMIO[0x0010]` 得 `0x0`（无残灯）→ 写 `MMIO[0x0014] = 0x0000007F`（全开 7 类中断）→ `write(uio_fd, &1, 4)` 预开 GIC SPI 89 → 执行 ARM64 **`dsb sy`** → 写 `MMIO[0x004C] = 0x00000001` 按响门铃！
-4. **阶段 C1（正常完成唤醒与 `PHYS_K0=8 vs 2` `npu_job_result_t` 实测实例归档）**：
+4. **阶段 C1（正常完成唤醒与 `PHYS_K0=8 vs 2` `npu_job_result_t` 实测实例及 SSOT 周期/带宽溯源）**：
    - 硬件执行完第 51 号指令 `HALT(notify_host=1, code=0)` 拉高 `irq_out`，`poll(/dev/uio0)` 唤醒并 `read` 消费中断计数；
+   - 溯源 `arch/configs/npu_sku_params.jsonc` 物理规格（只读几何寄存器 `CSU_SKU_GEOM = 0x1040_0448` 编码 `[31:28]=num_cores(1)`、`[27:20]=l1_kb/64(4)`、`[19:12]=l2_kb/256(0)`、`[11:8]=M0/4(4)`、`[7:4]=N0/4(4)`、`[3:0]=K0(8)`）：`GEN1_4T` 配备 `axi_data_bits = 256`（单拍 `32 B/cyc`）与 `phys_k0 = 8`（折叠比 $F_K = K_0/\text{phys\_k0} = 1$），而 `KV260_ITER1_K2` 配备 `axi_data_bits = 128`（单拍 `16 B/cyc`）与 `phys_k0 = 2`（折叠比 $F_K = 8/2 = 4$）。本模型两层 `(16, 64, 64)` 经片上 `L1[0x1000]` 级联省去中间激活 `2,048 B` DDR 往返后，总计读取 `1,024 B (X) + 8,704 B (W1,B1,W2,B2) + 1,024 B (X_res) = 10,752 B`（对应 `GEN1_4T` `336` 拍 256b 数据节拍 vs `KV260` `672` 拍 128b 节拍），写出 `1,024 B (Y)`（`32` 拍 vs `64` 拍）；
    - 驱动一次性读出快照寄存器，产出最终 `npu_job_result_t` 内存实例：
      - 在 **`SimBackend(PHYS_K0=8)`** 上：`res = {total_cycles=612, pipe_busy={152, 68, 128, 134, 0}, comp_code=0x0000, irq_status=0x01, fault_pc=51}`；
-     - 在 **`SimBackend(PHYS_K0=2)` / KV260 实板** 上：`res = {total_cycles=1496, pipe_busy={152, 68, 512, 134, 0}, comp_code=0x0000, irq_status=0x01, fault_pc=51}`——其中 `pipe_busy[2]`（`MXU`）随物理 `K0` 4 倍折叠从 `128` 增长至 `512` 拍，而 **`out_buf` 1,024 字节输出张量与 `PHYS_K0=8` 及 `PVBackend` 100% 逐字节（0-ULP）相等**；
-   - 驱动写 `MMIO[0x0010] = 0x00000001` 完成唯一 RW1C 清灯 → 释放 `hw_lock` → 执行 `sync_cache(out_buf, NPU_CACHE_INVALIDATE)`（刷 `1,088 B`）→ 释放 `submit_lock` 返回 `NPU_OK(0)`。
+     - 在 **`SimBackend(PHYS_K0=2)` / KV260 实板** 上：`res = {total_cycles=1496, pipe_busy={152, 68, 512, 134, 0}, comp_code=0x0000, irq_status=0x01, fault_pc=51}`——其中两层共 `2 × (1×8×4) = 64` 个 `16×8×16` 微块的 `pipe_busy[2]`（`MXU` 阵列活跃拍）随 $F_K = 4$ 从 $64 \times 2 = 128$ 线性扩展至 $64 \times 8 = 512$ 拍（叠加单口 128-bit AXI 带宽折半使总周期从 `612` 增至 `1,496` 拍），而 **`out_buf` 1,024 字节输出张量与 `PHYS_K0=8` 及 `PVBackend` 100% 逐字节（0-ULP）相等**；
+   - 驱动写 `MMIO[0x0010] = 0x00000001` 完成唯一 RW1C 清灯 → 释放 `hw_lock` → 执行 `sync_cache(out_buf, NPU_CACHE_INVALIDATE)`（刷 `1,024 + 64 = 1,088 B`）→ 释放 `submit_lock` 返回 `NPU_OK(0)`。
 5. **阶段 C2（对照故障分支：若第 12 条指令被注入非法 Opcode）**：
    - Core Frontend 在 `PC = 12` 捕获译码错误并立即拉高 `irq_out`；
    - 驱动读出 `MMIO[0x0010] = 0x00000002`（`ILLEGAL_INSN`）、`MMIO[0x0050] = 0xC000_000C`（`STATE=FAULT(3)`），产出异常诊断实例 `res = {total_cycles=15, pipe_busy={12, 0, 0, 0, 0}, comp_code=0x0000, irq_status=0x02, fault_pc=12}`；

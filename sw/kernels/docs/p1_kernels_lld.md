@@ -2,7 +2,7 @@
 
 [TOC]
 
-> **文档状态**：Iter-1 v1.3 冻结详设（`3.1` 独立席位 Human-First LLD · 含客户高阶算子开发指南 + 四大核心子问题就地完整闭环 · 全篇统一 `(M, K, N)` 矩阵维度记法）  
+> **文档状态**：Iter-1 v1.4 冻结详设（`3.1` 独立席位 Human-First LLD · 含客户高阶算子开发指南 + 四大核心子问题就地完整闭环 · 全篇统一 `(M, K, N)` 矩阵维度记法）  
 > **归属席位**：`3.1` NPU 算子库工程师（`sw/kernels/{__init__,base,registry,gemm_int8,vec_p1,test_p1_kernels}.py`）  
 > **上游锁定真源（SSOT）**：  
 > - 硬件指令集与 SKU 物理参数：[`arch/configs/npu_isa_v1.jsonc`](../../../arch/configs/npu_isa_v1.jsonc) · [`arch/configs/npu_sku_params.jsonc`](../../../arch/configs/npu_sku_params.jsonc) · [`arch/specs/npu_isa_v1.md`](../../../arch/specs/npu_isa_v1.md) · [`arch/configs/README.md`](../../../arch/configs/README.md)  
@@ -27,23 +27,23 @@
 
 ```mermaid
 flowchart LR
-    subgraph UP["上游 3.2b 冻结输入"]
-        TS["只读 TileSpec (宏块几何 / L1Slice / ACC / AGU)"]
-        SSOT["硬件派生 SSOT (CsrId / DType / PipeId / ONCHIP_ADDR_MAP)"]
+    subgraph UP["上游 3.2b 与硬件 SSOT"]
+        TS["只读 TileSpec<br/>几何边界 / L1Slice / AGU"]
+        SSOT["硬件派生 SSOT<br/>CsrId / PipeId / 地址表"]
     end
 
-    subgraph KRN["3.1 NPU 算子微内核库 (sw/kernels/)"]
-        REG["registry.py: emit_kernel(spec) 路由"]
-        PARSE["base.py: KernelExtraConfig 强类型解析"]
-        VAL["MicroKernelTemplate.validate(): 6 条数学不变量硬门禁"]
-        GEMM["gemm_int8.py: k_chunks=1/2/>=3 双缓冲 + PPU 融合"]
-        VEC["vec_p1.py: bias_add / relu / residual_add"]
-        PACK["pack_csr_* & 符号构建器: 零魔数 48-bit CSR 载荷组装"]
+    subgraph KRN["3.1 算子微内核库 (sw/kernels/)"]
+        REG["registry.py<br/>emit_kernel 路由"]
+        PARSE["base.py<br/>KernelExtraConfig 解析"]
+        VAL["validate() 门禁<br/>6 条数学不变量校验"]
+        GEMM["gemm_int8.py<br/>三分支双缓冲 + PPU 融合"]
+        VEC["vec_p1.py<br/>Bias / ReLU / ResAdd"]
+        PACK["pack_csr_* 构建器<br/>48-bit CSR 符号组装"]
     end
 
     subgraph DOWN["下游 3.2c 后端消费"]
-        KOPS["List[KernelOp] (块内 EVT 净零守恒 · 不含 HALT)"]
-        CG["3.2c: 跨块同步 + 向量时钟门禁 + SSOT 64b 编码 -> .npub"]
+        KOPS["符号指令流 KernelOp<br/>块内 EVT 净零守恒"]
+        CG["3.2c 代码生成<br/>跨块同步 + 64b 封装"]
     end
 
     TS --> REG --> PARSE --> VAL
@@ -52,6 +52,13 @@ flowchart LR
     VAL -->|"op_kind in vec_p1"| VEC --> PACK
     PACK --> KOPS --> CG
 ```
+
+**图 1-1：`3.1` 算子微内核库上下游单向契约与内部流水路由架构图**
+
+图 1-1 中各子模块的数据流转与边界职责拆解如下：
+- **上游冻结输入（`3.2b` + 硬件 SSOT）**：`3.2b` 签发只读 `TileSpec`（锁定宏块 `(M_t, K_t, N_t)` 几何、4-BG `L1Slice`、`acc_bank_id` 与 `@AGU` 槽位）；`sw/compiler/ir/npu_isa_v1.py` 提供由 `arch/configs/` 自动派生的 `CsrId`、`DType`、`PipeId` 与 `ONCHIP_ADDR_MAP` 零魔数枚举。
+- **`3.1` 微核五步内部流水**：① `registry.py` 按 `spec.op_kind` 通过 `emit_kernel(spec)` 分派模板实例；② `base.py` 将 `spec.extra` 一次性解析为不可变 `KernelExtraConfig`；③ `MicroKernelTemplate.validate()` 执行 6 条数学不变量硬门禁；④ 按算子类型进入 `gemm_int8.py`（`k_chunks = 1 / 2 / >=3` 双缓冲 + `PPU_STORE` 随路融合）或 `vec_p1.py`（`bias_add_int8 / relu_int8 / residual_add_int8`）；⑤ 调用 `pack_csr_*` 与符号构建器拼装 48-bit Shadow CSR 载荷。
+- **下游单向交付（`3.2c` 代码生成）**：输出不含末尾 `HALT`、且块内私有事件槽（矩阵槽 `0..4`、向量槽 `5, 13`）100% 满足动态 `#SET == #WAIT` 净零守恒的 `List[KernelOp]`，交由 `3.2c` 注入跨块同步（`EVT[6..12, 14]`）、通过 5 管道向量时钟静态安检并编码封装为 `.npub`。
 
 > **全篇矩阵维度记法统一约定**：为严格对齐硬件脉动点积阵列的物理几何 **`M0×K0×N0 = 16×8×16`**（计算 $C[M, N] = A[M, K] \times B[K, N]$，其中 $M$ 为输出行数、$K$ 为内积归约深度、$N$ 为输出通道列数），**本文档所有公式推导、分块元组、微块网格与走查算例一律按 `(M, K, N)` 顺序书写**——即软件 L1 宏块记为 `(M_t, K_t, N_t)`、单宏块内含硬件微块数记为 `(M_tiles, K_tiles, N_tiles)`。Python 冻结数据类 `TileSpec` 中各维度均通过具名字段（`m_tile`、`k_tile`、`n_tile`）显式读写，彻底杜绝位置参数混淆。
 
@@ -93,14 +100,23 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    S1["Step 1: 解读只读 TileSpec (宏块/有效边界/L1Slice/事件槽)"]
-    S2["Step 2: 继承 MicroKernelTemplate (实现 _validate_specific 与 emit)"]
-    S3["Step 3: 注册至 registry.py (挂载 KERNEL_REGISTRY 键值)"]
-    S4["Step 4: 静态事件守恒门禁 (verify_static_gates + 汇编往返)"]
-    S5["Step 5: 双轨硬件 0-ULP 签核 (PVModel == FP64 == Verilator RTL)"]
+    S1["Step 1: 解读 TileSpec<br/>几何边界 / L1Slice / 事件槽"]
+    S2["Step 2: 继承微核基类<br/>实现校验与 emit()"]
+    S3["Step 3: 注册路由表<br/>挂载 KERNEL_REGISTRY"]
+    S4["Step 4: 静态安全门禁<br/>事件守恒 + 64b 往返"]
+    S5["Step 5: 双轨硬件签核<br/>PV 与 RTL 0-ULP 对拍"]
 
     S1 --> S2 --> S3 --> S4 --> S5
 ```
+
+**图 2-1：客户自定义算子微核五步开发与双轨硬件签核流程**
+
+图 2-1 各开发阶段的核心动作与准出标准如下：
+- **Step 1（解读只读 `TileSpec`）**：从冻结派工单读取对齐宏块 `(m_tile, k_tile, n_tile)`、真实有效边界 `(m_valid, k_last_valid, n_valid)`、预分配片上 `L1Slice / ACC / @AGU` 与块内私有事件槽。
+- **Step 2（继承 `MicroKernelTemplate`）**：实现 `_validate_specific(spec, cfg)` 拦截算子专属非法资源配置，并在 `emit(spec)` 中用符号构建器组装块内指令序列（末尾不追加 `HALT`）。
+- **Step 3（注册至 `registry.py`）**：在 `KERNEL_REGISTRY` 挂载 `op_kind` 键值并在 `__init__.py` 导出，打通 `emit_kernel(spec)` 自动路由。
+- **Step 4（静态事件守恒门禁）**：拼接 `halt_op()` 后调用 `3.2c` `verify_static_gates`，验证 `final_events[0..15]` 全归 `0`、在途计数 `<= 15` 且 64-bit 汇编/反汇编无损双射。
+- **Step 5（双轨硬件 `0-ULP` 签核）**：接入 `4.2 Kernel QA` 验证 `PVModel == FP64/INT64 Golden == Verilator RTL (PHYS_K0=8 & PHYS_K0=2)` 逐字节 `0-ULP` 一致且尾块外 `0xA5` 哨兵零踩脏。
 
 ---
 
@@ -244,8 +260,10 @@ KERNEL_REGISTRY: Dict[str, MicroKernelTemplate] = {
    由 `3.2b` 站在全图视角分配 4-BG `L1Slice` 并决定跨层 Cascading（例如 2-Layer MLP 中间激活 `H[16, 64]` 直接驻留 `BG2: 0x1000`，使运行时片外激活池 **`arena_size = 0 B`**，省去 100% 中间层 DDR 读写往返）；`3.1` 只读消费 `TileSpec` 给定的地址与分块尺寸，专注把单块内的 `TMA_LD / MXU / PPU / VEC / TMA_ST` 编排到零气泡。当出现性能问题时，**DDR 带宽与 L1 容量问题找 `3.2b`，单算子 MFU 与指令气泡找 `3.1`**，权责边界一目了然。
 2. **零侵入扩展冻结契约（`KernelExtraConfig.from_tile_spec`）+ 符号化 `KernelOp` 输出**：  
    不向冻结的 `sw/compiler/ir/schedule_ir.py` 塞入数十个算子特化可选字段，而是在 `sw/kernels/base.py` 将 `spec.extra` 一次性解析为不可变 `@dataclass(frozen=True)` 对象 `KernelExtraConfig`——既保持跨团队冻结 IR **0 行修改**，又在微核入口获得 100% 静态类型与值域检查。同时微核只输出符号化 `KernelOp`，交由 `3.2c` 查 `npu_isa_v1.jsonc` 编码并统一消除跨块冗余 Shadow CSR 写。
-3. **“融合主干 + 独立正交向量微核”双轨并存（量化性能硬账）**：  
-   以 `64×64` INT8 全连接层后接 `Bias + ReLU + Residual` 为例：若拆成 4 个独立算子串行执行，每层需多跑 3 趟 L1 整块读写与 3 次跨管道同步排空，平白多耗 **`~800 cycles/Tile`**（吞吐跌落 `2.5×`）；而通过 `gemm_int8` 内建 `PPU_STORE` 随路融合，仅需 **`~275 cycles`** 且 **0 额外 L1 往返**。与此同时，当计算图出现 `ReLU((H·W2 + B2) + X)`（激活在残差加之后，逆向于硬件 `PPU` 固化的 `Act → ResAdd` 电路级序）时，只需在片上 L1 级联追加一次独立的 `relu_int8`（`VEC_MAX`，单块仅 `~32–256 cycles`，零 DDR 落盘），即可兼得硬件融合峰值性能与任意图拓扑的 100% 完备覆盖。
+3. **“融合主干 + 独立正交向量微核”双轨并存（基于 `npu_sku_params.jsonc` 的量化周期硬账）**：  
+   溯源 [`arch/configs/npu_sku_params.jsonc`](../../../arch/configs/npu_sku_params.jsonc) 中 `GEN1_4T` 物理规格（`M0×K0×N0 = 16×8×16`、`phys_k0 = 8`、`vec_lanes = 16`、`L1_LINE_BYTES = 32`、单口 `ACC` `512-bit = 64 B/cyc`），以宏块 `(M_t, K_t, N_t) = (64, 64, 64)`（微块网格 `4×8×4`，$N_{\text{out}} = 16$ 个 `16×16` 输出微块共 `4,096` 元素）后接 `Bias + ReLU + Residual` 为例代入闭式周期方程：
+   - **融合路径（`gemm_int8` 内建 `PPU_STORE`）**：`MXU_GEMM(acc_en=0)` 耗时 $4 + 8 + 15 \times \max(8, 16) + 16 + 2 = \mathbf{270\text{ cycles}}$，紧随其后的 `PPU_STORE`（预载 `2×4 = 8` 行 `Bias` + `16×16 = 256` 拍流式出站 + `3` 拍流水排空 = **`267 cycles`**）在 `ACC → L1` 单遍出站中一次完成偏置、定点缩放、激活与残差加，**0 额外 L1 往返**；
+   - **未融合拆分路径**：若拆成矩阵乘与 3 个独立 `16-lane` 向量微核串行执行，`bias_add_int8`（$64\text{ 行}\times 4\text{ 拍} + 2 = 258\text{ cycles}$）、`relu_int8`（$2 + 4096/16 = 258\text{ cycles}$）与 `residual_add_int8`（$2 + 4096/16 = 258\text{ cycles}$）将平白增加 **`3 × 258 = 774 cycles`** 的纯 `VEC` 执行周期（外加 3 次跨管道 `SET/WAIT_EVENT` 握手排空，合计多耗 **`~800 cycles/Tile`**）以及 **`9 × 4 KB = 36 KB`** 的冗余 `L1` 读写流量！与此同时，当计算图出现 `ReLU((H·W2 + B2) + X)`（激活在残差加之后，逆向于硬件 `PPU` 固化的 `Act → ResAdd` 电路级序）时，只需在片上 L1 级联追加一次独立的 `relu_int8`（`VEC_MAX`，`16×64` 块仅 $2 + 1024/16 = \mathbf{66\text{ cycles}}$，`64×64` 块仅 **`258 cycles`**，零 DDR 落盘），即可兼得硬件融合峰值性能与任意图拓扑的 100% 完备覆盖。
 
 ---
 
@@ -370,17 +388,17 @@ KERNEL_REGISTRY: Dict[str, MicroKernelTemplate] = {
 
 ```mermaid
 flowchart LR
-    subgraph L1_MEM["片上 256KB L1 (4-BG 无冲突分区)"]
-        A_BUF["BG0: 激活 A (Ping/Pong) · 行主序 [M_tiles*16, K_tiles*8]"]
-        B_BUF["BG1: 权重 B (Ping/Pong) · 6D分形 K_tiles*N_tiles x 128B"]
-        AUX_BUF["BG3: Bias(INT32) / Scale,ZP / Res"]
-        OUT_BUF["BG2: 输出 Out (INT8) · [M_tiles*16, N_tiles*16]"]
+    subgraph L1_MEM["片上 256 KB L1 四分区无冲突布局"]
+        A_BUF["BG0: 激活 A (Ping/Pong)<br/>2D 行主序 INT8"]
+        B_BUF["BG1: 权重 B (Ping/Pong)<br/>6D 分形 128 B/微块"]
+        AUX_BUF["BG3: 辅助参数区<br/>Bias / Scale,ZP / Res"]
+        OUT_BUF["BG2: 输出与级联区<br/>Out INT8 行主序"]
     end
 
-    subgraph EXEC["MXU -> ACC -> PPU 硬件流式融合通路"]
-        MXU_HW["1 条 MXU_GEMM: 硬件 FSM 流式吞吐 M_tiles*K_tiles*N_tiles 个 16x8x16 微块"]
-        ACC_HW["ACC_BANK0/1 (16KB): Tile-Major INT32 累加"]
-        PPU_HW["1 条 PPU_STORE: INT64 Bias -> RNE/RTZ 缩放+ZP -> Act/Clamp -> +Res -> INT8 Sat"]
+    subgraph EXEC["MXU - ACC - PPU 硬件流式融合通路"]
+        MXU_HW["MXU_GEMM 脉动阵列<br/>16x8x16 微块流式吞吐"]
+        ACC_HW["ACC_BANK0/1 (16 KB)<br/>Tile-Major INT32 累加"]
+        PPU_HW["PPU_STORE 融合出站<br/>偏置 + 定点缩放 + 激活 + 残差"]
     end
 
     A_BUF -->|"128 B/cyc"| MXU_HW
@@ -389,6 +407,13 @@ flowchart LR
     AUX_BUF --> PPU_HW
     PPU_HW --> OUT_BUF
 ```
+
+**图 4-1：4-BG 无冲突 `L1` 分区与 `MXU → ACC → PPU` 硬件流式融合数据通路**
+
+图 4-1 中片上存储分区与硬件流式执行通路的协同细节如下：
+- **4-BG 物理隔离零冲突供数**：左矩阵激活 `A` 驻留 `BG0`（行主序 `[M_tiles*16, K_tiles*8]`），右矩阵 6D 分形权重 `B` 驻留 `BG1`（共 `K_tiles*N_tiles` 个连续 `128 B` 分形微块），`MXU` 每拍同时从 `BG0` 与 `BG1` 各取 `128 B/cyc`（4 条 32B Line），物理 Bank 集合完全正交、零仲裁停顿。
+- **单指令微块遍历与 `ACC` 累加**：单条 `MXU_GEMM` 按 `CSR_MXU_SHAPE` 自动流式吞吐 $M_{\text{tiles}} \times K_{\text{tiles}} \times N_{\text{tiles}}$ 个 `16×8×16` 原子微块，在 `ACC_BANK0 (0xC000)` 或 `ACC_BANK1 (0xC800)`（单 Bank 上限 `16 KB`）内以 Tile-Major 排布完成 INT32 累加。
+- **`PPU_STORE` 五级算术随路出站**：单条 `PPU_STORE` 从 `ACC` 流式读出 INT32，并发从 `BG3` 读取 `INT32 Bias`、可选逐通道 `Scale/ZP` 与残差 `Res`，在 64-bit 中间位宽下一次性完成 `INT64 Bias 累加 → RNE/RTZ 定点乘缩 + ZP → Act/Clamp → +Res → INT8 饱和钳位`，结果直接落盘 `BG2` 输出/级联区。
 
 ---
 
@@ -456,6 +481,13 @@ sequenceDiagram
     PPU-->>ST: "SET EVT[3] (+1 P2S, 计=1)"
     ST->>ST: "WAIT EVT[3] (-1, 计=0) + TMA_STORE_2D -> DDR (EVT 全归 0)"
 ```
+
+**图 4-2：`gemm_int8`（`k_chunks >= 3`）五管道 Ping/Pong 双缓冲与 `EVT[0..4]` 并发握手时序图**
+
+图 4-2 三段式双缓冲流水的时间轴重叠与事件守恒要点如下：
+- **Prologue（预热填满双缓冲）**：`TMA_LD` 连续预取 `C0 → Ping` 与 `C1 → Pong`（累计置位 2 枚 `EVT[0]` RAW 令牌），`MXU` 消费第 1 枚 `EVT[0]` 启动 `C0 (acc_en=0)` 并在完成时发出第 1 枚 `EVT[1]` WAR 覆写许可。
+- **Steady `LOOP`（零气泡重叠主循环）**：`LOOP_END` 单拍同步翻转 4 个 L1 乒乓 `@AGU` 槽与步进 2 个外部偏移 `@AGU` 槽；每轮 `TMA_LD` 先消费 1 枚 `EVT[1]` 搬新块入旧缓冲，同时 `MXU` 消费 1 枚 `EVT[0]` 计算另一缓冲并补发 1 枚 `EVT[1]`，单轮耗时严格收敛于 $\max(T_{\text{tma\_ld}}, T_{\text{mxu}})$。
+- **Epilogue（残余信用排空与尾段并发）**：`TMA_LD` 首条指令以 `WAIT_EVENT(EVT[1])` 排空末轮 `MXU` 产出的最后 1 枚残余 WAR 令牌，随即异步加载 `Bias / Scale / ZP / Res` 入 `BG3`（置 `EVT[4]`），与 `MXU` 末块计算（置 `EVT[2]`）双车道并行；`PPU` 原子双等 `EVT[2]+EVT[4]` 流式出站，最后经 `EVT[3]` 交 `TMA_ST` 写回 DDR，退场时 `EVT[0..4]` 全归 `0`。
 
 **表 4-2：`k_chunks >= 3` 稳态双缓冲 6 槽 `@AGU0..5`（别名 `0xEF00..0xEF05`）配置与乒乓相位对齐表**
 
@@ -556,14 +588,21 @@ emit_aux_loads_ppu_store_and_optional_ddr_store()                  # Aux + PPU +
 
 ```mermaid
 flowchart LR
-    DDR_IN["外部 DDR 输入 A[M=13, K=67] · 紧凑行主序 (行距 67B)"]
-    TMA_IN["TMA_LOAD_2D 入站保护: rows=13, row_bytes=k_valid, zero_pad_en=1, pad_val=act_zp"]
-    L1_PAD["片上 L1 对齐宏块 [16, 72]: 无效区自动填 act_zp (配离线权重填 0 -> 内积零污染)"]
-    TMA_OUT["TMA_STORE_2D 出站裁边: rows=m_valid(13), row_bytes=n_valid(25), 驱动 AXI4 WSTRB"]
-    DDR_OUT["外部 DDR 输出 Out[13, 25]: 精确写 325B (第 326B 起 0xA5 哨兵完好无损)"]
+    DDR_IN["外部 DDR 输入 A (13x67)<br/>紧凑行主序 (行距 67 B)"]
+    TMA_IN["TMA_LOAD_2D 入站保护<br/>截断读 + 自动填 act_zp"]
+    L1_PAD["片上 L1 对齐块 (16x72)<br/>权重补 0 保证内积零污染"]
+    TMA_OUT["TMA_STORE_2D 出站裁边<br/>13x25 驱动 AXI4 WSTRB"]
+    DDR_OUT["外部 DDR 输出 (13x25)<br/>精确落盘 325 B 零越界"]
 
     DDR_IN --> TMA_IN --> L1_PAD --> TMA_OUT --> DDR_OUT
 ```
+
+**图 5-1：非 `16/8` 对齐尾块入站补零、片上对齐运算与出站 `WSTRB` 字节级裁边流程**
+
+图 5-1 以非对齐矩阵乘输入 `A[M=13, K=67]`、输出 `Out[M=13, N=25]` 为例，展示三段式边界保护闭环：
+- **入站精确截断与 `act_zp` 填充**：`TMA_LOAD_2D` 配置 `rows = m_valid (13)`、末块 `row_bytes = k_last_valid`，开启 `zero_pad_en = 1, pad_val = act_zp`，仅从紧凑行主序 DDR（`ext_stride_b = 67 B`）读取真实存在的有效字节，绝不越界读未分配页。
+- **片上对齐满速吞吐与内积零污染**：片上 `L1` 维持对齐宏块 `[16, 72]` 以匹配 `16×8×16` 脉动阵列；由于 `3.2b` 离线打包分形权重 `B` 时已将 $k \ge 67$ 的填充列置 `0`（对称权重 $w=0$），片上补齐区的无效乘积恒为 $a_{\text{pad}} \times 0 = 0$，累加器数值 `0` 偏差。
+- **出站字节级 `WSTRB` 裁边**：`TMA_STORE_2D` 配置 `rows = m_valid (13), row_bytes = n_valid (25), ext_stride_b = 25`，驱动 AXI4 写通道 `WSTRB` 字节掩码仅向外部 DDR 精确落盘 $13 \times 25 = 325\text{ B}$，第 `326` 字节起的 `0xA5` 哨兵区完好无损。
 
 **表 5-2：全场景非对齐尾块与极值边界软硬件联合防护矩阵**
 
@@ -628,6 +667,11 @@ flowchart LR
 | **`20`** | `WAIT_EVENT` | `{"dst_pipe_id": 3, "consume_en": 1}` | **`0x0014`** | `0x0000` | `0x0000` | `0x0000_0000_0000` | `PPU` 原子等待并同时消费 `EVT[2] + EVT[4]`（`0x0014 = (1<<2)+(1<<4)`） |
 | **`21`** | `PPU_STORE` | `{"out_dtype": 0, "bias_en": 1, "acc_is_fp32": 0}` | **`0x1000`** | `0xC000` | `0x1800` | `0x0000_0000_0000` | `ACC0 + B1` 重缩放 + `ReLU` 写出 `H` 驻留 `BG2: 0x1000`（退场全部 `EVT == 0`！） |
 
+**实例一周期/带宽溯源与片上驻留复用审计（锚定 [`arch/configs/npu_sku_params.jsonc`](../../../arch/configs/npu_sku_params.jsonc)）**：
+- **总线节拍与传输耗时溯源**：`GEN1_4T` 的 `axi_data_bits = 256`（即 $B_{\text{axi}} = 32\text{ B/cyc}$，`@ 1000 MHz` 单口峰值 `32 GB/s`），`KV260_ITER1_K2` 的 `axi_data_bits = 128`（即 $B_{\text{axi}} = 16\text{ B/cyc}$，`@ 100 MHz` 单口峰值 `1.6 GB/s`）。因此在实例一中，`op[07]` 搬入激活 `X`（$16 \times 64 = 1,024\text{ B}$）对应 `GEN1_4T` $1024/32 = 32$ 拍数据突发（`KV260` $1024/16 = 64$ 拍）；`op[10]` 搬入分形权重 `W1`（$32 \times 128 = 4,096\text{ B}$）对应 `GEN1_4T` $4096/32 = 128$ 拍（`KV260` $256$ 拍）；`op[18]` 搬入 `B1`（$4 \times 64 = 256\text{ B}$）仅需 `8 / 16` 拍，且在 `Pipe 0` 上与 `op[13]` `MXU_GEMM` 完全异步重叠。
+- **`MXU` 与 `PPU` 闭式拍数代入**：实例一微块网格 `(m_t, k_t, n_t) = (1, 8, 4)`（$N_{\text{out}} = 4$，`acc_en = 0`），代入满血流水闭式公式 $D_{\text{MXU}} = 4 + 8 F_K + (4 - 1)\times\max(8 F_K, 16) + 16 + 2$：在 `GEN1_4T`（`phys_k0=8`, $F_K=1$）下为 $4 + 8 + 3\times 16 + 18 = \mathbf{78\text{ cycles}}$；在 `KV260_ITER1_K2`（`phys_k0=2`, $F_K=4$）下为 $4 + 32 + 3\times 32 + 18 = \mathbf{150\text{ cycles}}$。`op[21]` `PPU_STORE` 耗时 $2\times 4\text{ (Bias 预载)} + 4\times 16\text{ (流式出站)} + 3 = \mathbf{75\text{ cycles}}$（满血 3 级流水目标；Iter-1 串行 RTL 标定态为逐行 4 拍）。
+- **片上数据常驻复用（Stationary Reuse & Cascading）兑现**：① `tiles[0]` 因 `out_to_ddr = False` 省略 `TMA_STORE_2D`，输出 `H[16, 64] = 1,024 B` 原地常驻 `BG2: 0x1000`，下一层 `tiles[1]` 设 `a_in_l1 = True` 直接跳过 `TMA_LOAD_2D(A)` 从 `0x1000` 直读，一进一出省去 **`2,048 B`** DDR 流量；② 同理，当大层沿列维 $N$ 切为多个宏块（`n_chunks > 1, k_chunks = 1`）时，首块加载 `A[M_t, K]` 入 `BG0` 后，后续 `n_chunk = 1 .. n_chunks-1` 均由 `3.2b` 置 `a_in_l1 = True`，本模板自动免除左矩阵 `A` 的重复 DDR 搬运，仅流式更换 `BG1` 中的权重列块 `B`。
+
 #### （3）实例二地标对照：非对齐三块双缓冲（`M=13, K=192, N=48` → 宏块 `(16, 64, 48)`，`k_chunks = 3`）
 
 当输入维度变为非对齐且需跨 3 个 K-Chunk 累加（`m_valid=13, n_valid=48, k_last_valid=64`，`a.pp_xor=0x0020`, `b.pp_xor=0x0080`, `out_to_ddr=True`）时，`GemmInt8Kernel.emit` 共生成 **`64` 条 `KernelOp`**（通过 `verify_static_gates` 测得 `max_loop_depth=1`、`max_in_flight_events={0..4: 1}`、终态 `final_events` 16 槽全 `0`），其区别于单块直通的四大关键地标指令如下：
@@ -665,19 +709,28 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    subgraph FA2["Iter-2B FlashAttention-2 双 Bank ACC 在线 Softmax 块内零落盘闭环"]
-        Q_L1["L1 常驻 Q_tile"]
-        KV_PP["L1 双缓冲 K_j / V_j"]
-        S_ACC["1. MXU_GEMM(Q * K_j^T) -> ACC_BANK0 (0xC000, acc_en=0)"]
-        S_L1["2. PPU_STORE -> L1_S + Causal Mask (-inf)"]
-        ONLINE["3. VEC_REDUCE(MAX/SUM, FP32) + VEC_SFU(EXP) 算 alpha 与 P_j + VEC_QUANT -> L1_P"]
-        RESCALE["4. j==0 直接 MXU(acc=0); j>0 执行 ACC_RESCALE(0xC800, alpha) + MXU(P_j*V_j -> 0xC800, acc=1)"]
-        NORM["5. 末轮 PPU_STORE(0xC800 -> L1_O) + VEC_SFU(RECIP 1/l) + VEC_MUL(row_bcast_en=1) -> TMA_ST"]
+    subgraph FA2["Iter-2B FlashAttention-2 双 ACC 块内闭环"]
+        Q_L1["L1 常驻 Q_tile<br/>免重复 DDR 搬运"]
+        KV_PP["L1 双缓冲 K_j / V_j<br/>Ping/Pong 流式预取"]
+        S_ACC["MXU 算注意力得分<br/>Q * K_j^T 写 ACC_BANK0"]
+        S_L1["PPU 出站至 L1_S<br/>叠加因果掩码"]
+        ONLINE["VEC 在线 Softmax<br/>求行缩放 alpha 与量化 P_j"]
+        RESCALE["ACC_BANK1 在线累加<br/>ACC_RESCALE + P_j * V_j"]
+        NORM["末轮出站归一化<br/>乘 1/l 后 TMA_ST 写回"]
     end
 
     Q_L1 --> S_ACC
     KV_PP --> S_ACC --> S_L1 --> ONLINE --> RESCALE --> NORM
 ```
+
+**图 6-1：Iter-2B `FlashAttention-2` 双 Bank `ACC` 在线 Softmax 块内零落盘闭环流程**
+
+图 6-1 中双累加器协同消除 $O(S^2)$ 注意力矩阵片外访存的五步执行机理如下：
+1. **分块注意力得分计算（`S_ACC`）**：`Q_tile` 常驻 `L1`，双缓冲流式灌入 `K_j / V_j`，由 `MXU_GEMM(Q * K_j^T)` 每次以 `acc_en = 0` 覆写 `ACC_BANK0 (0xC000)`。
+2. **掩码出站（`S_L1`）**：经 `PPU_STORE` 将当前块得分写至片上 `L1_S` 缓冲并叠加因果掩码（Causal Mask $-\infty$）。
+3. **在线统计量更新与重标定（`ONLINE`）**：`VEC_REDUCE(MAX/SUM, FP32)` 与 `VEC_SFU(EXP)` 更新运行期行最大值 $m_{\text{new}}$、行修正因子 $\alpha = \exp(m_{\text{old}} - m_{\text{new}})$ 与局部概率 $P_j$，再经 `VEC_QUANT` 落入 `L1_P`。
+4. **双 Bank 原地缩放累加（`RESCALE`）**：首块 `j == 0` 跳过 `ACC_RESCALE`，直接以 `MXU_GEMM(acc_en=0)` 初始化 `ACC_BANK1 (0xC800)`（防未初始化 SRAM 引发 `0 * NaN` 污染）；后续块 `j > 0` 先用 `ACC_RESCALE(0xC800, alpha)` 原地缩放历史未归一化输出 $\tilde{O}$，再以 `MXU_GEMM(P_j * V_j -> 0xC800, acc_en=1)` 累加当前块贡献。
+5. **终局归一化出站（`NORM`）**：全部 KV 块遍历完毕后，由 `PPU_STORE(0xC800 -> L1_O)` 导出至 `L1`，配合 `VEC_SFU(RECIP 1/l)` 与 `VEC_MUL(row_bcast_en=1)` 完成逐行归一化并经 `TMA_STORE_2D` 一次性写回 DDR。
 
 **表 6-4：`3.1` 算子微内核库后续迭代演进路线与核心微架构机制表**
 
