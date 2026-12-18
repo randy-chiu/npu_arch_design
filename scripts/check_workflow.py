@@ -154,18 +154,26 @@ def check_human_first_lld_quality(changed: set[str], errors: list[str]) -> None:
 
 
 def check_rendered_html_integrity(errors: list[str]) -> None:
-    """Ensure rendered HTML pages in build/docs_html/ do not contain unparsed Markdown pipe tables."""
+    """Ensure rendered HTML pages do not contain unparsed Markdown tables or HTML tag pollution inside Mermaid blocks."""
     html_root = ROOT / "build" / "docs_html"
     if not html_root.exists():
         return
     unparsed_table_re = re.compile(r"<p>\s*\|[^\n<]*\|\s*:?-+")
+    mermaid_block_re = re.compile(r'<div class="mermaid">(.*?)</div>', re.S)
     for hp in sorted(html_root.rglob("*.html")):
         txt = hp.read_text(encoding="utf-8", errors="ignore")
+        rel = hp.relative_to(ROOT).as_posix()
         if unparsed_table_re.search(txt):
-            rel = hp.relative_to(ROOT).as_posix()
             errors.append(
                 f"HTML Render Gate: '{rel}' contains an unparsed Markdown pipe table (<p>| ... | :-...). Re-run scripts/render_docs_html.py and check table syntax."
             )
+        for m in mermaid_block_re.finditer(txt):
+            mbody = m.group(1)
+            if "<a " in mbody or "</a>" in mbody or "<span" in mbody:
+                errors.append(
+                    f"HTML Mermaid Gate: '{rel}' has injected HTML tags inside <div class=\"mermaid\"> (breaks Mermaid parser)."
+                )
+                break
 
 
 def require(condition: bool, message: str, errors: list[str]) -> None:

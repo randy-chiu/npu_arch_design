@@ -135,6 +135,7 @@ _TERM_PATTERN = re.compile(
     r"(?<![A-Za-z0-9_])(" + "|".join(re.escape(t) for t, _, _ in _SORTED_TERMS) + r")(?![A-Za-z0-9_])"
 )
 _SKIP_TAGS = {"a", "code", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "script", "style", "figcaption", "var"}
+_VOID_TAGS = {"br", "hr", "img", "meta", "link", "input"}
 _HTML_TOKEN_RE = re.compile(r"(<[^>]+>)")
 
 
@@ -142,7 +143,7 @@ def autolink_glossary_terms(body_html: str, glossary_href: str) -> str:
     """Wrap glossary terms in plain HTML text nodes with clickable glossary anchor links + tooltips."""
     tokens = _HTML_TOKEN_RE.split(body_html)
     skip_depth = 0
-    tag_stack: list[str] = []
+    tag_stack: list[tuple[str, bool]] = []
     out: list[str] = []
 
     def _repl_term(m: re.Match[str]) -> str:
@@ -160,14 +161,19 @@ def autolink_glossary_terms(body_html: str, glossary_href: str) -> str:
             m_close = re.match(r"^<\s*/\s*([a-zA-Z0-9]+)\s*>$", tok)
             if m_open:
                 tname = m_open.group(1).lower()
-                if tname in _SKIP_TAGS:
-                    tag_stack.append(tname)
-                    skip_depth += 1
+                if tname not in _VOID_TAGS:
+                    is_skip = (tname in _SKIP_TAGS) or ('class="mermaid' in tok)
+                    tag_stack.append((tname, is_skip))
+                    if is_skip:
+                        skip_depth += 1
             elif m_close:
                 tname = m_close.group(1).lower()
-                if tname in _SKIP_TAGS and tag_stack and tag_stack[-1] == tname:
-                    tag_stack.pop()
-                    skip_depth = max(0, skip_depth - 1)
+                while tag_stack:
+                    top_tag, top_skip = tag_stack.pop()
+                    if top_skip:
+                        skip_depth = max(0, skip_depth - 1)
+                    if top_tag == tname:
+                        break
         else:
             if skip_depth == 0:
                 out.append(_TERM_PATTERN.sub(_repl_term, tok))
