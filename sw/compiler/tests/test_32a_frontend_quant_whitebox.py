@@ -1,13 +1,19 @@
 """White-box unit tests for 3.2a Frontend & Quantization (onnx_proto, onnx_importer, partitioner, graph_fusion, quantizer)."""
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import math
+import pathlib
 import struct
+import tempfile
 import unittest
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 from sw.compiler.backend.codegen import compile_onnx_to_npub
 from sw.compiler.backend.tiler import plan_tiling
+from sw.compiler.cli import main as cli_main
 from sw.compiler.frontend import (
     CapabilityTable,
     OnnxAttribute,
@@ -884,6 +890,411 @@ class Test32aQuantizerWhitebox(unittest.TestCase):
         with self.assertRaises(CompilerError) as c5:
             quantize_graph(fg, ds, [{"X": [0.1] * 16}], QuantConfig(round_mode="STOCH"))
         self.assertEqual(c5.exception.code, "E_MID_QUANT_OVERFLOW")
+
+        with self.assertRaises(CompilerError) as c6:
+            quantize_graph(fg, ds, [{"X": [0.1] * 16}], QuantConfig(calib_method="kl_entropy"))
+        self.assertEqual(c6.exception.code, "E_MID_QUANT_OVERFLOW")
+
+        for bad_pct in (0.5, 0.0, -0.25, 1.0001, float("nan"), float("inf")):
+            with self.assertRaises(CompilerError) as c_pct:
+                quantize_graph(fg, ds, [{"X": [0.1] * 16}], QuantConfig(calib_method="percentile", calib_percentile=bad_pct))
+            self.assertEqual(c_pct.exception.code, "E_MID_QUANT_OVERFLOW")
+
+    def test_calib_methods_minmax_vs_percentile_vs_mse_with_extreme_outlier(self) -> None:
+        """Compare minmax, percentile, and mse on [-1, 1] body + single extreme outlier 100.0."""
+        m, k, n = 16, 16, 16
+        total_elems = m * k  # 256 elements per batch
+        body = [((i % 201) - 100) / 100.0 for i in range(total_elems - 1)]
+        calib_with_spike = body + [100.0]
+        # 8 calibration batches (128 rows total): 7 clean [-1, 1] batches + 1 batch with single 100.0 spike
+        calib_batches = [{"X": _det_vals(total_elems, seed=200 + bi, scale=1.0)} for bi in range(7)] + [
+            {"X": calib_with_spike}
+        ]
+        all_body_x = [v for batch in calib_batches[:-1] for v in batch["X"]] + body
+
+        w = _det_vals(k * n, seed=91, scale=0.4)
+        b = _det_vals(n, seed=92, scale=0.05)
+        fg, ds = self._single_linear_graph(m, k, n, w, b)
+
+        def _snr_and_cos(ref: List[float], est: List[float]) -> Tuple[float, float]:
+            sig = sum(x * x for x in ref)
+            noise = sum((x - y) * (x - y) for x, y in zip(ref, est))
+            snr_db = 10.0 * math.log10(sig / max(noise, 1e-30))
+            dot = sum(x * y for x, y in zip(ref, est))
+            cos = dot / max(math.sqrt(sig * sum(y * y for y in est)), 1e-30)
+            return snr_db, cos
+
+        cfgs = {
+            "minmax": QuantConfig(calib_method="minmax"),
+            "percentile": QuantConfig(calib_method="percentile", calib_percentile=0.99),
+            "mse": QuantConfig(calib_method="mse"),
+        }
+        body_snr: Dict[str, float] = {}
+        body_cos: Dict[str, float] = {}
+        out_snr: Dict[str, float] = {}
+        out_cos: Dict[str, float] = {}
+
+        # Clean body-range test input in [-1.0, 1.0] for end-to-end Linear accuracy check
+        x_eval = _det_vals(total_elems, seed=93, scale=1.0)
+        y_fp64 = eval_graph_fp64(fg, ds, {"X": x_eval})["Y"]
+
+        for method, qcfg in cfgs.items():
+            qg, qd = quantize_graph(fg, ds, calib_batches, qcfg)
+            sx = qg.tensors["X"].quant.scale[0]
+            zx = qg.tensors["X"].quant.zero_point[0]
+            sy = qg.tensors["Y"].quant.scale[0]
+            zy = qg.tensors["Y"].quant.zero_point[0]
+
+            # 1) Activation body reconstruction fidelity (excluding the single 100.0 spike)
+            body_deq = [(max(-128, min(127, int(round(v / sx)) + zx)) - zx) * sx for v in all_body_x]
+            body_snr[method], body_cos[method] = _snr_and_cos(all_body_x, body_deq)
+
+            # 2) End-to-end quantized Linear layer output fidelity on clean [-1, 1] activation
+            x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_eval]
+            y_i8 = eval_graph_int8(qg, qd, {"X": x_q})["Y"]
+            y_deq = [(v - zy) * sy for v in y_i8]
+            out_snr[method], out_cos[method] = _snr_and_cos(y_fp64, y_deq)
+
+        # minmax scale is blown up by 100.0 -> poor body SNR (< 15 dB); mse & percentile preserve body (> 40 dB)
+        self.assertLess(body_snr["minmax"], 15.0)
+        self.assertGreater(body_snr["percentile"], body_snr["minmax"] + 25.0)
+        self.assertGreater(body_snr["mse"], body_snr["minmax"] + 25.0)
+        self.assertGreater(body_cos["percentile"], 0.9999)
+        self.assertGreater(body_cos["mse"], 0.9999)
+        self.assertGreater(body_cos["percentile"], body_cos["minmax"] + 0.03)
+        self.assertGreater(body_cos["mse"], body_cos["minmax"] + 0.03)
+
+        # End-to-end Linear output cosine & SNR also significantly better for mse and percentile vs minmax
+        self.assertGreater(out_snr["percentile"], out_snr["minmax"] + 20.0)
+        self.assertGreater(out_snr["mse"], out_snr["minmax"] + 20.0)
+        self.assertGreater(out_cos["percentile"], 0.998)
+        self.assertGreater(out_cos["mse"], 0.998)
+        self.assertGreater(out_cos["mse"], out_cos["minmax"] + 0.02)
+
+        # Asymmetric mode + single extreme spike: ensure 0.0 included in interval (no zero-point drift) & deterministic
+        pos_body = [0.1 + 0.9 * (i / (total_elems - 2)) for i in range(total_elems - 1)]
+        pos_spike = pos_body + [100.0]
+        qg_asym_pct, _ = quantize_graph(
+            fg, ds, [{"X": pos_spike}], QuantConfig(act_symmetric=False, calib_method="percentile", calib_percentile=0.99)
+        )
+        qg_asym_mse, _ = quantize_graph(
+            fg, ds, [{"X": pos_spike}], QuantConfig(act_symmetric=False, calib_method="mse")
+        )
+        qg_asym_mse2, _ = quantize_graph(
+            fg, ds, [{"X": pos_spike}], QuantConfig(act_symmetric=False, calib_method="mse")
+        )
+        self.assertEqual(qg_asym_mse.tensors["X"].quant, qg_asym_mse2.tensors["X"].quant)
+        for qg_a in (qg_asym_pct, qg_asym_mse):
+            s_a = qg_a.tensors["X"].quant.scale[0]
+            z_a = qg_a.tensors["X"].quant.zero_point[0]
+            # 0.0 must quantize to z_a so dequant(quant(0.0)) == 0.0 exact (zero drift!)
+            q_zero = max(-128, min(127, int(round(0.0 / s_a)) + z_a))
+            self.assertEqual((q_zero - z_a) * s_a, 0.0)
+            self.assertLess(s_a, 0.02)
+
+        # Small sample degradation check (1x1 tensor -> percentile smoothly degrades without error)
+        fg_1, ds_1 = self._single_linear_graph(1, 1, 1, [0.5])
+        qg_1, _ = quantize_graph(
+            fg_1, ds_1, [{"X": [2.0]}], QuantConfig(calib_method="percentile", calib_percentile=0.99)
+        )
+        self.assertAlmostEqual(qg_1.tensors["X"].quant.scale[0], 2.0 / 127.0, places=9)
+
+
+class Test32aQdqAndCliWhitebox(unittest.TestCase):
+    def _build_qat_qdq_mlp_onnx(self, residual: bool = False) -> bytes:
+        """Build a genuine QAT 2-layer ONNX model with QuantizeLinear / DequantizeLinear on activations, weights & bias."""
+        m, d_in, d_hid, d_out = 16, 16, 32, 16
+        sx, zx = (0.02, 0) if residual else (0.02, -12)
+        sh, zh = 0.015, -128
+        sy, zy = (0.02, 0) if residual else (0.04, 6)
+
+        # Layer 1: pre-quantized INT8 weights [N=32, K=16] + per-channel 1D DequantizeLinear(axis=0) + INT32 bias DQ
+        sw1 = [0.004 + 0.0002 * (i % 8) for i in range(d_hid)]
+        zw1 = [0] * d_hid
+        w1_i8 = [((i * 19 + 7) % 121) - 60 for i in range(d_hid * d_in)]
+        sb1 = [sx * s for s in sw1]
+        b1_i32 = [(i % 9) - 4 for i in range(d_hid)]
+
+        # Layer 2: FP32 weights [N=16, K=32] -> QuantizeLinear(axis=0) -> DequantizeLinear(axis=0)
+        sw2 = [0.005 + 0.0003 * (i % 5) for i in range(d_out)]
+        zw2 = [0] * d_out
+        w2_fp = [(((i * 13 + 3) % 81) - 40) * sw2[i // d_hid] for i in range(d_out * d_hid)]
+        b2_fp = [0.01 * ((i % 5) - 2) for i in range(d_out)]
+
+        gemm_tb1 = {"transB": OnnxAttribute("transB", ATTR_INT, i=1)}
+        ax0 = {"axis": OnnxAttribute("axis", ATTR_INT, i=0)}
+
+        nodes = [
+            OnnxNode("QuantizeLinear", ["X", "sx", "zx"], ["X_q"], name="q_x"),
+            OnnxNode("DequantizeLinear", ["X_q", "sx", "zx"], ["X_dq"], name="dq_x"),
+            OnnxNode("DequantizeLinear", ["W1_i8", "sw1", "zw1"], ["W1_dq"], name="dq_w1", attributes=dict(ax0)),
+            OnnxNode("DequantizeLinear", ["B1_i32", "sb1"], ["B1_dq"], name="dq_b1", attributes=dict(ax0)),
+            OnnxNode("Gemm", ["X_dq", "W1_dq", "B1_dq"], ["fc1_out"], name="fc1", attributes=dict(gemm_tb1)),
+            OnnxNode("Relu", ["fc1_out"], ["relu1_out"], name="relu1"),
+            OnnxNode("QuantizeLinear", ["relu1_out", "sh", "zh"], ["h_q"], name="q_h"),
+            OnnxNode("DequantizeLinear", ["h_q", "sh", "zh"], ["h_dq"], name="dq_h"),
+            OnnxNode("QuantizeLinear", ["W2_fp", "sw2", "zw2"], ["W2_q"], name="q_w2", attributes=dict(ax0)),
+            OnnxNode("DequantizeLinear", ["W2_q", "sw2", "zw2"], ["W2_dq"], name="dq_w2", attributes=dict(ax0)),
+            OnnxNode("Gemm", ["h_dq", "W2_dq", "B2_fp"], ["fc2_out"], name="fc2", attributes=dict(gemm_tb1)),
+        ]
+        if residual:
+            nodes.append(OnnxNode("Add", ["fc2_out", "X_dq"], ["res_out"], name="res_add"))
+            pre_y = "res_out"
+        else:
+            pre_y = "fc2_out"
+        nodes.extend(
+            [
+                OnnxNode("QuantizeLinear", [pre_y, "sy", "zy"], ["y_q"], name="q_y"),
+                OnnxNode("DequantizeLinear", ["y_q", "sy", "zy"], ["Y"], name="dq_y"),
+            ]
+        )
+
+        inits = [
+            OnnxTensor("sx", [], ONNX_DTYPE_FLOAT, [sx]),
+            OnnxTensor("zx", [], ONNX_DTYPE_INT8, [zx]),
+            OnnxTensor("sh", [1], ONNX_DTYPE_FLOAT, [sh]),
+            OnnxTensor("zh", [1], ONNX_DTYPE_INT8, [zh]),
+            OnnxTensor("sy", [], ONNX_DTYPE_FLOAT, [sy]),
+            OnnxTensor("zy", [], ONNX_DTYPE_INT8, [zy]),
+            OnnxTensor("W1_i8", [d_hid, d_in], ONNX_DTYPE_INT8, w1_i8),
+            OnnxTensor("sw1", [d_hid], ONNX_DTYPE_FLOAT, sw1),
+            OnnxTensor("zw1", [d_hid], ONNX_DTYPE_INT8, zw1),
+            OnnxTensor("B1_i32", [d_hid], ONNX_DTYPE_INT32, b1_i32),
+            OnnxTensor("sb1", [d_hid], ONNX_DTYPE_FLOAT, sb1),
+            OnnxTensor("W2_fp", [d_out, d_hid], ONNX_DTYPE_FLOAT, w2_fp),
+            OnnxTensor("sw2", [d_out], ONNX_DTYPE_FLOAT, sw2),
+            OnnxTensor("zw2", [d_out], ONNX_DTYPE_INT8, zw2),
+            OnnxTensor("B2_fp", [d_out], ONNX_DTYPE_FLOAT, b2_fp),
+        ]
+        g = OnnxGraph(
+            name="qat_qdq_mlp",
+            nodes=nodes,
+            initializers=inits,
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, d_in])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, d_out])],
+        )
+        return encode_onnx_model(OnnxModel(graph=g))
+
+    def test_qat_qdq_import_fold_preserve_scales_and_compile(self) -> None:
+        # 1) Non-residual asymmetric activation + per-channel weight QAT QDQ
+        qdq_blob = self._build_qat_qdq_mlp_onnx(residual=False)
+        gir, ds = import_onnx(qdq_blob)
+        self.assertEqual([n.op_type for n in gir.subgraphs[0].nodes], ["Linear", "Relu", "Linear"])
+        self.assertAlmostEqual(gir.tensors["X"].quant.scale[0], 0.02, places=6)
+        self.assertEqual(gir.tensors["X"].quant.zero_point[0], -12)
+        self.assertAlmostEqual(gir.tensors["relu1_out"].quant.scale[0], 0.015, places=6)
+        self.assertEqual(gir.tensors["relu1_out"].quant.zero_point[0], -128)
+        self.assertAlmostEqual(gir.tensors["Y"].quant.scale[0], 0.04, places=6)
+        self.assertEqual(gir.tensors["Y"].quant.zero_point[0], 6)
+
+        fg, fds = fuse_graph(gir, ds)
+        self.assertEqual(len(fg.subgraphs[0].nodes), 2)
+
+        # Pure QAT graph can quantize even with calib_inputs=[], AND keeps QDQ scales untouched when calib is given
+        qg_empty, _ = quantize_graph(fg, fds, [])
+        qg_cal, _ = quantize_graph(fg, fds, [{"X": [0.001] * 256}], QuantConfig(act_symmetric=True, calib_method="minmax"))
+        for qg in (qg_empty, qg_cal):
+            self.assertAlmostEqual(qg.tensors["X"].quant.scale[0], 0.02, places=6)
+            self.assertEqual(qg.tensors["X"].quant.zero_point[0], -12)
+            self.assertAlmostEqual(qg.tensors["relu1_out"].quant.scale[0], 0.015, places=6)
+            self.assertEqual(qg.tensors["relu1_out"].quant.zero_point[0], -128)
+            self.assertAlmostEqual(qg.tensors["Y"].quant.scale[0], 0.04, places=6)
+            self.assertEqual(qg.tensors["Y"].quant.zero_point[0], 6)
+
+        npub_blob, art = compile_onnx_to_npub(qdq_blob, [{"X": _det_vals(256, seed=11, scale=0.5)}])
+        self.assertTrue(art.gate_report.passed)
+        self.assertGreater(len(npub_blob), 128)
+
+        # 2) Residual QAT QDQ -> compiles cleanly with res_add_en=True and z_C == 0
+        qdq_res_blob = self._build_qat_qdq_mlp_onnx(residual=True)
+        _, art_res = compile_onnx_to_npub(qdq_res_blob, [])
+        self.assertTrue(art_res.gate_report.passed)
+        self.assertEqual(art_res.graph_ir.tensors["X"].quant.zero_point, (0,))
+        self.assertEqual(art_res.graph_ir.tensors["Y"].quant.zero_point, (0,))
+        self.assertTrue(art_res.graph_ir.subgraphs[0].nodes[1].attrs["res_add_en"])
+
+        # 3) Dynamic scale QuantizeLinear falls back to CPU; non-positive QDQ scale raises E_MID_QUANT_OVERFLOW
+        g_dyn_q = OnnxGraph(
+            name="dyn_q",
+            nodes=[OnnxNode("QuantizeLinear", ["X", "dyn_s"], ["Y"], name="q_dyn")],
+            inputs=[
+                OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [4, 8]),
+                OnnxValueInfo("dyn_s", ONNX_DTYPE_FLOAT, [1]),
+            ],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_INT8, [4, 8])],
+        )
+        gir_dq, _ = import_onnx(encode_onnx_model(OnnxModel(graph=g_dyn_q)))
+        self.assertEqual(gir_dq.subgraphs[0].target, "CPU")
+
+        g_bad_q = OnnxGraph(
+            name="bad_q_scale",
+            nodes=[OnnxNode("QuantizeLinear", ["X", "bad_s"], ["Y"], name="q_bad")],
+            initializers=[OnnxTensor("bad_s", [], ONNX_DTYPE_FLOAT, [-0.5])],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [4, 8])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_INT8, [4, 8])],
+        )
+        with self.assertRaises(CompilerError) as c_bad:
+            import_onnx(encode_onnx_model(OnnxModel(graph=g_bad_q)))
+        self.assertEqual(c_bad.exception.code, "E_MID_QUANT_OVERFLOW")
+
+    def test_cli_compile_all_quant_options_report_json_inspect_disasm_and_qdq(self) -> None:
+        m, d = 16, 32
+        mlp_blob = build_mlp_2layer_onnx(
+            m,
+            d,
+            d,
+            d,
+            _det_vals(d * d, 101, 0.15),
+            _det_vals(d, 102, 0.03),
+            _det_vals(d * d, 103, 0.15),
+            _det_vals(d, 104, 0.03),
+            residual=False,
+        )
+        qdq_blob = self._build_qat_qdq_mlp_onnx(residual=True)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            onnx_p = root / "mlp.onnx"
+            qdq_p = root / "qat_mlp.onnx"
+            onnx_p.write_bytes(mlp_blob)
+            qdq_p.write_bytes(qdq_blob)
+
+            # Write calibration JSON with nested 2D rows to verify flexible customer calib.json parsing
+            x_sample = [0.2 + abs(v) for v in _det_vals(m * d, 105, 1.0)]
+            x_2d = [x_sample[r * d : (r + 1) * d] for r in range(m)]
+            calib_p = root / "calib.json"
+            calib_p.write_text(json.dumps([{"X": x_2d}]), encoding="utf-8")
+
+            # 1) Compile with per_channel + asymmetric + percentile + RTZ + --report-json
+            npub_pc = root / "out" / "mlp_pc.npub"
+            rep_pc_p = root / "out" / "report_pc.json"
+            buf1 = io.StringIO()
+            with contextlib.redirect_stdout(buf1):
+                rc = cli_main(
+                    [
+                        "compile",
+                        str(onnx_p),
+                        "-o",
+                        str(npub_pc),
+                        "--sku",
+                        "GEN1_4T",
+                        "--wgt-quant",
+                        "per_channel",
+                        "--act-quant",
+                        "asymmetric",
+                        "--calib-method",
+                        "percentile",
+                        "--percentile",
+                        "0.995",
+                        "--round-mode",
+                        "RTZ",
+                        "--calib-json",
+                        str(calib_p),
+                        "--report-json",
+                        str(rep_pc_p),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertTrue(npub_pc.exists())
+            self.assertTrue(rep_pc_p.exists())
+            rep_pc = json.loads(rep_pc_p.read_text(encoding="utf-8"))
+            self.assertEqual(rep_pc["fused_node_count"], 2)
+            self.assertEqual(rep_pc["quant_config"]["weight_granularity"], "per_channel")
+            self.assertEqual(rep_pc["quant_config"]["act_quant"], "asymmetric")
+            self.assertFalse(rep_pc["quant_config"]["act_symmetric"])
+            self.assertEqual(rep_pc["quant_config"]["calib_method"], "percentile")
+            self.assertAlmostEqual(rep_pc["quant_config"]["calib_percentile"], 0.995)
+            self.assertEqual(rep_pc["quant_config"]["round_mode"], "RTZ")
+            self.assertEqual(len(rep_pc["layers"]), 2)
+            self.assertEqual(rep_pc["layers"][0]["quant_granularity"], "per_channel")
+            self.assertEqual(rep_pc["layers"][0]["num_channels"], d)
+            self.assertIn("shift_u8", rep_pc["layers"][0])
+            self.assertGreater(rep_pc["layers"][0]["scale_u16_max"], 0)
+            self.assertGreater(len(rep_pc["tiling"]), 0)
+            self.assertGreater(rep_pc["max_l1_lines"], 0)
+            self.assertGreater(rep_pc["total_insns"], 0)
+            self.assertEqual(rep_pc["crc32"]["status"], "VALID")
+
+            # 2) Compile with legacy --gran per_tensor + default mse + --sku KV260_ITER1_K2 + --report-json
+            npub_pt = root / "mlp_pt.npub"
+            rep_pt_p = root / "report_pt.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc_pt = cli_main(
+                    [
+                        "compile",
+                        str(onnx_p),
+                        "-o",
+                        str(npub_pt),
+                        "--sku",
+                        "KV260_ITER1_K2",
+                        "--gran",
+                        "per_tensor",
+                        "--report-json",
+                        str(rep_pt_p),
+                    ]
+                )
+            self.assertEqual(rc_pt, 0)
+            rep_pt = json.loads(rep_pt_p.read_text(encoding="utf-8"))
+            self.assertEqual(rep_pt["sku"], "KV260_ITER1_K2")
+            self.assertEqual(rep_pt["quant_config"]["calib_method"], "mse")
+            self.assertEqual(rep_pt["layers"][0]["quant_granularity"], "per_tensor")
+            self.assertIn("scale_u16", rep_pt["layers"][0])
+            self.assertIn("shift_u8", rep_pt["layers"][0])
+
+            # 3) Inspect human-readable & --json, plus corrupted CRC32 negative check
+            ins_txt = io.StringIO()
+            with contextlib.redirect_stdout(ins_txt):
+                rc_ins1 = cli_main(["inspect", str(npub_pc)])
+            self.assertEqual(rc_ins1, 0)
+            txt_out = ins_txt.getvalue()
+            for token in ("VALID", "v1.0", "req_cap_mask", "CmdStream", "WeightBlob", "ConstBlob", "Total Insns"):
+                self.assertIn(token, txt_out)
+
+            ins_js = io.StringIO()
+            with contextlib.redirect_stdout(ins_js):
+                rc_ins2 = cli_main(["inspect", str(npub_pc), "--json"])
+            self.assertEqual(rc_ins2, 0)
+            ins_data = json.loads(ins_js.getvalue())
+            self.assertEqual(ins_data["crc_status"], "VALID")
+            self.assertEqual(ins_data["isa_version"], "1.0")
+            self.assertEqual(ins_data["req_cap_mask"], "0x1")
+            self.assertIn("INT8", ins_data["req_cap_names"])
+            self.assertEqual(ins_data["total_bytes"], len(npub_pc.read_bytes()))
+            self.assertEqual(ins_data["total_insns"], rep_pc["total_insns"])
+            self.assertEqual(ins_data["arena_size"], rep_pc["arena_size"])
+            self.assertEqual(ins_data["sections"]["CmdStream"]["offset"], 128)
+            self.assertEqual(ins_data["sections"]["CmdStream"]["size"], rep_pc["total_insns"] * 8)
+
+            # Corrupt payload byte -> inspect must detect CRC32 failure and return exit code 1
+            corrupt_p = root / "corrupt.npub"
+            bad_bytes = bytearray(npub_pc.read_bytes())
+            bad_bytes[-1] ^= 0xFF
+            corrupt_p.write_bytes(bytes(bad_bytes))
+            bad_js = io.StringIO()
+            with contextlib.redirect_stdout(bad_js):
+                rc_bad = cli_main(["inspect", str(corrupt_p), "--json"])
+            self.assertEqual(rc_bad, 1)
+            self.assertEqual(json.loads(bad_js.getvalue())["crc_status"], "INVALID")
+
+            # 4) Disasm verification
+            dis_buf = io.StringIO()
+            with contextlib.redirect_stdout(dis_buf):
+                rc_dis = cli_main(["disasm", str(npub_pc)])
+            self.assertEqual(rc_dis, 0)
+            dis_lines = [ln for ln in dis_buf.getvalue().strip().splitlines() if ln]
+            self.assertEqual(len(dis_lines), 1 + rep_pc["total_insns"])
+            self.assertIn("HALT", dis_lines[-1])
+
+            # 5) End-to-end CLI compile + inspect on QAT QDQ ONNX model
+            qdq_npub = root / "qat_mlp.npub"
+            qdq_rep = root / "qat_report.json"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc_qdq = cli_main(["compile", str(qdq_p), "-o", str(qdq_npub), "--report-json", str(qdq_rep)])
+            self.assertEqual(rc_qdq, 0)
+            qdq_ins = io.StringIO()
+            with contextlib.redirect_stdout(qdq_ins):
+                self.assertEqual(cli_main(["inspect", str(qdq_npub), "--json"]), 0)
+            self.assertEqual(json.loads(qdq_ins.getvalue())["crc_status"], "VALID")
 
 
 if __name__ == "__main__":
