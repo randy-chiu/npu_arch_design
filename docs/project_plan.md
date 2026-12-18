@@ -2,7 +2,7 @@
 
 [TOC]
 
-Status: **Active / Reviewed（项目管理总入口 · Iter-1 Stage 1 全模块详设已过独立红队 `PASS` 冻结，正在 Google Antigravity Worktree 物理隔离下推进 Iter-1 Stage 2 编码与闭环验证）**
+Status: **Active / Reviewed（项目管理总入口 · Iter-1 G2-P1 仿真/综合/校准全量闭环 `PASS`（103/103 用例全绿、Yosys 0 Latch、CA 24/24 `<15%`），待实板执行 KV260 `WP-17b` 与启动 Iter-2A）**
 Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architecture_rationale_4t_20t.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
 ---
@@ -217,7 +217,8 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | **`2026-12`（G0 收口）** | PM + 架构团队 + 红队 | • 完成顶层架构、7 大竞品剖析、Roofline 推导与 `ISA v1.0` 39 条草案<br>• 完成 22 席编队、`agents/` 15 份角色手册、全新干净仓目录初始化与历史 v0 归档<br>• 统一 `M0×K0×N0 = 16×8×16` 记法与 `PHYS_K0=2/4` KV260 折叠方案 | 已闭环，转入 `Iter-0` |
 | **`2026-12-17`（Iter-0 / G1 冻结）** | 架构 `1.1–1.4` + PM + 红队 | • 冻结 `arch/configs/npu_isa_v1.jsonc`（39 条 ISA）与 `npu_sku_params.jsonc`（301 KB 精确 SRAM / 2,535 kGE 预算）<br>• 落地 `scripts/gen_ssot_headers.py` 一键生成 `.svh/.h/.py` 三语头文件（`ISA=8c353a80f6c3`, `SKU=8fd5f61f0c09`）<br>• 清理 `arch/specs/transformer/` 等历史遗留文件，保持零历史包袱干净仓 | 已签核过 `G1`，转入 `Iter-1` |
 | **`2026-12-17`（规则固化与 Iter-1 单干回退）** | PM + 用户 | • 将“人类可监控、Coding-Before-LLD、A vs B 决策留痕、策略不擅自作主、每轮分模块 LOC 统计、**绝对禁止 PM 一人包办 + Antigravity Worktree 物理隔离**”写入 Skill、`AGENTS.md`、`agents/README.md`、`0.1_project_manager.md`、`scripts/check_workflow.py` 与 `scripts/count_loc.py`<br>• 按用户要求，已彻底回退主 Agent 单上下文包办产出的 Iter-1 业务代码与详设，仓库恢复至 `Iter-0 / G1` 干净基线 | 已闭环，转入 `Iter-1 Stage 1` |
-| **`2026-12-18`（Iter-1 Stage 1 全模块详设冻结）** | PM + 5 独立 Worktree 团队 + `5.1` 红队 | • 并行拉起 5 个独立 Git Worktree 团队（`chip-rtl`、`sw-compiler`、`sw-runtime`、`verif-qa`、`ppa-ca`）落盘 7 份编码级详设（共 5,552 行）：`rtl/docs/p1_mas_pinlist.md`、`fpga/kv260/kv260_bringup_lld.md`、`sw/kernels/docs/p1_kernels_lld.md`、`sw/compiler/docs/p1_compiler_lld.md`、`sw/runtime/docs/p1_runtime_hal_lld.md`、`verif/docs/p1_verif_lld.md`、`verif/ca_model/p1_ca_model_lld.md`<br>• PM 裁决并锁定 19 条 Iter-1 P1 指令集、`PPU_STORE` Option A 精确舍入、`BG=line_addr[12:11]` L1 映射、单真源 `npu_sim_bridge.h` / `pv_worker.py` IPC / `npu_kv260.dtsi` 与闭式 `T_mxu` 周期公式<br>• 独立只读 `5.1 红队` 首轮拦截 **6 P0 + 6 P1 + 3 P2** 跨团队漏洞，全员在各自 Worktree 修订后复审 **`PASS`**（零目录越界、零越权编码），已合入 `main` | **下一步**：进入 **`Iter-1 Stage 2`**（Wave 2A 五团队并行编码自测 → 合入 `main` → Wave 2B 真 ONNX → `.npub` → Verilator `PV == Sim (K0=8 & K0=2)` 闭环 + `CA` `<15%` 校准） |
+| **`2026-12-18`（Iter-1 Stage 1 全模块详设冻结）** | PM + 5 独立 Worktree 团队 + `5.1` 红队 | • 并行拉起 5 个独立 Git Worktree 团队（`chip-rtl`、`sw-compiler`、`sw-runtime`、`verif-qa`、`ppa-ca`）落盘 7 份编码级详设（共 5,552 行）：`rtl/docs/p1_mas_pinlist.md`、`fpga/kv260/kv260_bringup_lld.md`、`sw/kernels/docs/p1_kernels_lld.md`、`sw/compiler/docs/p1_compiler_lld.md`、`sw/runtime/docs/p1_runtime_hal_lld.md`、`verif/docs/p1_verif_lld.md`、`verif/ca_model/p1_ca_model_lld.md`<br>• PM 裁决并锁定 19 条 Iter-1 P1 指令集、`PPU_STORE` Option A 精确舍入、`BG=line_addr[12:11]` L1 映射、单真源 `npu_sim_bridge.h` / `pv_worker.py` IPC / `npu_kv260.dtsi` 与闭式 `T_mxu` 周期公式<br>• 独立只读 `5.1 红队` 首轮拦截 **6 P0 + 6 P1 + 3 P2** 跨团队漏洞，全员在各自 Worktree 修订后复审 **`PASS`**（零目录越界、零越权编码），已合入 `main` | 已闭环，转入 `Iter-1 Stage 2` |
+| **`2026-12-18`（Iter-1 Stage 2 & Stage 3 闭环 · G2-P1 仿真/综合签核 `PASS`）** | PM + 5 独立 Worktree 团队 + `5.1` 红队 | • **Wave 2A（并行编码）**：5 团队独立 Worktree 共交付 110 个源码/测试文件（净增 `+23,702` 有效 LOC，冻结 SSOT 0 改动），全部合入 `main @ fd6e2f4`（0 冲突）；期间遭遇配额限流由 PM 动态调度模型无损续跑<br>• **Wave 2B（全栈联调与校准）**：**首次联调 0 跨栈业务 Bug**（仅修复 `verif/` 侧文件名与 AXI-Lite pre-posedge 采样 2 处测试桥接问题）；真 `.onnx → sw/compiler → .npub → libnpu_runtime_mac.a (strict_cache=1) → PVBackend == SimBackend(K0=8) == SimBackend(K0=2)` 0-ULP Bit-Exact，0 AXI 违例；`1.4 CA Model` 24/24 点校准 `<15%`（最大 `9.11%`、均值 `2.65%`），识别 `OPT-I2-01..06`<br>• **Stage 3（综合与红队终审）**：独立只读 `5.1 红队` 实机复跑 **103/103 用例全绿（0 失败 0 跳过）**、Verilator `--lint-only -Wall` 0 警告、Yosys 0 错误 0 Latch，出具 **`PASS`**（0 P0 / 0 P1 / 3 P2 留痕） | **下一步**：① 实板前清零 2 项 Pre-WP-17b P2（补齐 `npu_mlp_smoke` 可执行目标与 `inst_mem` 同步读 BRAM36 宏）；② 待用户确认 KV260 真机环境后跑通 `WP-17b`；③ 筹备启动 **`Iter-2A`（YOLOv8s）** |
 
 ### 5.2 每轮迭代结束后的量化复盘标准（一图还原 + 问题剖析 + 团队对比）
 
@@ -234,45 +235,64 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 4. **可验收的改进项与角色 Skill/Playbook 强制升级闭环**：
    - 每一条短板都必须转化为可检查的改进行动；**凡复盘识别出某团队/席位表现滞后、返工偏高或遗漏关键自检，必须把修订该团队的专属角色手册/Skill（`agents/<team>/<role>.md` 中的工作流、竞分要求、自检清单或禁止事项）作为强制改进对象之一**，同时视情补充 `check_workflow.py`/CI 静态门禁或调整下轮依赖，并在下一轮复盘开头核销生效。
 
-#### （1）迭代复盘标准可视化还原模板（每轮结束按实测数据填入）
+#### （1）Iter-1 实际投入分布与正向/联调/返工拆解图（2026-12-18 实测）
 
 ```mermaid
 xychart-beta
-    title "Iter-X 各工作包精力投入拆解模板（正向开发 / 联调排障 / 返工消耗，单位：相对投入点）"
-    x-axis ["架构/契约", "芯片RTL/集成", "FPGA上板", "算子/编译器", "Host驱动", "测试/验证"]
-    y-axis "精力投入（人时 / 轮次）" 0 --> 100
-    bar [0, 0, 0, 0, 0, 0]
+    title "Iter-1 各团队有效投入点分布（总计 100 点：正向开发 76% / 跨栈联调 14% / 红队返工 10%）"
+    x-axis ["1.4 CA模型", "2.1-2.3 芯片RTL+FPGA", "3.1-3.2 算子+编译器", "3.3 Host驱动", "4.1-4.4 验证QA", "5.1 红队+PM"]
+    y-axis "投入点（占比%）" 0 --> 35
+    bar [11, 29, 21, 12, 19, 8]
 ```
 
-*(注：正式迭代收官时由 PM 用本轮各独立 Agent 实测数据替换上述占位值，并同步补充按 6 大问题类型统计的占比与 Top-3 典型案例。)*
+> **投入结构解读**：全轮 **正向设计与编码占 76%**、**Wave 2B 跨栈联调与校准占 14%**、**Stage 1 红队返工占 10%**。由于 Stage 1 独立红队在写代码前就一次性拦截清零了 6 P0 + 6 P1 跨团队协议漏洞，Stage 2 Wave 2B **全栈首次合龙实现 0 业务代码返工（`rtl/`、`sw/` 零回归修改）**，将联调与返工黑洞压至极低水平。
 
-#### （2）每轮迭代问题分类统计与典型案例剖析表（`待每轮结束由 PM 填充`）
+#### （2）每轮迭代问题分类统计与典型案例剖析表
 
-**表 5-2：迭代问题分类统计与典型案例剖析骨架**
+**表 5-2：迭代问题分类统计与典型案例剖析台账**
 
 | 迭代节点 | 问题总数 | 主要问题类型与数量占比（6 类拆解） | Top-3 典型问题举例（现象 → 根因 → 耗时损失 → 防复发门禁） |
 | :--- | :---: | :--- | :--- |
 | **`Iter-0`（G1 冻结）** | 3 | 协议/参数口径 2（67%）、历史目录残留 1（33%） | 1. **L1/SRAM/逻辑预算多文档口径漂移** → 统一以 `npu_sku_params.jsonc` 为 SSOT（301 KB 精确 SRAM / 2,535 kGE）并纳入 `check_workflow.py`。<br>2. **仓库残留 `arch/specs/transformer/` 旧文** → 彻底清理，强化零历史包袱审查。 |
-| **`Iter-1`（MLP + 首次上板）** | `待统计` | `待 Iter-1 结束填充` | `待 Iter-1 结束填充` |
+| **`Iter-1`（MLP + KV260 打包）** | **20**<br>*(Stage 1 拦 15 + Wave 2B 拦 2 + Stage 3 P2 拦 3)* | ① 协议/契约歧义 **7（35%）**<br>② 微架构死锁/反压 **4（20%）**<br>③ 数值精度/量化 **1（5%）**<br>④ 环境与工具链 **3（15%）**<br>⑤ 跨团队接口漏同步 **2（10%）**<br>⑥ PPA/资源综合 **3（15%）** | 1. **Stage 1 红队前移拦截 6 P0 + 6 P1（如 `pv_worker.py` IPC 帧号/CLI 分歧、`npu_sim_bridge.h` 签名冲突、跨 Tile L1/ACC WAR 竞态、`RESET_DRAIN` 2b 状态截断、`T_mxu` 16 拍 ACC 写回误差）** → 根因：多团队并发撰写详设时对隐含默认行为（如 `l1_zp_addr==0`、512b ACC 写回带宽）各自假设 → 耗时损失：约 10% 返工修订 LLD（避免数小时代码返工） → 防复发：保留 Stage 1 强制单真源头文件/DTS 逐字对拍 + 5-pipe 向量时钟静态门禁。<br>2. **Wave 2B `npu_sim_bridge.cpp` AXI4-Lite 握手超时 + `RTL_SV_FILES` 文件名偏差** → 根因：盲写测试桥接在 `step_one_cycle()` 上升沿**之后**才采样 `*ready`（错过单拍接受窗口）且未对齐最终 `.sv` 文件名 → 耗时损失：约 4% 联调时间 → 防复发：已反写至 `agents/qa/4.1_hw_dv_engineer.md`（强制 pre-posedge 采样与 RTL 文件清单脚本校验）。<br>3. **Stage 3 红队发现 `core_frontend.sv` `inst_mem` 异步读被 Yosys 展开为 32,768 FF + KV260 `run_kv260_smoke.sh` 缺少 `npu_mlp_smoke` 可执行目标** → 根因：RTL 虽加 `ram_style="block"` 却在异步读+复位块中写数组；Runtime 仅构建 `.a` 库未产出板端 CLI 工具 → 耗时损失：无阻塞（记入 Pre-WP-17b P2 清单） → 防复发：已反写至 `agents/chip/2.1_rtl_module_designer.md`（强制检查 Yosys `Replacing memory with list of registers` 告警为 0）与 `agents/sw/3.3_host_runtime_driver_engineer.md`（交付板端工具必须闭环到可执行产物）。 |
 | **`Iter-2A`（视觉 YOLOv8s）** | `待统计` | `同上 6 类量化占比` | `待 Iter-2A 结束举例填充` |
 | **`Iter-2B`（LLM 3B + 4T PPA）** | `待统计` | `同上 6 类量化占比` | `待 Iter-2B 结束举例填充` |
 | **`Iter-3A/3B`（KV260 + 20T）** | `待统计` | `同上 6 类量化占比` | `待 Iter-3 结束举例填充` |
 
-#### （3）团队/席位量化表现对比与改进闭环表（`待每轮结束由 PM 填充`）
+#### （3）团队/席位量化表现对比与改进闭环表
 
 **表 5-3：分迭代团队/席位表现横向对比（领先 vs. 滞后）与改进跟踪台账**
 
 | 迭代节点 | 表现领先团队/席位<br>（按期率 / 一次过审率 / 亮点） | 相对滞后团队/席位<br>（返工次数 / 阻塞耗时 / 短板根因） | 精力投入占比异常点<br>（正向 vs. 联调 vs. 返工） | 固化改进措施<br>（含 `agents/` Skill 修订 + CI 门禁 · 责任人 · 核销节点） |
-| :--- | :---: | :---: | :---: | :---: |
+| :--- | :---: | :---: | :---: | :--- |
 | **`Iter-0`** | **`1.2` 芯片微架构 & ISA**：SSOT 双 JSONC + `gen_ssot_headers.py` 一次性通过校验 | **PM（初期）**：未在 `project_plan.md` 中用大白话讲透自动生成 `.svh/.h/.py` 的用途 | 正向 88% / 返工 12% | 在 `project_plan.md` 补齐大白话解释段；所有参数收敛到 SSOT（已核销） |
-| **`Iter-1`** | `待 Iter-1 结束由 PM 按各独立 Agent 实绩量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
+| **`Iter-1`** | **① `5.1` 独立红队**：Stage 1 精准拦截 6 P0+6 P1、Stage 3 实机复跑 103/103 用例并抓出 `inst_mem` 32K FF 展开与 KV260 CLI 缺失（拦截率 100%）。<br>**② `3.1–3.2` 算子与编译器** & **`1.4` PPA/CA**：Wave 2A/2B 零业务 Bug、自研纯 Python `.onnx` Protobuf + 5-pipe 向量时钟竞争检测；CA 24/24 点均值误差 `2.65%` 且精准产出 `OPT-I2-01..06` | **① `2.1–2.3` 芯片 RTL**（Wave 2A 耗时最长且留 1 项 P2）：未检查 Yosys `Replacing memory` 告警致 `inst_mem` 展开为 32K FF，且 Iter-1 功能态 FSM 吞吐距 4T 流水目标差 `2.92x–3.71x`。<br>**② `3.3` Host 驱动 & `4.4` 板端脚本**：Stage 1 初期未与 `4.1` 对齐 IPC/ABI（1 次 LLD 返工），且 `Makefile` 仅产 `.a` 未产 `run_kv260_smoke.sh` 所需的 `npu_mlp_smoke` 二进制 | 正向 76% / 联调 14% / 返工 10%（另受并发模型 429 限流影响，由 PM 错峰调度化解） | 1. **已修订 `agents/chip/2.1_rtl_module_designer.md`**：新增 Yosys 零 `Replacing memory with list of registers` 告警门禁 + 同步读 SRAM 宏规范（责任人：`chip-rtl`，核销：Pre-WP-17b / Iter-2A）。<br>2. **已修订 `agents/sw/3.3_host_runtime_driver_engineer.md`**：新增板端验收脚本必须链接真实可构建 CLI/SO 产物 + `udmabuf` sysfs 互斥锁门禁（责任人：`sw-runtime`，核销：Pre-WP-17b / Iter-2A）。<br>3. **已修订 `agents/qa/4.1_hw_dv_engineer.md`**：新增 Verilator AXI 握手 pre-posedge 采样铁律与跨层脚本真实调用校验（责任人：`verif-qa`，核销：Iter-2A）。<br>4. **已修订 `scripts/check_workflow.py`**：允许 `sw/*/docs/*.md` 与 `rtl/docs/*.md` 同口径通过工作流文档门禁（已核销）。 |
 | **`Iter-2A`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
 | **`Iter-2B`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
 | **`Iter-3A/3B`** | `待 PM 量化填充` | `待 PM 量化填充` | `待填充` | `待填充` |
 
 #### （4）每轮迭代各模块代码量（LOC）与文档行数统计表（由 `python3 scripts/count_loc.py` 实测生成）
 
-*(注：每轮 Iter 收口时由 PM 运行 `python3 scripts/count_loc.py` 自动输出并登记 RTL、算子、编译器、Runtime、PV/CA 与全部测试模块的有效代码行与文档行数，严禁手工估算。)*
+**表 5-4：`Iter-1` 收口分模块有效代码行（LOC）与文档行数实测表（`main @ 52f7edb`，较 `Iter-0` 基线 `3,061 LOC / 2,879 文档行` 净增 `+23,702 LOC / +4,896 文档行`）**
+
+| 模块 | 代码文件数 | 有效代码行 (LOC) | 文档文件数 | 有效文档行 |
+| :--- | :---: | :---: | :---: | :---: |
+| 1. Arch & SSOT (`arch/`) | 2 | 331 | 3 | 563 |
+| 2. Chip RTL (`rtl/`) | 17 | 4,923 | 1 | 734 |
+| 3. FPGA Bring-up (`fpga/`) | 4 | 189 | 1 | 301 |
+| 4. NPU Kernels (`sw/kernels/`) | 6 | 1,610 | 1 | 522 |
+| 5. Compiler IR (`sw/compiler/ir/`) | 8 | 612 | 0 | 0 |
+| 6. Compiler Frontend/Midend | 8 | 1,538 | 0 | 0 |
+| 7. Compiler Backend, CLI & LLD | 11 | 2,079 | 1 | 547 |
+| 8. Host Runtime & HAL (`sw/runtime/`) | 18 | 3,700 | 1 | 897 |
+| 9. PV Model (`verif/pv_model/`) | 8 | 2,176 | 0 | 0 |
+| 10. CA Model (`verif/ca_model/`) | 10 | 3,488 | 2 | 999 |
+| 11. HW DV & Verilator SimBackend | 10 | 1,826 | 0 | 0 |
+| 12. Kernel/Compiler/E2E QA & Verif LLD | 16 | 2,290 | 1 | 895 |
+| 13. Tooling & CI (`scripts/`) | 6 | 1,624 | 0 | 0 |
+| 14. Master Docs & Playbooks (`docs/`, `agents/`) | 0 | 0 | 29 | 2,215 |
+| Other | 2 | 377 | 2 | 102 |
+| **合计** | **126** | **26,763** | **42** | **7,775** |
 
 ---
 
