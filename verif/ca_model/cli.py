@@ -18,6 +18,7 @@ if str(_REPO_ROOT) not in sys.path:
 from verif.ca_model.npu_ca_model import (
     CaModel,
     PRESET_ASIC_GEN1_4T,
+    PRESET_ITER1_RTL_CALIBRATED,
     PRESET_ITER1_VERILATOR,
     PRESET_KV260_BOARD,
     RtlPerfSnapshot,
@@ -26,6 +27,7 @@ from verif.ca_model.npu_ca_model import (
 
 _PRESETS = {
     "verilator": PRESET_ITER1_VERILATOR,
+    "rtl_cal": PRESET_ITER1_RTL_CALIBRATED,
     "asic": PRESET_ASIC_GEN1_4T,
     "kv260": PRESET_KV260_BOARD,
 }
