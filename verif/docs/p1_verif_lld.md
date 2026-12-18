@@ -36,8 +36,7 @@ verif/
 │   └── test_pv_model.py                # PV Model 自测单测（python3 -m unittest）
 ├── ut/                                 # [4.1 HW DV] 7 大硬件子模块 L1 纯 C++ Verilator UT + xsim 冒烟
 │   ├── common/
-│   │   ├── npu_sim_bridge.h            # [联签 ABI] 3.3 SimBackend <-> 4.1 Verilator 桥接头文件
-│   │   ├── npu_sim_bridge.cpp          # Verilator Vnpu_top 驱动 + 稀疏 48b AXI4 Slave + AXI4-Lite Master
+│   │   ├── npu_sim_bridge.cpp          # Verilator Vnpu_top 驱动 + 稀疏 48b AXI4 Slave（通过 -Isw/runtime/hal 引用唯一真源 npu_sim_bridge.h）
 │   │   └── axi4_protocol_checker.hpp   # 内联 C++ AMBA AXI4 协议检查器（等价 ZipCPU faxi 核心规则）
 │   ├── ut_global_csu.cpp               # TC-HW-CSU-*
 │   ├── ut_core_frontend.cpp            # TC-HW-FE-*
@@ -279,24 +278,25 @@ class PVModel:
 | **`AGU_STEP`** | `(0x1, 0x03)` | `[2:0] slot`, `[4:3] lvl`, `[5] rsvd(0)` | `DST=step[31:16]`, `SRC0=step[15:0]`, `SRC1=rsvd(0)` | `flags[5]!=0` 或 `src1!=0` |
 | **`CFG_SETI`** | `(0x2, 0x00)` | `[5:0] csr_id` | `[47:0] imm48` | `csr_id in 0x00..0x07`（Host 独占）或 `csr_id` 未定义或该 CSR 保留位非零 |
 | **`MOVI`** | `(0x2, 0x02)` | `[0] is_fp16_low`, `[5:1] rsvd(0)` | `DST=sreg(0xF004..0xF0FF)`, `SRC0=imm[31:16]`, `SRC1=imm[15:0]` | `flags[5:1]!=0` 或 `DST not in [0xF004,0xF0FF]` 或 (`is_fp16_low=1` 且 `src0!=0`) |
-| **`TMA_LOAD_2D`** | `(0x4, 0x00)` | `[2:0] base_id`, `[3] use_agu_ext`, `[4] bcast_en`, `[5] zero_pad_en` | `DST=l1_or_lut(@AGU)`; `use_agu=1`: `SRC0=@AGU_ext, SRC1=0`; `use_agu=0`: `{SRC0,SRC1}=ext_off32` | `use_agu_ext==1` 且 (`src1!=0` 或 `src0 not in [0xEF00,0xEF07]`)；Gen-1 单核下 `bcast_en` 退化为普通本地 Load（不报错） |
+| **`TMA_LOAD_2D`** | `(0x4, 0x00)` | `[2:0] base_id`, `[3] use_agu_ext`, `[4] bcast_en`, `[5] zero_pad_en` | `DST=l1_or_lut(@AGU)`; `use_agu=1`: `SRC0=@AGU_ext, SRC1=0`; `use_agu=0`: `{SRC0,SRC1}=ext_off32` | `use_agu_ext==1` 且 (`src1!=0` 或 `src0 not in [0xEF00,0xEF07]`)；Iter-1 `bcast_en==1` 一律触发 `IRQ_ILLEGAL_INSN`（`#23 P0-4`） |
 | **`TMA_STORE_2D`** | `(0x5, 0x00)` | `[2:0] base_id`, `[3] use_agu_ext`, `[4] clip_en`, `[5] rsvd(0)` | `use_agu=1`: `DST=@AGU_ext, SRC0=0`; `use_agu=0`: `{DST,SRC0}=ext_off32`; `SRC1=l1_src(@AGU)` | `flags[5]!=0` 或 (`use_agu_ext==1` 且 (`src0!=0` 或 `dst not in [0xEF00,0xEF07]`)) |
 | **`TMA_COPY_L1`** | `(0x5, 0x02)` | `[0] mode_2d`, `[5:1] rsvd(0)` | `DST=l1_dst(@AGU)`, `SRC0=l1_src(@AGU)`, `SRC1=line_cnt(1D) / src_stride(2D)` | `flags[5:1]!=0` |
-| **`MXU_GEMM`** | `(0x6, 0x00)` | `[3:0] act_dtype`, `[4] acc_en`, `[5] wgt_same_as_act` | `DST=acc_dst(@AGU)`, `SRC0=l1_a(@AGU)`, `SRC1=l1_b(@AGU)` | Iter-1：`act_dtype != INT8(0)` 或 (`wgt_same_as_act==0` 且 `CSR_MXU_SHAPE.wgt_dtype != INT8(0)`) 或 `sparse==1` 或 `gemv_fold==1` |
-| **`PPU_STORE`** | `(0x7, 0x00)` | `[3:0] out_dtype`, `[4] bias_en`, `[5] acc_is_fp32` | `DST=l1_dst(@AGU)`, `SRC0=acc_src(@AGU)`, `SRC1=l1_bias(@AGU)` | Iter-1：`out_dtype != INT8(0)` 或 `acc_is_fp32 == 1` 或 `CSR_QUANT.scale_is_fp16 == 1` 或 `gran == 2(PerGroup)` 或 (`res_add_en==1` 且 `CSR_PPU_ATTR.res_dtype != INT8(0)`) |
+| **`MXU_GEMM`** | `(0x6, 0x00)` | `[3:0] act_dtype`, `[4] acc_en`, `[5] wgt_same_as_act` | `DST=acc_dst(@AGU)`, `SRC0=l1_a(@AGU)`, `SRC1=l1_b(@AGU)` | Iter-1：`act_dtype != INT8(0)` 或 (`wgt_same_as_act==0` 且 `CSR_MXU_SHAPE.wgt_dtype != INT8(0)`)（`sparse`/`gemv_fold` 已在 `CFG_SETI` 译码期拦截） |
+| **`PPU_STORE`** | `(0x7, 0x00)` | `[3:0] out_dtype`, `[4] bias_en`, `[5] acc_is_fp32` | `DST=l1_dst(@AGU)`, `SRC0=acc_src(@AGU)`, `SRC1=l1_bias(@AGU)` | Iter-1 仅允许 `out_dtype == INT8(0)` 且 `acc_is_fp32 == 0` 且 (`res_add_en==0` 或 `CSR_PPU_ATTR.res_dtype == INT8(0)`)（`scale_is_fp16`/`gran>=2`/`shift_amt>47` 已在 `CFG_SETI` 译码期拦截） |
 | **`VEC_ADD/SUB/MUL`** | `(0x8, 0x00..0x02)` | `[3:0] dtype`, `[4] src1_scalar`, `[5] sat_en` | `DST/SRC0/SRC1 = l1_or_sreg(@AGU)` | Iter-1：`dtype not in {INT8(0), INT32(3)}`；写 `S0..S3` 或 `>0xF0FF`；`src1_scalar==1` 且解析后 `SRC1 not in [0xF000,0xF0FF]` |
 | **`VEC_MAX`** | `(0x8, 0x04)` | `[3:0] dtype`, `[4] src1_scalar`, `[5] rsvd(0)` | `DST/SRC0/SRC1 = l1_or_sreg(@AGU)` | `flags[5]!=0` 或 Iter-1 `dtype not in {INT8(0), INT32(3)}`；写 `S0..S3`；`src1_scalar==1` 且解析后 `SRC1 not in [0xF000,0xF0FF]` |
 | *`VEC_FMA/CAST/REDUCE/SFU`* | `(0x8/0x9)` | 见 `npu_isa_v1.md` §5.28/34/37/39 | 见规范 | `iter1_p1_profile=True` 时一律触发 `IRQ_ILLEGAL_INSN` |
 
-**各 P1 CSR 的保留位零校验表（`CFG_SETI` 写入时检查）**：
-- `CSR_EXT_BASE_0..7`（`0x00..0x07`）：Core 不可写 → 立即 `IRQ_ILLEGAL_INSN`。
-- `CSR_QUANT_0..3`（`0x08..0x0B`）：`[47:43]` 必须为 0；`[41:40] gran` 不得为 `3`；`[39:32] shift_amt` 不得 `> 47`（在 `PPU_STORE` 执行时触发 `IRQ_ILLEGAL_INSN`）。
-- `CSR_POSTOP_0..3`（`0x0C..0x0F`）：`[47:38]` 必须为 0；`[34:32] act_type` 不得 `>= 4`；`[36:35] round_mode` 仅允许 `0 (RNE)` 或 `1 (RTZ)`（`2 (STOCH)` 与 `3 (INHERIT)` 在 `CSR_POSTOP` 中一律触发 `IRQ_ILLEGAL_INSN`）。
-- `CSR_EXT_AXI_ATTR`（`0x10`）：`[47:24]` 必须为 0。
-- `CSR_WGT_DEQUANT`（`0x11`）：`[47:41]` 必须为 0。
-- `CSR_TMA_LD_ATTR`（`0x1A`）：`[47:5]` 必须为 0。
-- `CSR_TMA_ST_ATTR`（`0x22`）：`[47:4]` 必须为 0。
-- `CSR_PPU_ATTR`（`0x29`）：`[11:4]` 必须为 0。
+**各 P1 CSR 的译码期保留位与 Iter-1 特性门控检查表（`CFG_SETI` 译码期立即校验，与 `chip-rtl` `#23 P0-4` 逐位一致）**：
+- `CSR_EXT_BASE_0..7`（`0x00..0x07`）：Core 不可写 → `CFG_SETI` 立即 `IRQ_ILLEGAL_INSN`。
+- `CSR_QUANT_0..3`（`0x08..0x0B`）：`[47:43] != 0` 或（Iter-1：`[42] scale_is_fp16 == 1` 或 `[41:40] gran >= 2` 或 `[39:32] shift_amt > 47`）→ **`CFG_SETI` 当拍触发 `IRQ_ILLEGAL_INSN`**。
+- `CSR_POSTOP_0..3`（`0x0C..0x0F`）：`[47:38] != 0` 或 `[36:35] round_mode >= 2` 或 `[34:32] act_type >= 4` → `CFG_SETI` 当拍触发 `IRQ_ILLEGAL_INSN`。
+- `CSR_EXT_AXI_ATTR`（`0x10`）：`[47:24] != 0` → `IRQ_ILLEGAL_INSN`。
+- `CSR_WGT_DEQUANT`（`0x11`）：`[47:41] != 0` → `IRQ_ILLEGAL_INSN`。
+- `CSR_TMA_LD_ATTR`（`0x1A`）：`[47:5] != 0` 或 Iter-1 `[4] sparse_24_en == 1` → **`CFG_SETI` 当拍触发 `IRQ_ILLEGAL_INSN`**。
+- `CSR_TMA_ST_ATTR`（`0x22`）：`[47:4] != 0` → `IRQ_ILLEGAL_INSN`。
+- `CSR_MXU_SHAPE`（`0x28`）：Iter-1 `[47] sparse == 1` 或 `[46] gemv_fold == 1` → **`CFG_SETI` 当拍触发 `IRQ_ILLEGAL_INSN`**。
+- `CSR_PPU_ATTR`（`0x29`）：`[11:4] != 0` → `IRQ_ILLEGAL_INSN`。
 - 未定义槽位（`0x14..0x17`, `0x1E..0x1F`, `0x23..0x27`, `0x2A..0x2F`, `0x31..0x3F`）或 Iter-1 未开放的 P2/P3 槽（`0x12..0x13`, `0x1B..0x1D` 当 `iter1_p1_profile=True`）：触发 `IRQ_ILLEGAL_INSN`。
 
 ### 2.4 5 管道异步执行模型与逐条位精确伪码（Item 2b）
@@ -305,8 +305,12 @@ class PVModel:
 
 ```python
 def execute_program(core: PvCoreState, ddr: PvMemoryModel) -> PvRunResult:
-    # Doorbell 自动清零（ISA §3.5 规则 1）
-    core.clear_per_job_state()  # EVT[0..15]=0, loops[0..3].active=False, agu[0..7]=0, v_mask=0
+    # Doorbell 自动清零（ISA §3.5 规则 1 + #23 P0-5 同步 p1_mas_pinlist.md §2.2 复位值）:
+    #   1) EVT[0..15]=0, loops[0..3].active=False, agu[0..7]=0, v_mask=0
+    #   2) Shadow CSR (G1..G6) 复位: CSR_POSTOP_0..3 (0x0C..0x0F) = 0x0000_007F_FF80 (clamp=[-128,+127]),
+    #      其余全部 G1..G6 CSR 复位为 0x0000_0000_0000（G0 CSR_EXT_BASE_0..7 保持 Host 写入值不变）
+    core.clear_per_job_state()
+    core.reset_shadow_csrs_g1_g6()
     core.state = CoreState.RUN
     core.pc = 0
     core.halted_fetch = False
@@ -394,21 +398,23 @@ def execute_program(core: PvCoreState, ddr: PvMemoryModel) -> PvRunResult:
     return core.raise_fault(IRQ_WDT_TIMEOUT, core.pc)
 ```
 
+> **中途异常在途管道语义（`#22 P2-2`）**：一旦 Issue 级或任意执行管道触发 `raise_fault(irq_bit, fault_pc)`，前端立即停取指（`halted_fetch = True`），`pipe_q[0..4]` 中尚未退休的后续未执行微操作立即丢弃（不产生后续副效应），但对应真实硬件契约下任何已发出的在途 AXI Burst 均已完成 `R/BRESP` 排空，随后锁存 `CSU_CORE_STATUS = {FAULT(3), fault_pc}` 与 `CSU_IRQ_STATUS |= (1 << irq_bit)`，等待 Host 调用 `CSU_SOFT_RESET` 恢复至 `IDLE(0)`。
+
 #### （2）控制类指令位精确语义（`LOOP` / `AGU` / `CFG` / `MOVI`）
 
 - **`LOOP_BEGIN(lvl, dyn_sreg_cnt, dst, end_pc_off)`**：
   - 若 `loops[lvl].active == True` → `IRQ_LOOP_STACK_ERR`。
-  - 若 `dyn_sreg_cnt == 1`：`cnt = core.read_sreg(dst) & 0xFFFF`（读取 `S0..S255` 低 16 位）；否则 `cnt = dst`。
+  - 若 `dyn_sreg_cnt == 1`：校验 `dst ∈ [0xF000, 0xF0FF]`（否则 `IRQ_ILLEGAL_INSN`），`cnt = core.read_sreg(dst) & 0xFFFF`；否则 `cnt = dst`。
   - 若 `cnt == 0`：`pc = pc + 1 + end_pc_off`（直接跳过循环体与 `LOOP_END`，不激活 `loops[lvl]`）。
-  - 否则：`loops[lvl] = LoopFrame(active=True, start_pc=pc + 1, init_cnt=cnt, cur_cnt=cnt)`，`pc += 1`。
+  - 否则：`loops[lvl] = LoopFrame(active=True, start_pc=pc + 1, init_cnt=cnt, cur_cnt=cnt)`；**嵌套循环 `@AGU` 入口快照（`#23 P1-1`）**：对每个 `s in 0..7`，若 `agu[s].reset_on_exit and agu[s].reset_lvl == lvl`，执行 `agu[s].init_saved = agu[s].base_acc`；随后 `pc += 1`。
 - **`LOOP_END(lvl, agu_update_mask)`**：
   - 若 `loops[lvl].active == False` → `IRQ_LOOP_STACK_ERR`。
   - 若 `loops[lvl].cur_cnt > 1`：
     - `loops[lvl].cur_cnt -= 1`
     - 对每个 `s in 0..7`，若 `(agu_update_mask >> s) & 1`：
       - `a = agu[s]`
-      - 若 `a.mode == 0` (`EXT_32B`)：`a.base_acc = (a.base_acc + a.steps[lvl]) & 0xFFFF_FFFF`
-      - 若 `a.mode == 1` (`L1_16B`)：`a.base_acc = (a.base_acc + a.steps[lvl]) & 0xFFFF`
+      - 若 `a.mode == 0` (`EXT_32B`)：`a.base_acc = (a.base_acc + a.steps[lvl]) & 0xFFFF_FFFF`（32-bit 有符号步长）
+      - 若 `a.mode == 1` (`L1_16B`)：`a.base_acc = (a.base_acc + (a.steps[lvl] & 0xFFFF)) & 0xFFFF`（取 `steps[lvl]` 低 16-bit 二进制补码步长，`#22 P2-2` 彻底解耦 `AGU_INIT`/`AGU_STEP` 顺序）
       - 若 `(a.pp_lvl_mask >> lvl) & 1`：`a.pp_phase ^= 1`
     - `pc = loops[lvl].start_pc`（0 气泡回跳）。
   - 若 `loops[lvl].cur_cnt == 1`：
@@ -419,11 +425,9 @@ def execute_program(core: PvCoreState, ddr: PvMemoryModel) -> PvRunResult:
   - `pp_lvl_mask = src1 & 0xF`，`reset_lvl = (src1 >> 4) & 0x3`。
   - `mode == 0 (EXT)`：`init_val = ((dst << 16) | src0) & 0xFFFF_FFFF`，`pp_xor = 0`。
   - `mode == 1 (L1)`：`init_val = src0 & 0xFFFF`，`pp_xor = dst & 0xFFFF`。
-  - 设置 `agu[slot].mode=mode, base_acc=init_val, init_saved=init_val, pp_xor=pp_xor, pp_phase=0, pp_lvl_mask=pp_lvl_mask, reset_on_exit=reset_on_exit, reset_lvl=reset_lvl`（保留已配置的 `steps` 或清零？注意按 ISA §5.8 习惯 `AGU_INIT` 在 `AGU_STEP` 之前调用，不强制清除 `steps`，门铃清零已置 0）。
+  - 设置 `agu[slot].mode=mode, base_acc=init_val, init_saved=init_val, pp_xor=pp_xor, pp_phase=0, pp_lvl_mask=pp_lvl_mask, reset_on_exit=reset_on_exit, reset_lvl=reset_lvl`（保留已配置的 `steps`，与 `AGU_STEP` 顺序无关）。
 - **`AGU_STEP(slot, lvl, dst, src0)`**：
-  - `raw32 = (dst << 16) | src0`
-  - 若 `agu[slot].mode == 0`：`steps[lvl] = raw32 - (1 << 32) if (raw32 & 0x8000_0000) else raw32`（32-bit 有符号补码）。
-  - 若 `agu[slot].mode == 1`：`raw16 = src0 & 0xFFFF`；`steps[lvl] = raw16 - (1 << 16) if (raw16 & 0x8000) else raw16`（16-bit 有符号补码）。
+  - 无条件存储原始 32-bit 有符号补码步长：`raw32 = (dst << 16) | src0`; `agu[slot].steps[lvl] = raw32 - (1 << 32) if (raw32 & 0x8000_0000) else raw32`；在 `LOOP_END` 时按 `agu[slot].mode` 决定取全 32b 还是低 16b 截断（`#22 P2-2`）。
 
 #### （3）访存类指令位精确语义（`TMA_LOAD_2D` / `TMA_STORE_2D` / `TMA_COPY_L1`）
 
@@ -450,7 +454,7 @@ def execute_program(core: PvCoreState, ddr: PvMemoryModel) -> PvRunResult:
     - 追加 `(current_epoch_id, ea, data)` 到 `epoch_write_log`。
 - **`TMA_COPY_L1`**：
   - `mode_2d == 0`：`line_cnt = src1`；校验源/目 `[dst, dst+line_cnt)` 与 `[src0, src0+line_cnt)` 均在物理 L1 内；先整体读入临时 `bytes` 再写入目标（防同块重叠拷贝方向歧义）。
-  - `mode_2d == 1`：读 `CSR_TMA_ST_SHAPE(rows, row_bytes)`、`dst_stride = CSR_TMA_ST_STRIDE[15:0]`、`src_stride = src1`；逐行校验 L1 边界并拷贝 `row_bytes` 字节。
+  - `mode_2d == 1`（`#23 P1-5` 锁定）：读 `CSR_TMA_ST_SHAPE(rows, row_bytes)`、`dst_stride = CSR_TMA_ST_STRIDE[15:0]`、`src_stride = src1`；逐行校验 L1 边界并**仅精确写入有效字节 `[0 .. row_bytes - 1]`**，每行末 Line 的尾字节 `[row_bytes .. row_lines*32 - 1]` 按硬件精确 `wstrb` 屏蔽保持原值不变。
 
 #### （4）计算与后处理位精确公式（`MXU_GEMM` / `PPU_STORE` / `VEC_*`）
 
@@ -524,7 +528,7 @@ def execute_program(core: PvCoreState, ddr: PvMemoryModel) -> PvRunResult:
       acc_i32: int,
       bias_i32: int,        # bias_en==0 时为 0
       scale_u16: int,       # 0..65535
-      shift_u8: int,        # 0..47（>47 触发 IRQ_ILLEGAL_INSN）
+      shift_u8: int,        # 0..47（已在 CFG_SETI 译码期门控，>47 触发 IRQ_ILLEGAL_INSN）
       zp_i16: int,          # -32768..32767
       round_mode: int,      # 0=RNE, 1=RTZ
       act_type: int,        # 0=NONE, 1=RELU, 2=CLAMP, 3=RELU6
@@ -564,41 +568,43 @@ def execute_program(core: PvCoreState, ddr: PvMemoryModel) -> PvRunResult:
 - **`VEC_ADD / VEC_SUB / VEC_MUL / VEC_MAX`（Iter-1 支持 `INT8` 与 `INT32`）**：
   - 标量退化判据：若 `dst ∈ [0xF004, 0xF0FF]`（写 `S0..S3` 或 `>0xF0FF` 触发 `IRQ_ILLEGAL_INSN`），则 `rows` 与 `vec_len` 均退化为 `1`（1-lane 标量模式，操作 32-bit 有符号整数；若源操作数在 L1，读取其首元素，支撑 `docs/software_design_master.md` §3.3 的 `VEC_ADD(S_k, S0, L1_ctrl_line)`）。
   - 向量模式（`dst ∈ [0x0000, l1_lines-1]`）：遍历 `r in range(rows)`、`c in range(vec_len)`：
-    - 元素字节宽 `eb = 1`（INT8）或 `4`（INT32）；行步长 `stride_B = row_stride_lines * 32`（若 `row_stride_lines == 0` 取 `ceil(vec_len * eb / 32) * 32`）。
+    - 元素字节宽 `eb = 1`（INT8）或 `4`（INT32）；有效行步长（`#23 P1-3` 锁定）`eff_stride_lines = row_stride_lines if row_stride_lines != 0 else math.ceil(vec_len * eb / 32)`，`stride_B = eff_stride_lines * 32`。
     - `a = read_elem(src0, r, c)`（若 `src0 ∈ [0xF000, 0xF0FF]` 则广播该标量，`S0=0`）。
-    - `b` 读取规则：若 `src1_scalar == 1` 且 `src1 ∈ [0xF000, 0xF0FF]` 广播标量；若 `row_bcast_en == 1` 且 `src1` 在 L1，则第 `r` 行广播 `src1[r]`；否则按 `(r, c)` 逐元素读。
+    - `b` 读取规则：若 `src1_scalar == 1`（已在译码期校验 `src1 ∈ [0xF000, 0xF0FF]`）广播标量；若 `row_bcast_en == 1` 且 `src1` 在 L1（`#23 P1-4` 锁定），则第 `r` 行从**紧凑 1D 字节偏移 `src1 * 32 + r * eb`** 读取 `SRC1[r]` 广播给该行全部 `c`（同步校验 `[src1, src1 + ceil(rows * eb / 32))` ⊆ 物理 L1）；否则按 `(r, c)` 逐元素读。
     - 运算：
       - `VEC_ADD`: `res = a + b`；`sat_en=1` 饱和至 `[min_v, max_v]`，`sat_en=0` 按 `eb` 位宽二进制补码截断回绕。
       - `VEC_SUB`: `res = a - b`（同上饱和/回绕）。
       - `VEC_MUL`: `res = a * b`（同上饱和/回绕）。
       - `VEC_MAX`: `res = a if a >= b else b`。
 
-### 2.5 `PVBackend` 常驻 Worker 协议规范（`verif/pv_model/pv_worker.py`，与 `@sw-runtime` 联签 `#11/#13/#15`）
+### 2.5 `PVBackend` 常驻 Worker 协议规范（`verif/pv_model/pv_worker.py`，与 `@sw-runtime` 及 `#23 P0-1` 逐字节锁定）
 
-`sw/runtime/hal/pv_backend.c` 在 `open()` 时 `fork/exec` 启动 `python3 -m verif.pv_model.pv_worker`，通过匿名管道（`stdin/stdout`）收发二进制定长帧，数据缓冲区通过 POSIX 共享内存（`shm_open` + `mmap`）零拷贝共享：
+`sw/runtime/hal/pv_backend.c` 在 `open()` 时创建单一连续 POSIX 共享 `mmap` 后备文件并通过 `fork/exec` 启动常驻 Worker：
+```text
+python3 verif/pv_model/pv_worker.py --shm <file_path> --shm-size <bytes> --iter1-p1
+```
+Worker 启动后一次性 `open(<file_path>, O_RDWR)` + `mmap(<bytes>)`，通过匿名管道（`stdin/stdout`）收发二进制定长帧（无 `MAP_SHM`/`UNMAP_SHM` 往返消息；每次 `SUBMIT_JOB` 内联携带活跃 DMA 区域表，彻底规避 macOS 31B `shm_open` 路径限制并最小化 IPC 往返）：
 
-**表 2-2：`pv_worker.py` 帧格式与消息协议（Little-Endian）**
+**表 2-2：`pv_worker.py` 帧格式与消息协议（Little-Endian，与 `p1_runtime_hal_lld.md` 逐字节一致）**
 
 | 字段 / 消息类型 | `msg_type` (`uint32`) | Request Payload 结构 | Response Payload 结构 |
 | :--- | :---: | :--- | :--- |
 | **通用帧头（8B）** | `<II` | `msg_type: u32`, `payload_len: u32` | `msg_type \| 0x8000_0000: u32`, `payload_len: u32` |
 | **`MSG_QUERY_CAPS`** | `0x0001` | 空（`len=0`） | `<iIQIIII`：`status(i32), isa_ver(u32), cap_mask(u64), sku_geom(u32), num_cores(u32), l1_kb(u32), l2_kb(u32)`（32B） |
-| **`MSG_MAP_SHM`** | `0x0002` | `<QQQII` + `path_bytes`：`dma_paddr48(u64), size_bytes(u64), shm_offset(u64), flags(u32: bit0=0 文件路径 open+mmap 跨 macOS/Linux 无 31B 限制, bit0=1 shm_open), path_len(u32)` + UTF-8 路径 | `<i`：`status(i32)`（`0=NPU_OK`） |
-| **`MSG_UNMAP_SHM`** | `0x0003` | `<Q`：`dma_paddr48(u64)` | `<i`：`status(i32)` |
-| **`MSG_SUBMIT_JOB`** | `0x0004` | `<IQII8Q`：`core_mask(u32), cmd_paddr(u64), cmd_len_bytes(u32), timeout_ms(u32), ext_base[8](8×u64)`（84B） | `<iQ5IIII`：`status(i32), total_cycles(u64), pipe_busy[5](5×u32), comp_code(u32), irq_status(u32), fault_pc(u32)`（44B） |
-| **`MSG_SOFT_RESET`** | `0x0005` | `<I`：`core_mask(u32)`（`0x8000_0000` 表示全局复位） | `<i`：`status(i32)` |
-| **`MSG_SHUTDOWN`** | `0x00FF` | 空（`len=0`） | `<i`：`status(i32)` 后正常退出码 0 |
+| **`MSG_SUBMIT_JOB`** | `0x0002` | `88 + 24*N` B：固定头 `<IQII8QI`（`core_mask(u32), cmd_paddr(u64), cmd_len(u32), timeout_ms(u32), ext_base[8](8×u64), num_regions(u32)`）+ `N` 条 `<QQQ`（`dma_paddr(u64), size_bytes(u64), shm_offset(u64)`） | `<iQ5IIII`：`status(i32), total_cycles(u64), pipe_busy[5](5×u32), comp_code(u32), irq_status(u32), fault_pc(u32)`（44B） |
+| **`MSG_SOFT_RESET`** | `0x0003` | `<I`（4B）：`0x8000_0000 = GLOBAL_RST`，`bits[3:0] = CORE_RST_MASK` | `<i`（4B）：`status(i32)` |
+| **`MSG_SHUTDOWN`** | `0x0004` | 空（`len=0`） | `<i`（4B）：`status(i32)` 后正常退出码 0 |
 
 ---
 
 ## 三、 `4.1` HW DV：`SimBackend` 桥接 ABI、L1 7 模块 UT、L2 ISG+SCB 与 `xsim` 计划
 
-### 3.1 `SimBackend` 冻结 C ABI（`verif/ut/common/npu_sim_bridge.h`，联签 `#11/#13/#15`）
+### 3.1 `SimBackend` 冻结 C ABI（唯一真源 `sw/runtime/hal/npu_sim_bridge.h`，`#23 P0-2` 逐字锁定）
 
-RTL（`rtl/`）保持 **100% 纯可综合 SystemVerilog（零 DPI-C）**；`verif/ut/common/npu_sim_bridge.cpp` 编译链接 Verilator 生成的 `Vnpu_top`（分别产出 `libnpu_sim_k8.a` 与 `libnpu_sim_k2.a`），通过以下 C ABI 供 `3.3 sw/runtime/hal/sim_backend.cpp` 与 `4.1/4.4` C++ 回归驱动共享：
+RTL（`rtl/`）保持 **100% 纯可综合 SystemVerilog（零 DPI-C）**；Stage 2 全仓仅保留唯一头文件 **`sw/runtime/hal/npu_sim_bridge.h`**（`verif/ut/common/npu_sim_bridge.cpp` 编译时通过 `-Isw/runtime/hal` 直接 `#include "npu_sim_bridge.h"`，杜绝双头漂移），分别编译链接 `Vnpu_top` 产出 `libnpu_sim_k8.a` 与 `libnpu_sim_k2.a`：
 
 ```c
-/* verif/ut/common/npu_sim_bridge.h — Co-signed between 4.1 HW DV and 3.3 Host Runtime */
+/* sw/runtime/hal/npu_sim_bridge.h — Single Canonical ABI (3.3 SimBackend <-> 4.1 Verilator) */
 #ifndef NPU_SIM_BRIDGE_H
 #define NPU_SIM_BRIDGE_H
 
@@ -610,36 +616,38 @@ extern "C" {
 #endif
 
 /* AXI4 response codes (matching AMBA AXI4 RRESP / BRESP) */
-#define NPU_AXI_RESP_OKAY   0
-#define NPU_AXI_RESP_SLVERR 2
-#define NPU_AXI_RESP_DECERR 3
+#define NPU_SIM_AXI_OKAY    0
+#define NPU_SIM_AXI_SLVERR  2
+#define NPU_SIM_AXI_DECERR  3
 
 /* Contiguous byte-span callbacks: Verilator AXI slave decomposes WSTRB before calling wr. */
-typedef int (*npu_sim_ddr_read_fn)(void *user_ctx, uint64_t paddr48, uint8_t *dst, size_t len);
-typedef int (*npu_sim_ddr_write_fn)(void *user_ctx, uint64_t paddr48, const uint8_t *src, size_t len);
-
+typedef int  (*npu_sim_ddr_read_fn)(void *user_ctx, uint64_t paddr48, uint8_t *dst, size_t len);
+typedef int  (*npu_sim_ddr_write_fn)(void *user_ctx, uint64_t paddr48, const uint8_t *src, size_t len);
 /* Optional write-completion hook for L2 Epoch Scoreboard (fired on AXI B-channel handshake). */
 typedef void (*npu_sim_bresp_hook_fn)(void *user_ctx, uint64_t paddr48, const uint8_t *data, size_t len);
 
-/* cfg string: comma-separated k=v, e.g. "phys_k0=8,fst=/tmp/wave.fst,seed=42,axi_check=1"
- * npu_sim_create automatically runs an initial 4-cycle active-low rst_n=0 sequence. */
-int  npu_sim_create(const char *cfg, void **out_h);
-void npu_sim_destroy(void *h);
+/* Unified cfg keys: phys_k0=<8|2>,fst=<path>,seed=<u32>,max_stall=<u32>,axi_check=<0|1>
+ * Runs initial 4-cycle active-low rst_n=0 reset sequence before returning. */
+int      npu_sim_create(const char *cfg, void **out_h);
+void     npu_sim_destroy(void *h);
 
-void npu_sim_register_mem_cbs(void *h, void *user_ctx,
-                              npu_sim_ddr_read_fn rd, npu_sim_ddr_write_fn wr);
-void npu_sim_register_bresp_hook(void *h, void *user_ctx, npu_sim_bresp_hook_fn hook);
+/* Returns 0 on success, -1 (NPU_ERR_INVALID_ARG) on NULL handle/callback. */
+int      npu_sim_register_mem_cbs(void *h, void *user_ctx,
+                                  npu_sim_ddr_read_fn rd, npu_sim_ddr_write_fn wr);
+int      npu_sim_register_bresp_hook(void *h, void *user_ctx, npu_sim_bresp_hook_fn hook);
 
-/* AXI4-Lite Master helpers driving Global CSU MMIO */
-int  npu_sim_mmio_write32(void *h, uint32_t offset, uint32_t val);
-int  npu_sim_mmio_read32(void *h, uint32_t offset, uint32_t *out_val);
+/* AXI4-Lite Master helpers driving Global CSU MMIO (0=OK, -1=invalid arg, -6=AXI err) */
+int      npu_sim_mmio_write32(void *h, uint32_t offset, uint32_t val);
+int      npu_sim_mmio_read32(void *h, uint32_t offset, uint32_t *out_val);
 
-/* Clock stepping & IRQ wait: returns 0 when irq_out==1 (*out_irq=1), or -5 (NPU_ERR_TIMEOUT) on max_cycles */
-int  npu_sim_step_cycles(void *h, uint64_t n_cycles);
-int  npu_sim_step_until_irq(void *h, uint64_t max_cycles, int *out_irq, uint64_t *out_cycles);
+/* Clock stepping & IRQ wait:
+ * step_until_irq returns 0 with *out_irq=1 when irq_out==1,
+ * or -5 (NPU_ERR_TIMEOUT) with *out_irq=0 when max_cycles expires. */
+int      npu_sim_step_cycles(void *h, uint64_t n_cycles);
+int      npu_sim_step_until_irq(void *h, uint64_t max_cycles, int *out_irq, uint64_t *out_cycles);
 
-/* DV backpressure / fault injection & AXI protocol checker counters */
-void npu_sim_set_axi_profile(void *h, uint32_t seed, uint32_t max_stall_cyc, uint64_t fault_addr_or_0);
+/* DV backpressure / fault injection & AXI4 protocol checker counter */
+void     npu_sim_set_axi_profile(void *h, uint32_t seed, uint32_t max_stall_cyc, uint64_t fault_addr_or_0);
 uint32_t npu_sim_get_axi_violations(void *h);
 
 #ifdef __cplusplus
@@ -673,7 +681,7 @@ uint32_t npu_sim_get_axi_violations(void *h);
 | | `TC-HW-CSU-02` | 写 8 组 48-bit `CSU_EXT_BASE_LO/HI[0..7]`（含 `0x0000_FFFF_1234_5640` 高 16 位）并回读 | 48 位无截断、互不串扰；高 16 位 `HI[31:16]` 读回 0 |
 | | `TC-HW-CSU-03` | 置位各 `IRQ_STATUS` 位，切换 `IRQ_ENABLE` 掩码，验证 `irq_out = |(STATUS & ENABLE)` 与 RW1C 写 1 清零 | 屏蔽时 `STATUS` 仍锁存、`irq_out==0`；写 0 不清除、写 1 精确清对应位 |
 | | `TC-HW-CSU-04` | `DOORBELL[0]=1` 启动 → 模拟 Core 上报 `HALT(comp_code=0xABCD)` | `CORE_HALT_MASK[0]==1`, `COMP_CODE==0xABCD`, `ALL_DONE==1`, `PERF_CYCLE` 冻结 |
-| | `TC-HW-CSU-05` | 在途 AXI `outstanding>0` 时注入 `GLOBAL_RST (bit31)` 与 `CORE_RST_MASK[0] (bit0)` | 必须等 `axi_outstanding==0` 后才切 `STATE=IDLE`；`GLOBAL_RST` 清 `IRQ_ENABLE/EXT_BASE`，`CORE_RST` 保留之 |
+| | `TC-HW-CSU-05` | 在途 AXI `outstanding>0` 时注入 `GLOBAL_RST (bit31)` 与 `CORE_RST_MASK[0] (bit0)` | `RESET_DRAIN` 期间 `CSU_CORE_STATUS[31:30]` 必须保持非 `IDLE`（`2'b01 RUN`），直至 `axi_outstanding==0` 才切 `2'b00 (IDLE)`；`GLOBAL_RST` 清 `IRQ_ENABLE/EXT_BASE`，`CORE_RST` 保留之（`#23 P0-5`） |
 | | `TC-HW-CSU-06` | 验证 `PERF_CYCLE_LO/HI` 与 `PERF_PIPE_BUSY[0..4]`（排除 `WAIT_EVENT` 停顿，计入活动拍） | 计数与驱动脉冲拍数误差 = `0` cycles |
 | **2. `Core Frontend`**<br>`ut_core_frontend.cpp` | `TC-HW-FE-01` | 遍历全部 19 条合法 P1 指令 + 未定义 Opcode + P2/P3 指令 + 每条指令逐位翻转 `rsvd(0)` 位 | 19 条全部正确路由；非法/非零保留位 100% 精准拉高 `IRQ_ILLEGAL_INSN` 与精确 `fault_pc` |
 | | `TC-HW-FE-02` | `CFG_SETI` 写合法 G1–G6 CSR vs 越权写 `G0 (0x00..0x07)` vs 写未定义 CSR vs 写非零保留位 | G0/未定义/保留位 100% 触发 `IRQ_ILLEGAL_INSN` |
@@ -687,7 +695,7 @@ uint32_t npu_sim_get_axi_violations(void *h);
 | | `TC-HW-TMA-03` | 48-bit 高位地址（`0x0001_0000_0000`、`0x000A_BEEF_1040`）+ 5 通道随机背压（`max_stall=15`） | 数据 Bit-Exact，`axi_violations == 0` |
 | | `TC-HW-TMA-04` | L1 越界访问（`0x1FFF` 合法 1 行、`0x1FFF` 2 行越界、`0x2000`、`0xD000`） | 100% 精确触发 `IRQ_L1_OOB`，不发非法 L1 写 |
 | | `TC-HW-TMA-05` | AXI 返回 `RRESP=SLVERR` 与 `BRESP=SLVERR`（高 Outstanding=8 在途） | 排空其余在途 Burst 后触发 `IRQ_AXI_BUS_ERR` |
-| | `TC-HW-TMA-06` | `TMA_COPY_L1` 1D（`line_cnt=1..64`）与 2D（异 `src_stride`/`dst_stride`）+ L1 越界 | 与 PV 100% Bit-Exact |
+| | `TC-HW-TMA-06` | `TMA_COPY_L1` 1D（`line_cnt=1..64`）与 2D（异 `src_stride`/`dst_stride`、非 32B 对齐 `row_bytes=13/17/31` + 尾字节哨兵 `0xA5`）+ L1 越界 | 与 PV 100% Bit-Exact；每行末 Line 尾字节精确 `wstrb` 屏蔽，哨兵 `0xA5` 零覆写（`#23 P1-5`） |
 | **4. `MXU`**<br>`ut_mxu.cpp` | `TC-HW-MXU-01` | 单位矩阵、全 0、全 `-128`、交替 `-128/+127` 单块 `16×8×16` 与多块 `M_t×N_t×K_t`（`2×2×4`） | `ACC` 全部 INT32 与 PV **0 ULP** |
 | | `TC-HW-MXU-02` | `acc_en=0` 清零首块 + `acc_en=1` 多段 K 累加 + 双 Bank `ACC` 乒乓（`0xC000` / `0xC800`） | 两 Bank 独立无串扰，累加值 **0 ULP** |
 | | `TC-HW-MXU-03` | **`PHYS_K0=8` vs `PHYS_K0=2` 双配置等价测试**（相同 50 组随机/极值矩阵） | `ACC` 输出 100% 逐比特一致；验证 `T_mxu(K0=2) ≈ 4×` 计算拍 |
