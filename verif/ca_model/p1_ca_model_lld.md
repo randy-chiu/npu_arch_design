@@ -6,7 +6,7 @@
 - **责任席位**：`1.4 PPA 量化守护者`（PPA Quantitative Guardian）
 - **对应源码**：[`verif/ca_model/sku_config.py`](sku_config.py) · [`decoder.py`](decoder.py) · [`l1_model.py`](l1_model.py) · [`axi_model.py`](axi_model.py) · [`engine.py`](engine.py) · [`calibration.py`](calibration.py) · [`npu_ca_model.py`](npu_ca_model.py) · [`cli.py`](cli.py) · [`test_ca_model.py`](test_ca_model.py)
 - **上游冻结真源（SSOT）**：[`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) · [`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc) · [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) · [`docs/architecture_rationale_4t_20t.md`](../../docs/architecture_rationale_4t_20t.md)（第四章）· [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md)
-- **关联实测校准报告**：[`verif/ca_model/iter1_ca_calibration_report.md`](iter1_ca_calibration_report.md)（24/24 点 `< 15%` 实测全部通过，均值 `2.65%`、最大 `9.11%`）
+- **关联实测校准报告**：[`verif/ca_model/iter1_ca_calibration_report.md`](iter1_ca_calibration_report.md)（24/24 点 `< 15%` 实测全部通过，均值 `2.71%`、最大 `9.19%`；MLP 基线已按 `3.2b` L1 常驻复用优化后的 `main` 实机 Verilator 重新标定）
 - **矩阵维度记法统一声明**：全篇矩阵乘维度顺序严格统一为 **`(M, K, N)`**（对齐硬件原子分形阵列 **`M0×K0×N0 = 16×8×16`**：$A[M, K] \times B[K, N] = C[M, N]$，其中 $M$ 为输出行数、$K$ 为内积归约深度、$N$ 为输出列数；软件 L1 驻留宏块记为 `(M_t, K_t, N_t)`，单宏块内微块网格记为 `(m_t, k_t, n_t) = (M_t/16, K_t/8, N_t/16)`）。
 
 ---
@@ -189,7 +189,7 @@ python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --preset rtl_cal --ef
 | **`mfu_effective < mfu_hw_peak`** | 如非对齐模型 `mlp_13x48x48_tail`（`M=13`）：硬件补齐到 `M_t=16` 执行 `hw_macs=73,728`，但有效算力 `effective_macs=59,904`，`mfu_hw=8.45%` 跌至 `mfu_eff=6.87%`（白损 **18.75%** 阵列功） | **消除非对齐尾块**：在不影响模型精度的前提下，将推理 Batch/Token 数 $M$ 与输出通道数 $N$ 取为 **`16` 的整数倍**，内积维 $K$ 取为 **`8`（理想 `64`）的整数倍** |
 | **`AXI_LATENCY_BOUND`** | `TMA_LD/ST` 忙碌占比 $\ge 45\%$，但 `axi_bw_utilization < 50%`。常见于小尺寸层（如 `16×64×64`），每次搬运数据量过小，时间主要花在 DDR 首拍往返延迟与单笔突发握手上 | **增大单次激活复用度（提高算术强度）**：增大 Batch/序列块 $M$（如从 `16` 增至 `64`~`128`）以复用同一块权重 `B`，或检查是否可通过层间融合激活片上 **L1 Cascading**（省去中间激活落 DDR） |
 | **`AXI_BW_BOUND`** | `TMA_LD/ST` 忙碌占比 $\ge 45\%$ 且 `axi_bw_utilization >= 50%`，外部 DRAM 数据管道已吃满（如大矩阵 `M=1` GEMV 权重流） | **压缩访存字节**：在 Iter-2B 启用 `W4A8` 4-bit 分组权重量化将权重带宽需求砍半，或检查 `axi.boundary_4kb_splits` 是否因外部基址未 64B/4KB 对齐导致突发碎片化 |
-| **`COMPUTE_BOUND`** | `MXU` 忙碌占比 $\ge 45\%$ 且居 5 管道之首（如 `mlp_64x192x192_res` 在 `KV260_ITER1_K2` 上 `MFU_eff` 达 `22.42%`），硬件处于高算力产出理想区 | 若此时 `mxu_active_efficiency` 偏低（如 `< 50%`），说明宏块内积深度 $K_t$ 过小（$k_t \cdot F_K < 16$ 或 $32$ 拍），卡在后台 `ACC_BANK` 刷写/预载下限；应优先保持单块 $K_t \in [64, 128]$（即 $k_t \in [8, 16]$） |
+| **`COMPUTE_BOUND`** | `MXU` 忙碌占比 $\ge 45\%$ 且居 5 管道之首（如 `mlp_64x192x192_res` 在 `KV260_ITER1_K2` 上 `MFU_eff` 达 `25.81%`），硬件处于高算力产出理想区 | 若此时 `mxu_active_efficiency` 偏低（如 `< 50%`），说明宏块内积深度 $K_t$ 过小（$k_t \cdot F_K < 16$ 或 $32$ 拍），卡在后台 `ACC_BANK` 刷写/预载下限；应优先保持单块 $K_t \in [64, 128]$（即 $k_t \in [8, 16]$） |
 | **`PPU_VEC_BOUND`** | `PPU` 或 `VEC` 利用率 $\ge 45\%$ 且高于 `MXU/TMA`（如通道极浅但后处理/逐元素算子极密的轻量网络） | 将独立的 `Add / Relu / Clamp` 合入 `MatMul` 走 `PPU_STORE` 随路硬件融合，避免单独启动 `VEC` 管道往返读写 L1 |
 | **`L1_CONFLICT_BOUND`** | `l1.total_conflict_stall_cycles / total_cycles > 10%`：多条并发管道在同一时间窗集中撞击相同的物理 L1 SRAM Bank | 检查自定义微核或地址分配器是否违背了 `BG0=A, BG1=B, BG2=Out, BG3=Aux` 块分区隔离法则，或 `pp_xor` 双缓冲掩码是否落入同一子 Bank |
 | **`SYNC_BUBBLE_BOUND` / `FRONTEND_ISSUE_BOUND`** | 各管道利用率均 `< 45%`，大量时间耗在串行 `WAIT_EVENT` 空等或深度-8 Command FIFO 满反压 | 开启 `k_chunks >= 2` 的 Ping-Pong 双缓冲预取使 `TMA_LD` 与 `MXU` 重叠；搭配 `--trace-out` 在 Perfetto 中直接定位最宽的空白等待区间 |
@@ -209,7 +209,7 @@ python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --preset rtl_cal --ef
 
 ### 3.1 子问题目标、约束与精确 I/O
 
-- **子问题目标**：选定 `CA Model` 的底层仿真引擎范式与参数化架构，使其在 **纯 Python 3 标准库（0 C++ 编译依赖、0 第三方包）** 约束下，既能对单算子与整网 `.npub` 实现 **`< 15%`（实测均值 `2.65%`）** 的跨 SKU 周期精度，又能保持 **毫秒级（Iter-1 MLP `< 5 ms`，千万拍视觉整网 `~1 s`）** 的极速吞吐。
+- **子问题目标**：选定 `CA Model` 的底层仿真引擎范式与参数化架构，使其在 **纯 Python 3 标准库（0 C++ 编译依赖、0 第三方包）** 约束下，既能对单算子与整网 `.npub` 实现 **`< 15%`（实测均值 `2.71%`）** 的跨 SKU 周期精度，又能保持 **毫秒级（Iter-1 MLP `< 5 ms`，千万拍视觉整网 `~1 s`）** 的极速吞吐。
 - **精确 I/O**：输入硬件规格 `SkuHardwareConfig`、时序配置 `MicroarchTimingProfile` 与解码指令序列 `List[DecodedInsn]`；输出全局结束周期及逐管道忙碌/停顿细目账本。
 
 ---
@@ -481,19 +481,19 @@ for addr, rem in spans:
 | 负载类别 / 真实 `.onnx → .npub` 模型 | `(M, K, N)` 形态特征 | `GEN1_4T (K0=8)` RTL vs CA (误差) | `KV260_K2 (K0=2)` RTL vs CA (误差) | 实测 vs CA `K2/K8` 缩放比 | 瓶颈归因变化 (`K8 → K2`) |
 | :--- | :--- | :---: | :---: | :---: | :--- |
 | **合成微基准套件（7 组 × 2 配置 = 14 点）** | 单管道孤立 `MXU / TMA / PPU / VEC` | **14 / 14 PASS**（`0.00% ~ -3.65%`） | **14 / 14 PASS**（`0.00% ~ -4.94%`） | 100% 吻合闭式方程 | 单管道基准锚点 |
-| **`mlp_16x64x64_res`**（Iter-1 标准对齐锚点） | `(16, 64, 64)` + Residual | `1,798` vs `1,695` (**`-5.73%`**) | `2,292` vs `2,183` (**`-4.76%`**) | `1.275×` vs `1.288×` | `AXI_LATENCY` → `AXI_LATENCY` |
-| **`mlp_13x48x48_tail`**（非 16 对齐尾块锚点） | `(13, 48, 48)` 补齐尾块 | `1,142` vs `1,038` (**`-9.11%`**) | `1,333` vs `1,253` (**`-6.00%`**) | `1.167×` vs `1.207×` | `AXI_LATENCY` → `AXI_LATENCY` |
-| **`mlp_13x37x53_postrelu`**（三维全奇异尾块） | `(13, 37, 53)` + 独立 `VEC` ReLU | `1,237` vs `1,125` (**`-9.05%`**) | `1,540` vs `1,427` (**`-7.34%`**) | `1.245×` vs `1.268×` | `AXI_LATENCY` → `AXI_LATENCY` |
-| **`mlp_32x128x128_res`**（中等规模多微块） | `(32, 128, 128)` + Residual | `6,387` vs `6,259` (**`-2.00%`**) | `9,197` vs `9,038` (**`-1.73%`**) | `1.440×` vs `1.444×` | `AXI_LATENCY` → `AXI_LATENCY` |
-| **`mlp_64x192x192_res`**（大块跨 `IBUF_A` 门限） | `(64, 192, 192)` 多 Tile 流水 | `29,771` vs `29,019` (**`-2.53%`**) | `41,863` vs `41,105` (**`-1.81%`**) | `1.406×` vs `1.416×` | **`AXI_LATENCY` → `COMPUTE_BOUND`** |
-| **全量 24 / 24 校准总计（硬门禁 `< 15%`）** | **通过率 `100% (24/24)`** | **全局平均绝对误差 = `2.65%`** | **最大绝对误差 = `9.11%`** | 缩放比最大偏差 `3.4%` | 精确捕获 Roofline 拐点翻转 |
+| **`mlp_16x64x64_res`**（Iter-1 标准对齐锚点） | `(16, 64, 64)` + Residual | `1,803` vs `1,695` (**`-5.99%`**) | `2,297` vs `2,183` (**`-4.96%`**) | `1.274×` vs `1.288×` | `AXI_LATENCY` → `AXI_LATENCY` |
+| **`mlp_13x48x48_tail`**（非 16 对齐尾块锚点） | `(13, 48, 48)` 补齐尾块 | `1,143` vs `1,038` (**`-9.19%`**) | `1,334` vs `1,253` (**`-6.07%`**) | `1.167×` vs `1.207×` | `AXI_LATENCY` → `AXI_LATENCY` |
+| **`mlp_13x37x53_postrelu`**（三维全奇异尾块） | `(13, 37, 53)` + 独立 `VEC` ReLU | `1,238` vs `1,125` (**`-9.13%`**) | `1,541` vs `1,427` (**`-7.40%`**) | `1.245×` vs `1.268×` | `AXI_LATENCY` → `AXI_LATENCY` |
+| **`mlp_32x128x128_res`**（中等规模多微块） | `(32, 128, 128)` + Residual | `6,404` vs `6,259` (**`-2.26%`**) | `9,214` vs `9,038` (**`-1.91%`**) | `1.439×` vs `1.444×` | `AXI_LATENCY` → `AXI_LATENCY` |
+| **`mlp_64x192x192_res`**（大块跨 `IBUF_A` 门限，`n_chunks=3` 复用 `A`） | `(64, 192, 192)` 多 Tile 流水 | `25,897` vs `25,160` (**`-2.85%`**) | `36,450` vs `35,707` (**`-2.04%`**) | `1.407×` vs `1.419×` | **`COMPUTE_BOUND` → `COMPUTE_BOUND`**（`MFU_eff` `9.16%` → `25.81%`） |
+| **全量 24 / 24 校准总计（硬门禁 `< 15%`）** | **通过率 `100% (24/24)`** | **全局平均绝对误差 = `2.71%`** | **最大绝对误差 = `9.19%`** | 缩放比最大偏差 `3.4%` | 精确捕获 `A` 常驻复用带来的瓶颈迁移 |
 
-**残留 `-1.73% ~ -9.11%` 误差预算的三项物理归因（为何绝不强行打补丁抹平）**：
+**残留 `-1.91% ~ -9.19%` 误差预算的三项物理归因（为何绝不强行打补丁抹平）**：
 1. **中途流式 `IFETCH` 抢占共享 AXI 读通道（贡献 `-1.5% ~ -4.0%`）**：`CA Model` 在 `t=0` 统一建模指令预取冷启动，而 RTL `core_frontend` 在指令流超过首轮预取窗口时会在运行中途发起短突发 `IFETCH`（`arid[3]=0`），与 `TMA_LD`（`arid[3]=1`）短暂交错约 40–60 拍；
-2. **跨管道 `SET_EVENT → WAIT_EVENT` 硬件触发器同步拍（小模型占 `-3.0% ~ -5.0%`，大模型稀释至 `< 0.5%`）**：RTL 信号量置位到下游管道 FSM 状态跳变存在 1–2 拍寄存器打拍延迟，在总周期仅 `1,142` 拍的极小尾块网络 `mlp_13x48x48_tail` 中累计约 50 拍（占 `~4.4%`），而在 `29,771` 拍网络中自然稀释至 `< 0.3%`；
-3. **`MXU` 微块切换边界握手机制（贡献 `< 1.0%`）**：`TMA_LD`、`TMA_ST`、`PPU` 三条管道在 `mlp_16x64x64_res` 与 `mlp_32x128x128_res` 上的 `PIPE_BUSY` 已实现 **0 拍误差**，残留微差仅来自 `MXU` 跨行 `IBUF` 握手尾拍。
+2. **跨管道 `SET_EVENT → WAIT_EVENT` 硬件触发器同步拍（小模型占 `-3.0% ~ -5.0%`，大模型稀释至 `< 0.5%`）**：RTL 信号量置位到下游管道 FSM 状态跳变存在 1–2 拍寄存器打拍延迟，在总周期仅 `1,143` 拍的极小尾块网络 `mlp_13x48x48_tail` 中累计约 50 拍（占 `~4.4%`），而在 `25,897` 拍网络中自然稀释至 `< 0.3%`；
+3. **`MXU` 微块切换边界握手机制（贡献 `< 1.0%`）**：`TMA_ST` 与 `PPU` 在 5 组真实 MLP 上的 `PIPE_BUSY` 全部 **0 拍误差**（`mlp_13x48x48_tail / mlp_13x37x53_postrelu` 的 `K8` 点 `TMA_LD` 亦 0 拍）；`mlp_16x64x64_res` 与 `mlp_32x128x128_res` 的 `TMA_LD` 仅差 `4 / 16` 拍（`< 0.3%`），残留微差主要来自 `MXU` 跨行 `IBUF` 握手尾拍。
 
-更重要的是，通过将同一份 `.npub` 在 `rtl_cal`（当前 Iter-1 实测 `1,798 ~ 29,771` 拍）与 `verilator`（4T 满血流水目标 `616 ~ 8,025` 拍）下直接对比，`1.4` 定量揭示出当前 Iter-1 保守串行 FSM 尚有 **`2.92× ~ 3.71×` 的确定性提速空间**，据此签发了 `OPT-I2-01..06` 六张量化优化工单（升级 16-deep `TMA_LD` 流水、3 级 `PPU` 1-cyc/row 流水、16-beat `TMA_ST` 与双缓冲 `IBUF_A`）。
+更重要的是，通过将同一份 `.npub` 在 `rtl_cal`（当前 Iter-1 实测 `1,803 ~ 25,897` 拍）与 `verilator`（4T 满血流水目标 `616 ~ 6,450` 拍）下直接对比，`1.4` 定量揭示出当前 Iter-1 保守串行 FSM 尚有 **`2.93× ~ 4.02×` 的确定性提速空间**，据此签发了 `OPT-I2-01..06` 六张量化优化工单（升级 16-deep `TMA_LD` 流水、3 级 `PPU` 1-cyc/row 流水、16-beat `TMA_ST` 与双缓冲 `IBUF_A`）。
 
 ---
 
@@ -545,7 +545,7 @@ flowchart LR
    - `KV260_ITER1_K2`（`16 B/beat`, `max_beats=16` → 单笔最大 `256 B`）：产出 `16` 笔 `AxiBurst(nbytes=256, beats=16)`，总读取字节严格守恒为 `4,096 B`。
 5. **仿真结果与 RTL 校准终态（`engine.py` → `calibration.py`，`rtl_cal` 预设）**：
    - `CaSimResult(sku_name="GEN1_4T", total_cycles=1695, wall_time_us=1.695, pipe_busy=(1064, 179, 168, 706, 0), hw_macs=131072, effective_macs=131072, mfu_effective=0.0378, bottleneck_class=BottleneckClass.AXI_LATENCY_BOUND)`；
-   - 对拍 Verilator 实测 `RtlPerfSnapshot(sku_name="GEN1_4T", phys_k0=8, total_cycles=1798, pipe_busy=(1064, 179, 174, 706, 0))` → 产出 **`CalibrationReport(total_cycle_rel_error=0.0573, passed_15pct_gate=True, pipe_norm_errors=(0.0, 0.0, 0.0033, 0.0, 0.0))`**（`TMA_LD`、`TMA_ST`、`PPU` 三管道 0 拍误差，`MXU` 仅差 6 拍！）。
+   - 对拍 Verilator 实测 `RtlPerfSnapshot(sku_name="GEN1_4T", phys_k0=8, total_cycles=1803, pipe_busy=(1068, 179, 174, 706, 0))` → 产出 **`CalibrationReport(total_cycle_rel_error=0.0599, passed_15pct_gate=True, pipe_norm_errors=(0.0022, 0.0, 0.0033, 0.0, 0.0))`**（误差按 `abs(ca - rtl) / rtl_total_cycles` 归一：`TMA_ST`、`PPU` 0 拍误差，`TMA_LD` 差 4 拍、`MXU` 差 6 拍）。
 
 ---
 
