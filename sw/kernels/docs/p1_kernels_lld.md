@@ -227,12 +227,12 @@ def list_supported_kernels() -> Tuple[str, ...]: ...
 #### （1）资源与事件约定
 - 必填 `l1_bufs`：`a`, `b`, `out`；可选：`bias`（`bias_en=True` 必填）、`res`（`res_add_en=True` 必填）、`scale` & `zp`（`quant_cfg.gran == 1` 必填）。
 - 当 `k_chunks >= 2` 时，要求 `l1_bufs["a"].pp_xor > 0`（除非 `a_in_l1=True`）且 `l1_bufs["b"].pp_xor > 0`。
-- 事件槽（`cfg.events`，全部互异且 $\in [0..15]$）：
-  - `e_tma2mxu`（RAW: `TMA_LD → MXU`）
-  - `e_mxu2tma`（WAR: `MXU → TMA_LD`，仅 `k_chunks >= 3` 使用）
-  - `e_mxu2ppu`（RAW: `MXU → PPU`）
-  - `e_ppu2st`（RAW: `PPU → TMA_ST`，仅 `out_to_ddr=True` 使用）
-  - `e_aux2ppu`（RAW: `TMA_LD → PPU`，当需要加载 `bias`/`res`/`scale`/`zp` 时使用；也可在 `k_chunks==1` 时合并或独立分配，本 LLD 强制使用独立 `e_aux2ppu` 以彻底解耦 `MXU` K-loop 与 `PPU` 辅助张量加载，避免 `e_tma2mxu` 令牌语义混淆！）
+- 事件槽（`cfg.events`，全部互异且默认占用单 Tile 槽区 `0..5`，预留 `6..12` 给 `3.2c` `pipe_scheduler.py` 执行跨 Tile / 跨层 `A/B/Aux/Out/ACC` WAR/RAW 同步）：
+  - `e_tma2mxu`（默认槽 `0`，RAW: `TMA_LD → MXU`）
+  - `e_mxu2tma`（默认槽 `1`，WAR: `MXU → TMA_LD`，仅 `k_chunks >= 3` 使用）
+  - `e_mxu2ppu`（默认槽 `2`，RAW: `MXU → PPU`）
+  - `e_ppu2st`（默认槽 `3`，RAW: `PPU → TMA_ST`，仅 `out_to_ddr=True` 使用）
+  - `e_aux2ppu`（默认槽 `4`，RAW: `TMA_LD → PPU`，当需要加载 `bias`/`res`/`scale`/`zp` 时使用；独立事件槽彻底解耦 `MXU` K-loop 与 `PPU` 辅助张量加载，避免 `e_tma2mxu` 令牌语义混淆！）
 - `@AGU` 槽（仅 `k_chunks >= 3` 需要，共 6 槽，取自 `spec.agu_slots[0..5]`）：
   - `agu_a_ld`（L1 Ping/Pong，初值 `a.base_line`，`pp_xor=a.pp_xor`，`pp_lvl_mask = 1 << lvl`）
   - `agu_a_mxu`（L1 Ping/Pong，初值 `a.base_line ^ a.pp_xor`——从 Pong 起步算 Chunk 1，`pp_xor=a.pp_xor`，`pp_lvl_mask = 1 << lvl`）

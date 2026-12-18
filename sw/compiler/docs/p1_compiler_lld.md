@@ -216,6 +216,9 @@ def pack_weights_for_subgraph(
 class L1ArenaAllocator:
     def __init__(self, l1_kb: int = 256, num_bank_groups: int = 4) -> None: ...
     def alloc_slice(self, line_count: int, preferred_bg: int, is_ping_pong: bool = False) -> L1Slice: ...
+    def pin_slice(self, tensor_name: str, sl: L1Slice) -> None: ...
+    def unpin_slice(self, tensor_name: str) -> None: ...
+    def reset_unpinned(self) -> None: ...  # 仅释放非 pinned 临时缓冲，保护跨层活级联张量
     def reset(self) -> None: ...
 
 def allocate_ddr_arena(
@@ -328,11 +331,11 @@ def compile_onnx_to_npub(
 2. **激活量化参数**：
    - 若 `cfg.act_symmetric=True`（默认）：$a_{\max} = \max(|v_{\min}|, |v_{\max}|, 10^{-8})$，$s_a = a_{\max} / 127.0$，$z_a = 0$。
    - 若 `cfg.act_symmetric=False`：$s_a = \max(v_{\max} - v_{\min}, 10^{-8}) / 255.0$，$z_a = \text{clamp}(\text{round}(-v_{\min} / s_a) - 128, -128, 127)$。
-3. **残差支路 Scale 统一（关键精度保障）**：
-   - 凡某节点的两个输入通过 `ResidualAdd`（含融合 `res_add_en=True`）直接相加，因为 `PPU_STORE` 在 INT8 域直接做 `a + res_i8`，两支路必须共用同一 `(s_common, z_common)`：
-     - 使用并查集将所有残差相加的张量归入同一量化等价类 $C$；
-     - 取该类全局极值 $s_C = \max_{t \in C} s_t$（对称时 $z_C = 0$）；
-     - 将该等价类所有张量（含用户输出或前层激活）统一绑定为 $(s_C, z_C)$，从而保证 `quant(Linear2) + X_q` 无缩放失配！
+3. **残差支路 Scale 统一与强制对称零点（`P1-6a` 关键精度保障）**：
+   - 凡某节点的两个输入通过 `ResidualAdd`（含融合 `res_add_en=True`）直接相加，因为硬件 `PPU_STORE` 在 INT8 域直接执行原始整数相加 `r = a + int64(res_i8)`（不减去 `z_C`），若 `z_C != 0` 会导致 `x1_q + x2_q` 重复叠加一次 `z_C`（引入 `s_C * z_C` 系统偏置）！
+   - 因此，使用并查集将所有直接/间接参与残差相加的张量归入同一量化等价类 $C$，**无论全局 `cfg.act_symmetric` 为何值，均强制该等价类采用对称零点 $z_C = 0$**，并取全局对称量程：
+     $$s_C = \frac{\max_{t \in C}\left(\max(|v_{\min}(t)|, |v_{\max}(t)|, 10^{-8})\right)}{127.0},\quad z_C = 0$$
+   - 将等价类 $C$ 内全部张量统一绑定为 $(s_C, 0)$，保证 `quant(Linear2) + X_q` 在 INT8 域严格无缩放失配、无零点双计偏置！
 4. **权重对称量化（`w_zp = 0`，`[-127, 127]`）**：
    - `per_tensor`：$s_w = \max(|W|, 10^{-8}) / 127.0$，$W_q[k, n] = \text{clamp}(\text{round\_rne}(W[k, n] / s_w), -127, 127)$。
    - `per_channel`（沿输出通道 $n \in [0..N-1]$）：$s_w[n] = \max_k(|W[k, n]|, 10^{-8}) / 127.0$，$W_q[k, n] = \text{clamp}(\text{round\_rne}(W[k, n] / s_w[n]), -127, 127)$。
@@ -356,22 +359,30 @@ def compile_onnx_to_npub(
      - `BG1`: `pp_span(kt * nt * 4) <= 2048`
      - `BG2`: `16*mt * ceil(16*nt/32) <= 2048`
      - `BG3`: `(2*nt if bias) + (2*nt if per_ch) + (16*mt * ceil(16*nt/32) if res) <= 2048`
-- 周期公式（与 `#14` 同步）：
+- 周期公式（`P1-2` 100% 同步 `#14` & `#24` `chip-rtl` 闭式公式，含 2× 热 `acc_tile_reg` 乒乓 + 单口 512b `ACC` SRAM 16 拍写回/预加载下限）：
   - `axi_bytes_per_cyc = axi_data_bits // 8`（4T: `32`, KV260: `16`）
-  - `T_mxu_chunk = 4 + mt * nt * kt * (8 // phys_k0) + 2`
+  - `F_K = 8 // phys_k0`（`1` for 4T, `2` for K4, `4` for KV260 K2），`N_out = mt * nt`，`T_comp = kt * F_K`
+  - `T_mxu(acc_en) = (16 if acc_en else 4) + T_comp + (N_out - 1) * max(T_comp, 32 if acc_en else 16) + 16 + 2`
+    - 首块（`acc_en=0`）：`T_mxu_first = T_mxu(0)`（例：`16×64×16` `K0=8` → `30 cyc`、`K0=2` → `54 cyc`；`64×64×64` `K0=8` → `270 cyc`、`K0=2` → `534 cyc`）
+    - 累加块（`acc_en=1`）：`T_mxu_acc = T_mxu(1)`（例：`64×64×64` `K0=8` → `522 cyc`、`K0=2` → `546 cyc`）
   - `T_tma_ld_chunk = ceil((16*mt * 8*kt + kt * nt * 128) / axi_bytes_per_cyc) + 16`（含 AXI 启动延迟估算）
   - `T_ppu = (2 * nt if bias_en else 0) + mt * nt * 16 + 3`
   - `T_tma_st = ceil(16*mt * 16*nt / axi_bytes_per_cyc) + 16`
   - 单输出 Tile 总周期：
-    - `k_chunks == 1`: `T_tile = T_tma_ld_chunk + T_mxu_chunk + T_ppu + T_tma_st`
-    - `k_chunks >= 2`: `T_tile = T_tma_ld_chunk + (k_chunks - 1) * max(T_tma_ld_chunk, T_mxu_chunk) + T_mxu_chunk + T_ppu + T_tma_st`
+    - `k_chunks == 1`: `T_tile = T_tma_ld_chunk + T_mxu_first + T_ppu + T_tma_st`
+    - `k_chunks >= 2`: `T_tile = T_tma_ld_chunk + max(T_tma_ld_chunk, T_mxu_first) + (k_chunks - 2) * max(T_tma_ld_chunk, T_mxu_acc) + T_mxu_acc + T_ppu + T_tma_st`
   - 总周期：`T_total = ceil(M / M_t) * ceil(N / N_t) * T_tile`；选最小 `T_total`（平局取最大 `M_t * N_t`、其次最大 `K_t`，保证 100% 确定性！）。
 
 #### （2）分形权重与辅助表离线打包（`weight_packer.py`）
-严格位于 `tiler.py` 之后执行，对每个 `Linear` 节点权重 `W_q[K, N]`（INT8）：
-1. 计算对齐维度：
-   - `K_pad = align_up(K, K_t)`（若 `K < K_t` 则取 `align_up(K, 8)`，`k_chunks = 1`；否则 `K_pad = k_chunks * K_t` 且 `K_t % 8 == 0`）
-   - `N_pad = n_chunks * N_t`（`N_t % 16 == 0`）
+严格位于 `tiler.py` 之后执行，且 `tiler.py` 在输出 `TilePlan` 前**强制钳位三轴分块尺寸**：
+- `m_tile = min(candidate_m_tile, align_up(M, 16))`，`m_chunks = ceil_div(M, m_tile)`
+- `n_tile = min(candidate_n_tile, align_up(N, 16))`，`n_chunks = ceil_div(N, n_tile)`
+- `k_tile = min(candidate_k_tile, align_up(K, 8))`，`k_chunks = ceil_div(K, k_tile)`（杜绝 `K < K_t` 时的越界索引与无效零块搬运！）
+
+对每个 `Linear` 节点权重 `W_q[K, N]`（INT8）：
+1. 计算对齐维度（与钳位后的 `TilePlan` 100% 恒等）：
+   - `K_pad = k_chunks * k_tile`（恒有 `K_pad >= K` 且 `k_tile % 8 == 0`，当 `K <= k_tile` 时 `k_chunks == 1` 且 `K_pad == k_tile == align_up(K, 8)`）
+   - `N_pad = n_chunks * n_tile`（恒有 `N_pad >= N` 且 `n_tile % 16 == 0`）
 2. 零填充（因为权重对称 `w_zp = 0`）：`W_pad[k, n] = W_q[k, n]` 若 `k < K and n < N` 否则 `0`。
 3. 6 维分形重排（严格对齐 `#15` 布局 `(n_mac, k_mac, k_sub, n_sub, k0=8, n0=16)`）：
    ```python
@@ -401,10 +412,14 @@ def compile_onnx_to_npub(
   - `BG1`: `[0x0800, 0x1000)` → 首选分配 **`b`**（`MXU` 分形权重）
   - `BG2`: `[0x1000, 0x1800)` → 首选分配 **`out`**（`PPU` / `VEC` 输出）
   - `BG3`: `[0x1800, 0x2000)` → 首选分配 **`res` / `bias` / `scale` / `zp`**（`PPU` 辅助张量）
+- **跨层活张量固定机制（`pin_slice` / `unpin_slice` / `reset_unpinned`，消除级联覆盖）**：
+  - `L1ArenaAllocator` 维护 `pinned: Dict[str, L1Slice]`（记录跨层常驻 L1 的级联输出张量，如 Layer 1 输出 `H`）与临时分配列表 `ephemeral: List[L1Slice]`；
+  - 层间切换时调用 `reset_unpinned()`（仅释放上一层临时 `A/B/Bias/Scale/ZP`，**绝不清除 `pinned` 区间**）；
+  - 当 Layer `L` 的输出 `H` 在 `BG2` 被 `pin_slice("H", out_slice)` 后，Layer `L+1` 直接以 `H`（位于 `BG2`）作为 `l1_bufs["a"]`（`a_in_l1=True`），并自动将 Layer `L+1` 的新输出 `out` 首选 `BG` 切换为已释放的 **`BG0`**（形成 `A=BG2, B=BG1, Out=BG0, Aux=BG3` 零冲突、零重叠分配）；Layer `L+1` 消费完毕后 `unpin_slice("H")`。
 - `alloc_slice(line_count, preferred_bg, is_ping_pong)` 算法：
   1. 若 `is_ping_pong=True`：`pp_xor = 1 << (line_count - 1).bit_length()`（`next_pow2(line_count)`，至少 `1`），`span = align = 2 * pp_xor`；否则 `pp_xor = 0`, `span = line_count`, `align = 1`。
-  2. 优先在 `preferred_bg` 内从当前水位向上按 `align` 对齐寻找最低可用地址 `addr`；若该 BG 满则按轮转顺序溢出到其他空闲 BG，且强制检查 `addr + span <= bg_end`（确保 Ping/Pong 不跨 BG 且绝不越出 SKU 物理 L1 容量，否则抛 `E_SCH_L1_OOM`）。
-  3. 验证全部 4 条不变量：`pp_xor == 0` 或 `(pp_xor & (pp_xor - 1)) == 0 and (addr & pp_xor) == 0 and ((addr + line_count - 1) & pp_xor) == 0`，且所有展开区间两两不相交。
+  2. 收集目标 BG 内所有已占用区间（包括 `pinned` 与 `ephemeral` 展开后的 Ping+Pong 区间），按 `align` 对齐寻找最低不重叠空洞 `addr`；若该 BG 无足够空洞则按轮转顺序尝试其他空闲 BG，且强制检查 `addr + span <= bg_end`（确保 Ping/Pong 不跨 BG 且绝不越出 SKU 物理 L1 容量，否则抛 `E_SCH_L1_OOM`）。
+  3. 验证全部 4 条不变量：`pp_xor == 0` 或 `(pp_xor & (pp_xor - 1)) == 0 and (addr & pp_xor) == 0 and ((addr + line_count - 1) & pp_xor) == 0`，且所有展开区间与 `pinned` 两两严格不相交。
 
 #### （4）DDR 激活复用池与跨层 L1 级联（`l1_allocator.py` & `loop_agu_lower.py`）
 - **外部基址绑定（严格遵守 `#15`）**：
@@ -451,25 +466,48 @@ def compile_onnx_to_npub(
 2. **Pass A（循环不变外提 LICM）**：扫描每对 `LOOP_BEGIN .. LOOP_END`，若某 `csr_id` 在循环体内只被写入 1 次且具相同常量 `imm48`（如 `CSR_MXU_SHAPE`），将其外提到 `LOOP_BEGIN` 之前，同时自动重算 `LOOP_BEGIN.src0 (end_pc_off = new_body_len + 1)`。
 3. **Pass B（Kill-Set 感知的冗余消除）**：维护 `shadow: Dict[int, Optional[int]]`；进入任何 `LOOP_BEGIN` 时，对循环体 `KILL` 集合内的所有 `csr_id` 置为 `None (UNKNOWN)`（防止循环回边误删首条配置）；仅当 `shadow.get(csr_id) == op.imm48` 时删除冗余 `CFG_SETI` 并同步修正外层 `end_pc_off`。
 
-#### （3）跨 Tile / 跨层事件插桩与 5-Pipe 抽象状态机静态校验门禁（`pipe_scheduler.py`）
-在将 `ScheduleIR.tiles` 经 `3.1` 展开的多个微核指令片段拼接为完整子图程序时，`pipe_scheduler.py` 自动插入三类跨块/跨层同步事件（占用独立事件槽 `e_st2ppu / e_st2ld / e_casc`，严格 `#SET == #WAIT`），彻底消除跨块数据冒险：
-1. **同层跨 Tile L1 WAR 保护**：当 Tile `t` 与 Tile `t+1` 复用同一 `l1_bufs["out"]` 时，在 Tile `t` 的 `TMA_STORE_2D` 后插入 `SET_EVENT(TMA_ST, 1 << e_st2ppu)`，在 Tile `t+1` 的 `PPU_STORE`（或 `VEC_*`）前插入 `WAIT_EVENT(PPU/VEC, 1 << e_st2ppu, consume=1)`；此时 Tile `t+1` 的 `TMA_LD`/`MXU` 仍与 Tile `t` 的 `TMA_ST` 并行重叠，且绝不提前踩脏 `L1_out`。
-2. **跨层 DDR Arena RAW 保护**：当 Layer `L` 将中间张量 `H` 写入 `EXT_BASE_1` 且 Layer `L+1` 从 `EXT_BASE_1` 读入 `H` 时，在 Layer `L` 最后一个 `TMA_STORE_2D` 后插入 `SET_EVENT(TMA_ST, 1 << e_st2ld)`，在 Layer `L+1` 首个消费 `H` 的 `TMA_LOAD_2D` 前插入 `WAIT_EVENT(TMA_LD, 1 << e_st2ld, consume=1)`（`TMA_ST` 退休于 AXI `BRESP` 返回之后，确保 DDR 写可见）。
-3. **跨层 L1 Cascading RAW 保护**：当 Layer `L` 置 `out_to_ddr=False` 留驻 `H` 在 L1 且 Layer `L+1` 置 `a_in_l1=True`（或 `res_in_l1=True`）时，在 Layer `L` 的 `PPU_STORE`/`VEC_*` 后插入 `SET_EVENT(src_pipe, 1 << e_casc)`，在 Layer `L+1` 的消费指令前插入 `WAIT_EVENT(dst_pipe, 1 << e_casc, consume=1)`。
+#### （3）跨 Tile / 跨层事件插桩（`P0-3` 全量 WAR/RAW 闭环）与 5-Pipe 抽象状态机静态校验门禁（`pipe_scheduler.py`）
 
-完成拼接并追加终态 `HALT(notify_host=1, code=0)` 后，在 `codegen.py` 打包 `.npub` 前强制执行 5-Pipe 抽象状态机门禁，任何一项失败立即拒绝生成 `.npub`：
+**16 槽事件分区表（静态正交，零别名竞争，所有槽在 `HALT` 前严格归 0）**：
+
+| 事件槽号 | 符号名 | 作用域 | 源管道 → 目标管道 | 保护对象与语义 |
+| :---: | :--- | :---: | :---: | :--- |
+| **`0..4`** | `tma_to_mxu(0)` / `mxu_to_tma(1)` / `mxu_to_ppu(2)` / `ppu_to_st(3)` / `tma_to_ppu(4)`（或 VEC `tma_to_vec(0)` / `vec_to_st(3)`） | 单 Tile 内 | 见 `p1_kernels_lld.md` | 单 Tile 内 RAW/WAR，每块退场严格归 `0` |
+| **`5`** | `e_intra_rsvd` | 单 Tile 内 | 预留 | 供未来单 Tile 扩展 |
+| **`6`** | **`e_st2ppu`** | 跨 Tile WAR | `TMA_ST(1) → PPU(3)/VEC(4)` | Tile `t` 写回 `L1_out` 完毕后，Tile `t+1` 方可覆写同区间 `L1_out` |
+| **`7`** | **`e_mxu2ld_tile`** | 跨 Tile WAR | `MXU(2) → TMA_LD(0)` | Tile `t` 末块 `MXU_GEMM` 消费完 `L1_a`/`L1_b` 后，Tile `t+1` 方可覆写同区间 `BG0/BG1` |
+| **`8`** | **`e_ppu2ld_aux`** | 跨 Tile WAR | `PPU(3) → TMA_LD(0)` | Tile `t` `PPU_STORE` 消费完 `L1_bias/res/scale/zp` 后，Tile `t+1` 方可覆写同区间 `BG3` |
+| **`9`** | **`e_ppu2mxu_acc0`** | 跨 Tile WAR | `PPU(3) → MXU(2)` | 上次使用 `ACC_BANK0 (0xC000)` 的 `PPU_STORE` 排空完毕后，后续复用 `ACC_BANK0` 的 Tile 方可启动首条 `MXU_GEMM` |
+| **`10`** | **`e_ppu2mxu_acc1`** | 跨 Tile WAR | `PPU(3) → MXU(2)` | 同上，专用于 `ACC_BANK1 (0xC800)`（彻底杜绝 `T_ppu > T_mxu` 时 Tile `t+2` 踩踏 Tile `t` 的 `ACC`！） |
+| **`11`** | **`e_st2ld_ddr`** | 跨层 RAW | `TMA_ST(1) → TMA_LD(0)` | Layer `L` 末块 `TMA_STORE_2D` 落盘 `EXT_BASE_1`（`BRESP` 返回）后，Layer `L+1` 方可读回中间激活 `H` |
+| **`12`** | **`e_casc_l1`** | 跨层 RAW | `PPU(3)/VEC(4) → MXU(2)/VEC(4)` | Layer `L` L1 级联写完 `H` 后，Layer `L+1` 方可消费 `H` |
+| **`13..15`** | `e_p2_rsvd` | 预留 | P2/P3 | FlashAttention / 20T 多核预留 |
+
+**跨 Tile / 跨层事件自动插桩算法（`schedule_tiles(tile_op_lists, tiles)`）**：
+维护每个 `acc_bank_id ∈ {0, 1}` 的 `last_acc_ppu_tile[b]`、最近一次在 `TMA_ST/MXU/PPU` 上读写的 L1 区间集合 `last_reads[pipe]` / `last_writes[pipe]`，遍历每个 Tile `t`（`0..T-1`）：
+1. **WAR-1（`L1_out` 复用，`e_st2ppu=6`）**：若 Tile `t` 的 `PPU_STORE`（或 `VEC_*`）写区间与前序某 Tile `t_prev` 的 `TMA_STORE_2D` 读区间相交，则在 `t_prev` 的 `TMA_STORE_2D` 后补 `SET_EVENT(TMA_ST, 1<<6)`、在 `t` 的 `PPU_STORE`/`VEC_*` 前插 `WAIT_EVENT(PPU/VEC, 1<<6, consume=1)`。
+2. **WAR-2（`L1_a / L1_b` 复用，`e_mxu2ld_tile=7`）**：若 Tile `t` 的首条 `TMA_LOAD_2D`（`a`/`b`）写区间与 `t_prev` 的末条 `MXU_GEMM`（或 `VEC_*`）读区间相交，则在 `t_prev` 末条 `MXU_GEMM`（或 `VEC_*`）后补 `SET_EVENT(MXU/VEC, 1<<7)`、在 `t` 首条覆写 `a`/`b` 的 `TMA_LOAD_2D` 前插 `WAIT_EVENT(TMA_LD, 1<<7, consume=1)`。
+3. **WAR-3（`L1_bias/res/scale/zp` 复用，`e_ppu2ld_aux=8`）**：若 Tile `t` 的辅助 `TMA_LOAD_2D` 写区间与 `t_prev` 的 `PPU_STORE` 读区间（`bias/res/scale/zp`）相交，则在 `t_prev` 的 `PPU_STORE` 后补 `SET_EVENT(PPU, 1<<8)`、在 `t` 首个加载该区间的 `TMA_LOAD_2D` 前插 `WAIT_EVENT(TMA_LD, 1<<8, consume=1)`。
+4. **WAR-4（`ACC_BANK0/1` 复用，`e_ppu2mxu_acc0=9` / `e_ppu2mxu_acc1=10`）**：设 `b = tiles[t].acc_bank_id`；若 `last_acc_ppu_tile[b]` 非空（无论相邻 `t-1` 还是双 Bank 交替的 `t-2`），在 `last_acc_ppu_tile[b]` 的 `PPU_STORE` 后补 `SET_EVENT(PPU, 1<<(9+b))`、在 Tile `t` 首条 `MXU_GEMM` 前插 `WAIT_EVENT(MXU, 1<<(9+b), consume=1)`；随后更新 `last_acc_ppu_tile[b] = t`。
+5. **RAW-1 / RAW-2（跨层 `EXT_BASE_1` DDR `e_st2ld_ddr=11` 与 L1 级联 `e_casc_l1=12`）**：在 Layer `L` 末次 `TMA_STORE_2D` / `PPU_STORE` 后插 `SET_EVENT`，在 Layer `L+1` 首个消费者前插对应 `WAIT_EVENT(..., consume=1)`。
+6. **精确 1:1 配对保证**：仅当后续确实存在对应的冲突 Tile/Layer 时才反向向 `t_prev` 注入 `SET_EVENT` 与向 `t` 注入 `WAIT_EVENT`，因此末块不会发射无消费者的悬空 `SET_EVENT`，天然 100% 满足 `#SET == #WAIT`！
+
+完成拼接并追加终态 `HALT(notify_host=1, code=0)` 后，在 `codegen.py` 打包 `.npub` 前强制执行 **5-Pipe 抽象状态机 + Vector-Clock 数据冒险门禁**，任何一项失败立即拒绝生成 `.npub`：
 
 ```python
 def verify_static_gates(ops: List[KernelOp], isa: IsaSpec, sku_name: str, iter1_p1_only: bool) -> GateReport:
     # 1. 结构检查：末条必为 HALT；所有指令在 Iter-1 19 条允许集内；无 G0 CSR 写；rsvd(0) 全 0；
     #    LOOP_BEGIN/END 配对、嵌套深度 <= 4、同层不重复激活、end_pc_off == (end_idx - begin_idx)。
     # 2. 展开执行流（维护真实 pc、4 级 HW loop 栈与 8 槽 @AGU 精确仿真器）将每条指令按 Issue 顺序推入
-    #    5 条独立管道队列 pipe_q[0..4]（TMA_LD/TMA_ST/MXU/PPU/VEC），同时每条指令记录其解析后的物理地址并检查：
+    #    5 条独立管道队列 pipe_q[0..4]（TMA_LD/TMA_ST/MXU/PPU/VEC），同时解析每条指令的物理读写集合
+    #    (read_l1_lines, write_l1_lines, read_acc_bank, write_acc_bank) 并执行越界检查：
     #    - L1 地址 ∈ [0, l1_max_lines) 且 [base, base + access_lines) <= l1_max_lines -> 否则抛 E_CG_L1_OOB
     #    - ACC 地址 ∈ [0xC000, 0xC200) ∪ [0xC800, 0xCA00) -> 否则抛 E_CG_ACC_OOB
     #    - SREG 写目标 ∈ [0xF004, 0xF0FF] (禁止写只读 S0..S3) -> 否则抛 E_CG_SREG_RO
-    # 3. 5-Pipe 离散事件排空仿真（检测环路死锁、Event 溢出 > 15 与 Underflow）：
-    #    evt = [0] * 16; budget = EventSlotBudget(max_tokens=15)
+    # 3. 5-Pipe 离散事件排空仿真 + Vector-Clock Happens-Before RAW/WAR/WAW 冒险检测：
+    #    evt = [0] * 16; token_vc_q = [deque() for _ in range(16)]; budget = EventSlotBudget(max_tokens=15)
+    #    vc = [[0]*5 for _ in range(5)]     # 每条管道 5 维向量时钟；每退休 1 条操作 vc[p][p] += 1
+    #    last_wr_vc, last_rd_vc = {}, {}    # key = ("L1", line) 或 ("ACC", bank_id) -> {pipe: vc_snapshot}
     #    while any(pipe_q[p] for p in range(5)):
     #        progressed = False
     #        for p in range(5):
@@ -478,23 +516,30 @@ def verify_static_gates(ops: List[KernelOp], isa: IsaSpec, sku_name: str, iter1_
     #            if head.mnemonic == "WAIT_EVENT":
     #                mask = head.dst
     #                if all(evt[s] > 0 for s in range(16) if (mask >> s) & 1):
-    #                    if head.flags.get("consume_en", 1):
-    #                        for s in range(16):
-    #                            if (mask >> s) & 1: evt[s] -= 1
-    #                        budget.record_wait(mask, consume=True)
+    #                    for s in range(16):
+    #                        if (mask >> s) & 1:
+    #                            tok_vc = token_vc_q[s][0]
+    #                            for q in range(5): vc[p][q] = max(vc[p][q], tok_vc[q])
+    #                            if head.flags.get("consume_en", 1):
+    #                                token_vc_q[s].popleft(); evt[s] -= 1
+    #                    if head.flags.get("consume_en", 1): budget.record_wait(mask, consume=True)
     #                    pipe_q[p].popleft(); progressed = True
     #            elif head.mnemonic == "SET_EVENT":
-    #                mask = head.dst
+    #                mask = head.dst; vc[p][p] += 1
     #                for s in range(16):
     #                    if (mask >> s) & 1:
     #                        evt[s] += 1
     #                        if evt[s] > 15: raise CompilerError("E_CG_EVT_OVF", ...)
-    #                budget.record_set(mask)
-    #                pipe_q[p].popleft(); progressed = True
+    #                        token_vc_q[s].append(list(vc[p]))
+    #                budget.record_set(mask); pipe_q[p].popleft(); progressed = True
     #            else:
+    #                vc[p][p] += 1
+    #                # 校验每条读资源无跨管道未同步 RAW；每条写资源无跨管道未同步 WAR / WAW！
+    #                # 若存在 op_pipe != p 且 prev_vc[op_pipe] > vc[p][op_pipe] -> 立即抛 E_CG_DATA_RACE！
+    #                check_and_update_vc_hazards(p, vc[p], head.reads, head.writes, last_rd_vc, last_wr_vc)
     #                pipe_q[p].popleft(); progressed = True
     #        if not progressed:
-    #            raise CompilerError("E_CG_EVT_DEADLOCK", "codegen", f"All non-empty pipes blocked on WAIT_EVENT: evt={evt}")
+    #            raise CompilerError("E_CG_EVT_DEADLOCK", "codegen", f"All non-empty pipes blocked: evt={evt}")
     # 4. 终态守恒断言：budget.verify_balanced() 且 all(v == 0 for v in evt) -> 否则抛 E_CG_EVT_UNBALANCED
 ```
 
@@ -531,6 +576,7 @@ def verify_static_gates(ops: List[KernelOp], isa: IsaSpec, sku_name: str, iter1_
 | **`3.2c` 后端** | `E_CG_EVT_OVF` | 任意模拟拍某事件槽 `in_flight > 15` |
 | **`3.2c` 后端** | `E_CG_EVT_DEADLOCK` | 5 管道队列全部阻塞在 `WAIT_EVENT`（先 Wait 后 Set 或跨管道环路死锁） |
 | **`3.2c` 后端** | `E_CG_EVT_UNBALANCED` | 到达 `HALT` 时存在 `EVT[i] != 0`（`#SET != #WAIT`） |
+| **`3.2c` 后端** | `E_CG_DATA_RACE` | 5-Pipe Vector-Clock 检测到跨管道未同步 L1 行或 `ACC_BANK0/1` 的 RAW / WAR / WAW 数据冒险（如跨 Tile 复用 `A/B/Bias/Res/ACC` 漏插 WAR 事件） |
 | **`3.2c` 后端** | `E_CG_MISSING_HALT` | 指令流末尾不是 `HALT` 或程序为空 |
 
 ---
@@ -573,8 +619,8 @@ def verify_static_gates(ops: List[KernelOp], isa: IsaSpec, sku_name: str, iter1_
 | **`UT-FE-01`** | `3.2a` | `encode_onnx_model()` → `decode_onnx_bytes()` 往返测试（覆盖 `raw_data`、`float_data`、`int64` dims、`transB=1` `Gemm`、`MatMul+Add+Relu+Add`） | 字节级还原所有节点、属性与权重数值，误差 `0.0` |
 | **`UT-FE-02`** | `3.2a` | Union-Find 无环切分：Fork-Join 纯 NPU 图 + `NPU → CPU → NPU` 阻断图 | Fork-Join 合并为 1 个 NPU 子图；跨 CPU 路径拆分为 2 个 NPU + 1 个 CPU 子图，拓扑无环 |
 | **`UT-MID-01`** | `3.2a` | 融合等价性（含 Pre-Res ReLU 与 Post-Res ReLU 两种 2-Layer MLP）：`GraphIR` 融合前 vs 融合后 FP64 解释器 | 融合前后 FP64 输出最大绝对误差 `< 1e-6`；Post-Res ReLU 正确拆分为独立 `Relu` 节点不误融 |
-| **`UT-MID-02`** | `3.2a` | INT8 量化精度（Per-Tensor & Per-Channel + 非零 `act_zp` 偏置折叠 + 残差 Scale 统一） | `GraphIR` INT8 解释器 vs FP64 余弦相似度 `> 0.995`；`derive_fixed_point_scale` 相对误差 `< 2e-4` |
-| **`UT-SCH-01`** | `3.2b` | 多尺寸 Tiling 与分形打包（`16×64×16`、`64×128×64`、非对齐 `13×67×25`、`1×7×3`、`128×256×128` 触发 M/N 多块与 K 双缓冲） | 全部 `TileSpec.validate()` 通过；`BG0/1/2/3` 隔离无 Bank Group 冲突；分形解包还原与原权重逐元素相等 |
+| **`UT-MID-02`** | `3.2a` | INT8 量化精度（Per-Tensor & Per-Channel + 非零 `act_zp` 偏置折叠 + 残差 Scale 统一；含 `act_symmetric=False` 下残差等价类强制 `z_C == 0` 回归） | `GraphIR` INT8 解释器 vs FP64 余弦相似度 `> 0.995`；`derive_fixed_point_scale` 相对误差 `< 2e-4`；残差等价类全部 `zero_point == (0,)` |
+| **`UT-SCH-01`** | `3.2b` | 多尺寸 Tiling 与分形打包（`16×64×16`、`64×128×64`、小 `K` 如 `13×5×25` 触发 `k_tile` 钳位、非对齐 `13×67×25`、`1×7×3`、`128×256×128` 触发 M/N 多块与 K 双缓冲、双层 L1 Cascading `pin_slice` 保护） | 全部 `TileSpec.validate()` 通过；`BG0/1/2/3` 隔离无冲突；小 `K` 无越界；级联层 `BG2` 活张量不被 `BG0` 新输出覆盖；分形解包逐元素相等 |
 | **`UT-SCH-02`** | `3.2b` | 确定性校验：连续 2 次编译同一 `.onnx` | 产出的 `.npub` SHA-256 完全一致 |
 | **`UT-CG-01`** | `3.2c` | 19 条 Iter-1 P1 指令全覆盖编码 ↔ 反汇编往返（`assemble_ops` → `encode_u64` → `disassemble_u64`） | 19 条指令全部逐比特无损往返，`rsvd(0)` 恒为 `0` |
 | **`UT-CG-02`** | `3.2c` | `csr_optimizer` 两遍 LICM + Kill-Set 保护验证 | 循环不变量外提且 `end_pc_off` 精确同步；循环内被改写 CSR 不被误删 |
@@ -583,4 +629,5 @@ def verify_static_gates(ops: List[KernelOp], isa: IsaSpec, sku_name: str, iter1_
 | **`UT-CMP-NEG-03`** | `3.2c` | 负面注入：L1 越界（`0x2000` 超 256 KB）、`@AGU` 末轮步进越界、`ACC` 越界（`0xC200`） | 精准拦截 `E_CG_L1_OOB` / `E_CG_ACC_OOB` |
 | **`UT-CMP-NEG-04`** | `3.2c` | 负面注入：写 Host 独占 `CSR_EXT_BASE_0`、写只读 `S0`、非零 `rsvd(0)`、5 级嵌套循环、发射 P2 指令 `TMA_LOAD_IM2COL` | 分别精准拦截 `E_CG_HOST_CSR_WRITE`、`E_CG_SREG_RO`、`E_CG_RSVD_NONZERO`、`E_CG_LOOP_ERR`、`E_CG_OPCODE_DISALLOWED` |
 | **`UT-CMP-NEG-05`** | `3.2a/b` | 负面注入：损坏 `.onnx` 字节流、动态 `dim=-1`、`M_t=64, N_t=128` 触发 `ACC` OOB、强制小 L1 触发 `E_SCH_L1_OOM` | 分别精准拦截 `E_FE_PROTO_CORRUPT`、`E_FE_DYNAMIC_SHAPE`、`E_SCH_ACC_OOB`、`E_SCH_L1_OOM` |
+| **`UT-CMP-NEG-06`** | `3.2c` | 负面注入（`P0-3`）：故意移除多 Tile 间 `e_mxu2ld_tile`（`A/B` 复用）、`e_ppu2ld_aux`（`Bias/Res` 复用）或 `e_ppu2mxu_acc0`（`ACC_BANK0` 复用）WAR 事件 | `verify_static_gates()` Vector-Clock 100% 精准拦截并报 `E_CG_DATA_RACE` |
 | **`UT-CMP-E2E-01`** | 全链 | 真实 2-Layer INT8 MLP + Bias + ReLU + Residual `.onnx`（规整 `32×64→128→64` + 非对齐 `13×37→53→37` + Post-Res ReLU）编译为 `.npub` | `.npub` `unpack_npub()` CRC32 全绿；`PV Model` 与 `GraphIR` INT8 参考 **0 ULP Bit-Exact**；Verilator `PHYS_K0=8` 与 `PHYS_K0=2` 零修改三端逐比特一致 |
