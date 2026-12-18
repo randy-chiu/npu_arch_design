@@ -812,6 +812,73 @@ var.math-block {
 .arch-fig img { max-width: 100%; height: auto; display: block; margin: 0 auto; }
 .arch-fig figcaption { margin-top: 10px; font-size: 0.88em; color: var(--muted); }
 .inline-img { max-width: 100%; height: auto; }
+.domain-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  margin: 0 0 22px;
+  background: linear-gradient(135deg, #f0f6ff 0%, #f6f8fa 100%);
+  border: 1px solid #c8ddf6;
+  border-radius: 10px;
+}
+.domain-subnav-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-right: 4px;
+  white-space: nowrap;
+}
+.domain-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  background: #ffffff;
+  border: 1px solid var(--border);
+  text-decoration: none;
+  transition: all 0.12s ease;
+}
+.domain-pill:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  text-decoration: none;
+  background: #eef5ff;
+}
+.domain-pill.pill-active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.sidebar-domain {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.sidebar-domain ul { list-style: none; padding-left: 0; margin: 0; }
+.sidebar-domain li { margin: 3px 0; }
+.sidebar-domain a {
+  display: block;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--text);
+  text-decoration: none;
+  line-height: 1.4;
+}
+.sidebar-domain a:hover { background: #eaeef2; text-decoration: none; }
+.sidebar-domain a.dom-active {
+  background: #ddf4ff;
+  color: var(--accent);
+  font-weight: 700;
+  border-left: 3px solid var(--accent);
+  padding-left: 6px;
+}
 .footer {
   margin-top: 48px;
   padding-top: 16px;
@@ -827,24 +894,169 @@ var.math-block {
 """
 
 
-def build_sidebar_html(headings: list[tuple[int, str, str]]) -> str:
+DOC_FRIENDLY_LABELS: dict[str, str] = {
+    "docs/architecture_rationale_4t_20t.md": "总览 · 1. 架构设计",
+    "arch/specs/npu_isa_v1.md": "1.2 ISA v1.0 完整规范",
+    "docs/algo_to_arch_optimization.md": "1.1 算法→架构优化",
+    "docs/chip_parameterized_spec.md": "1.2 芯片参数化规格",
+    "verif/ca_model/p1_ca_model_lld.md": "1.4 CA Model 详设",
+    "verif/ca_model/iter1_ca_calibration_report.md": "1.4 Iter-1 RTL 校准报告",
+    "docs/chip_design_master.md": "总览 · 2. 芯片设计",
+    "rtl/docs/p1_mas_pinlist.md": "2.1/2.2 Iter-1 P1 MAS 详设",
+    "fpga/kv260/kv260_bringup_lld.md": "2.3 KV260 上板详设",
+    "docs/software_design_master.md": "总览 · 3. 软件设计",
+    "sw/kernels/docs/p1_kernels_lld.md": "3.1 NPU 算子库详设",
+    "sw/compiler/docs/3.2a_frontend_quant_lld.md": "3.2a 编译器·前端与量化",
+    "sw/compiler/docs/3.2b_scheduler_l1_lld.md": "3.2b 编译器·调度与L1",
+    "sw/compiler/docs/3.2c_codegen_npub_lld.md": "3.2c 编译器·代码生成与打包",
+    "sw/compiler/docs/p1_compiler_lld.md": "3.2 旧版合并详设(对照)",
+    "sw/runtime/docs/p1_runtime_hal_lld.md": "3.3 Host Runtime & HAL 详设",
+    "docs/test_design_master.md": "总览 · 4. 测试设计",
+    "verif/docs/p1_verif_lld.md": "4.1–4.4 全栈验证详设",
+    "docs/fpga_bringup.md": "总览 · 5. FPGA 上板",
+}
+
+
+def _friendly_label(rel_posix: str) -> str:
+    if rel_posix in DOC_FRIENDLY_LABELS:
+        return DOC_FRIENDLY_LABELS[rel_posix]
+    return Path(rel_posix).stem.replace("_", " ")
+
+
+def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> tuple[str, str, str]:
+    """Return (active_topbar_master, sidebar_domain_html, main_pillbar_html) for src_posix."""
+    all_set = set(all_rel_posix)
+
+    def _collect(explicit: list[str], prefixes: tuple[str, ...]) -> list[str]:
+        out: list[str] = []
+        for p in explicit:
+            if p in all_set and p not in out:
+                out.append(p)
+        for p in sorted(all_rel_posix):
+            if p.startswith(prefixes) and p not in out:
+                out.append(p)
+        return out
+
+    domains: list[tuple[str, str, list[str]]] = [
+        (
+            "docs/architecture_rationale_4t_20t.md",
+            "1. 架构设计 · 模块文档",
+            _collect(
+                [
+                    "docs/architecture_rationale_4t_20t.md",
+                    "arch/specs/npu_isa_v1.md",
+                    "docs/algo_to_arch_optimization.md",
+                    "docs/chip_parameterized_spec.md",
+                    "verif/ca_model/p1_ca_model_lld.md",
+                    "verif/ca_model/iter1_ca_calibration_report.md",
+                ],
+                ("verif/ca_model/",),
+            ),
+        ),
+        (
+            "docs/chip_design_master.md",
+            "2. 芯片设计 · 模块详设",
+            _collect(
+                ["docs/chip_design_master.md", "rtl/docs/p1_mas_pinlist.md", "fpga/kv260/kv260_bringup_lld.md"],
+                ("rtl/",),
+            ),
+        ),
+        (
+            "docs/software_design_master.md",
+            "3. 软件设计 · 模块详设",
+            _collect(
+                [
+                    "docs/software_design_master.md",
+                    "sw/kernels/docs/p1_kernels_lld.md",
+                    "sw/compiler/docs/3.2a_frontend_quant_lld.md",
+                    "sw/compiler/docs/3.2b_scheduler_l1_lld.md",
+                    "sw/compiler/docs/3.2c_codegen_npub_lld.md",
+                    "sw/runtime/docs/p1_runtime_hal_lld.md",
+                    "sw/compiler/docs/p1_compiler_lld.md",
+                ],
+                ("sw/",),
+            ),
+        ),
+        (
+            "docs/test_design_master.md",
+            "4. 测试设计 · 模块详设",
+            _collect(["docs/test_design_master.md", "verif/docs/p1_verif_lld.md"], ("verif/docs/",)),
+        ),
+        (
+            "docs/fpga_bringup.md",
+            "5. FPGA 上板 · 模块详设",
+            _collect(["docs/fpga_bringup.md", "fpga/kv260/kv260_bringup_lld.md"], ("fpga/",)),
+        ),
+    ]
+
+    # Pick exact owning domain (fpga/ prefers fpga_bringup when on fpga_bringup.md or fpga/*)
+    matched: tuple[str, str, list[str]] | None = None
+    if src_posix == "docs/fpga_bringup.md" or src_posix.startswith("fpga/"):
+        matched = domains[4]
+    else:
+        for dom in domains:
+            if src_posix in dom[2]:
+                matched = dom
+                break
+
+    if not matched or len(matched[2]) <= 1:
+        return src_posix, "", ""
+
+    master_posix, dom_title, docs_list = matched
+    side_lis = []
+    pills = []
+    for p in docs_list:
+        href = prefix + p[:-3] + ".html"
+        label = html.escape(_friendly_label(p))
+        is_cur = p == src_posix
+        side_cls = ' class="dom-active"' if is_cur else ""
+        pill_cls = "domain-pill pill-active" if is_cur else "domain-pill"
+        side_lis.append(f'<li><a{side_cls} href="{href}">{label}</a></li>')
+        pills.append(f'<a class="{pill_cls}" href="{href}">{label}</a>')
+
+    sidebar_dom = (
+        '<div class="sidebar-domain">'
+        f'<div class="sidebar-title">{html.escape(dom_title)}</div>'
+        '<ul>' + "".join(side_lis) + '</ul>'
+        '</div>'
+    )
+    pillbar = (
+        '<nav class="domain-subnav" aria-label="本模块详细设计文档">'
+        f'<span class="domain-subnav-title">{html.escape(dom_title)}：</span>'
+        + "".join(pills)
+        + '</nav>'
+    )
+    active_top = src_posix if src_posix == "arch/specs/npu_isa_v1.md" else master_posix
+    return active_top, sidebar_dom, pillbar
+
+
+def build_sidebar_html(headings: list[tuple[int, str, str]], domain_sidebar_html: str = "") -> str:
     h23 = [h for h in headings if h[0] in (2, 3)]
     nav_items = headings if len(h23) < 18 else h23
     if not nav_items:
-        return '<aside class="sidebar"><div class="sidebar-title">本页目录</div><div class="sidebar-empty">无子章节</div></aside>'
-    lis = [
-        f'<li class="nav-l{lvl}"><a href="#{hid}" data-target="{hid}">{html.escape(lbl)}</a></li>'
-        for lvl, hid, lbl in nav_items
-    ]
+        toc_part = '<div class="sidebar-title">本页目录</div><div class="sidebar-empty">无子章节</div>'
+    else:
+        lis = [
+            f'<li class="nav-l{lvl}"><a href="#{hid}" data-target="{hid}">{html.escape(lbl)}</a></li>'
+            for lvl, hid, lbl in nav_items
+        ]
+        toc_part = '<div class="sidebar-title">本页目录 / On This Page</div><ul>' + "".join(lis) + '</ul>'
     return (
         '<aside class="sidebar" aria-label="本页目录">'
-        '<div class="sidebar-title">本页目录 / On This Page</div>'
-        '<ul>' + "".join(lis) + '</ul>'
-        '</aside>'
+        + domain_sidebar_html
+        + toc_part
+        + '</aside>'
     )
 
 
-def build_page(title: str, body_html: str, headings: list[tuple[int, str, str]], src_rel: Path, rendered_at: str) -> str:
+def build_page(
+    title: str,
+    body_html: str,
+    headings: list[tuple[int, str, str]],
+    src_rel: Path,
+    rendered_at: str,
+    all_rel_posix: list[str],
+) -> str:
     rel_to_root = os.path.relpath(OUT_ROOT, (OUT_ROOT / src_rel).parent)
     prefix = "" if rel_to_root == "." else rel_to_root.replace("\\", "/") + "/"
     glossary_href = f"{prefix}docs/glossary.html"
@@ -854,8 +1066,10 @@ def build_page(title: str, body_html: str, headings: list[tuple[int, str, str]],
         body_html = autolink_glossary_terms(body_html, glossary_href)
 
     src_posix = src_rel.as_posix()
+    active_top, domain_sidebar_html, domain_pillbar_html = build_domain_nav(src_posix, prefix, all_rel_posix)
+
     def _cls(target_posix: str, extra: str = "") -> str:
-        active = "nav-active" if src_posix == target_posix else ""
+        active = "nav-active" if active_top == target_posix else ""
         joined = " ".join(c for c in (extra, active) if c)
         return f' class="{joined}"' if joined else ""
 
@@ -875,7 +1089,7 @@ def build_page(title: str, body_html: str, headings: list[tuple[int, str, str]],
       <span class="meta">{html.escape(src_posix)}</span>
     </header>
     """
-    sidebar = build_sidebar_html(headings)
+    sidebar = build_sidebar_html(headings, domain_sidebar_html)
     scrollspy_js = """
   <script>
     (function() {
@@ -916,6 +1130,7 @@ def build_page(title: str, body_html: str, headings: list[tuple[int, str, str]],
   <div class="page-layout">
     {sidebar}
     <main class="container">
+      {domain_pillbar_html}
       {body_html}
       <footer class="footer">
         由 <code>scripts/render_docs_html.py</code> 自动生成 · 源文件：<code>{html.escape(src_rel.as_posix())}</code> · 更新时间：{rendered_at} · <a href="{glossary_href}">查阅附录术语表</a>
@@ -950,13 +1165,14 @@ def render_all() -> tuple[int, Path]:
     if assets_src.exists():
         shutil.copytree(assets_src, OUT_ROOT / "docs" / "assets", dirs_exist_ok=True)
 
+    all_rel_posix = [p.relative_to(REPO_ROOT).as_posix() for p in md_files]
     for md_path in md_files:
         src_rel = md_path.relative_to(REPO_ROOT)
         out_path = OUT_ROOT / src_rel.with_suffix(".html")
         out_path.parent.mkdir(parents=True, exist_ok=True)
         md_text = md_path.read_text(encoding="utf-8")
         title, body_html, headings = markdown_to_html(md_text, src_rel)
-        page_html = build_page(title, body_html, headings, src_rel, rendered_at)
+        page_html = build_page(title, body_html, headings, src_rel, rendered_at, all_rel_posix)
         out_path.write_text(page_html, encoding="utf-8")
 
     index_path = OUT_ROOT / "index.html"

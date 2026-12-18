@@ -31,6 +31,8 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 ## 一、 `3.1 NPU 算子库（1 席）`：Micro-Kernel 模板库与 `TileSpec` 落地设计
 
+> **模块独立详细设计（LLD）直达**：[3.1 NPU 算子微内核详设（sw/kernels/docs/p1_kernels_lld.md）](../sw/kernels/docs/p1_kernels_lld.md)
+
 ### 1.1 职责与目标
 - **核心目标**：接收编译器中段（`3.2` 调度与 L1 规划子 Agent）下发的合法 **`TileSpec`** 参数，为视觉 CNN/ViT 与 3B–10B LLM 核心算子提供参数化、符号化的 **Micro-Kernel 调度模板**，在单 Tile 内榨干 5 条异步管道并发、L1 Ping/Pong 双缓冲与双 Bank `ACC` 重叠效率。
 - **权责边界**：`sw/kernels/` 唯一 Owner；严守 `TileSpec` 单向契约——**只负责“给定时空块内的最优流水编排”，绝不反向篡改整图 Tiling、全局 L1 Arena 地址或外部模型解析**，也不硬编码 64-bit 指令位域（统一输出 `ScheduleOp`，交由 `3.2` 后端 `codegen.py` 按 `npu_isa_v1.jsonc` 机械编码）。
@@ -200,6 +202,11 @@ class TileSpec:
 ---
 
 ## 二、 `3.2 编译器（3 子 Agent 并行）`：竞品取舍、三层 IR、6 大 Pass 与 `.npub` 详细设计
+
+> **三席位独立详细设计（Human-First LLD v1.2 标杆 · 点击直达）**：
+> - **`3.2a` 前端与量化**：[sw/compiler/docs/3.2a_frontend_quant_lld.md](../sw/compiler/docs/3.2a_frontend_quant_lld.md)
+> - **`3.2b` 调度与 L1 规划**：[sw/compiler/docs/3.2b_scheduler_l1_lld.md](../sw/compiler/docs/3.2b_scheduler_l1_lld.md)
+> - **`3.2c` 代码生成与打包**：[sw/compiler/docs/3.2c_codegen_npub_lld.md](../sw/compiler/docs/3.2c_codegen_npub_lld.md)
 
 ### 2.1 职责与目标（3 个子 Agent 的解耦边界）
 - **核心目标**：以确定性离线算法接管无 SU 硬件省下的全部动态控制复杂度，输出 100% 静态可校验、零死锁、高 MFU 的 `.npub` 可执行包。
@@ -496,6 +503,8 @@ def encode_instruction(op: PipeOp, isa_spec: IsaSpec) -> int:
 ---
 
 ## 三、 `3.3 Host CPU 侧软件（1 席）`：用户态 HAL、Runtime 调度与推理框架演进
+
+> **模块独立详细设计（LLD）直达**：[3.3 Host Runtime & Job-Level NpuHal 详设（sw/runtime/docs/p1_runtime_hal_lld.md）](../sw/runtime/docs/p1_runtime_hal_lld.md)
 
 ### 3.1 职责与目标
 - **核心目标**：作为无核内 SU 芯片的“总控大脑”，交付极薄用户态 `NpuHal`（三后端多态，无 QEMU）、`.npub` Runtime 调度器、动态控制流 Fallback，以及面向主流开源推理框架的薄适配接口，确保 **同一套 Host Runtime 零修改在 Mac 仿真（PV / Verilator）与 KV260 ARM64 真板无缝通跑**。
