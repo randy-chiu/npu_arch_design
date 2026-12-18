@@ -3,9 +3,9 @@
 [TOC]
 
 Status: **Active / Reviewed（项目管理总入口 · Iter-1 G2-P1 仿真/综合/校准全量闭环 `PASS`（103/103 用例全绿、Yosys 0 Latch、CA 24/24 `<15%`），待实板执行 KV260 `WP-17b` 与启动 Iter-2A）**
-Master Navigation: **[全仓文档总索引](README.md)** · **0. 项目管理（本页）** · [1. 架构设计](architecture_rationale_4t_20t.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
+Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architecture_rationale_4t_20t.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
-> **全仓各 Agent 详设文档直达入口**：所有团队落盘的模块级详设（LLD / MAS）与阶段校准报告均已统一汇总至 **[全仓文档总索引（docs/README.md）](README.md#二-各团队--席位模块级详细设计文档lld--mas--报告总目录)**（含 `1.4` CA 详设与校准报告、`2.1–2.3` RTL MAS 与 KV260 详设、`3.1–3.3` 算子/编译器/Runtime 详设、`4.1–4.4` 验证详设），点击即可一站式浏览。
+> **各模块详细设计（LLD / MAS）直达路径**：所有独立席位详设均按归属域就近挂接在对应头部总设文档的表 0-1 中——[1. 架构设计](architecture_rationale_4t_20t.md)（`1.4` CA 详设与校准报告）、[2. 芯片设计](chip_design_master.md)（`2.1/2.2` RTL MAS）、[3. 软件设计](software_design_master.md)（`3.1` 算子、`3.2a/3.2b/3.2c` 编译器、`3.3` Runtime/HAL）、[4. 测试设计](test_design_master.md)（`4.1–4.4` 验证详设）、[5. FPGA 上板](fpga_bringup.md)（`2.3` KV260 详设）。
 
 ---
 

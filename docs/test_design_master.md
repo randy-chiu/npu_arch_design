@@ -13,13 +13,13 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 **表 0-1：测试团队 4 个专职席位分工、代码仓目录与本文档章节归属总表**
 
-| 测试团队席位 | 核心负责对象与关键交付物 | 新仓目录 | 本文档独立归属章节 | 当前状态 |
+| 测试团队席位 | 核心负责对象与关键交付物 | 新仓目录 | 本文档章节与模块详设（LLD）入口 | 当前状态 |
 | :--- | :--- | :--- | :--- | :---: |
-| **4.1 芯片验证（HW DV）** | **独立开发 Bit-Exact `PV Model`**；7 模块 L1 `cocotb` UT；L2 核级/集群 `ISG + SCB + cocotbext-axi + faxi`；Vivado `xsim` 四态抽查；`SimBackend` DPI-C 外壳 | `verif/pv_model/`、`verif/ut/`、`verif/core_isg/` | **[第一章](#一-41-芯片验证hw-dv业界验证竞分6-组件选型与-l1l2-闭环平台)** | 平台架构与用例定稿；实测 `待填充` |
-| **4.2 NPU 算子测试（Kernel QA）** | 单算子边界 Shape、非对齐尾块、极值压测；`PV` vs. 独立 PyTorch/NumPy FP64 交叉校验（打破同源共错）；单算子 MFU 门禁 | `verif/kernel_qa/` | **[第二章](#二-42-npu-算子测试kernel-qa单算子边界压测与独立-fp64-交叉校验)** | 门禁口径定稿；单算子报告 `待填充` |
-| **4.3 编译器测试（Compiler QA）** | 图融合等价性、INT8/W4A8 量化掉点门禁、**负面注入测试**（拦截 L1 越界与 Event 死锁）、汇编往返与 Fuzzing | `verif/compiler_qa/` | **[第三章](#三-43-编译器测试compiler-qa等价性量化红线与负面注入门禁)** | 门禁口径定稿；回归报告 `待填充` |
-| **4.4 驱动与系统测试（Sys & E2E QA）** | 48-bit DMA、异常与中途软复位、ARM PS–PL Cache 一致性；用统一 Test Bundle 执行 L3 端到端 Bit-Exact 验收（`PV == Verilator == KV260`） | `verif/e2e/` | **[第四章](#四-44-驱动与系统测试sys--e2e-qa用户态-hal-三端对拍与全栈端到端验收)** | 门禁口径定稿；L3 签核 `待填充` |
-| **协同：`1.4 PPA 守护者`** | 归属架构团队，独立维护周期精确 **`CA Model`**（`verif/ca_model/`），聚焦性能/面积/功耗闭环而非功能对错 | `verif/ca_model/` | [1. 架构设计第四章](architecture_rationale_4t_20t.md#四-14-ppa-量化守护者roofline-推导ppa-预算基线与迭代闭环台账) | 口径已解耦 |
+| **4.1 芯片验证（HW DV）** | **独立开发 Bit-Exact `PV Model`**；7 模块 L1 UT；L2 核级/集群 `ISG + SCB + AXI4 Checker`；Vivado `xsim` 四态抽查；`SimBackend` 桥接 | `verif/pv_model/`、`verif/ut/`、`verif/core_isg/` | **[第一章](#一-41-芯片验证hw-dv业界验证竞分6-组件选型与-l1l2-闭环平台)** · 详设：[Iter-1 验证详设](../verif/docs/p1_verif_lld.md) | Iter-1 全绿（详设待按 v1.2 拆分重构） |
+| **4.2 NPU 算子测试（Kernel QA）** | 单算子边界 Shape、非对齐尾块、极值压测；`PV` vs. 独立 FP64/`Fraction` 交叉校验（打破同源共错）；单算子 MFU 门禁 | `verif/kernel_qa/` | **[第二章](#二-42-npu-算子测试kernel-qa单算子边界压测与独立-fp64-交叉校验)** · 详设：[Iter-1 验证详设](../verif/docs/p1_verif_lld.md) | Iter-1 0-ULP 全绿（详设待按 v1.2 拆分） |
+| **4.3 编译器测试（Compiler QA）** | 图融合等价性、INT8/W4A8 量化掉点门禁、**负面注入测试**（拦截 L1 越界与 Event 死锁）、汇编往返与 Fuzzing | `verif/compiler_qa/` | **[第三章](#三-43-编译器测试compiler-qa等价性量化红线与负面注入门禁)** · 详设：[Iter-1 验证详设](../verif/docs/p1_verif_lld.md) | Iter-1 18/18 全绿（详设待按 v1.2 拆分） |
+| **4.4 驱动与系统测试（Sys & E2E QA）** | 48-bit DMA、异常与中途软复位、ARM PS–PL Cache 一致性；用统一 Test Bundle 执行 L3 端到端 Bit-Exact 验收（`PV == Verilator == KV260`） | `verif/e2e/` | **[第四章](#四-44-驱动与系统测试sys--e2e-qa用户态-hal-三端对拍与全栈端到端验收)** · 详设：[Iter-1 验证详设](../verif/docs/p1_verif_lld.md) | Iter-1 `WP-15b/17a` 全绿（详设待按 v1.2 拆分） |
+| **协同：`1.4 PPA 守护者`** | 归属架构团队，独立维护周期精确 **`CA Model`**（`verif/ca_model/`），聚焦性能/面积/功耗闭环而非功能对错 | `verif/ca_model/` | [1. 架构设计第四章](architecture_rationale_4t_20t.md#四-14-ppa-量化守护者roofline-推导ppa-预算基线与迭代闭环台账) · [Iter-1 校准报告](../verif/ca_model/iter1_ca_calibration_report.md) | 24/24 `<15%` 校准完成 |
 
 ### 0.1 全栈验证四项工程硬约束与三层闭环蓝图（L1 → L2 → L3）
 1. **软件背景精简团队可控**：拒绝重型商业验证模板，复用 Python 生态与自研编译/模拟资产；

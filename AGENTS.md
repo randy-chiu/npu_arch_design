@@ -17,7 +17,7 @@
 3. **分级决策升级链（Agent → PM → 人类）**：任何团队 Agent 在做概要方向性设计（HLD）或编码级详细设计（LLD）时拿不准，**先停下来咨询 PM**；PM 按冻结基线仍拿不准时，**必须停下来问人类（用户）拍板**，绝不擅自作主。
 4. **单一真源（SSOT）**：39 条 ISA、CSR、SKU 参数与 `.npub` Schema 仅维护在 `arch/configs/` 与 `sw/compiler/ir/` 并自动派生，严禁各层硬编码魔数。
 5. **Dev / QA 盲测并行 & 双轨不插队**：`4.1–4.4` 仅凭冻结契约与 LLD 独立建模测试；架构雷达提案仅在 Iter Gate 统一评审，严禁迭代中途插队。
-6. **PM 总入口文档即时归档铁律**：每轮任意 Agent 的设计文档完成后，PM **必须第一时间**将其以可点击链接整理归档进总入口文档（[docs/README.md](docs/README.md) 与 [docs/project_plan.md](docs/project_plan.md)），并同步确保 `scripts/render_docs_html.py` 将其纳入离线 HTML 站点渲染，让人类从总入口一跳即达全仓每一份文档（由 `scripts/check_workflow.py` 强制门禁校验）。
+6. **各域顶层总设文档即时归档铁律**：每轮任意 Agent 的模块级详设文档完成后，PM **必须第一时间**将其以可点击链接就近归档进**所属顶层头部总设文档**的模块入口表中——`1.x` 归档进 `docs/architecture_rationale_4t_20t.md`、`2.1/2.2` 归档进 `docs/chip_design_master.md`、`2.3` 归档进 `docs/fpga_bringup.md`、`3.1–3.3` 归档进 `docs/software_design_master.md`、`4.1–4.4` 归档进 `docs/test_design_master.md`——并同步由 `scripts/render_docs_html.py` 纳入离线 HTML 渲染（由 `scripts/check_workflow.py` 强制门禁校验），让人类从原有几大头部入口点进去即可直达各自模块全部详设。
 7. **完结必过三门禁**：
    ```bash
    python3 scripts/audit_svgs.py

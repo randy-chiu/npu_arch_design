@@ -2,8 +2,9 @@
 
 [TOC]
 
-Status: **Stage 5 FPGA Bring-Up Master / 由芯片团队「FPGA 物理实现 & 上板 Agent」独立负责维护**
+Status: **Stage 5 FPGA Bring-Up Master / 由芯片团队「FPGA 物理实现 & 上板 Agent（`2.3`）」独立负责维护**
 Companion Masters: [0. 项目管理](project_plan.md) · [2. 芯片与硬件总设计](chip_design_master.md) · [4. 全栈测试总设计](test_design_master.md)
+模块级详设入口：**[Iter-1 KV260 物理实现与上板详设（fpga/kv260/kv260_bringup_lld.md）](../fpga/kv260/kv260_bringup_lld.md)**
 
 ---
 

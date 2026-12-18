@@ -15,9 +15,9 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 | 芯片团队席位 | 负责硬件对象与核心职责 | 源码仓归属目录 | 本文档归属章节 | 当前状态 |
 | :--- | :--- | :--- | :--- | :---: |
-| **2.1 七模块并行 RTL（7 席）** | 分别独立承接 `1.2` 锁定的规格与 ISA，完成 `Global CSU`、`Core Frontend`、`TMA_LD/ST`、`MXU`、`PPU`、`Vector/SFU`、`L1 Crossbar` 的 Level 2 MAS 详设、可综合 RTL 与模块自测 | `rtl/global_csu/`、`rtl/core_frontend/`、`rtl/tma/`、`rtl/mxu/`、`rtl/ppu/`、`rtl/vector/`、`rtl/l1_xbar/` | **[第一章](#一-21-七模块并行-rtl7-席各子模块-mas-设计框架与接口契约)** | 接口与骨架锁定（`待 Iter-1/2 并行填充`） |
-| **2.2 SoC 集成 & ASIC PPA 综合（1 席）** | `npu_top` / 20T Cluster 顶层集成、AXI4 互联与 CDC 异步桥、**Yosys 4T 完整规格（`16×8×16`）ASIC 门数/SRAM PPA 综合**，向 `1.4` 闭环回填 | `rtl/soc_top/`、`ppa/` | **[第二章](#二-22-soc-集成--asic-ppa-综合1-席顶层集成4t-yosys-综合与-20t-集群扩展)** | 集成基线锁定（`待 Iter-1/2B/3B 填充`） |
-| **2.3 FPGA 物理实现与上板（1 席）** | 同一份 RTL 传入 `PHYS_K0=2/4` 折叠参数，完成 Kria KV260 Vivado 综合/布局布线/时序收敛（WNS ≥ 0）、Bitstream 打包及实板 Bring-up | `fpga/kv260/` | **[第三章](#三-23-fpga-物理实现与上板1-席kv260-参数化折叠实现与实板入口)** + [5. FPGA 上板](fpga_bringup.md) | 选型与折叠方案定稿；实测 `待 Iter-1/3A 填充` |
+| **2.1 七模块并行 RTL（7 席）** | 分别独立承接 `1.2` 锁定的规格与 ISA，完成 `Global CSU`、`Core Frontend`、`TMA_LD/ST`、`MXU`、`PPU`、`Vector/SFU`、`L1 Crossbar` 的 Level 2 MAS 详设、可综合 RTL 与模块自测 | `rtl/global_csu/`、`rtl/core_frontend/`、`rtl/tma/`、`rtl/mxu/`、`rtl/ppu/`、`rtl/vector/`、`rtl/l1_xbar/` | **[第一章](#一-21-七模块并行-rtl7-席各子模块-mas-设计框架与接口契约)** · 详设：[Iter-1 P1 MAS 与 Pinlist](../rtl/docs/p1_mas_pinlist.md) | Iter-1 P1 RTL 已交付（详设待按 v1.2 拆分重构） |
+| **2.2 SoC 集成 & ASIC PPA 综合（1 席）** | `npu_top` / 20T Cluster 顶层集成、AXI4 互联与 CDC 异步桥、**Yosys 4T 完整规格（`16×8×16`）ASIC 门数/SRAM PPA 综合**，向 `1.4` 闭环回填 | `rtl/soc_top/`、`ppa/` | **[第二章](#二-22-soc-集成--asic-ppa-综合1-席顶层集成4t-yosys-综合与-20t-集群扩展)** · 详设：[Iter-1 P1 MAS 与 Pinlist](../rtl/docs/p1_mas_pinlist.md) | Iter-1 `npu_top` 与 Yosys 0 Latch 审计已通过 |
+| **2.3 FPGA 物理实现与上板（1 席）** | 同一份 RTL 传入 `PHYS_K0=2/4` 折叠参数，完成 Kria KV260 Vivado 综合/布局布线/时序收敛（WNS ≥ 0）、Bitstream 打包及实板 Bring-up | `fpga/kv260/` | **[第三章](#三-23-fpga-物理实现与上板1-席kv260-参数化折叠实现与实板入口)** · [5. FPGA 上板](fpga_bringup.md) · 详设：[KV260 Bring-up LLD](../fpga/kv260/kv260_bringup_lld.md) | Iter-1 KV260 脚本与 DTS 已交付；实板 `待 WP-17b` |
 
 ### 0.1 锁定上游输入：承接 `1.2` 微架构师三大成果
 

@@ -862,7 +862,6 @@ def build_page(title: str, body_html: str, headings: list[tuple[int, str, str]],
     nav = f"""
     <header class="topbar">
       <span class="brand">Edge-AI NPU Docs</span>
-      <a{_cls("docs/README.md")} href="{prefix}docs/README.html">总入口索引</a>
       <a{_cls("docs/project_plan.md")} href="{prefix}docs/project_plan.html">0. 项目管理</a>
       <a{_cls("docs/architecture_rationale_4t_20t.md")} href="{prefix}docs/architecture_rationale_4t_20t.html">1. 架构设计</a>
       <a{_cls("arch/specs/npu_isa_v1.md", "sub-link")} href="{prefix}arch/specs/npu_isa_v1.html">ISA v1.0</a>
@@ -966,17 +965,17 @@ def render_all() -> tuple[int, Path]:
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8"/>
-  <meta http-equiv="refresh" content="0; url=docs/README.html"/>
-  <title>Edge-AI NPU 设计文档总入口</title>
+  <meta http-equiv="refresh" content="0; url=docs/architecture_rationale_4t_20t.html"/>
+  <title>Edge-AI NPU 设计文档站</title>
 </head>
 <body>
-  <p>正在跳转到 <a href="docs/README.html">Edge-AI NPU 全仓设计文档总索引（含全部主干文档与各 Agent 模块详设）</a>...</p>
+  <p>正在跳转到 <a href="docs/architecture_rationale_4t_20t.html">1. 顶层架构设计（4T/20T 与竞品对标）</a>...</p>
 </body>
 </html>
 """,
         encoding="utf-8",
     )
-    return len(md_files), OUT_ROOT / "docs" / "README.html"
+    return len(md_files), OUT_ROOT / "docs" / "architecture_rationale_4t_20t.html"
 
 
 def main() -> int:

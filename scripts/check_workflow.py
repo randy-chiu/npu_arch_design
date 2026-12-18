@@ -67,17 +67,36 @@ def all_active_lld_docs() -> list[str]:
     return docs
 
 
+def owning_master_doc_for_lld(rel: str) -> str:
+    if rel.startswith("rtl/"):
+        return "docs/chip_design_master.md"
+    if rel.startswith("fpga/"):
+        return "docs/fpga_bringup.md"
+    if rel.startswith("sw/"):
+        return "docs/software_design_master.md"
+    if rel.startswith("verif/ca_model/"):
+        return "docs/architecture_rationale_4t_20t.md"
+    if rel.startswith("verif/"):
+        return "docs/test_design_master.md"
+    return "docs/README.md"
+
+
 def check_master_index_coverage(errors: list[str]) -> None:
-    readme_path = ROOT / "docs" / "README.md"
-    if not readme_path.exists():
-        errors.append("Master doc index docs/README.md is missing.")
-        return
-    index_text = readme_path.read_text(encoding="utf-8")
+    cache: dict[str, str] = {}
     for rel in all_active_lld_docs():
+        master_rel = owning_master_doc_for_lld(rel)
+        if master_rel not in cache:
+            mp = ROOT / master_rel
+            if not mp.exists():
+                errors.append(f"Owning master doc '{master_rel}' is missing.")
+                cache[master_rel] = ""
+            else:
+                cache[master_rel] = mp.read_text(encoding="utf-8")
+        master_text = cache[master_rel]
         short_rel = rel[len("docs/"):] if rel.startswith("docs/") else rel
-        if rel not in index_text and short_rel not in index_text:
+        if rel not in master_text and short_rel not in master_text:
             errors.append(
-                f"Master Index Gate (AGENTS.md Rule 6): LLD/MAS doc '{rel}' is NOT linked in docs/README.md."
+                f"Master Index Gate (AGENTS.md Rule 6): LLD/MAS doc '{rel}' is NOT linked in its owning master doc '{master_rel}'."
             )
 
 

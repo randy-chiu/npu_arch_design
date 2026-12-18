@@ -13,13 +13,13 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 **表 0-1：软件团队 3 大块（5 个专职席位）分工、源码仓目录与本文档章节归属总表**
 
-| 所属板块 | 软件团队席位 | 核心负责模块与交付边界 | 新仓源码目录 | 本文档归属章节 | 当前状态 |
+| 所属板块 | 软件团队席位 | 核心负责模块与交付边界 | 新仓源码目录 | 本文档章节与独立模块详设（LLD）入口 | 当前状态 |
 | :--- | :--- | :--- | :--- | :--- | :---: |
-| **3.1 NPU 算子库**（1 席） | **NPU 算子库 Agent** | 基于冻结 `TileSpec` 单向契约，编写高性能 Micro-Kernel 符号化模板（GEMM/Conv2D/W4A8/FlashAttn/RMSNorm/RoPE/SwiGLU），不做整图全局 L1 分配 | `sw/kernels/` | **[第一章](#一-31-npu-算子库1-席micro-kernel-模板库与-tilespec-落地设计)** | Coding-Ready 定稿（`已过红队修复 · 待 Iter-1 实现`） |
-| **3.2 编译器**（3 子 Agent 并行） | **前端与量化子 Agent** | `onnx_importer`、`llm_importer`（Prefill 分桶 + Decode 静态化）、`partitioner`（Union-Find 无环切分）、`graph_fusion` 与 `quantizer`（INT8/W4A8 校准） | `sw/compiler/frontend/` & `sw/compiler/midend/` | **[第二章 · 2.4.1 节（Pass 1–2）](#241-前端与量化子-agentpass-12图解析llm-静态化融合与量化)** | Coding-Ready 定稿（`待 Iter-1/2 实现`） |
-| | **调度与 L1 规划子 Agent** | `cost_model`、`tiler`（Roofline + Vela Cascading）、`weight_packer`（Macro-Tile 分形打包）、`l1_allocator`（静态 Arena + `pp_xor`）与 `loop_agu_lower` | `sw/compiler/backend/`（前段） | **[第二章 · 2.4.2 节（Pass 3–4）](#242-调度与-l1-规划子-agentpass-34tiling分形打包l1-arena-与循环agu)** | Coding-Ready 定稿（`待 Iter-1/2 实现`） |
-| | **代码生成与打包子 Agent** | `pipe_scheduler`（5 管道同步 + 16 槽着色 + 抽象状态机死锁校验）、`csr_optimizer`、`codegen`（`SSOT` 驱动编码/反汇编）与 `.npub` 打包 | `sw/compiler/backend/`（后段）& `sw/compiler/ir/` | **[第二章 · 2.4.3 节（Pass 5–6）](#243-代码生成与打包子-agentpass-565-管道同步csr-优化与-ssot-编码)** | Coding-Ready 定稿（`待 G1 冻结 ISA 实现`） |
-| **3.3 Host CPU 侧软件**（1 席） | **Host 驱动、Runtime 与推理框架扩展 Agent** | Job-Level 用户态 `NpuHal`（三后端 + 未来 DRM 无缝演进）、`.npub` 加载器、动态 `seq_pos` 注入、CPU Fallback 算子及推理框架薄适配 | `sw/runtime/` | **[第三章](#三-33-host-cpu-侧软件1-席用户态-halruntime-调度与推理框架演进)** | Coding-Ready 定稿（`已过红队修复 · 待 Iter-1 实现`） |
+| **3.1 NPU 算子库**（1 席） | **NPU 算子库 Agent** | 基于冻结 `TileSpec` 单向契约，编写高性能 Micro-Kernel 符号化模板（GEMM/Conv2D/W4A8/FlashAttn/RMSNorm/RoPE/SwiGLU），不做整图全局 L1 分配 | `sw/kernels/` | **[第一章](#一-31-npu-算子库1-席micro-kernel-模板库与-tilespec-落地设计)**<br>详设：[p1_kernels_lld.md](../sw/kernels/docs/p1_kernels_lld.md) | Iter-1 已交付（详设待按 v1.2 重构） |
+| **3.2 编译器**（3 子 Agent 并行） | **`3.2a` 前端与量化子 Agent** | `onnx_importer`、`llm_importer`（Prefill 分桶 + Decode 静态化）、`partitioner`（Union-Find 无环切分）、`graph_fusion` 与 `quantizer`（INT8/W4A8 校准） | `sw/compiler/frontend/` & `sw/compiler/midend/` | **[第二章 · 2.4.1 节](#241-前端与量化子-agentpass-12图解析llm-静态化融合与量化)**<br>**独立详设（v1.2 标杆）：[3.2a_frontend_quant_lld.md](../sw/compiler/docs/3.2a_frontend_quant_lld.md)** | Iter-1 已交付 · **v1.2 红队 `PASS`** |
+| | **`3.2b` 调度与 L1 规划子 Agent** | `cost_model`、`tiler`（Roofline + Vela Cascading）、`weight_packer`（Macro-Tile 分形打包）、`l1_allocator`（静态 Arena + `pp_xor`）与 `loop_agu_lower` | `sw/compiler/backend/`（前段） | **[第二章 · 2.4.2 节](#242-调度与-l1-规划子-agentpass-34tiling分形打包l1-arena-与循环agu)**<br>**独立详设（v1.2 标杆）：[3.2b_scheduler_l1_lld.md](../sw/compiler/docs/3.2b_scheduler_l1_lld.md)** | Iter-1 已交付 · **v1.2 红队 `PASS`** |
+| | **`3.2c` 代码生成与打包子 Agent** | `pipe_scheduler`（5 管道同步 + 16 槽着色 + 抽象状态机死锁校验）、`csr_optimizer`、`codegen`（`SSOT` 驱动编码/反汇编）与 `.npub` 打包 | `sw/compiler/backend/`（后段）& `sw/compiler/ir/` | **[第二章 · 2.4.3 节](#243-代码生成与打包子-agentpass-565-管道同步csr-优化与-ssot-编码)**<br>**独立详设（v1.2 标杆）：[3.2c_codegen_npub_lld.md](../sw/compiler/docs/3.2c_codegen_npub_lld.md)**<br>*(旧版合并对照：[p1_compiler_lld.md](../sw/compiler/docs/p1_compiler_lld.md))* | Iter-1 已交付 · **v1.2 红队 `PASS`** |
+| **3.3 Host CPU 侧软件**（1 席） | **Host 驱动、Runtime 与推理框架扩展 Agent** | Job-Level 用户态 `NpuHal`（三后端 + 未来 DRM 无缝演进）、`.npub` 加载器、动态 `seq_pos` 注入、CPU Fallback 算子及推理框架薄适配 | `sw/runtime/` | **[第三章](#三-33-host-cpu-侧软件1-席用户态-halruntime-调度与推理框架演进)**<br>详设：[p1_runtime_hal_lld.md](../sw/runtime/docs/p1_runtime_hal_lld.md) | Iter-1 已交付（详设待按 v1.2 重构） |
 
 ### 0.1 软件栈的“两翼分工”总览（Level 1）
 
