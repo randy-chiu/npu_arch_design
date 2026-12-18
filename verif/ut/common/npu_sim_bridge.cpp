@@ -8,6 +8,9 @@
 #include "axi4_protocol_checker.hpp"
 #include "Vnpu_top.h"
 #include "verilated.h"
+#if VM_COVERAGE
+#include "verilated_cov.h"
+#endif
 #if VM_TRACE_FST
 #include "verilated_fst_c.h"
 #endif
@@ -65,6 +68,9 @@ struct SimHandle {
     uint64_t rng_state = 0x9E3779B97F4A7C15ULL;
     uint32_t max_stall_cyc = 0;
     uint64_t fault_addr = 0;
+    int      rand_reset = -1;
+    uint32_t rand_seed = 0;
+    std::string cov_path;
     npu_verif::Axi4ProtocolChecker checker{kAxiBeatBytes, true};
 
     void *mem_user_ctx = nullptr;
@@ -136,6 +142,19 @@ struct SimHandle {
     }
 
     void tick_axi_slave_before_posedge() {
+        if (!dut->rst_n) {
+            dut->m_axi_arready = 0;
+            dut->m_axi_awready = 0;
+            dut->m_axi_wready  = 0;
+            dut->m_axi_rvalid  = 0;
+            dut->m_axi_rlast   = 0;
+            dut->m_axi_rresp   = 0;
+            dut->m_axi_bvalid  = 0;
+            dut->m_axi_bresp   = 0;
+            rd_q.clear();
+            wr_q.clear();
+            return;
+        }
         // Drive ready signals for upcoming posedge
         dut->m_axi_arready = (rd_q.size() < 16 && !should_stall()) ? 1 : 0;
         dut->m_axi_awready = (wr_q.size() < 16 && !should_stall()) ? 1 : 0;
@@ -182,6 +201,7 @@ struct SimHandle {
     }
 
     void tick_axi_slave_on_posedge() {
+        if (!dut->rst_n) return;
         sample_checker();
 
         // Capture AR handshake
@@ -310,6 +330,14 @@ void parse_cfg(const char *cfg, SimHandle *h, std::string &fst_path) {
             std::string v = kv.substr(eq + 1);
             if (k == "fst") {
                 fst_path = v;
+            } else if (k == "cov") {
+                h->cov_path = v;
+            } else if (k == "inject_slverr_addr" || k == "fault_addr") {
+                h->fault_addr = std::strtoull(v.c_str(), nullptr, 0);
+            } else if (k == "rand_reset") {
+                h->rand_reset = static_cast<int>(std::strtol(v.c_str(), nullptr, 0));
+            } else if (k == "rand_seed") {
+                h->rand_seed = static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 0));
             } else if (k == "seed") {
                 h->rng_state = std::strtoull(v.c_str(), nullptr, 0);
                 if (h->rng_state == 0) h->rng_state = 1;
@@ -334,6 +362,12 @@ int npu_sim_create(const char *cfg, void **out_h) {
     parse_cfg(cfg, h, fst_path);
 
     h->vctx = new VerilatedContext();
+    if (h->rand_reset >= 0) {
+        h->vctx->randReset(h->rand_reset);
+    }
+    if (h->rand_seed != 0) {
+        h->vctx->randSeed(h->rand_seed);
+    }
     h->dut = new Vnpu_top(h->vctx);
 #if VM_TRACE_FST
     if (!fst_path.empty()) {
@@ -344,8 +378,10 @@ int npu_sim_create(const char *cfg, void **out_h) {
     }
 #endif
 
-    // Initialize AXI4-Lite slave inputs
-    h->dut->rst_n = 0;
+    // Initialize AXI4-Lite slave inputs and drive explicit 1->0 negedge rst_n
+    h->dut->clk_core       = 0;
+    h->dut->clk_axi        = 0;
+    h->dut->rst_n          = 1;
     h->dut->s_axil_awaddr  = 0;
     h->dut->s_axil_awprot  = 0;
     h->dut->s_axil_awvalid = 0;
@@ -357,11 +393,16 @@ int npu_sim_create(const char *cfg, void **out_h) {
     h->dut->s_axil_arprot  = 0;
     h->dut->s_axil_arvalid = 0;
     h->dut->s_axil_rready  = 1;
+    h->dut->eval();
+    h->dut->rst_n          = 0;
+    h->dut->eval();
 
     // 4-cycle active-low rst_n reset sequence (#23 P0-2)
     for (int i = 0; i < 4; ++i) h->step_one_cycle();
     h->dut->rst_n = 1;
     for (int i = 0; i < 4; ++i) h->step_one_cycle();
+    h->rd_q.clear();
+    h->wr_q.clear();
     h->checker.reset();
 
     *out_h = static_cast<void *>(h);
@@ -371,6 +412,11 @@ int npu_sim_create(const char *cfg, void **out_h) {
 void npu_sim_destroy(void *handle) {
     if (!handle) return;
     auto *h = static_cast<SimHandle *>(handle);
+#if VM_COVERAGE
+    if (!h->cov_path.empty() && h->vctx != nullptr) {
+        h->vctx->coveragep()->write(h->cov_path.c_str());
+    }
+#endif
 #if VM_TRACE_FST
     if (h->tfp) {
         h->tfp->close();

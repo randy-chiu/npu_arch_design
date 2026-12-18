@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Python unittest orchestrator for L1 C++ Verilator UT suite (PHYS_K0=8 & PHYS_K0=2)."""
+"""Python unittest orchestrator for L1 C++ Verilator 7-Module Boundary UT Suite."""
 from __future__ import annotations
 
 import os
 import pathlib
-import shutil
 import subprocess
 import unittest
+from typing import Optional
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 NPU_TOP_SV = REPO_ROOT / "rtl" / "soc_top" / "npu_top.sv"
@@ -36,8 +36,19 @@ def _env_with_homebrew() -> dict[str, str]:
     return env
 
 
-def build_and_run_l1_verilator(phys_k0: int, axi_data_w: int, extra_cfg: str = "seed=42,max_stall=4,axi_check=1") -> None:
-    build_dir = REPO_ROOT / "build" / f"verif_ut_l1_k{phys_k0}"
+def build_l1_verilator(
+    phys_k0: int,
+    axi_data_w: int,
+    *,
+    wdt_timeout_cyc: Optional[int] = None,
+    coverage: bool = False,
+) -> pathlib.Path:
+    tag = f"k{phys_k0}"
+    if wdt_timeout_cyc is not None:
+        tag += f"_wdt{wdt_timeout_cyc}"
+    if coverage:
+        tag += "_cov"
+    build_dir = REPO_ROOT / "build" / f"verif_ut_l1_{tag}"
     build_dir.mkdir(parents=True, exist_ok=True)
     sv_paths = [str(REPO_ROOT / p) for p in RTL_SV_FILES if (REPO_ROOT / p).exists()]
     cmd = [
@@ -51,28 +62,63 @@ def build_and_run_l1_verilator(phys_k0: int, axi_data_w: int, extra_cfg: str = "
         "npu_top",
         f"-GPHYS_K0={phys_k0}",
         f"-GAXI_DATA_W={axi_data_w}",
-        "--x-initial",
-        "unique",
-        "--x-assign",
-        "unique",
-        "-Wno-DECLFILENAME",
-        "-Wno-WIDTHEXPAND",
-        "-Wno-WIDTHTRUNC",
-        "-Wno-UNUSEDSIGNAL",
-        f"-I{REPO_ROOT / 'rtl' / 'include'}",
-        f"-I{REPO_ROOT / 'rtl' / 'common'}",
-        "--Mdir",
-        str(build_dir),
-        "-CFLAGS",
-        f"-std=c++17 -O2 -DNPU_AXI_DATA_W={axi_data_w} -I{REPO_ROOT / 'sw' / 'runtime' / 'hal'} -I{REPO_ROOT / 'sw' / 'runtime' / 'include'} -I{REPO_ROOT / 'verif' / 'ut' / 'common'}",
-        str(REPO_ROOT / "verif" / "ut" / "common" / "npu_sim_bridge.cpp"),
-        str(REPO_ROOT / "verif" / "ut" / "ut_l1_suite.cpp"),
-        *sv_paths,
     ]
-    env = _env_with_homebrew()
-    subprocess.run(cmd, check=True, env=env)
-    exe = build_dir / "Vnpu_top"
-    subprocess.run([str(exe), f"phys_k0={phys_k0},{extra_cfg}"], check=True, env=env)
+    if wdt_timeout_cyc is not None:
+        cmd.append(f"-GWDT_TIMEOUT_CYC={wdt_timeout_cyc}")
+    if coverage:
+        cmd.extend(["--coverage-line", "--coverage-toggle"])
+    cmd.extend(
+        [
+            "--x-initial",
+            "unique",
+            "--x-assign",
+            "unique",
+            "-Wno-DECLFILENAME",
+            "-Wno-WIDTHEXPAND",
+            "-Wno-WIDTHTRUNC",
+            "-Wno-UNUSEDSIGNAL",
+            f"-I{REPO_ROOT / 'rtl' / 'include'}",
+            f"-I{REPO_ROOT / 'rtl' / 'common'}",
+            "--Mdir",
+            str(build_dir),
+            "-CFLAGS",
+            (
+                f"-std=c++17 -O2 -DNPU_AXI_DATA_W={axi_data_w} "
+                f"-I{REPO_ROOT / 'sw' / 'runtime' / 'hal'} "
+                f"-I{REPO_ROOT / 'sw' / 'runtime' / 'include'} "
+                f"-I{REPO_ROOT / 'verif' / 'ut' / 'common'}"
+            ),
+            str(REPO_ROOT / "verif" / "ut" / "common" / "npu_sim_bridge.cpp"),
+            str(REPO_ROOT / "verif" / "ut" / "ut_l1_suite.cpp"),
+            *sv_paths,
+        ]
+    )
+    subprocess.run(cmd, check=True, env=_env_with_homebrew())
+    return build_dir / "Vnpu_top"
+
+
+def build_and_run_l1_verilator(
+    phys_k0: int,
+    axi_data_w: int,
+    extra_cfg: str = "seed=42,max_stall=4,axi_check=1",
+    *,
+    wdt_timeout_cyc: Optional[int] = None,
+    coverage: bool = False,
+    cov_out_path: Optional[pathlib.Path] = None,
+) -> None:
+    exe = build_l1_verilator(
+        phys_k0,
+        axi_data_w,
+        wdt_timeout_cyc=wdt_timeout_cyc,
+        coverage=coverage,
+    )
+    cfg = f"phys_k0={phys_k0},{extra_cfg}"
+    if wdt_timeout_cyc is not None:
+        cfg += ",wdt_mode=1"
+    if cov_out_path is not None:
+        cov_out_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg += f",cov={cov_out_path}"
+    subprocess.run([str(exe), cfg], check=True, env=_env_with_homebrew())
 
 
 class TestL1VerilatorUT(unittest.TestCase):
@@ -110,6 +156,18 @@ class TestL1VerilatorUT(unittest.TestCase):
     )
     def test_l1_suite_phys_k0_2(self) -> None:
         build_and_run_l1_verilator(phys_k0=2, axi_data_w=128)
+
+    @unittest.skipUnless(
+        NPU_TOP_SV.exists() and BRIDGE_HDR.exists(),
+        "Wave 2A blind-test isolation: RTL npu_top.sv & sw/runtime/hal/npu_sim_bridge.h merge in Wave 2B",
+    )
+    def test_l1_csu_wdt_timeout_and_recovery(self) -> None:
+        build_and_run_l1_verilator(
+            phys_k0=8,
+            axi_data_w=256,
+            extra_cfg="seed=42,max_stall=2,axi_check=1",
+            wdt_timeout_cyc=512,
+        )
 
 
 if __name__ == "__main__":
