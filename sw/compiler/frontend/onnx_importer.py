@@ -118,7 +118,18 @@ def import_onnx(
             beta = node.attributes["beta"].f if "beta" in node.attributes else 1.0
             trans_a = node.attributes["transA"].i if "transA" in node.attributes else 0
             trans_b = node.attributes["transB"].i if "transB" in node.attributes else 0
+            a_name, b_name = node.inputs[0], node.inputs[1]
+            a_td = tensors[a_name]
+            b_td = tensors[b_name]
             if abs(alpha - 1.0) > 1e-6 or abs(beta - 1.0) > 1e-6 or trans_a != 0:
+                if len(a_td.shape) == 2 and len(b_td.shape) == 2:
+                    m_out = a_td.shape[1] if trans_a else a_td.shape[0]
+                    n_out = b_td.shape[0] if trans_b else b_td.shape[1]
+                    out_shape: Tuple[int, ...] = (m_out, n_out)
+                else:
+                    out_shape = a_td.shape
+                for o in node.outputs:
+                    tensors[o] = TensorDesc(name=o, shape=out_shape, dtype=a_td.dtype, layout="ND", is_const=False)
                 op_nodes.append(
                     OpNode(
                         name=nname,
@@ -131,9 +142,6 @@ def import_onnx(
                 )
                 continue
 
-            a_name, b_name = node.inputs[0], node.inputs[1]
-            a_td = tensors[a_name]
-            b_td = tensors[b_name]
             if len(a_td.shape) != 2 or len(b_td.shape) != 2:
                 raise CompilerError("E_FE_DYNAMIC_SHAPE", "frontend", f"Gemm {nname!r} expects 2D inputs")
             if trans_b == 1:
@@ -208,6 +216,9 @@ def import_onnx(
                 tensors[out_name] = TensorDesc(name=out_name, shape=x_td.shape, dtype=x_td.dtype, layout="ND")
                 op_nodes.append(OpNode(name=nname, op_type="BiasAdd", inputs=(x_name, y_name), outputs=(out_name,), target="NPU"))
             elif x_td.is_const and (len(x_td.shape) == 1 or (len(x_td.shape) == 2 and x_td.shape[0] == 1)):
+                n_b = x_td.shape[-1]
+                if y_td.shape[-1] != n_b:
+                    raise CompilerError("E_FE_DYNAMIC_SHAPE", "frontend", f"BiasAdd {nname!r} N mismatch")
                 tensors[out_name] = TensorDesc(name=out_name, shape=y_td.shape, dtype=y_td.dtype, layout="ND")
                 op_nodes.append(OpNode(name=nname, op_type="BiasAdd", inputs=(y_name, x_name), outputs=(out_name,), target="NPU"))
             else:
@@ -231,25 +242,50 @@ def import_onnx(
             out_name = node.outputs[0]
             cmin = -128.0
             cmax = 127.0
+            dynamic_bounds = False
             if "min" in node.attributes:
                 cmin = float(node.attributes["min"].f)
-            elif len(node.inputs) >= 2 and node.inputs[1] in data.float_tensors:
-                cmin = float(data.float_tensors[node.inputs[1]][0])
+            elif len(node.inputs) >= 2 and node.inputs[1]:
+                min_name = node.inputs[1]
+                if min_name in data.float_tensors and data.float_tensors[min_name]:
+                    cmin = float(data.float_tensors[min_name][0])
+                elif min_name in data.int_tensors and data.int_tensors[min_name]:
+                    cmin = float(data.int_tensors[min_name][0])
+                else:
+                    dynamic_bounds = True
             if "max" in node.attributes:
                 cmax = float(node.attributes["max"].f)
-            elif len(node.inputs) >= 3 and node.inputs[2] in data.float_tensors:
-                cmax = float(data.float_tensors[node.inputs[2]][0])
+            elif len(node.inputs) >= 3 and node.inputs[2]:
+                max_name = node.inputs[2]
+                if max_name in data.float_tensors and data.float_tensors[max_name]:
+                    cmax = float(data.float_tensors[max_name][0])
+                elif max_name in data.int_tensors and data.int_tensors[max_name]:
+                    cmax = float(data.int_tensors[max_name][0])
+                else:
+                    dynamic_bounds = True
             tensors[out_name] = TensorDesc(name=out_name, shape=x_td.shape, dtype=x_td.dtype, layout="ND")
-            op_nodes.append(
-                OpNode(
-                    name=nname,
-                    op_type="Clip",
-                    inputs=(x_name,),
-                    outputs=(out_name,),
-                    attrs={"clamp_min": cmin, "clamp_max": cmax},
-                    target="NPU",
+            if dynamic_bounds:
+                op_nodes.append(
+                    OpNode(
+                        name=nname,
+                        op_type="ClipDynamic",
+                        inputs=tuple(inp for inp in node.inputs if inp),
+                        outputs=(out_name,),
+                        attrs={},
+                        target="CPU",
+                    )
                 )
-            )
+            else:
+                op_nodes.append(
+                    OpNode(
+                        name=nname,
+                        op_type="Clip",
+                        inputs=(x_name,),
+                        outputs=(out_name,),
+                        attrs={"clamp_min": cmin, "clamp_max": cmax},
+                        target="NPU",
+                    )
+                )
 
         else:
             # Preserve unsupported op explicitly as CPU node (for partitioner)
