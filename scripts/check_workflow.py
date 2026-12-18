@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -41,13 +42,96 @@ def has_prefix(files: set[str], prefixes: tuple[str, ...]) -> bool:
     return any(path.startswith(prefixes) for path in files)
 
 
+def is_lld_doc_name(name: str) -> bool:
+    low = name.lower()
+    if low.endswith("_lld.md"):
+        return True
+    stem = low[:-3] if low.endswith(".md") else low
+    return bool(re.search(r"(^|_)mas($|_)", stem))
+
+
 def has_lld_doc(dir_path: Path) -> bool:
     if not dir_path.exists():
         return False
-    return any(
-        p.is_file() and (p.name.endswith("_lld.md") or "mas" in p.name.lower())
-        for p in dir_path.rglob("*.md")
-    )
+    return any(p.is_file() and is_lld_doc_name(p.name) for p in dir_path.rglob("*.md"))
+
+
+def all_active_lld_docs() -> list[str]:
+    docs: list[str] = []
+    for p in sorted(ROOT.rglob("*.md")):
+        rel = p.relative_to(ROOT).as_posix()
+        if rel.startswith(("archive/", "build/", ".git/")):
+            continue
+        if is_lld_doc_name(p.name):
+            docs.append(rel)
+    return docs
+
+
+def check_master_index_coverage(errors: list[str]) -> None:
+    readme_path = ROOT / "docs" / "README.md"
+    if not readme_path.exists():
+        errors.append("Master doc index docs/README.md is missing.")
+        return
+    index_text = readme_path.read_text(encoding="utf-8")
+    for rel in all_active_lld_docs():
+        short_rel = rel[len("docs/"):] if rel.startswith("docs/") else rel
+        if rel not in index_text and short_rel not in index_text:
+            errors.append(
+                f"Master Index Gate (AGENTS.md Rule 6): LLD/MAS doc '{rel}' is NOT linked in docs/README.md."
+            )
+
+
+def check_human_first_lld_quality(changed: set[str], errors: list[str]) -> None:
+    """Enforce Anti-Code-Dump gate on newly added or modified LLD/MAS docs."""
+    code_fence_langs = {"python", "py", "c", "cpp", "c++", "sv", "systemverilog", "verilog"}
+    for rel in sorted(changed):
+        p = ROOT / rel
+        if not p.is_file() or not is_lld_doc_name(p.name):
+            continue
+        lines = p.read_text(encoding="utf-8").splitlines()
+        in_code = False
+        cur_lang = ""
+        cur_len = 0
+        total_code_lines = 0
+        max_block_lines = 0
+        boilerplate_hits: list[str] = []
+        non_empty_lines = sum(1 for ln in lines if ln.strip())
+
+        for ln in lines:
+            stripped = ln.strip()
+            if stripped.startswith("```"):
+                if not in_code:
+                    cur_lang = stripped[3:].strip().lower()
+                    in_code = True
+                    cur_len = 0
+                else:
+                    if cur_lang in code_fence_langs:
+                        max_block_lines = max(max_block_lines, cur_len)
+                    in_code = False
+                    cur_lang = ""
+                    cur_len = 0
+                continue
+            if in_code and cur_lang in code_fence_langs:
+                cur_len += 1
+                total_code_lines += 1
+                if stripped.startswith(("#ifndef ", "#include <", "from __future__ import")):
+                    boilerplate_hits.append(stripped)
+
+        if max_block_lines > 30:
+            errors.append(
+                f"Anti-Code-Dump Gate (AGENTS.md Rule 2): '{rel}' has a {max_block_lines}-line source code block (>30 lines). "
+                "Replace raw implementation code with flowcharts, semantic tables, and concise <=20-line pseudocode."
+            )
+        if non_empty_lines > 0 and (total_code_lines / non_empty_lines) > 0.25:
+            pct = 100.0 * total_code_lines / non_empty_lines
+            errors.append(
+                f"Anti-Code-Dump Gate (AGENTS.md Rule 2): '{rel}' code-block ratio is {pct:.1f}% (>25% max). "
+                "Design docs must target human engineers, not dump source files."
+            )
+        if boilerplate_hits:
+            errors.append(
+                f"Anti-Code-Dump Gate (AGENTS.md Rule 2): '{rel}' embeds raw source boilerplate ({boilerplate_hits[0]!r})."
+            )
 
 
 def require(condition: bool, message: str, errors: list[str]) -> None:
@@ -56,12 +140,21 @@ def require(condition: bool, message: str, errors: list[str]) -> None:
 
 
 def main() -> int:
+    errors: list[str] = []
+    check_master_index_coverage(errors)
+
     files = changed_files()
     if not files:
-        print("PASS workflow check: clean worktree")
+        if errors:
+            print("FAIL workflow check:")
+            for error in errors:
+                print(f"- {error}")
+            print("See AGENTS.md and agents/README.md.")
+            return 1
+        print("PASS workflow check: clean worktree (Master Index 100% covered)")
         return 0
 
-    errors: list[str] = []
+    check_human_first_lld_quality(files, errors)
 
     arch_doc_changed = has_prefix(
         files,

@@ -87,6 +87,7 @@ python3 scripts/check_workflow.py
 
 | 入口文档 | 定位与核心内容 |
 | :--- | :--- |
+| **[全仓设计文档总索引（含全部 Agent 详设）](docs/README.md)** | **唯一文档总入口**：一站式直达 6 大主干文档 + 全部独立席位模块级 LLD / MAS / 校准报告 |
 | [0. 项目管理总规划](docs/project_plan.md) | 22 席团队分工、协议变更联动矩阵、Iter-0~3B 分阶段闭环路线、PM 复盘与双轨架构演进机制 |
 | [1. 顶层架构设计](docs/architecture_rationale_4t_20t.md) | 架构 4 席（`1.1~1.4`）独立分析与结论，含 **表 5-1 芯片架构规格输出总表（→ 芯片设计输入）** |
 | [2. 芯片与硬件总设计](docs/chip_design_master.md) | 芯片 3 类 9 席（`2.1~2.3`）分章框架：7 大子模块 MAS 骨架、SoC/Yosys PPA 综合与 20T 集群 |

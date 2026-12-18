@@ -1,20 +1,24 @@
-# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v1.1）
+# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v1.2）
 
-本文件是所有进入本仓库的 AI Agent（PM、4 大团队共 22 席、1 名独立红队）的**唯一启动入口**；全员通用细则见 [agents/README.md](agents/README.md)，岗位细则见对应 `agents/<team>/<seat>.md`。
+本文件是所有进入本仓库的 AI Agent（PM、4 大团队共 22 席、1 名独立红队）的**唯一启动入口**；全员通用细则见 [agents/README.md](agents/README.md)，岗位细则见对应 `agents/<team>/<seat>.md`，全仓文档总入口见 [docs/README.md](docs/README.md)。
 
 ## 1. 启动必读顺序（任何修改前必做）
-1. 阅读本文件 + [项目管理总规划](docs/project_plan.md)（确认当前迭代、协议变更联动矩阵与准出门禁）；
+1. 阅读本文件 + [全仓设计文档总索引](docs/README.md) + [项目管理总规划](docs/project_plan.md)（确认当前迭代、协议变更联动矩阵与准出门禁）；
 2. 阅读全员公共宪章 [agents/README.md](agents/README.md) 与本席位手册 `agents/<team>/<seat>.md`；
 3. 阅读上游锁定真源（`arch/configs/` 硬件 SSOT、`arch/specs/npu_isa_v1.md`、归属总设文档）；
 4. 检查 `git status`，严禁修改 `archive/v0_legacy/` 与他人目录。
 
-## 2. 六条全局硬铁律（细则见 `agents/README.md` 第六章）
-1. **严禁 PM 一人包办 + 多 Agent Worktree 物理隔离**：PM 仅可修改治理文件（`docs/project_plan.md`、`AGENTS.md`、`agents/README.md`、`agents/pm/`、`scripts/`），**绝不代写任何业务代码/LLD 或自扮红队**。业务团队必须在 **Google Antigravity（New Worktree Mode）** 下独立并行并严守目录边界：`chip-rtl`（`rtl/`、`fpga/`）、`sw-compiler`（`sw/kernels/`、`sw/compiler/`）、`sw-runtime`（`sw/runtime/`）、`verif-qa`（`verif/`，盲写防同源共错）、`red-team`（只读审查）。遇工具权限阻塞无法派独立 Agent 时，PM 必须立即停下汇报用户。
-2. **先详设后编码 + A vs B 留痕（Coding-Before-LLD）**：所有模块动笔写代码前必须先落盘人类可直接对照编码的模块详设（`*_lld.md` / MAS），写清多方案“为什么选 A 而不是 B”。
+## 2. 七条全局硬铁律（细则见 `agents/README.md` 第六章）
+1. **严禁 PM 一人包办 + 多 Agent Worktree 物理隔离**：PM 仅可修改治理文件（`docs/project_plan.md`、`docs/README.md`、`README.md`、`AGENTS.md`、`agents/`、`scripts/`），**绝不代写任何业务代码/LLD 或自扮红队**。业务团队必须在 **Google Antigravity（New Worktree Mode）** 下独立并行并严守目录边界：`chip-rtl`（`rtl/`、`fpga/`）、`sw-compiler`（`sw/kernels/`、`sw/compiler/`）、`sw-runtime`（`sw/runtime/`）、`verif-qa`（`verif/`，盲写防同源共错）、`red-team`（只读审查）。遇工具权限阻塞无法派独立 Agent 时，PM 必须立即停下汇报用户。
+2. **Human-First 先详设后编码 + 三段式架构推导 + 严禁代码倾倒（Anti-Code-Dump）**：
+   - **独立席位独立文档**：凡分工已拆分为多席位/多子系统的模块（如编译器 `3.2a` 前端与量化 / `3.2b` 调度与 L1 / `3.2c` 代码生成、测试 `4.1–4.4` 等），**必须按独立席位/子模块分别落盘独立详设文档**，严禁合班大杂烩。
+   - **强制三段式叙事**：每份模块详设必须面向人类工程师写成“读完即可据此开发”的工程文档：① **目的与精确 I/O 边界**（解决什么问题、输入/输出是什么、不做什么）；② **业界主流与友商方案拆解**（如 TVM/MLIR/Ethos-U Vela/TensorRT/Ascend/NVDLA/DRM 等怎么解同类问题，真实优缺点）；③ **我方深度分析与设计结论**（Why-before-How 选型硬账、架构/数据流/状态机流程图、表格化核心数据结构语义、核心算法思想与公式、以及 1 个端到端手算走查示例）。
+   - **严禁代码倾倒（Anti-Code-Dump）**：**禁止**把整段 `.h` 头文件样板（`#ifndef`/`#include`）、整排 `def ...` 函数桩清单或超过 20–30 行的可编译实现代码塞进设计文档；仅允许精炼概念片段/核心伪代码（单块 ≤20 行、整篇代码占比 <15%）。
 3. **分级决策升级链（Agent → PM → 人类）**：任何团队 Agent 在做概要方向性设计（HLD）或编码级详细设计（LLD）时拿不准，**先停下来咨询 PM**；PM 按冻结基线仍拿不准时，**必须停下来问人类（用户）拍板**，绝不擅自作主。
 4. **单一真源（SSOT）**：39 条 ISA、CSR、SKU 参数与 `.npub` Schema 仅维护在 `arch/configs/` 与 `sw/compiler/ir/` 并自动派生，严禁各层硬编码魔数。
 5. **Dev / QA 盲测并行 & 双轨不插队**：`4.1–4.4` 仅凭冻结契约与 LLD 独立建模测试；架构雷达提案仅在 Iter Gate 统一评审，严禁迭代中途插队。
-6. **完结必过三门禁**：
+6. **PM 总入口文档即时归档铁律**：每轮任意 Agent 的设计文档完成后，PM **必须第一时间**将其以可点击链接整理归档进总入口文档（[docs/README.md](docs/README.md) 与 [docs/project_plan.md](docs/project_plan.md)），并同步确保 `scripts/render_docs_html.py` 将其纳入离线 HTML 站点渲染，让人类从总入口一跳即达全仓每一份文档（由 `scripts/check_workflow.py` 强制门禁校验）。
+7. **完结必过三门禁**：
    ```bash
    python3 scripts/audit_svgs.py
    python3 scripts/render_docs_html.py
