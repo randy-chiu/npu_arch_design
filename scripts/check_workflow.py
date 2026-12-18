@@ -173,6 +173,78 @@ def check_human_first_lld_quality(targets: set[str], errors: list[str]) -> None:
             )
 
 
+_MERMAID_CAPTION_RE = re.compile(
+    r"^(?:<p[^>]*>\s*)?(?:<strong>|\*\*|\*)?图\s*[0-9A-Za-z]+[-–—.][0-9A-Za-z]+\s*[：:.\s]"
+)
+
+
+def check_mermaid_visual_gates(targets: set[str], errors: list[str]) -> None:
+    """Enforce npu-design-doc Skill Rules 1 & 2: centered '图 X-Y：...' caption & crisp <=2-line, <=48-char flowchart boxes."""
+    for rel in sorted(targets):
+        p = ROOT / rel
+        if not p.is_file() or not is_lld_doc_name(p.name):
+            continue
+        lines = p.read_text(encoding="utf-8").splitlines()
+        n = len(lines)
+        i = 0
+        while i < n:
+            s = lines[i].strip()
+            if s == "```mermaid":
+                start_ln = i + 1
+                m_lines: list[str] = []
+                i += 1
+                while i < n and not lines[i].strip().startswith("```"):
+                    m_lines.append(lines[i])
+                    i += 1
+                end_ln = i + 1
+                if i < n:
+                    i += 1
+                # Rule 1: Check centered figure caption immediately below closing fence
+                j = i
+                while j < n and not lines[j].strip():
+                    j += 1
+                nxt = lines[j].strip() if j < n else ""
+                if not _MERMAID_CAPTION_RE.match(nxt):
+                    errors.append(
+                        f"Figure Caption Gate (npu-design-doc Skill Rule 1): '{rel}:{end_ln}' Mermaid diagram is missing "
+                        "a '**图 X-Y：...**' caption immediately below it."
+                    )
+                # Rule 2: Check crisp flowchart box limits (<= 2 lines, <= 48 chars)
+                first_stmt = next((ml.strip() for ml in m_lines if ml.strip() and not ml.strip().startswith("%%")), "")
+                if first_stmt.startswith(("flowchart", "graph")):
+                    for off, ml in enumerate(m_lines, start=1):
+                        ms = ml.strip()
+                        if not ms or ms.startswith(("%%", "style ", "classDef ", "class ", "linkStyle ", "direction ")):
+                            continue
+                        if ms.startswith("subgraph "):
+                            sg_m = re.search(r'\["([^"]+)"\]', ms)
+                            if sg_m:
+                                sg_lbl = sg_m.group(1)
+                                if "\\n" in sg_lbl or "<br" in sg_lbl.lower() or len(sg_lbl) > 48:
+                                    errors.append(
+                                        f"Crisp Flowchart Gate (npu-design-doc Skill Rule 2): '{rel}:{start_ln + off}' "
+                                        f"subgraph title {sg_lbl!r} is multi-line or >48 chars; keep subgraph titles 1 concise line."
+                                    )
+                            continue
+                        # Strip edge labels |...| before matching node labels
+                        no_edge = re.sub(r'\|"[^"]*"\|', "", ms)
+                        no_edge = re.sub(r"\|[^|]*\|", "", no_edge)
+                        labels = [m.group(1) for m in re.finditer(r'[\[\(\{]"([^"]+)"[\]\)\}]', no_edge)]
+                        if not labels:
+                            labels = [m.group(1) for m in re.finditer(r"\b[A-Za-z0-9_]+\[([^\"\]\[]+)\]", no_edge)]
+                        for lbl in labels:
+                            parts = [pt.strip() for pt in re.split(r"\\n|<br\s*/?>", lbl, flags=re.I) if pt.strip()]
+                            char_len = sum(len(pt) for pt in parts)
+                            if len(parts) > 2 or char_len > 48:
+                                errors.append(
+                                    f"Crisp Flowchart Gate (npu-design-doc Skill Rule 2): '{rel}:{start_ln + off}' "
+                                    f"flowchart box {lbl!r} has {len(parts)} lines / {char_len} chars (max 2 lines & <=48 chars). "
+                                    "Keep only core step/artifact inside boxes and move explanations below the caption."
+                                )
+                continue
+            i += 1
+
+
 def check_rendered_html_integrity(errors: list[str]) -> None:
     """Ensure rendered HTML pages do not contain unparsed Markdown tables or HTML tag pollution inside Mermaid blocks."""
     html_root = ROOT / "build" / "docs_html"
@@ -207,6 +279,9 @@ def main() -> int:
     check_rendered_html_integrity(errors)
     files = changed_files()
     check_human_first_lld_quality(set(all_active_lld_docs()) | files, errors)
+    # Check Mermaid visual gates on modified LLD docs during isolated worktree edits, and across ALL LLDs once merged/clean (or with --all-llds)
+    mermaid_targets = set(all_active_lld_docs()) if (not files or "--all-llds" in sys.argv) else files
+    check_mermaid_visual_gates(mermaid_targets, errors)
 
     if not files:
         if errors:

@@ -1,19 +1,20 @@
-# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v1.3）
+# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v1.4）
 
-本文件是所有进入本仓库的 AI Agent（PM、4 大团队共 22 席、1 名独立红队）的**唯一启动入口**；全员通用细则见 [agents/README.md](agents/README.md)，岗位细则见对应 `agents/<team>/<seat>.md`，全仓文档总入口见 [docs/README.md](docs/README.md)。
+本文件是所有进入本仓库的 AI Agent（PM、4 大团队共 24 席、1 名独立红队）的**唯一启动入口**；全员通用细则见 [agents/README.md](agents/README.md)，**设计文档写作与审查强制激活仓库级 Skill [.agents/skills/npu-design-doc/SKILL.md](.agents/skills/npu-design-doc/SKILL.md)**，岗位细则见对应 `agents/<team>/<seat>.md`，全仓文档总入口见 [docs/README.md](docs/README.md)。
 
 ## 1. 启动必读顺序（任何修改前必做）
 1. 阅读本文件 + [全仓设计文档总索引](docs/README.md) + [项目管理总规划](docs/project_plan.md)（确认当前迭代、协议变更联动矩阵与准出门禁）；
-2. 阅读全员公共宪章 [agents/README.md](agents/README.md) 与本席位手册 `agents/<team>/<seat>.md`；
+2. 阅读全员公共宪章 [agents/README.md](agents/README.md)、本席位手册 `agents/<team>/<seat>.md`，凡涉及设计文档撰写/重构/审查必读 [.agents/skills/npu-design-doc/SKILL.md](.agents/skills/npu-design-doc/SKILL.md)；
 3. 阅读上游锁定真源（`arch/configs/` 硬件 SSOT、`arch/specs/npu_isa_v1.md`、归属总设文档）；
 4. 检查 `git status`，严禁修改 `archive/v0_legacy/` 与他人目录。
 
-## 2. 七条全局硬铁律（细则见 `agents/README.md` 第六章）
-1. **严禁 PM 一人包办 + 多 Agent Worktree 物理隔离**：PM 仅可修改治理文件（`docs/project_plan.md`、`docs/README.md`、`README.md`、`AGENTS.md`、`agents/`、`scripts/`），**绝不代写任何业务代码/LLD 或自扮红队**。业务团队必须在 **Google Antigravity（New Worktree Mode）** 下独立并行并严守目录边界：`chip-rtl`（`rtl/`、`fpga/`）、`sw-compiler`（`sw/kernels/`、`sw/compiler/`）、`sw-runtime`（`sw/runtime/`）、`verif-qa`（`verif/`，盲写防同源共错）、`red-team`（只读审查）。遇工具权限阻塞无法派独立 Agent 时，PM 必须立即停下汇报用户。
-2. **Human-First 先详设后编码 + 三段式架构推导 + 严禁代码倾倒（Anti-Code-Dump）**：
-   - **独立席位独立文档**：凡分工已拆分为多席位/多子系统的模块（如编译器 `3.2a` 前端与量化 / `3.2b` 调度与 L1 / `3.2c` 代码生成、测试 `4.1–4.4` 等），**必须按独立席位/子模块分别落盘独立详设文档**，严禁合班大杂烩。
-   - **强制三段式叙事与平实专业的深透表达**：每份模块详设必须默认读者无该子域前置背景（把前因后果、直觉类比、两级分块/异步并发机理、每个阶段产出的真实 IR 数据结构实例与 1 个端到端手算走查全部讲透，读完即可据此开发），**但正式生成的设计文档标题、表头与正文中严禁对读者写“初学者/零基础/小白/必背”等说教字眼**，保持专业克制的工业级工程文档语态；矩阵乘维度顺序全仓强制统一为 **`(M, K, N)`**（对齐 `M0×K0×N0 = 16×8×16`：`A[M,K] × B[K,N] = C[M,N]`），严禁混写 `(M, N, K)`。
-   - **严禁代码倾倒（Anti-Code-Dump）**：**禁止**把整段 `.h` 头文件样板（`#ifndef`/`#include`）、整排 `def ...` 函数桩清单或超过 20–30 行的可编译实现代码塞进设计文档；仅允许精炼概念片段/核心伪代码（单块 ≤20 行、整篇代码占比 <15%）。
+## 2. 七条全局硬铁律（细则见 `agents/README.md` 第六章 & `.agents/skills/npu-design-doc/SKILL.md`）
+1. **严禁 PM 一人包办 + 多 Agent Worktree 物理隔离**：PM 仅可修改治理与规范文件（`docs/project_plan.md`、`docs/README.md`、`docs/*_master.md` 索引、`README.md`、`AGENTS.md`、`agents/`、`.agents/`、`scripts/`），**绝不代写任何业务代码/LLD 或自扮红队**。业务团队必须在 **Google Antigravity（New Worktree Mode）** 下独立并行并严守目录边界：`chip-rtl`（`rtl/`、`fpga/`）、`sw-compiler`（`sw/kernels/`、`sw/compiler/`）、`sw-runtime`（`sw/runtime/`）、`verif-qa`（`verif/`，盲写防同源共错）、`red-team`（只读审查）。遇工具权限阻塞无法派独立 Agent 时，PM 必须立即停下汇报用户。
+2. **Human-First 先详设后编码 + 10 项工业级文档标准（详见 `.agents/skills/npu-design-doc/SKILL.md`）**：
+   - **独立席位独立文档 + 外部客户视角先行**：多席位模块（如 `2.1a/b/c`、`3.2a/b/c`、`4.1–4.4`）必须分别落盘独立详设；6 大对客交付模块必须首章提供客户使用/集成指南；核心子问题同章就地闭环（`痛点/IO → 友商对比 → 我方选型 → 公式/算法/算例`）。
+   - **图表强制编号居中图注 + 流程图框内极简主干**：**每幅 Mermaid/SVG 图正下方必须紧跟 `**图 X-Y：...**` 居中图注，每张表正上方必须标注 `**表 X-Y：...**`**；流程图单个节点框内**最多 2 行、总字数 ≤ 48 字符**（只写核心步骤名与关键产物，详细解释一律放到图注下方正文中展开）。
+   - **第一性原理数学前置、静态/动态辨析与周期数字零黑盒溯源**：讲衍生机制前先给基础公式；显式区分编译期静态常量、离线校准统计先验与运行期随机未知输入（及越界硬件钳位兜底）；所有示例拍数/带宽必须溯源 `npu_sku_params.jsonc` 并代入公式算清（严禁漏算片上数据常驻复用）；矩阵乘统一为 **`(M, K, N)`**，严禁混写 `(M, N, K)`；严禁写“初学者/零基础/小白/必背”等说教词。
+   - **严禁代码倾倒（Anti-Code-Dump）**：**禁止**嵌入 `.h` 头文件/`import` 样板或 >25 行源码块（单块建议 ≤20 行、整篇源码占比 <8% / 硬上限 ≤15%）。
 3. **分级决策升级链（Agent → PM → 人类，严禁擅自拍板算法/策略）**：任何团队 Agent 在做概要方向性设计（HLD）或编码级详细设计（LLD）时，凡涉及**算法策略选型、用户可配置开关范围（如量化粒度 Per-Tensor/Per-Channel、对称/非对称、校准算法）、架构边界或取舍**拿不准的，**必须先停下来咨询 PM**；PM 按冻结基线仍未明确锁定的，**必须整理备选方案请人类（用户）拍板**，严禁 Agent 或 PM 自行替用户选死单一方案。
 4. **单一真源（SSOT）**：39 条 ISA、CSR、SKU 参数与 `.npub` Schema 仅维护在 `arch/configs/` 与 `sw/compiler/ir/` 并自动派生，严禁各层硬编码魔数。
 5. **Dev / QA 盲测并行、验证充分度硬门禁 & 双轨不插队**：

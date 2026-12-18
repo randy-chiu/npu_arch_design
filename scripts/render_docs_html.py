@@ -37,6 +37,7 @@ SCAN_DIRS = [
     REPO_ROOT / "arch" / "specs",
     REPO_ROOT / "arch" / "configs",
     REPO_ROOT / "agents",
+    REPO_ROOT / ".agents",
     REPO_ROOT / "rtl" / "docs",
     REPO_ROOT / "fpga",
     REPO_ROOT / "sw" / "kernels" / "docs",
@@ -305,6 +306,19 @@ def parse_alignments(sep_line: str) -> list[str]:
     return aligns
 
 
+_FIG_CAPTION_RE = re.compile(
+    r"^(?:<p[^>]*>\s*)?(?:<strong>|\*\*|\*)?(图\s*[0-9A-Za-z]+[-–—.][0-9A-Za-z]+\s*[：:.\s].*?)(?:</strong>|\*\*|\*)?(?:\s*</p>)?$"
+)
+_TBL_CAPTION_RE = re.compile(
+    r"^(?:\*\*|####\s+)(表\s*[0-9A-Za-z]+[-–—.][0-9A-Za-z]+\s*[：:.\s].*?)(?:\*\*)?$"
+)
+
+
+def _extract_fig_caption(line_s: str) -> str | None:
+    m = _FIG_CAPTION_RE.match(line_s.strip())
+    return m.group(1).strip() if m else None
+
+
 def markdown_to_html(md_text: str, src_rel: Path) -> tuple[str, str, list[tuple[int, str, str]]]:
     lines = md_text.splitlines()
     out: list[str] = []
@@ -345,7 +359,21 @@ def markdown_to_html(md_text: str, src_rel: Path) -> tuple[str, str, list[tuple[
                 i += 1
             code_body = "\n".join(code_lines)
             if lang == "mermaid":
-                out.append(f'<div class="mermaid-wrap"><div class="mermaid">\n{html.escape(code_body)}\n</div></div>')
+                j = i
+                while j < n and not lines[j].strip():
+                    j += 1
+                cap_raw = _extract_fig_caption(lines[j]) if j < n else None
+                if cap_raw:
+                    i = j + 1
+                    cap_html = render_inline(cap_raw, src_rel)
+                    out.append(
+                        f'<figure class="mermaid-fig">'
+                        f'<div class="mermaid-wrap"><div class="mermaid">\n{html.escape(code_body)}\n</div></div>'
+                        f'<figcaption class="fig-caption">{cap_html}</figcaption>'
+                        f'</figure>'
+                    )
+                else:
+                    out.append(f'<div class="mermaid-wrap"><div class="mermaid">\n{html.escape(code_body)}\n</div></div>')
             else:
                 cls = f' class="language-{html.escape(lang)}"' if lang else ""
                 out.append(f"<pre><code{cls}>{html.escape(code_body)}</code></pre>")
@@ -370,6 +398,16 @@ def markdown_to_html(md_text: str, src_rel: Path) -> tuple[str, str, list[tuple[
             )
             i += 1
             continue
+
+        tbl_cap_m = _TBL_CAPTION_RE.match(stripped)
+        if tbl_cap_m:
+            k = i + 1
+            while k < n and not lines[k].strip():
+                k += 1
+            if k + 1 < n and "|" in lines[k] and is_table_separator(lines[k + 1]):
+                out.append(f'<div class="tbl-caption">{render_inline(tbl_cap_m.group(1).strip(), src_rel)}</div>')
+                i += 1
+                continue
 
         h_match = re.match(r"^(#{1,6})\s+(.*)$", stripped)
         if h_match:
@@ -790,6 +828,36 @@ tr:nth-child(even) td { background: #fbfcfd; }
   margin: 18px 0;
   overflow-x: auto;
   text-align: center;
+}
+.mermaid-fig {
+  margin: 20px 0 24px;
+  text-align: center;
+}
+.mermaid-fig .mermaid-wrap {
+  margin: 0;
+  border-radius: 8px 8px 0 0;
+}
+.fig-caption {
+  margin: 0;
+  padding: 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: none;
+  border-radius: 0 0 8px 8px;
+  font-size: 0.88em;
+  font-weight: 600;
+  color: var(--heading);
+  text-align: center;
+}
+.tbl-caption {
+  margin: 20px 0 6px;
+  font-size: 0.92em;
+  font-weight: 700;
+  color: var(--heading);
+  text-align: center;
+}
+.tbl-caption + .table-wrap {
+  margin-top: 6px;
 }
 var.math-inline {
   font-style: normal;

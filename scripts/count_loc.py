@@ -34,7 +34,7 @@ DIR_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ("11. HW DV & Verilator SimBackend (verif/ut,core_isg/)", ("verif/ut/", "verif/core_isg/", "verif/sim_backend/")),
     ("12. Kernel/Compiler/E2E QA & Docs (verif/kernel,compiler,e2e,docs/)", ("verif/kernel_qa/", "verif/compiler_qa/", "verif/e2e/", "verif/docs/")),
     ("13. Tooling & CI (scripts/)", ("scripts/",)),
-    ("14. Master Docs & Playbooks (docs/, agents/)", ("docs/", "agents/")),
+    ("14. Master Docs & Playbooks (docs/, agents/)", ("docs/", "agents/", ".agents/")),
 ]
 
 # Layer 2: Abstracted logical HW / SW / Verification module rules
@@ -100,7 +100,7 @@ ARCH_MODULE_RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
     # --- Arch SSOT & Engineering Governance ---
     ("INFRA", "1.x 硬件 SSOT 配置与 ISA 规范 (arch/)", ("arch/",)),
     ("INFRA", "0.x 工程自动化与门禁脚本 (scripts/)", ("scripts/",)),
-    ("INFRA", "0.x 顶层主干设计文档与角色手册 (docs/, agents/)", ("docs/", "agents/")),
+    ("INFRA", "0.x 顶层主干设计文档与角色手册 (docs/, agents/)", ("docs/", "agents/", ".agents/")),
 ]
 
 DOMAIN_NAMES = {

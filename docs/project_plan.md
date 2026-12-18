@@ -276,6 +276,8 @@ xychart-beta
     bar [11, 29, 21, 12, 19, 8]
 ```
 
+**图 5-1：Iter-1 各团队有效投入点与正向/联调/返工拆解图**
+
 > **投入结构解读**：全轮 **正向设计与编码占 76%**、**Wave 2B 跨栈联调与校准占 14%**、**Stage 1 红队返工占 10%**。由于 Stage 1 独立红队在写代码前就一次性拦截清零了 6 P0 + 6 P1 跨团队协议漏洞，Stage 2 Wave 2B **全栈首次合龙实现 0 业务代码返工（`rtl/`、`sw/` 零回归修改）**，将联调与返工黑洞压至极低水平。
 
 #### （2）每轮迭代问题分类统计与典型案例剖析表
@@ -304,7 +306,7 @@ xychart-beta
 
 #### （4）每轮迭代各模块代码量（LOC）与软硬件逻辑架构抽象分布（由 `python3 scripts/count_loc.py --arch --svg` 实测生成）
 
-![图 5-1：Edge-AI NPU Iter-1 软硬件逻辑模块有效代码量架构分布总览（总计 36,307 有效 LOC · 139 源码文件 · 52 篇设计文档共 9,978 有效文档行）](assets/iter1_loc_architecture_breakdown.svg)
+![图 5-2：Edge-AI NPU Iter-1 软硬件逻辑模块有效代码量架构分布总览（总计 36,307 有效 LOC · 139 源码文件 · 52 篇设计文档共 9,978 有效文档行）](assets/iter1_loc_architecture_breakdown.svg)
 
 > **架构视角代码结构核心解读（v1.3 全仓详设重构与真 ONNX→Host C Runtime E2E 收口实测）**：
 > - **验证/建模代码量（`14,316 LOC`，39.4%）达到芯片 RTL+FPGA 代码量（`5,323 LOC`，14.7%）的 `2.69×`**，其中直接压测 RTL 的 `L1 UT + L2 ISG` 达 **`4,065 LOC`**，`4.4 E2E QA`（含真实 `.onnx` 磁盘夹具 + `npuc` CLI + 板端 C Runtime 双后端对拍）达 **`2,291 LOC`**，实测 RTL **Line Coverage `85.31%`、19/19 ISA 100% 命中、6/6 硬件异常双端 100% 闭环**。
