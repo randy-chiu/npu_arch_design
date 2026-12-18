@@ -1,4 +1,4 @@
-# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v1.2）
+# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v1.3）
 
 本文件是所有进入本仓库的 AI Agent（PM、4 大团队共 22 席、1 名独立红队）的**唯一启动入口**；全员通用细则见 [agents/README.md](agents/README.md)，岗位细则见对应 `agents/<team>/<seat>.md`，全仓文档总入口见 [docs/README.md](docs/README.md)。
 
@@ -16,7 +16,10 @@
    - **严禁代码倾倒（Anti-Code-Dump）**：**禁止**把整段 `.h` 头文件样板（`#ifndef`/`#include`）、整排 `def ...` 函数桩清单或超过 20–30 行的可编译实现代码塞进设计文档；仅允许精炼概念片段/核心伪代码（单块 ≤20 行、整篇代码占比 <15%）。
 3. **分级决策升级链（Agent → PM → 人类）**：任何团队 Agent 在做概要方向性设计（HLD）或编码级详细设计（LLD）时拿不准，**先停下来咨询 PM**；PM 按冻结基线仍拿不准时，**必须停下来问人类（用户）拍板**，绝不擅自作主。
 4. **单一真源（SSOT）**：39 条 ISA、CSR、SKU 参数与 `.npub` Schema 仅维护在 `arch/configs/` 与 `sw/compiler/ir/` 并自动派生，严禁各层硬编码魔数。
-5. **Dev / QA 盲测并行 & 双轨不插队**：`4.1–4.4` 仅凭冻结契约与 LLD 独立建模测试；架构雷达提案仅在 Iter Gate 统一评审，严禁迭代中途插队。
+5. **Dev / QA 盲测并行、验证充分度硬门禁 & 双轨不插队**：
+   - **独立分工**：`4.1–4.4` 仅凭冻结契约与 LLD 在 `verif/` 独立盲测；Dev 团队（`2.x/3.x`）在各自目录写模块自测并修复 QA 暴露的缺陷；PM 绝不代写测试用例。
+   - **反“全绿即充分”铁律（Iter-1 深刻复盘新增）**：“测试 100% PASS”绝不等于验证充分！任何迭代准出必须同步交付 **量化验证充分度计分卡**：① **RTL 真实代码覆盖率**（Verilator `--coverage-line --coverage-toggle` 实测数据，严禁黑盒）；② **100% 当轮 ISA 指令 & 硬件特性 RTL 命中矩阵**（禁止单模板 ISG 遗漏已实现指令、嵌套循环、`pp_xor` 或多管道并发重叠）；③ **100% 硬件异常/故障必须实打 RTL**（严禁只跑 `PVModel` 冒充硬件异常闭环）；④ **按模块隔离 L1 UT**（严禁仅用顶层冒烟替代 7 模块边界单测）。缺任一项，`5.1 红队` 直接 `BLOCK`，PM 严禁签核。
+   - **双轨不插队**：架构雷达提案仅在 Iter Gate 统一评审，严禁迭代中途插队。
 6. **各域顶层总设文档即时归档铁律**：每轮任意 Agent 的模块级详设文档完成后，PM **必须第一时间**将其以可点击链接就近归档进**所属顶层头部总设文档**的模块入口表中——`1.x` 归档进 `docs/architecture_rationale_4t_20t.md`、`2.1/2.2` 归档进 `docs/chip_design_master.md`、`2.3` 归档进 `docs/fpga_bringup.md`、`3.1–3.3` 归档进 `docs/software_design_master.md`、`4.1–4.4` 归档进 `docs/test_design_master.md`——并同步由 `scripts/render_docs_html.py` 纳入离线 HTML 渲染（由 `scripts/check_workflow.py` 强制门禁校验），让人类从原有几大头部入口点进去即可直达各自模块全部详设。
 7. **完结必过三门禁**：
    ```bash

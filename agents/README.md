@@ -74,4 +74,11 @@
    - **PM（0.1）只做调度、咨询对齐、门禁验收、分支合入与复盘**，绝对禁止越位代写任何业务模块 LLD/MAS 或代码（`arch/`、`rtl/`、`fpga/`、`sw/`、`verif/`），也绝对禁止同一上下文自写自审冒充 `5.1 独立红队`；
    - 业务团队须在 **Google Antigravity（New Worktree Mode）** 下独立会话、独立分支并行作业并严守目录边界（`verif/` 盲写防同源共错、`red-team` 只读审查）；若遇环境权限限制无法派独立 Agent，PM 必须立刻停下汇报用户。
 6. **量化复盘、分模块 LOC 统计与手册进化闭环**：
-   - 每轮迭代结束由 PM 主持复盘，强制交付 `python3 scripts/count_loc.py` 分模块代码/文档行数统计、投入还原图、问题剖析与团队对比，并把暴露短板的席位直接修订进对应 `agents/<team>/<role>.md` 在下轮开头核销。
+   - 每轮迭代结束由 PM 主持复盘，强制交付 `python3 scripts/count_loc.py --arch --svg` 三层代码/文档行数统计与架构分布图、投入还原图、问题剖析与团队对比，并把暴露短板的席位直接修订进对应 `agents/<team>/<role>.md` 在下轮开头核销。
+7. **验证充分度量化门禁铁律（反“冒烟全绿即充分”与反“只测 PV 漏测 RTL” · P0 红线）**：
+   - **为什么立此铁律（Iter-1 根因复盘）**：Iter-1 首轮收口虽跑绿 `103/103` 用例，但复查暴露四大验证失察——① L2 ISG 仅用单一模板且 RTL 只跑 20 seeds，对 `VEC_*`、`TMA_COPY_L1`、2–4 级嵌套循环、L1 `pp_xor` 乒乓与多管道真正并发重叠覆盖为 0%；② 4 类硬件异常注入仅测了 `PVModel` 未打到 RTL；③ L1 UT 只是顶层 5 段冒烟而非 7 模块独立边界单测；④ 未开启 Verilator 覆盖率采集导致 Line/Toggle 覆盖率处于黑盒状态。**根因在于门禁只验“通过率 = 100%”，未验“用例覆盖面是否穷尽当轮硬件/软件特性”。**
+   - **强制四项充分度签核门禁（由 `4.1–4.4` 自产、`5.1 红队` 审计、`0.1 PM` 卡口，缺一直接 `BLOCK`）**：
+     1. **RTL 代码覆盖率必须实测上墙**：每次芯片 DV 回归必须跑 Verilator `--coverage-line --coverage-toggle` + `verilator_coverage --annotate`，产出可读覆盖率报告（Iter-1/2A 基线实测上墙并持续拉升，G3 流片门禁强制 Line ≥ 95% / Toggle ≥ 90% / FSM 100%）；
+     2. **当轮活性 ISA 与微架构特性 RTL 命中率 = 100%**：L2 ISG 必须采用多模板生成器，实测证明当轮实现的所有 ISA 指令、嵌套循环（含 `reset_on_exit` / `cnt==0`）、L1 `pp_xor` 乒乓、多管道并发重叠、非对齐尾块均真实在 **Verilator RTL** 上命中并由 SCB 逐字节比对；
+     3. **硬件异常/负面注入严禁“PV-Only”**：所有硬件异常码（`ILLEGAL_INSN / L1_OOB / EVENT_OVF / LOOP_STACK_ERR / AXI_BUS_ERR / WDT_TIMEOUT`）与软复位恢复必须同时在 **PV 与 Verilator RTL** 实测命中且双端一致，仅测 PV 一律判 `P0 / BLOCK`；
+     4. **各团队权责清晰**：Dev 团队（`2.x / 3.x`）负责模块级自测与断言，QA 团队（`4.1–4.4`）负责独立盲写系统/随机/负面/覆盖率回归，严禁拿顶层 Happy-Path 冒烟冒充全模块边界单测。
