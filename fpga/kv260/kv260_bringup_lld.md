@@ -10,22 +10,23 @@ Companion MAS: [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md) 
 
 本详设锁定 **Iter-1（`WP-13` / `WP-17b`）AMD Kria KV260（XCK26）首次上板冒烟**的全部硬件物理实现、Vivado Block Design 拓扑、AXI 位宽与 CDC 适配、时序/存储约束（`.xdc`）、Linux 设备树叠加层（`.dtsi`/`.dtbo`）及实板冒烟验证闭环，确保同一份 RTL 源码与同一份 `.npub` 二进制在 `PHYS_K0=8`（4T 仿真）、`PHYS_K0=2`（KV260 仿真）与 KV260 实板三端 **100% Bit-Exact 一致**。
 
-### Stage 2 计划落盘目录（严格限定于 `fpga/kv260/`）
+### Stage 2 落盘目录（严格限定于 `fpga/kv260/` 与 `rtl/soc_top/`）
 ```text
+rtl/soc_top/
+└── npu_kv260_top.sv            # [Stage 2] KV260 顶层封装（例化 npu_top，PHYS_K0=2, AXI_DATA_W=128）
+
 fpga/kv260/
 ├── kv260_bringup_lld.md        # [Stage 1 本文件] 编码级详细设计
-├── rtl/
-│   └── npu_kv260_top.sv        # [Stage 2] KV260 顶层封装（例化 npu_top，PHYS_K0=2, AXI_DATA_W=128）
-├── scripts/
+├── tcl/
 │   ├── create_bd.tcl           # [Stage 2] ZynqMP PS + SmartConnect + npu_kv260_top 无头建图脚本
 │   ├── synth_impl.tcl          # [Stage 2] Vivado 综合/布局布线/时序与资源门禁审计脚本
 │   └── export_pkg.tcl          # [Stage 2] 导出 .xsa/.bit/.bit.bin + 编译 .dtbo + shell.json
-├── constraints/
-│   └── kv260_iter1.xdc         # [Stage 2] 100 MHz 时钟约束、CDC 预留约束与 URAM/BRAM 指导
+├── xdc/
+│   └── kv260_iter1.xdc         # [Stage 2] 100 MHz 时钟约束、CDC 预留约束与 BRAM/DSP 指导
 ├── dts/
 │   ├── npu_kv260.dtsi          # [Stage 2] generic-uio (0xA000_0000, 64KB, SPI 89) 设备树叠加层
 │   └── shell.json              # [Stage 2] Kria xmutil 应用描述清单
-└── smoke/
+└── scripts/
     └── run_kv260_smoke.sh      # [Stage 2] 实板加载 overlay、校验 UIO/CMA、运行 MLP Bit-Exact 冒烟
 ```
 

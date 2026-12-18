@@ -827,3 +827,27 @@ module npu_top #(
 | **`TC-SOC-TOP-03`** | **Iter-1 锚定主用例：2-Layer INT8 MLP + Bias + ReLU + Residual**（含双缓冲 `@AGU` + `LOOP_BEGIN/END` + `SET/WAIT_EVENT` + >4GB 48-bit DDR 基址 + AXI 随机背压） | `Sim(K0=8) == Sim(K0=2) == PV` 0 字节差异；`EVT[0..15]` 终态全 0；`PIPE_BUSY[0..4]` 完整记录 |
 | **`TC-SOC-TOP-04`** | 运行中途 `ILLEGAL_INSN` / `L1_OOB` / AXI `SLVERR` / `CSU_SOFT_RESET` 故障注入与恢复 | 故障前排空全部在途 AXI，精确上报 `CUR_PC`；软复位后连续跑 `TC-SOC-TOP-03` 100% PASS |
 | **`TC-SOC-TOP-05`** | Yosys 综合与 Lint 审计（`PHYS_K0=8` 与 `PHYS_K0=2`） | `verilator --lint-only -Wall` 0 Error；Yosys 0 Latch、0 多驱动、0 不可综合语法 |
+
+---
+
+## 6. Stage 2 · Wave 2A 实现落盘与自测签核记录
+
+### 6.1 最终落盘源码清单（100% 纯可综合 SV，零修改冻结 `rtl/include/*.svh`）
+- **公共打包与 SSOT 包装**：`rtl/common/npu_p1_pkg.sv`（采用 `NPU_P1_DEFS_SVH` 宏保护的头文件方式同时兼容 Verilator 5.054、Yosys 0.71 原生 SV 解析与 Vivado；零修改冻结的 `rtl/include/npu_isa_v1.svh` 与 `rtl/include/npu_sku_params.svh`）。
+- **7 大核心模块**：
+  1. `rtl/global_csu/global_csu.sv`
+  2. `rtl/core_frontend/scalar_rf_256x32.sv`、`rtl/core_frontend/core_frontend.sv`
+  3. `rtl/tma/axi4_4kb_splitter.sv`、`rtl/tma/tma_top.sv`
+  4. `rtl/mxu/acc_dual_bank_32kb.sv`、`rtl/mxu/mxu_top.sv`
+  5. `rtl/ppu/ppu_top.sv`
+  6. `rtl/vector/vector_top.sv`
+  7. `rtl/l1_xbar/sp_sram_512x256.sv`、`rtl/l1_xbar/l1_xbar.sv`
+- **SoC / FPGA 顶层**：`rtl/soc_top/async_fifo_gray.sv`、`rtl/soc_top/npu_top.sv`、`rtl/soc_top/npu_kv260_top.sv`。
+
+### 6.2 Stage 2 联调自测发现与固化修补
+1. **`global_csu` 背靠背 Doorbell 1 拍门控**：`ST_RUN` 在 `core_start_valid` 脉冲有效拍内屏蔽上一任务的残留 `core_halt_valid` / `core_fault_valid` 并在 Doorbell 时清零 `comp_code_q`，消除无软复位连续提交任务的瞬态假完成。
+2. **`mxu_top` 有符号 MAC 显式符号扩展与 1 拍全流水 L1 预取**：INT8 MAC 乘积改用显式符号扩展 `16b -> 32b` 累加（杜绝 SV 位宽强转零扩展陷阱），`a_fetch_tot_q` 扩宽至 7-bit 以覆盖 `K_tiles=16`（64 lines），并去除 L1 A/B 预取的不必要 2 拍气泡，使 `PHYS_K0=8` 与 `PHYS_K0=2` 的 `T_mxu` 实测周期均紧贴 `#24` CA 锚点（偏差 `< 15%`）。
+3. **验证通过记录**：
+   - `verilator --lint-only -Wall`：`npu_top`（`K0=8/AXI=256/CDC=0`、`K0=2/AXI=128/CDC=0`、`K0=8/AXI=256/CDC=1`）与 `npu_kv260_top` 全部 **0 Warning / 0 Error**。
+   - `yosys`（`read_verilog -sv; hierarchy -check; proc; opt`）：`npu_top`、`npu_kv260_top`、`ASYNC_AXI_CDC=1` 全部 **0 Error、0 Latch (`t:$dlatch == 0`)、0 隐式线网**。
+   - Verilator C++ 端到端冒烟（`--x-initial unique --x-assign unique` + 随机 AXI 5 通道背压 + AMBA AXI4 4KB/WLAST 协议检查）：`T1–T8` 全量 PASS，2-Layer INT8 MLP + Bias + ReLU + Residual 在 `PHYS_K0=8 (AXI=256)`、`PHYS_K0=2 (AXI=128)` 与 `ASYNC_AXI_CDC=1` 三端 **0 字节差异（Bit-Exact）**。
