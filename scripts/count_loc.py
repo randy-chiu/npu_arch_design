@@ -27,7 +27,7 @@ DIR_RULES: List[Tuple[str, Tuple[str, ...]]] = [
     ("4. NPU Kernels (sw/kernels/)", ("sw/kernels/",)),
     ("5. Compiler IR (sw/compiler/ir/)", ("sw/compiler/ir/",)),
     ("6. Compiler Frontend/Midend (sw/compiler/frontend,midend/)", ("sw/compiler/frontend/", "sw/compiler/midend/")),
-    ("7. Compiler Backend, CLI & Docs (sw/compiler/backend,...)", ("sw/compiler/backend/", "sw/compiler/cli.py", "sw/compiler/isa_spec.py", "sw/compiler/test_p1_compiler.py", "sw/compiler/__init__.py", "sw/compiler/docs/")),
+    ("7. Compiler Backend, CLI, Tests & Docs (sw/compiler/backend,...)", ("sw/compiler/backend/", "sw/compiler/cli.py", "sw/compiler/isa_spec.py", "sw/compiler/test_p1_compiler.py", "sw/compiler/__init__.py", "sw/compiler/tests/", "sw/compiler/docs/")),
     ("8. Host Runtime & HAL (sw/runtime/)", ("sw/runtime/",)),
     ("9. PV Model (verif/pv_model/)", ("verif/pv_model/",)),
     ("10. CA Model (verif/ca_model/)", ("verif/ca_model/",)),
@@ -54,13 +54,19 @@ ARCH_MODULE_RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
 
     # --- Software Domain ---
     ("SW", "3.1 NPU 算子微内核模板库 (sw/kernels)", ("sw/kernels/",)),
-    ("SW", "3.2a 编译器·前端与量化 (ONNX/融合/量化)", ("sw/compiler/frontend/", "sw/compiler/midend/", "sw/compiler/docs/3.2a_frontend_quant_lld.md")),
+    ("SW", "3.2a 编译器·前端与量化 (ONNX/融合/量化)", (
+        "sw/compiler/frontend/",
+        "sw/compiler/midend/",
+        "sw/compiler/tests/test_32a_frontend_quant_whitebox.py",
+        "sw/compiler/docs/3.2a_frontend_quant_lld.md",
+    )),
     ("SW", "3.2b 编译器·调度与L1规划 (Tiler/分形/Arena)", (
         "sw/compiler/backend/cost_model.py",
         "sw/compiler/backend/tiler.py",
         "sw/compiler/backend/weight_packer.py",
         "sw/compiler/backend/l1_allocator.py",
         "sw/compiler/backend/loop_agu_lower.py",
+        "sw/compiler/tests/test_32b_scheduler_l1_whitebox.py",
         "sw/compiler/docs/3.2b_scheduler_l1_lld.md",
     )),
     ("SW", "3.2c 编译器·代码生成与静态门禁 (.npub/CLI)", (
@@ -72,12 +78,14 @@ ARCH_MODULE_RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
         "sw/compiler/cli.py",
         "sw/compiler/__init__.py",
         "sw/compiler/test_p1_compiler.py",
+        "sw/compiler/tests/__init__.py",
+        "sw/compiler/tests/test_32c_codegen_gates_whitebox.py",
         "sw/compiler/docs/3.2c_codegen_npub_lld.md",
         "sw/compiler/docs/3.2_compiler_overview_lld.md",
     )),
     ("SW", "3.2 编译器冻结 IR 契约 (sw/compiler/ir)", ("sw/compiler/ir/",)),
     ("SW", "3.3 Host HAL 三后端 (PV/Sim/UIO/CSU Helper)", ("sw/runtime/hal/", "sw/runtime/include/")),
-    ("SW", "3.3 Host Runtime 核心 (.npub加载/CRC32/API)", ("sw/runtime/core/", "sw/runtime/docs/")),
+    ("SW", "3.3 Host Runtime 核心与板端 CLI (.npub/CRC/Smoke)", ("sw/runtime/core/", "sw/runtime/tools/", "sw/runtime/docs/")),
     ("SW", "3.3 Host Runtime 单测与 Mock", ("sw/runtime/tests/",)),
 
     # --- Verification & PPA Modeling Domain ---
@@ -86,7 +94,7 @@ ARCH_MODULE_RULES: List[Tuple[str, str, Tuple[str, ...]]] = [
     ("VERIF", "4.1 L1 UT / SimBackend 桥接 / AXI4检查器", ("verif/ut/",)),
     ("VERIF", "4.1 L2 Core ISG & Epoch 字节级 SCB", ("verif/core_isg/",)),
     ("VERIF", "4.2 独立 FP64 Kernel QA", ("verif/kernel_qa/",)),
-    ("VERIF", "4.3 编译器 QA (融合/量化/12类负面注入)", ("verif/compiler_qa/",)),
+    ("VERIF", "4.3 编译器 QA (融合/量化/23类负面注入)", ("verif/compiler_qa/",)),
     ("VERIF", "4.4 Sys & E2E QA (Bundle/WP-15b/17a/17b)", ("verif/e2e/", "verif/docs/")),
 
     # --- Arch SSOT & Engineering Governance ---
