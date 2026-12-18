@@ -731,13 +731,15 @@ class TestCaModelP1(unittest.TestCase):
         m_k8 = CaModel.from_sku("GEN1_4T", profile=PRESET_ITER1_RTL_CALIBRATED)
         m_k2 = CaModel.from_sku("KV260_ITER1_K2", profile=PRESET_ITER1_RTL_CALIBRATED)
 
-        # Locked Wave 2B Verilator npu_top RTL measurements (cross-checked with verif-qa #46)
+        # Locked Verilator npu_top RTL measurements (live Vnpu_top + SimBackend PMU CSU_PERF_CYCLE/PIPE_BUSY0..4,
+        # no AXI stall injection) taken on main AFTER the 3.2b k_chunks==1 / n_chunks>1 left-matrix-A L1 stationary
+        # reuse optimization and the BUG-RTL-01/02 + inst_mem sync-BRAM RTL fixes.
         mlp_rtl_baselines = [
-            ("mlp_16x64x64_res", 16, 64, 64, 64, False, 1798, (1064, 179, 174, 706, 0), 2292, (1416, 243, 324, 706, 0)),
-            ("mlp_13x48x48_tail", 13, 48, 32, 48, False, 1142, (531, 146, 113, 458, 0), 1333, (673, 172, 154, 458, 0)),
-            ("mlp_13x37x53_postrelu", 13, 37, 45, 53, True, 1237, (643, 162, 152, 506, 0), 1540, (842, 206, 222, 506, 0)),
-            ("mlp_32x128x128_res", 32, 128, 128, 128, False, 6387, (3792, 675, 676, 2690, 0), 9197, (5136, 931, 2212, 2690, 0)),
-            ("mlp_64x192x192_res", 64, 192, 192, 192, False, 29771, (13872, 4242, 13260, 7878, 0), 41863, (18960, 5778, 20172, 7878, 0)),
+            ("mlp_16x64x64_res", 16, 64, 64, 64, False, 1803, (1068, 179, 174, 706, 0), 2297, (1420, 243, 324, 706, 0)),
+            ("mlp_13x48x48_tail", 13, 48, 32, 48, False, 1143, (531, 146, 113, 458, 0), 1334, (673, 172, 154, 458, 0)),
+            ("mlp_13x37x53_postrelu", 13, 37, 45, 53, True, 1238, (643, 162, 152, 506, 0), 1541, (842, 206, 222, 506, 0)),
+            ("mlp_32x128x128_res", 32, 128, 128, 128, False, 6404, (3808, 675, 676, 2690, 0), 9214, (5152, 931, 2212, 2690, 0)),
+            ("mlp_64x192x192_res", 64, 192, 192, 192, False, 25897, (10016, 4242, 13260, 7878, 0), 36450, (13568, 5778, 20172, 7878, 0)),
         ]
         for name, m, di, dh, do, post_relu, rtl8, pb8, rtl2, pb2 in mlp_rtl_baselines:
             w1, b1 = _det_w(di * dh, 11), _det_w(dh, 12)
