@@ -178,6 +178,99 @@ class TestCompilerNegativeGates(unittest.TestCase):
         hw_cap = PVModel().query_caps()["cap_mask"]
         self.assertNotEqual(hdr.req_cap_mask & ~hw_cap, 0)
 
+    @unittest.skipUnless(
+        (REPO_ROOT / "sw" / "compiler" / "backend" / "pipe_scheduler.py").exists(),
+        "Wave 2B gate requires merged sw/compiler/backend/pipe_scheduler.py",
+    )
+    def test_wave2b_real_compiler_static_gate_catches_negative_injections(self) -> None:
+        """Wave 2B: Prove REAL sw/compiler verify_static_gates & assemble_ops reject all blind faults."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.backend.pipe_scheduler import verify_static_gates
+        from sw.compiler.ir.npu_isa_v1 import DType, PipeId
+        from sw.compiler.isa_spec import CompilerError, IsaSpec
+        from sw.kernels.base import (
+            KernelOp,
+            cfg_seti,
+            halt_op,
+            loop_begin,
+            loop_end,
+            mxu_gemm,
+            pack_csr_mxu_shape,
+            pack_csr_tma_shape,
+            pack_csr_tma_stride,
+            set_event,
+            tma_load_2d_lit,
+            wait_event,
+        )
+
+        isa = IsaSpec.load_default()
+        bad_gate_programs = [
+            (
+                "E_CG_L1_OOB",
+                [
+                    cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 32, 0)),
+                    cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+                    tma_load_2d_lit(4, 0x1FF8, 0),
+                    halt_op(),
+                ],
+            ),
+            (
+                "E_CG_ACC_OOB",
+                [
+                    cfg_seti(CsrId.CSR_MXU_SHAPE, pack_csr_mxu_shape(1, 1, 1, DType.INT8)),
+                    mxu_gemm(0xC200, 0x0000, 0x0800),
+                    halt_op(),
+                ],
+            ),
+            (
+                "E_CG_EVT_OVF",
+                [set_event(PipeId.TMA_LD, 1 << 0) for _ in range(16)] + [halt_op()],
+            ),
+            (
+                "E_CG_EVT_UNBALANCED",
+                [set_event(PipeId.TMA_LD, 1 << 3), halt_op()],
+            ),
+            (
+                "E_CG_EVT_DEADLOCK",
+                [
+                    wait_event(PipeId.TMA_LD, 1 << 1, consume=1),
+                    set_event(PipeId.TMA_LD, 1 << 0),
+                    wait_event(PipeId.MXU, 1 << 0, consume=1),
+                    set_event(PipeId.MXU, 1 << 1),
+                    halt_op(),
+                ],
+            ),
+            (
+                "E_CG_HOST_CSR_WRITE",
+                [cfg_seti(CsrId.CSR_EXT_BASE_0, 0x1000), halt_op()],
+            ),
+            (
+                "E_CG_LOOP_ERR",
+                [
+                    loop_begin(0, 2, end_pc_off=3),
+                    loop_begin(0, 2, end_pc_off=1),
+                    loop_end(0, 0),
+                    loop_end(0, 0),
+                    halt_op(),
+                ],
+            ),
+        ]
+        for expected_code, ops in bad_gate_programs:
+            with self.subTest(fault=expected_code):
+                with self.assertRaises(CompilerError) as ctx:
+                    verify_static_gates(ops, isa, iter1_p1_only=True)
+                self.assertEqual(ctx.exception.code, expected_code)
+
+        # Illegal P2 opcode rejected by assemble_ops under iter1_p1_only=True
+        with self.assertRaises(CompilerError) as ctx_p2:
+            assemble_ops([KernelOp("TMA_LOAD_IM2COL"), halt_op()], isa, iter1_p1_only=True)
+        self.assertEqual(ctx_p2.exception.code, "E_CG_OPCODE_DISALLOWED")
+
+        # Non-zero rsvd(0) in NOP rejected by assemble_ops
+        with self.assertRaises(CompilerError) as ctx_rsvd:
+            assemble_ops([KernelOp("NOP", src1=1), halt_op()], isa, iter1_p1_only=True)
+        self.assertEqual(ctx_rsvd.exception.code, "E_CG_RSVD_NONZERO")
+
 
 if __name__ == "__main__":
     unittest.main()
