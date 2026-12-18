@@ -41,6 +41,20 @@ def _det_w(n: int, seed: int, scale: float = 0.08) -> List[float]:
     return out
 
 
+def build_npu_mlp_smoke_binary() -> pathlib.Path:
+    """Build standalone Host C/C++ Runtime CLI `npu_mlp_smoke` (links libnpu_runtime_kv260.a)."""
+    rt_build = REPO_ROOT / "build" / "verif_sw_runtime_lib"
+    smoke_bin = rt_build / "npu_mlp_smoke"
+    smoke_src = REPO_ROOT / "sw" / "runtime" / "tools" / "npu_mlp_smoke.cpp"
+    if not smoke_bin.exists() or smoke_bin.stat().st_mtime < smoke_src.stat().st_mtime:
+        subprocess.run(
+            ["make", "-C", str(REPO_ROOT / "sw" / "runtime"), f"BUILD_DIR={rt_build}", "npu_mlp_smoke"],
+            check=True,
+            env=_env(),
+        )
+    return smoke_bin
+
+
 def build_runtime_e2e_binary(phys_k0: int, axi_data_w: int) -> pathlib.Path:
     """Build real libnpu_runtime_mac.a + Verilator Vnpu_top + test_runtime_hal_e2e."""
     rt_build = REPO_ROOT / "build" / "verif_sw_runtime_lib"
@@ -54,7 +68,8 @@ def build_runtime_e2e_binary(phys_k0: int, axi_data_w: int) -> pathlib.Path:
 
     sim_build = REPO_ROOT / "build" / f"verif_wp15b_rt_k{phys_k0}"
     exe = sim_build / "Vnpu_top"
-    if exe.exists():
+    src_cpp = REPO_ROOT / "verif" / "e2e" / "test_runtime_hal_e2e.cpp"
+    if exe.exists() and exe.stat().st_mtime >= src_cpp.stat().st_mtime:
         return exe
     sim_build.mkdir(parents=True, exist_ok=True)
     sv_paths = [str(REPO_ROOT / p) for p in RTL_SV_FILES if (REPO_ROOT / p).exists()]

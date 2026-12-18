@@ -1,201 +1,501 @@
 #!/usr/bin/env python3
-"""WP-17a E2E Gate: 2-Layer INT8 MLP + Bias + ReLU + Residual (PV == Sim K0=8 == Sim K0=2 == FP64)."""
+"""WP-17a Full-Stack E2E Acceptance Gate (True Customer Physical Deployment Path).
+
+Closes the 4-step physical customer deployment loop without bypassing Host CPU C/C++ Runtime:
+  Step 1: Load git-tracked binary `.onnx` + `calib.json` from `verif/e2e/fixtures/` and invoke real
+          `python3 -m sw.compiler.cli compile` & `inspect --json` subprocesses to emit `.npub` + `report.json`;
+  Step 2: Construct quantized `input.bin`, Compiler INT8 reference `expected.bin`, and a strictly
+          independent IEEE-754 FP64 ground truth decoded directly from the raw `.onnx` file;
+  Step 3: Execute real Board-Level Host CPU C/C++ Runtime (`sw/runtime/`: `npu_mlp_smoke` +
+          `libnpu_runtime_mac.a` linked with `PVBackend` and Verilator `SimBackend` `PHYS_K0=8` & `PHYS_K0=2`,
+          enforcing dual CRC32 validation, 64B-aligned >4GB 48-bit DMA, `strict_cache=1` Clean/Invalidate,
+          MMIO Doorbell submission, 64B `0xDE` guard-tail audit, and post-`CSU_SOFT_RESET` Run #2 parity);
+  Step 4: Assert 4-way 0-ULP byte-for-byte identity:
+          `HostRuntime(PVBackend) == HostRuntime(SimBackend K0=8) == HostRuntime(SimBackend K0=2) == Compiler INT8 Ref`,
+          plus dequantized cosine similarity >= 0.99 against independent FP64 ground truth.
+"""
 from __future__ import annotations
 
+import json
+import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
+from typing import Any, Dict, List, Sequence, Tuple
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from sw.compiler.ir.npub_format import unpack_npub
-from verif.core_isg.npu_isg import IsgTestCase
-from verif.core_isg.test_l2_core_isg import build_l2_runner, run_case_on_verilator
-from verif.e2e.bundle_schema import BundleManifest, build_mlp2_golden_bundle, run_bundle_on_pv
-from verif.kernel_qa.fp64_golden import cosine_similarity_fp64
+from sw.compiler.backend.codegen import compile_onnx_to_npub
+from sw.compiler.frontend.onnx_proto import build_mlp_2layer_onnx, decode_onnx_file
+from sw.compiler.midend.graph_interpreter import eval_graph_int8
+from sw.compiler.midend.quantizer import QuantConfig
+from verif.e2e.bundle_schema import build_mlp2_golden_bundle, run_bundle_on_pv
+from verif.e2e.fixtures.gen_e2e_fixtures import FIXTURES_DIR, det_floats, verify_all
+from verif.e2e.test_wp15b_runtime_integration import (
+    build_npu_mlp_smoke_binary,
+    build_runtime_e2e_binary,
+)
+from verif.kernel_qa.fp64_golden import cosine_similarity_fp64, ref_gemm_real_fp64
 from verif.pv_model.npu_pv_model import NPU_OK
 
-NPU_TOP_SV = REPO_ROOT / "rtl" / "soc_top" / "npu_top.sv"
-BRIDGE_HDR = REPO_ROOT / "sw" / "runtime" / "hal" / "npu_sim_bridge.h"
+PYTHON_BIN = "/opt/homebrew/bin/python3" if pathlib.Path("/opt/homebrew/bin/python3").is_file() else sys.executable
+PV_WORKER_PY = REPO_ROOT / "verif" / "pv_model" / "pv_worker.py"
+KV260_SMOKE_PY = REPO_ROOT / "verif" / "e2e" / "kv260_wp17b_smoke.py"
 
 
-def _bundle_to_isg_case(bundle: BundleManifest, high_base: int = 0x0001_0000_0000) -> IsgTestCase:
-    _, cmd, wgt, const = unpack_npub(bundle.npub_bytes)
-    cmd_paddr = high_base
-    base_w = high_base + 0x0010_0000
-    base_arena = high_base + 0x0020_0000
-    base_in = high_base + 0x0030_0000
-    base_out = high_base + 0x0040_0000
-    base_const = high_base + 0x0050_0000
-    out_len = len(bundle.expected_output_bytes)
-    ddr_init = [
-        (base_w, wgt),
-        (base_in, bundle.input_bytes),
-        (base_out, bytes([0xDE] * (out_len + 64))),
+def _env() -> dict[str, str]:
+    env = dict(os.environ)
+    env["PATH"] = f"/opt/homebrew/bin:{env.get('PATH', '')}"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def _eval_disk_onnx_fp64_independent(onnx_path: pathlib.Path, x_flat: Sequence[float]) -> List[float]:
+    """Evaluate a disk `.onnx` MLP model in IEEE-754 FP64 using `verif.kernel_qa.fp64_golden` (zero compiler IR)."""
+    model = decode_onnx_file(str(onnx_path))
+    tensors: Dict[str, Tuple[List[int], List[float]]] = {}
+    for init in model.graph.initializers:
+        tensors[init.name] = (list(init.dims), [float(v) for v in init.values])
+
+    inp_vi = model.graph.inputs[0]
+    tensors[inp_vi.name] = (list(inp_vi.dims), [float(v) for v in x_flat])
+
+    for node in model.graph.nodes:
+        if node.op_type == "Gemm":
+            a_dims, a_vals = tensors[node.inputs[0]]
+            b_dims, b_vals = tensors[node.inputs[1]]
+            bias_vals = tensors[node.inputs[2]][1] if len(node.inputs) >= 3 else None
+            m_dim, k_dim = a_dims[0], a_dims[1]
+            trans_b = int(node.attributes["transB"].i) if "transB" in node.attributes else 0
+
+            a_2d = [a_vals[mi * k_dim : (mi + 1) * k_dim] for mi in range(m_dim)]
+            if trans_b == 1:
+                n_dim = b_dims[0]
+                b_2d = [[b_vals[ni * k_dim + ki] for ni in range(n_dim)] for ki in range(k_dim)]
+            else:
+                n_dim = b_dims[1]
+                b_2d = [b_vals[ki * n_dim : (ki + 1) * n_dim] for ki in range(k_dim)]
+
+            y_2d = ref_gemm_real_fp64(a_2d, b_2d, bias_vals, act_type="NONE")
+            tensors[node.outputs[0]] = ([m_dim, n_dim], [v for row in y_2d for v in row])
+        elif node.op_type == "Relu":
+            dims, vals = tensors[node.inputs[0]]
+            tensors[node.outputs[0]] = (dims, [v if v > 0.0 else 0.0 for v in vals])
+        elif node.op_type == "Add":
+            dims_a, vals_a = tensors[node.inputs[0]]
+            _, vals_b = tensors[node.inputs[1]]
+            tensors[node.outputs[0]] = (dims_a, [a + b for a, b in zip(vals_a, vals_b)])
+        else:
+            raise AssertionError(f"Unsupported ONNX op in independent FP64 evaluator: {node.op_type}")
+
+    out_name = model.graph.outputs[0].name
+    return tensors[out_name][1]
+
+
+def _run_four_step_cli_to_host_c_runtime_chain(
+    tc: unittest.TestCase,
+    *,
+    tag: str,
+    onnx_path: pathlib.Path,
+    calib_path: pathlib.Path,
+    work_dir: pathlib.Path,
+    smoke_bin: pathlib.Path,
+    exe_k8: pathlib.Path,
+    exe_k2: pathlib.Path,
+    test_input_seed: int,
+    wgt_quant: str = "per_channel",
+    act_quant: str = "symmetric",
+    calib_method: str = "mse",
+    percentile: float = 0.9999,
+    round_mode: str = "RNE",
+    min_fp64_cosine: float = 0.99,
+) -> Dict[str, Any]:
+    """Execute the complete 4-step customer physical deployment & 4-way 0-ULP verification chain."""
+    tc.assertTrue(onnx_path.is_file(), msg=f"Missing disk .onnx: {onnx_path}")
+    tc.assertTrue(calib_path.is_file(), msg=f"Missing disk calib.json: {calib_path}")
+
+    npub_path = work_dir / f"{tag}.npub"
+    report_path = work_dir / f"{tag}_report.json"
+
+    # ── Step 1: Load disk `.onnx` + `calib.json` and run PC-side `npuc compile` & `inspect` CLI ──
+    compile_cmd = [
+        PYTHON_BIN,
+        "-m",
+        "sw.compiler.cli",
+        "compile",
+        str(onnx_path),
+        "-o",
+        str(npub_path),
+        "--sku",
+        "GEN1_4T",
+        "--wgt-quant",
+        wgt_quant,
+        "--act-quant",
+        act_quant,
+        "--calib-method",
+        calib_method,
+        "--percentile",
+        str(percentile),
+        "--round-mode",
+        round_mode,
+        "--calib-json",
+        str(calib_path),
+        "--report-json",
+        str(report_path),
     ]
-    if const:
-        ddr_init.append((base_const, const))
-    return IsgTestCase(
-        seed=0,
-        name=bundle.manifest["bundle_id"],
-        cmd_paddr=cmd_paddr,
-        cmd_bytes=cmd,
-        ext_bases=[base_w, base_arena, 0, 0, base_in, base_out, base_const, 0],
-        ddr_init=ddr_init,
-        output_regions=[(base_out, out_len + 64)],
+    cmp_proc = subprocess.run(compile_cmd, cwd=REPO_ROOT, capture_output=True, text=True, env=_env())
+    tc.assertEqual(
+        cmp_proc.returncode,
+        0,
+        msg=f"[{tag}] npuc compile CLI failed:\nSTDOUT:\n{cmp_proc.stdout}\nSTDERR:\n{cmp_proc.stderr}",
     )
+    tc.assertTrue(npub_path.is_file() and npub_path.stat().st_size > 128)
+    tc.assertTrue(report_path.is_file())
+
+    ins_proc = subprocess.run(
+        [PYTHON_BIN, "-m", "sw.compiler.cli", "inspect", "--json", str(npub_path)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        env=_env(),
+    )
+    tc.assertEqual(ins_proc.returncode, 0, msg=f"[{tag}] npuc inspect CLI failed:\n{ins_proc.stderr}")
+    inspect_meta = json.loads(ins_proc.stdout)
+    report_meta = json.loads(report_path.read_text(encoding="utf-8"))
+    tc.assertEqual(inspect_meta["crc_status"], "VALID")
+    tc.assertEqual(report_meta["crc32"]["status"], "VALID")
+    tc.assertEqual(inspect_meta["header_crc32"], report_meta["crc32"]["header_crc32"])
+    tc.assertEqual(inspect_meta["payload_crc32"], report_meta["crc32"]["payload_crc32"])
+
+    # Verify CLI-emitted `.npub` is 100% deterministic against compiler API & extract exact INT8 reference
+    calib_samples = json.loads(calib_path.read_text(encoding="utf-8"))
+    quant_cfg = QuantConfig(
+        weight_granularity=wgt_quant,
+        act_symmetric=(act_quant == "symmetric"),
+        round_mode=round_mode,
+        calib_percentile=percentile,
+        calib_method=calib_method,
+    )
+    api_npub_blob, art = compile_onnx_to_npub(
+        str(onnx_path),
+        calib_samples,
+        sku_name="GEN1_4T",
+        quant_cfg=quant_cfg,
+    )
+    tc.assertEqual(npub_path.read_bytes(), api_npub_blob, msg=f"[{tag}] CLI .npub != deterministic API .npub")
+
+    # ── Step 2: Build quantized `input.bin`, Compiler INT8 `expected.bin` & independent FP64 ground truth ──
+    x_act = report_meta["activations"]["X"]
+    y_act = report_meta["activations"]["Y"]
+    m_dim, d_in = int(x_act["shape"][0]), int(x_act["shape"][1])
+    sx, zx = float(x_act["scale"]), int(x_act["zero_point"])
+    sy, zy = float(y_act["scale"]), int(y_act["zero_point"])
+
+    x_f = det_floats(m_dim * d_in, test_input_seed, scale=0.95)
+    x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
+    y_int8_ref = eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"]
+    y_fp64_indep = _eval_disk_onnx_fp64_independent(onnx_path, x_f)
+
+    in_bin_path = work_dir / f"{tag}_input.bin"
+    exp_bin_path = work_dir / f"{tag}_expected.bin"
+    in_bytes = bytes(v & 0xFF for v in x_q)
+    exp_bytes = bytes(v & 0xFF for v in y_int8_ref)
+    in_bin_path.write_bytes(in_bytes)
+    exp_bin_path.write_bytes(exp_bytes)
+
+    # ── Step 3: Run REAL Board-Level Host CPU C/C++ Runtime across PVBackend & SimBackend (K0=8 & K0=2) ──
+    out_smoke_pv_path = work_dir / f"{tag}_out_smoke_pv.bin"
+    out_rt_pv_path = work_dir / f"{tag}_out_rt_pv.bin"
+    out_sim_k8_path = work_dir / f"{tag}_out_sim_k8.bin"
+    out_sim_k2_path = work_dir / f"{tag}_out_sim_k2.bin"
+
+    # 3a) Standalone production Host C CLI (`npu_mlp_smoke --backend pv`)
+    smoke_proc = subprocess.run(
+        [
+            str(smoke_bin),
+            "--backend",
+            "pv",
+            "--worker",
+            str(PV_WORKER_PY),
+            "--python",
+            PYTHON_BIN,
+            "--npub",
+            str(npub_path),
+            "--input",
+            str(in_bin_path),
+            "--output",
+            str(out_smoke_pv_path),
+            "--expected",
+            str(exp_bin_path),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        env=_env(),
+    )
+    tc.assertEqual(
+        smoke_proc.returncode,
+        0,
+        msg=f"[{tag}] npu_mlp_smoke --backend pv failed:\nSTDOUT:\n{smoke_proc.stdout}\nSTDERR:\n{smoke_proc.stderr}",
+    )
+
+    # 3b) Host C/C++ Runtime (`libnpu_runtime_mac.a`) + Verilator RTL PHYS_K0=8 (AXI_DATA_W=256, strict_cache=1)
+    k8_proc = subprocess.run(
+        [
+            str(exe_k8),
+            str(npub_path),
+            str(in_bin_path),
+            str(exp_bin_path),
+            str(PV_WORKER_PY),
+            "8",
+            str(out_sim_k8_path),
+            str(out_rt_pv_path),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        env=_env(),
+    )
+    tc.assertEqual(
+        k8_proc.returncode,
+        0,
+        msg=f"[{tag}] Host C Runtime SimBackend(K0=8) failed:\nSTDOUT:\n{k8_proc.stdout}\nSTDERR:\n{k8_proc.stderr}",
+    )
+
+    # 3c) Host C/C++ Runtime (`libnpu_runtime_mac.a`) + Verilator RTL PHYS_K0=2 (AXI_DATA_W=128, strict_cache=1)
+    k2_proc = subprocess.run(
+        [
+            str(exe_k2),
+            str(npub_path),
+            str(in_bin_path),
+            str(exp_bin_path),
+            str(PV_WORKER_PY),
+            "2",
+            str(out_sim_k2_path),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        env=_env(),
+    )
+    tc.assertEqual(
+        k2_proc.returncode,
+        0,
+        msg=f"[{tag}] Host C Runtime SimBackend(K0=2) failed:\nSTDOUT:\n{k2_proc.stdout}\nSTDERR:\n{k2_proc.stderr}",
+    )
+
+    # ── Step 4: Four-Way 0-ULP Byte-Exact Assertion + Independent FP64 Cosine Audit ──
+    out_smoke_pv = out_smoke_pv_path.read_bytes()
+    out_rt_pv = out_rt_pv_path.read_bytes()
+    out_sim_k8 = out_sim_k8_path.read_bytes()
+    out_sim_k2 = out_sim_k2_path.read_bytes()
+
+    tc.assertEqual(out_smoke_pv, exp_bytes, msg=f"[{tag}] npu_mlp_smoke(PV) != Compiler INT8 Ref")
+    tc.assertEqual(out_rt_pv, exp_bytes, msg=f"[{tag}] HostRuntime(PVBackend) != Compiler INT8 Ref")
+    tc.assertEqual(out_sim_k8, out_rt_pv, msg=f"[{tag}] HostRuntime(SimBackend K0=8) != HostRuntime(PVBackend)")
+    tc.assertEqual(out_sim_k2, out_sim_k8, msg=f"[{tag}] HostRuntime(SimBackend K0=2) != HostRuntime(SimBackend K0=8)")
+
+    y_deq = [(float((b - 256 if b >= 128 else b) - zy)) * sy for b in out_sim_k8]
+    cos_fp64 = cosine_similarity_fp64(y_fp64_indep, y_deq)
+    tc.assertGreaterEqual(
+        cos_fp64,
+        min_fp64_cosine,
+        msg=f"[{tag}] Dequantized RTL output cosine {cos_fp64:.6f} < {min_fp64_cosine}",
+    )
+    return {
+        "report": report_meta,
+        "inspect": inspect_meta,
+        "cosine_fp64": cos_fp64,
+    }
 
 
 class TestE2EWp17a(unittest.TestCase):
-    def test_wp17a_bundles_pv_vs_independent_fp64(self) -> None:
-        """Wave 2A runnable E2E check: Both official 2-Layer MLP bundles PV == FP64/Fraction 0 ULP."""
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.smoke_bin = build_npu_mlp_smoke_binary()
+        cls.exe_k8 = build_runtime_e2e_binary(phys_k0=8, axi_data_w=256)
+        cls.exe_k2 = build_runtime_e2e_binary(phys_k0=2, axi_data_w=128)
+
+    def test_wp17a_disk_onnx_cli_to_host_c_runtime_pv_eq_verilator_rtl(self) -> None:
+        """Flagship 4-Step Customer Physical Path:
+        Disk `verif/e2e/fixtures/*.onnx` -> `npuc compile` CLI -> `.npub` -> Host C Runtime (`sw/runtime/`) ->
+        `HostRuntime(PVBackend) == HostRuntime(SimBackend K0=8) == HostRuntime(SimBackend K0=2) == Compiler INT8 Ref`
+        (0-ULP) + Independent FP64 cosine >= 0.99.
+        """
+        verify_all(FIXTURES_DIR)
+        cases = [
+            (
+                "fixture_16x64x64_per_channel_sym_mse",
+                FIXTURES_DIR / "mlp2_16x64x64_res.onnx",
+                FIXTURES_DIR / "mlp2_16x64x64_res_calib.json",
+                9001,
+                "per_channel",
+                "symmetric",
+                "mse",
+            ),
+            (
+                "fixture_13x48x48_tail_per_channel_sym_mse",
+                FIXTURES_DIR / "mlp2_13x48x48_tail.onnx",
+                FIXTURES_DIR / "mlp2_13x48x48_tail_calib.json",
+                9002,
+                "per_channel",
+                "symmetric",
+                "mse",
+            ),
+            (
+                "fixture_13x48x48_tail_per_tensor_asym_percentile",
+                FIXTURES_DIR / "mlp2_13x48x48_tail.onnx",
+                FIXTURES_DIR / "mlp2_13x48x48_tail_calib.json",
+                9003,
+                "per_tensor",
+                "asymmetric",
+                "percentile",
+            ),
+        ]
         with tempfile.TemporaryDirectory() as td:
-            specs = [
-                ("mlp2_int8_16x64x64_res", 16, 64, 64, 64, 2026),
-                ("mlp2_int8_13x48x48_tail", 13, 48, 32, 48, 2027),
-            ]
+            td_p = pathlib.Path(td)
+            for tag, onnx_p, calib_p, seed, wgt_q, act_q, cmeth in cases:
+                with self.subTest(case=tag):
+                    res = _run_four_step_cli_to_host_c_runtime_chain(
+                        self,
+                        tag=tag,
+                        onnx_path=onnx_p,
+                        calib_path=calib_p,
+                        work_dir=td_p,
+                        smoke_bin=self.smoke_bin,
+                        exe_k8=self.exe_k8,
+                        exe_k2=self.exe_k2,
+                        test_input_seed=seed,
+                        wgt_quant=wgt_q,
+                        act_quant=act_q,
+                        calib_method=cmeth,
+                    )
+                    self.assertEqual(res["report"]["arena_size"], 0)
+
+    def test_wp17a_unified_bundles_host_c_runtime_and_kv260_wp17b_smoke_cli(self) -> None:
+        """Unified Self-Contained Test Bundles (`manifest.json + model.npub + input_0.bin + expected + fp64_ref`)
+        verified end-to-end through Host C Runtime (`npu_mlp_smoke`, `kv260_wp17b_smoke.py`, `SimBackend` K0=8 & K0=2).
+        """
+        specs = [
+            ("mlp2_int8_16x64x64_res", 16, 64, 64, 64, 2026),
+            ("mlp2_int8_13x48x48_tail", 13, 48, 32, 48, 2027),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
             for bid, m, di, dh, do, seed in specs:
                 with self.subTest(bundle=bid):
+                    bdir = td_p / bid
                     b = build_mlp2_golden_bundle(
-                        pathlib.Path(td) / bid, bundle_id=bid, m=m, d_in=di, d_hid=dh, d_out=do, seed=seed
+                        bdir, bundle_id=bid, m=m, d_in=di, d_hid=dh, d_out=do, seed=seed
                     )
-                    res, got = run_bundle_on_pv(b)
-                    self.assertEqual(res.status, NPU_OK)
-                    self.assertEqual(got, b.expected_output_bytes)
+                    pv_res, py_pv_out = run_bundle_on_pv(b)
+                    self.assertEqual(pv_res.status, NPU_OK)
+                    self.assertEqual(py_pv_out, b.expected_output_bytes)
+
+                    # Exercise updated `kv260_wp17b_smoke.py` (`--backend pv` & `--dry-run`) invoking real `npu_mlp_smoke`
+                    for flag in (["--backend", "pv"], ["--dry-run"]):
+                        proc = subprocess.run(
+                            [
+                                PYTHON_BIN,
+                                str(KV260_SMOKE_PY),
+                                "--bundle",
+                                str(bdir),
+                                "--smoke-bin",
+                                str(self.smoke_bin),
+                                *flag,
+                            ],
+                            cwd=REPO_ROOT,
+                            capture_output=True,
+                            text=True,
+                            env=_env(),
+                        )
+                        self.assertEqual(
+                            proc.returncode,
+                            0,
+                            msg=f"kv260_wp17b_smoke.py ({flag}) failed on {bid}:\n{proc.stdout}\n{proc.stderr}",
+                        )
+
+                    # Exercise Host C/C++ Runtime (`libnpu_runtime_mac.a`) + Verilator SimBackend (K0=8 & K0=2) on Bundle
+                    npub_p = bdir / "model.npub"
+                    in_p = bdir / "input_0.bin"
+                    exp_p = bdir / "expected_output_0.bin"
+                    sim_k8_out = td_p / f"{bid}_sim_k8.bin"
+                    sim_k2_out = td_p / f"{bid}_sim_k2.bin"
+
+                    for k0, exe, out_p in ((8, self.exe_k8, sim_k8_out), (2, self.exe_k2, sim_k2_out)):
+                        rproc = subprocess.run(
+                            [
+                                str(exe),
+                                str(npub_p),
+                                str(in_p),
+                                str(exp_p),
+                                str(PV_WORKER_PY),
+                                str(k0),
+                                str(out_p),
+                            ],
+                            cwd=REPO_ROOT,
+                            capture_output=True,
+                            text=True,
+                            env=_env(),
+                        )
+                        self.assertEqual(
+                            rproc.returncode,
+                            0,
+                            msg=f"Bundle {bid} Host C Runtime K0={k0} failed:\n{rproc.stdout}\n{rproc.stderr}",
+                        )
+                        self.assertEqual(out_p.read_bytes(), b.expected_output_bytes)
+
                     scale = float(b.manifest["outputs"][0]["scale"])
-                    deq = [float(x - 256 if x >= 128 else x) * scale for x in got]
+                    deq = [float(x - 256 if x >= 128 else x) * scale for x in sim_k8_out.read_bytes()]
                     cos = cosine_similarity_fp64(b.fp64_ref_values, deq)
                     self.assertGreaterEqual(cos, b.manifest["acceptance"]["fp64_min_cosine"])
 
-    @unittest.skipUnless(
-        NPU_TOP_SV.exists() and BRIDGE_HDR.exists(),
-        "Wave 2A blind-test isolation: Verilator SimBackend runs in Wave 2B after RTL+Runtime merge",
-    )
-    def test_wp17a_pv_eq_sim_k8_eq_sim_k2(self) -> None:
-        """WP-17a Hard Gate: PV == Sim(PHYS_K0=8) == Sim(PHYS_K0=2) 0-ULP on both 2-Layer MLP bundles."""
-        exe_k8 = build_l2_runner(phys_k0=8, axi_data_w=256)
-        exe_k2 = build_l2_runner(phys_k0=2, axi_data_w=128)
-        with tempfile.TemporaryDirectory() as td:
-            specs = [
-                ("mlp2_int8_16x64x64_res", 16, 64, 64, 64, 2026),
-                ("mlp2_int8_13x48x48_tail", 13, 48, 32, 48, 2027),
-            ]
-            for bid, m, di, dh, do, seed in specs:
-                b = build_mlp2_golden_bundle(
-                    pathlib.Path(td) / bid, bundle_id=bid, m=m, d_in=di, d_hid=dh, d_out=do, seed=seed
-                )
-                pv_res, pv_out = run_bundle_on_pv(b)
-                self.assertEqual(pv_res.status, NPU_OK)
-                self.assertEqual(pv_out, b.expected_output_bytes)
-
-                tc = _bundle_to_isg_case(b)
-                out_len = len(b.expected_output_bytes)
-                s8 = run_case_on_verilator(exe_k8, tc, "phys_k0=8,seed=17,max_stall=4,axi_check=1")
-                s2 = run_case_on_verilator(exe_k2, tc, "phys_k0=2,seed=17,max_stall=4,axi_check=1")
-                for lbl, sim in (("K0=8", s8), ("K0=2", s2)):
-                    self.assertEqual(sim["rc"], 0, msg=f"{bid} {lbl} timeout")
-                    self.assertEqual(sim["axi_violations"], 0, msg=f"{bid} {lbl} AXI violation")
-                    self.assertEqual(sim["irq_status"], 1)
-                    raw_out = sim["out_blobs"][0]
-                    self.assertEqual(raw_out[:out_len], pv_out, msg=f"{bid} {lbl} != PV")
-                    self.assertEqual(raw_out[out_len:], bytes([0xDE] * 64), msg=f"{bid} {lbl} tail overwrite")
-                self.assertGreater(s2["total_cycles"], s8["total_cycles"])
-
-    @unittest.skipUnless(
-        NPU_TOP_SV.exists() and BRIDGE_HDR.exists() and (REPO_ROOT / "sw" / "compiler" / "backend" / "codegen.py").exists(),
-        "Wave 2B full-stack gate requires merged rtl/, sw/runtime/, and sw/compiler/",
-    )
-    def test_wp17a_real_onnx_compiler_pv_eq_sim_k8_eq_sim_k2(self) -> None:
-        """WP-17a Full Vertical Gate: real .onnx -> sw/compiler -> .npub -> PV == Sim(K0=8) == Sim(K0=2)."""
-        from sw.compiler.backend.codegen import compile_onnx_to_npub
-        from sw.compiler.frontend.onnx_proto import build_mlp_2layer_onnx
-        from sw.compiler.midend.graph_interpreter import eval_graph_int8
-        from verif.pv_model.npu_pv_model import PVModel, PvMemoryModel
-
-        def _det_w(n: int, seed: int, scale: float = 0.08):
-            out, x = [], seed
-            for _ in range(n):
-                x = (1103515245 * x + 12345) & 0x7FFF_FFFF
-                out.append((((x % 2001) - 1000) / 1000.0) * scale)
-            return out
-
-        exe_k8 = build_l2_runner(phys_k0=8, axi_data_w=256)
-        exe_k2 = build_l2_runner(phys_k0=2, axi_data_w=128)
-        pv = PVModel()
-
+    def test_wp17a_extended_topologies_and_multi_tile_arena_via_cli_and_host_c_runtime(self) -> None:
+        """Extended ONNX Topologies (Post-Residual VEC ReLU `13x37x37`, Multi-Tile `32x128x128`,
+        and Multi-Tile DDR Arena Spill `48x64x128` with `arena_size > 0`):
+        All written as `.onnx` + `calib.json` on disk -> `npuc compile` CLI -> Host C Runtime (PV == K0=8 == K0=2).
+        """
         workloads = [
-            ("onnx_mlp_16x64x64_res", 16, 64, 64, 64, True, False, 0x0001_0000_0000),
-            ("onnx_mlp_13x48x48_tail", 13, 48, 32, 48, True, False, 0x0001_0000_0000),
-            ("onnx_mlp_13x37x37_post_res_relu", 13, 37, 45, 37, True, True, 0x000F_1234_0000),
-            ("onnx_mlp_32x128x128_res", 32, 128, 128, 128, True, False, 0x0001_0000_0000),
-            ("onnx_mlp_48x64x128_arena_gt0_high48b", 48, 64, 128, 64, False, False, 0x000F_1234_0000),
+            ("onnx_mlp_13x37x37_post_res_relu", 13, 37, 45, 37, True, True, False),
+            ("onnx_mlp_32x128x128_res", 32, 128, 128, 128, True, False, False),
+            ("onnx_mlp_48x64x128_arena_gt0", 48, 64, 128, 64, False, False, True),
         ]
-        for name, m, di, dh, do, res_en, post_relu, base in workloads:
-            with self.subTest(workload=name):
-                w1, b1 = _det_w(di * dh, 11), _det_w(dh, 12)
-                w2, b2 = _det_w(dh * do, 13), _det_w(do, 14)
-                x_f = _det_w(m * di, 15, scale=1.0)
-                onnx_b = build_mlp_2layer_onnx(
-                    m, di, dh, do, w1, b1, w2, b2, residual=res_en, post_res_relu=post_relu
-                )
-                npub, art = compile_onnx_to_npub(onnx_b, [{"X": x_f}])
-                _, cmd, wgt, const = unpack_npub(npub)
-                if "arena_gt0" in name:
-                    self.assertGreater(art.arena_size, 0)
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            for idx, (name, m, di, dh, do, res_en, post_relu, expect_arena_gt0) in enumerate(workloads):
+                with self.subTest(workload=name):
+                    w1 = det_floats(di * dh, 310 + idx * 10 + 1, scale=0.08)
+                    b1 = det_floats(dh, 310 + idx * 10 + 2, scale=0.04)
+                    w2 = det_floats(dh * do, 310 + idx * 10 + 3, scale=0.08)
+                    b2 = det_floats(do, 310 + idx * 10 + 4, scale=0.04)
+                    onnx_b = build_mlp_2layer_onnx(
+                        m, di, dh, do, w1, b1, w2, b2, residual=res_en, post_res_relu=post_relu, model_name=name
+                    )
+                    calib_samples = [
+                        {"X": det_floats(m * di, 500 + idx * 10 + s, scale=0.9 + 0.1 * s)} for s in range(3)
+                    ]
+                    onnx_p = td_p / f"{name}.onnx"
+                    calib_p = td_p / f"{name}_calib.json"
+                    onnx_p.write_bytes(onnx_b)
+                    calib_p.write_text(json.dumps(calib_samples), encoding="utf-8")
 
-                sx = art.graph_ir.tensors["X"].quant.scale[0]
-                zx = art.graph_ir.tensors["X"].quant.zero_point[0]
-                x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
-                y_ref = bytes(v & 0xFF for v in eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"])
-                x_bytes = bytes(v & 0xFF for v in x_q)
-                out_len = len(y_ref)
-
-                cmd_p, bw, ba, binp, bout, bconst = (
-                    base,
-                    base + 0x10_0000,
-                    base + 0x20_0000,
-                    base + 0x40_0000,
-                    base + 0x50_0000,
-                    base + 0x60_0000,
-                )
-                bases = [bw, ba, 0, 0, binp, bout, bconst, 0]
-
-                mem = PvMemoryModel()
-                mem.write_bytes(cmd_p, cmd)
-                mem.write_bytes(bw, wgt)
-                mem.write_bytes(ba, bytes(max(64, art.arena_size)))
-                mem.write_bytes(binp, x_bytes)
-                mem.write_bytes(bout, bytes([0xDE] * (out_len + 64)))
-                if const:
-                    mem.write_bytes(bconst, const)
-                pv_res = pv.run_job(mem, cmd_p, len(cmd), bases)
-                self.assertEqual(pv_res.status, NPU_OK)
-                pv_out = mem.read_bytes(bout, out_len)
-                self.assertEqual(pv_out, y_ref, msg=f"{name}: PV != compiler INT8 ref")
-                self.assertEqual(mem.read_bytes(bout + out_len, 64), bytes([0xDE] * 64))
-
-                ddr_init = [
-                    (bw, wgt),
-                    (ba, bytes(max(64, art.arena_size))),
-                    (binp, x_bytes),
-                    (bout, bytes([0xDE] * (out_len + 64))),
-                ]
-                if const:
-                    ddr_init.append((bconst, const))
-                tc = IsgTestCase(0, name, cmd_p, cmd, bases, ddr_init, [(bout, out_len + 64)])
-                s8 = run_case_on_verilator(exe_k8, tc, "phys_k0=8,seed=17,max_stall=4,axi_check=1")
-                s2 = run_case_on_verilator(exe_k2, tc, "phys_k0=2,seed=17,max_stall=4,axi_check=1")
-                for lbl, sim in (("K0=8", s8), ("K0=2", s2)):
-                    self.assertEqual(sim["rc"], 0, msg=f"{name} {lbl} timeout")
-                    self.assertEqual(sim["axi_violations"], 0, msg=f"{name} {lbl} AXI violation")
-                    self.assertEqual(sim["irq_status"], 1)
-                    raw_out = sim["out_blobs"][0]
-                    self.assertEqual(raw_out[:out_len], pv_out, msg=f"{name} {lbl} != PV")
-                    self.assertEqual(raw_out[out_len:], bytes([0xDE] * 64), msg=f"{name} {lbl} tail overwrite")
-                self.assertGreater(s2["total_cycles"], s8["total_cycles"])
+                    res = _run_four_step_cli_to_host_c_runtime_chain(
+                        self,
+                        tag=name,
+                        onnx_path=onnx_p,
+                        calib_path=calib_p,
+                        work_dir=td_p,
+                        smoke_bin=self.smoke_bin,
+                        exe_k8=self.exe_k8,
+                        exe_k2=self.exe_k2,
+                        test_input_seed=700 + idx,
+                    )
+                    if expect_arena_gt0:
+                        self.assertGreater(res["report"]["arena_size"], 0)
 
 
 if __name__ == "__main__":
