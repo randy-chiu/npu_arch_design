@@ -2,7 +2,7 @@
 
 [TOC]
 
-- **文档编号**：`CA-LLD-P1-v1.3`（对应工作包 **`WP-04`** / **`WP-18`** · Human-First v1.3 就地闭环标杆版）
+- **文档编号**：`CA-LLD-P1-v1.4`（对应工作包 **`WP-04`** / **`WP-18`** · Human-First v1.4 就地闭环标杆版）
 - **责任席位**：`1.4 PPA 量化守护者`（PPA Quantitative Guardian）
 - **对应源码**：[`verif/ca_model/sku_config.py`](sku_config.py) · [`decoder.py`](decoder.py) · [`l1_model.py`](l1_model.py) · [`axi_model.py`](axi_model.py) · [`engine.py`](engine.py) · [`calibration.py`](calibration.py) · [`npu_ca_model.py`](npu_ca_model.py) · [`cli.py`](cli.py) · [`test_ca_model.py`](test_ca_model.py)
 - **上游冻结真源（SSOT）**：[`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) · [`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc) · [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) · [`docs/architecture_rationale_4t_20t.md`](../../docs/architecture_rationale_4t_20t.md)（第四章）· [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md)
@@ -25,24 +25,24 @@
 ```mermaid
 flowchart LR
     subgraph UP_SSOT["上游冻结真源与输入"]
-        SSOT["硬件 SSOT\nnpu_isa_v1.py / npu_sku_params.py"]
-        NPUB[".npub 模型包或\n64-bit 指令字节流"]
-        RTL_PMU["RTL / FPGA PMU 快照\nCSU_PERF_CYCLE & PIPE_BUSY0..4"]
+        SSOT["硬件 SSOT 真源<br/>ISA 与 SKU 参数表"]
+        NPUB["待评估指令输入<br/>.npub 包或 64b 字节流"]
+        RTL_PMU["硬件实测快照<br/>RTL / FPGA PMU 计数"]
     end
 
-    subgraph CA_CORE["1.4 CA Model 纯标准库离散事件引擎 (verif/ca_model/)"]
-        CFG["两层配置加载器\nSkuHardwareConfig + MicroarchTimingProfile"]
-        DEC["零魔数 64-bit 译码器\ndecoder.py (rsvd0 & 特性门控)"]
-        ENG["5 管道离散时间轴引擎\nengine.py (Frontend + 5xFIFO8 + 16x4b EVT)"]
-        L1M["4-BG x 4-Bank L1 仲裁器\nl1_model.py (分段常速率争用)"]
-        AXIM["AXI4 4KB 拆包与窗口模型\naxi_model.py (16-beat & Outstanding)"]
-        CAL["双配置不变量与 RTL 校准器\ncalibration.py (< 15% 硬门禁)"]
+    subgraph CA_CORE["1.4 CA Model 纯标准库离散事件引擎"]
+        CFG["sku_config.py<br/>SKU 规格与时序画像"]
+        DEC["decoder.py<br/>零魔数 64-bit 译码器"]
+        ENG["engine.py<br/>5 管道离散时间轴引擎"]
+        L1M["l1_model.py<br/>4-BG x 4-Bank 仲裁"]
+        AXIM["axi_model.py<br/>4KB 拆包与在途窗口"]
+        CAL["calibration.py<br/>双配置与 15% 校准门禁"]
     end
 
     subgraph CA_OUT["下游交付产物"]
-        RES["结构化性能报告 CaSimResult\n(Cycles / PipeBusy / MFU / 瓶颈归因)"]
-        TRC["Chrome Perfetto 时间轴\ntrace.json (5 管道并发可视化)"]
-        REP["CalibrationReport & 优化派单\nOPT-I2-01..06"]
+        RES["CaSimResult 报告<br/>周期 / MFU / 瓶颈归因"]
+        TRC["Perfetto 时间轴<br/>5 管道并发 trace.json"]
+        REP["CalibrationReport<br/>误差拆解与 PPA 工单"]
     end
 
     SSOT --> CFG
@@ -57,6 +57,13 @@ flowchart LR
     RTL_PMU --> CAL
     CAL --> REP
 ```
+
+**图 1-1：`1.4 CA Model` 纯标准库离散事件引擎与 RTL 对拍校准架构图**
+
+图 1-1 中三层架构的模块分工与数据流向拆解如下：
+- **上游冻结输入（`UP_SSOT`）**：① 从 `npu_isa_v1.py / npu_sku_params.py` 读取零魔数硬件 SSOT；② 接收编译器产出的 `.npub` 二进制包（或裸 64-bit 指令流）；③ 可选接入 Verilator RTL 或 KV260 实板的 `CSU_PERF_CYCLE / PIPE_BUSY0..4` 硬件 PMU 快照。
+- **六模块离散事件仿真内核（`CA_CORE`）**：`sku_config.py` 分层装载 `SkuHardwareConfig` 与 `MicroarchTimingProfile`；`decoder.py` 执行 64-bit 译码与 `rsvd(0)` / 特性位门控；`engine.py` 维护单发射前端、5 条深度-8 命令 FIFO 与 `16×4-bit` 事件记分牌，联立 `l1_model.py`（4-BG×4-Bank 分段常速率仲裁）与 `axi_model.py`（4KB 边界 + 16-beat 拆包与 Outstanding 窗口）执行事件跳跃积分；`calibration.py` 检验跨 SKU 守恒不变量与 `< 15%` RTL 误差门禁。
+- **下游三类量化交付（`CA_OUT`）**：输出结构化 `CaSimResult`（总周期、物理耗时、分管道忙碌、有效 `MFU` 与七大瓶颈分类）、Chrome/Perfetto 5 管道并发可视化 `trace.json`，以及驱动架构/编译器优化派单（`OPT-I2-01..06`）的 `CalibrationReport`。
 
 ---
 
@@ -166,8 +173,8 @@ python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --preset rtl_cal --ef
 | `total_cycles` / `wall_time_us` | **`1,695 cyc`** / `1.695 us` | **`1,627 cyc`** / `1.627 us` | **`1,009 cyc`** / `5.045 us` | **`1,163 cyc`** / `11.630 us` |
 | `pipe_busy` `[LD, ST, MXU, PPU, VEC]` | `[1064, 179, 168, 706, 0]` | `[1362, 72, 156, 166, 0]` | `[809, 70, 172, 166, 0]` | `[917, 76, 300, 166, 0]` |
 | `mfu_hw_peak` / `mfu_effective` | `3.78%` / `3.78%` | `3.93%` / `3.93%` | `12.69%` / `12.69%` | **`22.01%`** / **`22.01%`** |
-| `l1.total_read_lines / write_lines / conflict_rate` | `544 / 376 / 0.00%` | `544 / 376 / 0.00%` | `544 / 376 / 0.00%` | `544 / 376 / 0.00%` |
-| `axi.read_bytes / write_bytes` & `bottleneck_class` | `10816 / 1024` · `AXI_LATENCY_BOUND` | `10816 / 1024` · `AXI_LATENCY_BOUND` | `10816 / 1024` · `AXI_LATENCY_BOUND` | `10816 / 1024` · `AXI_LATENCY_BOUND` |
+| `l1.total_read_lines / write_lines / conflict_rate` | `608 / 416 / 0.00%` | `608 / 416 / 0.00%` | `608 / 416 / 0.00%` | `608 / 416 / 0.00%` |
+| `axi.read_bytes / write_bytes` & `bottleneck_class` | `11264 / 1024` · `AXI_LATENCY_BOUND` | `11264 / 1024` · `AXI_LATENCY_BOUND` | `11264 / 1024` · `AXI_LATENCY_BOUND` | `11264 / 1024` · `AXI_LATENCY_BOUND` |
 
 ---
 
@@ -225,7 +232,7 @@ python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --preset rtl_cal --ef
 综合表 3-1 的量化对比，我方确立 **“事件驱动 5 管道离散时间轴 + 分段常速率 L1 资源仲裁 + 两层（Layer-1 SSOT / Layer-2 Profile）参数化配置”** 架构，三本硬账算清如下：
 
 1. **速度硬账（复杂度从 $O(C_{\text{total}})$ 降至 $O(N_{\text{dyn\_insn}})$，提速 `100×–1000×`）**：
-   在 NPU 执行一条 `(64, 256, 64)` 的 `MXU_GEMM`（耗时 2,070 拍）并与一条 16 KB `TMA_LOAD_2D`（耗时 1,665 拍）并发重叠期间，核内没有任何控制流改变或新管道启停。逐拍仿真器要空转 2,070 次 Python 循环做完全重复的加法；而我方离散事件引擎直接求得下一最近完成事件时刻 $t_{\text{next}} = t_{\text{now}} + 1665$，**一步跳过 1,665 拍**，并在 $t+1665$ 改变并发集合后再一步跳完剩余 `405` 拍！因此仿真耗时只取决于**动态执行的指令条数**，与单条指令跨越几百拍还是几万拍完全解耦，`PHYS_K0=2`（周期放大 4 倍）与 `PHYS_K0=8` 的 Python 仿真耗时完全相同（单次 2-Layer MLP 实测 **`< 3 ms`**）。
+   以 `KV260_ITER1_K2`（溯源 `npu_sku_params.jsonc`：`phys_k0 = 2` $\implies F_K = 4$，`axi_data_bits = 128` $\implies 16\text{ B/cyc}$）为例：执行一条 `(64, 256, 64)` 的 `MXU_GEMM`（微块 `(4, 32, 4)`，满血方程 $4 + 32\times 4 + 15\times 128 + 16 + 2 = \mathbf{2,070}$ 拍）并与一条 `16 KB` `TMA_LOAD_2D`（`1,024` 拍 128b 传输 + Iter-1 串行 `512` 行写 L1 与突发握手共 **`1,665` 拍**，对应标定锚点 `ubench_tma_ld_16KB`）并发重叠期间，核内没有任何控制流改变或新管道启停。逐拍仿真器要空转 2,070 次 Python 循环做完全重复的加法；而我方离散事件引擎直接求得下一最近完成事件时刻 $t_{\text{next}} = t_{\text{now}} + 1665$，**一步跳过 1,665 拍**，并在 $t+1665$ 改变并发集合后再一步跳完剩余 `405` 拍！因此仿真耗时只取决于**动态执行的指令条数**，与单条指令跨越几百拍还是几万拍完全解耦，`PHYS_K0=2`（周期放大 4 倍）与 `PHYS_K0=8` 的 Python 仿真耗时完全相同（单次 2-Layer MLP 实测 **`< 3 ms`**）。
 2. **精度硬账（分段常速率积分零离散化误差）**：
    只要把系统状态变化点（① 前端发射下一条指令；② 任一活跃管道完成工作量且满足 AXI 返回下界；③ `HALT` 后在途 AXI `BRESP` 全部排空）全部捕获为离散事件，那么在**任意两个相邻事件时刻 $[t_{\text{now}}, t_{\text{next}})$ 之间，5 条管道的活跃集合 $S_{\text{active}}$ 与各自的 L1 16-Bank 访问率向量严格恒定**。此时 L1 Crossbar 的有效推进速率 $\rho_p \in (0, 1]$ 在该区间内是解析常数，一步积分 $\Delta W_p = \rho_p \cdot (t_{\text{next}} - t_{\text{now}})$ 与逐拍累加在数学上等价，同时完整保留了 FIFO 满反压、`WAIT_EVENT` 队头阻塞与 Bank 冲突降速三大动态效应。
 3. **跨环境与跨 SKU 零篡改迁移硬账（Layer-1 vs Layer-2 正交分离）**：
@@ -279,17 +286,26 @@ python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --preset rtl_cal --ef
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ColdStart: "Doorbell 复位 CSR/EVT/AGU\n计算 IFETCH 冷启动 t_now"
-    ColdStart --> StepA_ZeroDelay: "进入主循环当前时刻 t_now"
-    StepA_ZeroDelay --> StepA_ZeroDelay: "不动点收敛:\n1. active[p] 完成退休\n2. fifo[p] 队头 SET(+1)/WAIT(-1)/启动新命令\n3. 前端唤醒 & 单拍发射 (t_fe += 1)"
-    StepA_ZeroDelay --> StepB_HaltCheck: "当前时刻无更多零延迟转移"
-    StepB_HaltCheck --> [*]: "halted 且 5 管道全空且 AXI BRESP 全排空\ntotal_cycles = ceil(t_now) + drain_overhead"
-    StepB_HaltCheck --> StepC_L1Arb: "仍有未完成工作"
-    StepC_L1Arb --> StepD_NextEvent: "按并发活跃集计算 L1 速率 rho[0..4]"
-    StepD_NextEvent --> DeadlockFault: "候选事件集为空 (仍有管道卡在 WAIT_EVENT)\n抛出 CaDeadlockError!"
+    [*] --> ColdStart: "Doorbell 复位与 IFETCH 冷启动"
+    ColdStart --> StepA_ZeroDelay: "进入当前时刻 t_now"
+    StepA_ZeroDelay --> StepA_ZeroDelay: "零延迟不动点收敛 (退休/事件/派单)"
+    StepA_ZeroDelay --> StepB_HaltCheck: "无更多零延迟状态跳变"
+    StepB_HaltCheck --> [*]: "halted 且 5 管道与 BRESP 全排空"
+    StepB_HaltCheck --> StepC_L1Arb: "仍有活跃管道或待发指令"
+    StepC_L1Arb --> StepD_NextEvent: "按并发集求解 L1 速率 rho[0..4]"
+    StepD_NextEvent --> DeadlockFault: "candidates 为空 -> 抛 CaDeadlockError"
     StepD_NextEvent --> StepE_Advance: "取最近事件 t_next = min(candidates)"
-    StepE_Advance --> StepA_ZeroDelay: "在 [t_now, t_next) 推进 dt:\npipe_busy[p] += dt, rem_work -= rho[p]*dt"
+    StepE_Advance --> StepA_ZeroDelay: "积分 [t_now, t_next) 推进时间轴"
 ```
+
+**图 4-1：五管道离散时间轴推进、分段常速率积分与死锁检测五步状态机**
+
+图 4-1 各状态节点的精确推进规则说明如下：
+- **`ColdStart`（门铃复位与取指冷启动）**：清零 `EVT[0..15]`、4 级循环栈、`@AGU0..7` 与 5 条管道 FIFO，将 `CSR_POSTOP_0..3` 复位为 `0x0000_007F_FF80`，并计算首笔 `IFETCH` 解锁 `PC = 0` 的初始时刻 `t_now`。
+- **`StepA_ZeroDelay`（零延迟不动点收敛）**：在当前 `t_now` 反复扫描直至状态不再改变——① 已达完成时刻的 `active[p]` 退休；② 各管道 `fifo[p]` 队头依次弹出 `SET_EVENT (+1)`、消费满足条件的 `WAIT_EVENT (-1)` 或启动下一条执行命令；③ 若前端未被挂起且目标 FIFO 未满，按序单拍发射 1 条指令（`t_fe += 1`）。
+- **`StepB_HaltCheck`（全局排空终止判定）**：当 `halted == True`、5 条管道 `active` 与 `fifo` 全空且 `t_now >= axi.all_drained_cycle`（在途 `BRESP` 收齐）时，以 `ceil(t_now) + halt_drain_overhead` 正常返回 `CaSimResult`。
+- **`StepC_L1Arb` & `StepD_NextEvent`（仲裁与死锁判定）**：按当前并发活跃集求解 5 管道 L1 有效推进率 `rho[0..4]` 并收集下一最近事件候选集 `candidates`；若仍有管道被 `WAIT_EVENT` 阻塞而 `candidates` 为空，立即抛出 `CaDeadlockError`（对应硬件 `WDT_TIMEOUT`）。
+- **`StepE_Advance`（分段常速率积分）**：一步跳至 `t_next = min(candidates)`，对每条活跃管道精确累加 `pipe_busy[p] += dt` 并扣减 `rem_work -= rho[p] * dt`。
 
 单轮离散事件推进的核心骨架可精炼为以下 14 行逻辑：
 
@@ -394,7 +410,12 @@ for addr, rem in spans:
 设通道最大在途请求深度为 $O_{\max}$（`GEN1_4T`: `16`；`KV260_ITER1_K2`: `8`；Iter-1 串行 RTL 标定态 `override=1`），外部 DDR 有效带宽上限折算为每拍字节数 $B_{\text{ddr/cyc}} = (\text{eff\_bw\_gbps} \times 1000) / f_{\text{MHz}}$（理想虚拟口为 $+\infty$）。使用最小堆 `inflight_done` 维护当前在途突发的完成时刻，对第 $k$ 笔突发依次递推：
 1. **地址请求发射时刻**：若堆内未完成笔数已达 $O_{\max}$，必须等待堆顶最早完成的一笔突发腾出槽位 $t_{\text{slot}}$，故 $t_{\text{req}, k} = \max(t_{\text{start}},\, t_{\text{req}, k-1} + 1,\, t_{\text{slot}})$；
 2. **数据节拍持续时间**：同时受 AXI 数据位宽（`32B` 或 `16B`/beat）与外部 DDR 带宽上限约束，$D_{\text{beat}, k} = \max(\text{beats}_k,\, \text{nbytes}_k / B_{\text{ddr/cyc}})$；
-3. **完成时刻**：读通道（`TMA_LOAD_2D / IFETCH`）首拍返回为 $t_{\text{first}, k} = \max(t_{\text{req}, k} + L_{\text{axi\_rd}},\, t_{\text{r\_free}})$，末拍完成并占用数据总线至 $t_{\text{done}, k} = t_{\text{first}, k} + D_{\text{beat}, k}$；写通道（`TMA_STORE_2D`）数据发完为 $t_{\text{w\_last}, k} = \max(t_{\text{req}, k},\, t_{\text{w\_free}}) + D_{\text{beat}, k}$，再经 $L_{\text{axi\_wr\_bresp}}$ 拍收到 `BRESP` 完成。当 `eff_ports == 1`（Iter-1 单口全双工）时，`IFETCH` 与 `TMA_LD` 共享同一读通道状态机，`TMA_ST` 独占写通道；当 `eff_ports == 2`（4T ASIC 双 256-bit 口）时，双口聚合峰值带宽受 `LPDDR5 32 GB/s` 令牌桶封顶。
+3. **完成时刻**：读通道（`TMA_LOAD_2D / IFETCH`）首拍返回为 $t_{\text{first}, k} = \max(t_{\text{req}, k} + L_{\text{axi\_rd}},\, t_{\text{r\_free}})$，末拍完成并占用数据总线至 $t_{\text{done}, k} = t_{\text{first}, k} + D_{\text{beat}, k}$（外加 `tma_l1_tail_cycles` 末行落盘拍）；写通道（`TMA_STORE_2D`）数据发完为 $t_{\text{w\_last}, k} = \max(t_{\text{req}, k},\, t_{\text{w\_free}}) + D_{\text{beat}, k}$，再经 $L_{\text{axi\_wr\_bresp}}$ 拍收到 `BRESP` 完成。当 `eff_ports == 1`（Iter-1 单口全双工）时，`IFETCH` 与 `TMA_LD` 共享同一读通道状态机，`TMA_ST` 独占写通道；当 `eff_ports == 2`（4T ASIC 双 256-bit 口）时，双口聚合峰值带宽受 `LPDDR5 32 GB/s` 令牌桶封顶。
+
+> **`TMA_LOAD_2D` 跨 SKU 总线带宽与拍数溯源小算例（锚定 `arch/configs/npu_sku_params.jsonc`）**：
+> 考察连续搬入 `4,096 B` 的 6D 分形权重块 `W1[64, 64]`（`rows=32, row_bytes=128, ext_stride_B=128`，地址 4KB 对齐）：
+> - **`GEN1_4T`（`axi_data_bits = 256` $\implies B_{\text{axi}} = 32\text{ B/cyc}$，`freq_mhz = 1000` $\implies$ 单口峰值 `32 GB/s`，`axi_outstanding = 16`）**：拆分为 $4096 / (16 \times 32) = 8$ 笔 `16-beat` 突发（$8 \le O_{\max}=16$，8 笔 `AR` 请求连续流水发射无槽位停顿）。在 `verilator` 预设（$L_{\text{rd}}=8$, `tail=1`）下耗时 $8 + 8\times 16 + 1 = \mathbf{137\text{ cyc}}$；在 `asic` 预设（LPDDR5 $L_{\text{rd}}=100$, `eff_bw=32 GB/s` $\implies B_{\text{ddr/cyc}}=32\text{ B/cyc}$）下耗时 $100 + 128 + 1 = \mathbf{229\text{ cyc}}$。
+> - **`KV260_ITER1_K2`（`axi_data_bits = 128` $\implies B_{\text{axi}} = 16\text{ B/cyc}$，`freq_mhz = 100` $\implies$ 单口峰值 `1.6 GB/s`，`axi_outstanding = 8`）**：拆分为 $4096 / (16 \times 16) = 16$ 笔 `16-beat` 突发。在 `kv260` 实板预设（$L_{\text{rd}}=20$, `eff_bw=10 GB/s` $\implies B_{\text{ddr/cyc}}=100\text{ B/cyc} > 16\text{ B/cyc}$）下，8 深在途窗口传输容量 $8 \times 16 = 128\text{ cyc} > L_{\text{rd}}(20)$ 完全掩盖首笔之后的往返延迟，总耗时为 $20 + 16\times 16 + 1 = \mathbf{277\text{ cyc}}$。
 
 #### 3. 两级分块下的 `MXU` + `PPU` + `VEC` 闭式执行周期方程（统一 `(M, K, N)`）
 
@@ -482,17 +503,17 @@ for addr, rem in spans:
 
 ```mermaid
 flowchart LR
-    subgraph TILE0["Layer 1: fc1 + Bias1 + ReLU (ACC_BANK0)"]
-        LD0["Pipe 0: TMA_LD\n搬 X->0x0000(BG0), W1->0x0800(BG1)\nBias1/Scale1/ZP1->0x1800(BG3)\n完成后发 EVT 0 & EVT 4"]
-        MXU0["Pipe 2: MXU_GEMM\n等 EVT 0 -> 算 (16,64,64)->ACC0\n完后发块内 EVT 2 & 跨块 EVT 7"]
-        PPU0["Pipe 3: PPU_STORE\n等 EVT 2&4 -> 写 H->0x1000(BG2)\n完后发跨块 EVT 8 & 级联 EVT 12"]
+    subgraph TILE0["Layer 1: fc1 + Bias1 + ReLU (ACC0)"]
+        LD0["Pipe 0: TMA_LD<br/>搬 X, W1, Aux 入 BG0/1/3"]
+        MXU0["Pipe 2: MXU_GEMM<br/>算 (16,64,64) 写 ACC0"]
+        PPU0["Pipe 3: PPU_STORE<br/>融合激活驻留 H@0x1000"]
     end
 
-    subgraph TILE1["Layer 2: fc2 + Bias2 + ResAdd(X) (ACC_BANK1)"]
-        LD1["Pipe 0: TMA_LD\n等 EVT 7&8 安全复用 0x0800/0x1800!\n搬 W2->0x0800, Bias2/X_res->0x1800\n完成后发 EVT 0 & EVT 4"]
-        MXU1["Pipe 2: MXU_GEMM\n等 EVT 0 & 级联 EVT 12!\n直读 H@0x1000 x W2 -> ACC1 (零冲突)"]
-        PPU1["Pipe 3: PPU_STORE\n等 EVT 2&4 -> 融合残差写 Y->0x1020\n完后发 EVT 3"]
-        ST1["Pipe 1: TMA_ST\n等 EVT 3 -> 写 Y 回 DDR EXT_BASE_5\n收齐 BRESP -> HALT 退休"]
+    subgraph TILE1["Layer 2: fc2 + Bias2 + ResAdd (ACC1)"]
+        LD1["Pipe 0: TMA_LD<br/>等 EVT 7&8 搬 W2, Aux, X"]
+        MXU1["Pipe 2: MXU_GEMM<br/>等 EVT 12 直读 H x W2"]
+        PPU1["Pipe 3: PPU_STORE<br/>融合残差写 Y@0x1020"]
+        ST1["Pipe 1: TMA_ST<br/>写 Y 回 DDR 并收齐 BRESP"]
     end
 
     LD0 --> MXU0 --> PPU0
@@ -501,6 +522,13 @@ flowchart LR
     PPU0 ==>|"EVT 12 (L1 Cascading)"| MXU1
     LD1 --> MXU1 --> PPU1 --> ST1
 ```
+
+**图 6-1：`mlp_16x64x64_res` 双层 L1 Cascading 常驻复用与五管道事件同步拓扑**
+
+图 6-1 中两层融合分块的片上地址复用、跨块事件同步与 DDR 字节守恒审计如下：
+- **Layer 1 执行与片上原位留驻（`TILE0`）**：`LD0` 将输入 `X[16,64]`（`1,024 B`）搬入 `0x0000 (BG0)`、分形权重 `W1[64,64]`（`4,096 B`）搬入 `0x0800 (BG1)`、`Bias1 (256 B) + Scale1 (128 B) + ZP1 (128 B)` 搬入 `0x1800 (BG3)`，合计读取 `5,632 B` 并置位 `EVT 0 & EVT 4`；`MXU0` 消费 `EVT 0` 算完写入 `ACC_BANK0 (0xC000)` 后发块内 `EVT 2` 及跨块 `EVT 7`（通知 Layer 2 可安全覆写 `BG1`）；`PPU0` 双等 `EVT 2 & 4` 将融合 ReLU 后的中间激活 `H[16,64]`（`1,024 B`）直接写入 `0x1000 (BG2)`，不发 `TMA_ST`，而是发出跨块 `EVT 8`（释放 `BG3`）与跨层级联 `EVT 12`。
+- **Layer 2 片上级联直读与残差写回（`TILE1`）**：`LD1` 等齐 `EVT 7 & 8` 后复用 `0x0800 / 0x1800` 装入 `W2 (4,096 B)`、`Bias2+Scale2+ZP2 (512 B)` 与残差源 `X_res (1,024 B)`（同样合计 `5,632 B`）；`MXU1` 双等 `EVT 0 & 级联 EVT 12`，**直接从 `BG2 @ 0x1000` 读取常驻片上的 `H` 与 `BG1 @ 0x0800` 的 `W2` 相乘写入 `ACC_BANK1 (0xC800)`**；`PPU1` 融合残差写出 `Y[16,64]` 至 `0x1020 (BG2)`，最后由 `ST1` 将 `1,024 B` 输出写回 `EXT_BASE_5` 并收齐 `BRESP` 后 `HALT` 退休。
+- **片上驻留复用（Stationary Reuse）字节账本核验**：得益于 `H[16, 64]` 常驻 `L1 BG2` 免除一写一读共 **`2,048 B`** DDR 流量，全网外部数据读取严格等于 $5,632 + 5,632 = \mathbf{11,264\text{ B}}$，外部数据写出严格等于 **`1,024 B`**，指令预取字节严格等于 $67 \times 8 = \mathbf{536\text{ B}}$，与表 2-2 CLI 实测输出逐字节 100% 吻合。
 
 **端到端走查各子模块真实内存数据结构实例快照**：
 

@@ -122,6 +122,30 @@ class Test32bCostModelWhitebox(unittest.TestCase):
         self.assertEqual(next_pow2(1), 1)
         self.assertEqual(next_pow2(17), 32)
 
+    def test_intra_op_l1_a_stationary_reuse_cost_model_k1_nchunks(self) -> None:
+        # (M, K, N) = (16, 64, 64) split along N into 4 macro-tiles (M_t, K_t, N_t) = (16, 64, 16)
+        # Note estimate_gemm_tile_cost signature: (m_total, n_total, k_total, m_t, n_t, k_t, sku, ...)
+        c_n4 = estimate_gemm_tile_cost(16, 64, 64, 16, 16, 64, self.sku_4t, bias_en=True)
+        self.assertEqual(c_n4.t_tma_ld, 80)          # (1024 + 1024)/32 + 16 = 80
+        self.assertEqual(c_n4.t_tma_ld_b_only, 48)   # 1024/32 + 16 = 48 (A stays in L1 BG0!)
+        self.assertEqual(c_n4.t_mxu_first, 30)
+        self.assertEqual(c_n4.t_ppu, 21)
+        self.assertEqual(c_n4.t_tma_st, 24)
+        # n_idx=0: 80+30+21+24 = 155; n_idx=1..3: 48+30+21+24 = 123 -> 155 + 3*123 = 524 (saves 96 cyc)
+        self.assertEqual(c_n4.total_cycles, 524)
+
+        # Split along N into 2 macro-tiles (16, 64, 32) -> n_idx=0: 229, n_idx=1: 197 -> 426 cyc
+        c_n2 = estimate_gemm_tile_cost(16, 64, 64, 16, 32, 64, self.sku_4t, bias_en=True)
+        self.assertEqual((c_n2.t_tma_ld, c_n2.t_tma_ld_b_only, c_n2.total_cycles), (112, 80, 426))
+
+        # Single macro-tile (16, 64, 64) -> n_chunks=1 -> 176+78+75+48 = 377 cyc (still globally optimal)
+        c_n1 = estimate_gemm_tile_cost(16, 64, 64, 16, 64, 64, self.sku_4t, bias_en=True)
+        self.assertEqual((c_n1.t_tma_ld, c_n1.t_tma_ld_b_only, c_n1.total_cycles), (176, 144, 377))
+
+        # KV260_ITER1_K2 (16 B/cyc AXI, phys_k0=2) on (16, 64, 16) x 4: 251 + 3*187 = 812 cyc
+        c_k2_n4 = estimate_gemm_tile_cost(16, 64, 64, 16, 16, 64, self.sku_k2, bias_en=True)
+        self.assertEqual((c_k2_n4.t_tma_ld, c_k2_n4.t_tma_ld_b_only, c_k2_n4.total_cycles), (144, 80, 812))
+
 
 class Test32bTilerAndDdrSpillWhitebox(unittest.TestCase):
     def setUp(self) -> None:
@@ -526,6 +550,97 @@ class Test32bLoopAguLowerWhitebox(unittest.TestCase):
         self.assertEqual(rep.max_loop_depth, 4)
         # Reused AGU0 at 0x0100 + 16 lines = 0x0110; inside 4-level loop max was (0x10+0x10)^0x40 + 16 = 0x70
         self.assertEqual(rep.max_l1_line_used, 0x0100 + 16)
+
+    def test_intra_op_l1_a_stationary_reuse_k1_nchunks_e2e_pv_bit_exact(self) -> None:
+        from sw.compiler.backend.codegen import compile_onnx_to_npub
+        from sw.compiler.ir.npub_format import unpack_npub
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+        from sw.kernels import emit_kernel
+        from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
+
+        # 1) M=64, K=64, N=128 -> (M_t, K_t, N_t)=(64, 64, 64) -> m_chunks=1, k_chunks=1, n_chunks=2: [False, True]
+        # 2) M=128, K=64, N=128 -> (M_t, K_t, N_t)=(128, 64, 32) -> m_chunks=1, k_chunks=1, n_chunks=4: [False, True, True, True]
+        # 3) M=320, K=64, N=320 -> m_chunks >= 2 and n_chunks >= 2 (since M_t, N_t <= 256): verifies cross-m_idx reload + WAR-2 EVT 7!
+        for m, k, n in (
+            (64, 64, 128),
+            (128, 64, 128),
+            (320, 64, 320),
+        ):
+            with self.subTest(shape=(m, k, n)):
+                g = OnnxGraph(
+                    name=f"a_reuse_{m}x{k}x{n}",
+                    nodes=[
+                        OnnxNode("MatMul", ["X", "W"], ["mm"], name="fc"),
+                        OnnxNode("Add", ["mm", "B"], ["Y"], name="bias"),
+                    ],
+                    initializers=[
+                        OnnxTensor("W", [k, n], ONNX_DTYPE_FLOAT, _det_vals(k * n, 311, scale=0.12)),
+                        OnnxTensor("B", [n], ONNX_DTYPE_FLOAT, _det_vals(n, 312, scale=0.05)),
+                    ],
+                    inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, k])],
+                    outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, n])],
+                )
+                x_f = _det_vals(m * k, 313, scale=1.0)
+                npub_blob, art = compile_onnx_to_npub(
+                    encode_onnx_model(OnnxModel(graph=g)),
+                    [{"X": x_f}],
+                    sku_name="GEN1_4T",
+                )
+                self.assertTrue(art.gate_report.passed)
+                tiles = art.schedule_ir.tiles
+                m_chunks = (m + tiles[0].m_tile - 1) // tiles[0].m_tile
+                n_chunks = (n + tiles[0].n_tile - 1) // tiles[0].n_tile
+                self.assertGreaterEqual(n_chunks, 2)
+                exp_a_in_l1 = [n_idx > 0 for _ in range(m_chunks) for n_idx in range(n_chunks)]
+                if m == 64 and n == 128:
+                    self.assertEqual(exp_a_in_l1, [False, True])
+                if m == 320:
+                    self.assertGreaterEqual(m_chunks, 2)
+                self.assertEqual(len(tiles), len(exp_a_in_l1))
+                self.assertEqual([bool(t.extra["a_in_l1"]) for t in tiles], exp_a_in_l1)
+
+                a_base = tiles[0].l1_bufs["a"].base_line
+                for t_idx, (tile, expected_reuse) in enumerate(zip(tiles, exp_a_in_l1)):
+                    self.assertEqual(tile.k_chunks, 1)
+                    t_ops = emit_kernel(tile)
+                    a_loads = [op for op in t_ops if op.mnemonic == "TMA_LOAD_2D" and op.dst == a_base]
+                    if not expected_reuse:
+                        self.assertIn("a", tile.ext_base_ids)
+                        self.assertEqual(len(a_loads), 1, f"tile[{t_idx}] should load A once")
+                    else:
+                        self.assertNotIn("a", tile.ext_base_ids)
+                        self.assertEqual(len(a_loads), 0, f"tile[{t_idx}] must reuse L1 A without TMA_LOAD_2D")
+
+                total_a_loads = [op for op in art.kernel_ops if op.mnemonic == "TMA_LOAD_2D" and op.dst == a_base]
+                self.assertEqual(len(total_a_loads), exp_a_in_l1.count(False))
+
+                # Bit-exact PVModel verification against eval_graph_int8
+                _, cmd, wgt, const = unpack_npub(npub_blob)
+                sx = art.graph_ir.tensors["X"].quant.scale[0]
+                zx = art.graph_ir.tensors["X"].quant.zero_point[0]
+                x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
+                y_ref = eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"]
+
+                base = 0x0001_0000_0000
+                cmd_p, bw, ba, binp, bout, bconst = (
+                    base,
+                    base + 0x10_0000,
+                    base + 0x20_0000,
+                    base + 0x40_0000,
+                    base + 0x50_0000,
+                    base + 0x60_0000,
+                )
+                mem = PvMemoryModel()
+                mem.write_bytes(cmd_p, cmd)
+                mem.write_bytes(bw, wgt)
+                mem.write_bytes(ba, bytes(max(64, art.arena_size)))
+                mem.write_bytes(binp, bytes(v & 0xFF for v in x_q))
+                mem.write_bytes(bout, bytes([0xAA] * (m * n)))
+                if const:
+                    mem.write_bytes(bconst, const)
+                res = PVModel().run_job(mem, cmd_p, len(cmd), [bw, ba, 0, 0, binp, bout, bconst, 0])
+                self.assertEqual(res.status, NPU_OK)
+                self.assertEqual(mem.read_bytes(bout, m * n), bytes(v & 0xFF for v in y_ref))
 
 
 if __name__ == "__main__":

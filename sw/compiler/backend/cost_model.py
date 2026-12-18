@@ -37,6 +37,7 @@ class TileCost:
     total_cycles: int
     l1_peak_lines: int
     est_mfu: float
+    t_tma_ld_b_only: int = 0
 
 
 def estimate_t_mxu(m_tiles: int, n_tiles: int, k_tiles: int, phys_k0: int, acc_en: int) -> int:
@@ -81,11 +82,14 @@ def estimate_gemm_tile_cost(
     t_mxu_first = estimate_t_mxu(mt, nt, kt, phys_k0, acc_en=0)
     t_mxu_acc = estimate_t_mxu(mt, nt, kt, phys_k0, acc_en=1)
     t_tma_ld = ceil_div(mt * M0 * kt * K0 + kt * nt * 128, axi_bytes_per_cyc) + 16
+    t_tma_ld_b_only = ceil_div(kt * nt * 128, axi_bytes_per_cyc) + 16
     t_ppu = (2 * nt if bias_en else 0) + mt * nt * 16 + 3
     t_tma_st = ceil_div(mt * M0 * nt * N0, axi_bytes_per_cyc) + 16
 
     if k_chunks == 1:
-        t_tile = t_tma_ld + t_mxu_first + t_ppu + t_tma_st
+        t_first_n = t_tma_ld + t_mxu_first + t_ppu + t_tma_st
+        t_reuse_n = t_tma_ld_b_only + t_mxu_first + t_ppu + t_tma_st
+        total_cycles = m_chunks * (t_first_n + (n_chunks - 1) * t_reuse_n)
     else:
         t_tile = (
             t_tma_ld
@@ -95,7 +99,7 @@ def estimate_gemm_tile_cost(
             + t_ppu
             + t_tma_st
         )
-    total_cycles = m_chunks * n_chunks * t_tile
+        total_cycles = m_chunks * n_chunks * t_tile
     total_macs = m_total * n_total * k_total
     est_mfu = min(1.0, total_macs / max(1, total_cycles * macs))
     return TileCost(
@@ -107,4 +111,5 @@ def estimate_gemm_tile_cost(
         total_cycles=total_cycles,
         l1_peak_lines=l1_peak,
         est_mfu=est_mfu,
+        t_tma_ld_b_only=t_tma_ld_b_only,
     )

@@ -145,12 +145,13 @@ def lower_to_schedule_ir(
                     n_off = n_idx * plan.n_tile
                     n_valid = min(plan.n_tile, plan.n_total - n_off)
                     k_last_valid = plan.k_total - (plan.k_chunks - 1) * plan.k_tile
+                    reuse_a_in_l1 = plan.cascade_in_l1 or (plan.k_chunks == 1 and n_idx > 0)
 
                     ext_base_ids: Dict[str, int] = {"b": base_b}
                     ext_offsets: Dict[str, int] = {"b": off_b_root + n_idx * n_mac_step_b}
                     ext_strides_b: Dict[str, int] = {}
 
-                    if not plan.cascade_in_l1:
+                    if not reuse_a_in_l1:
                         ext_base_ids["a"] = base_a
                         ext_offsets["a"] = off_a_root + m_off * plan.k_total
                         ext_strides_b["a"] = plan.k_total
@@ -211,7 +212,7 @@ def lower_to_schedule_ir(
                             "postop_cfg": postop_cfg,
                             "act_zp": act_zp,
                             "out_to_ddr": not plan.cascade_out_l1,
-                            "a_in_l1": plan.cascade_in_l1,
+                            "a_in_l1": reuse_a_in_l1,
                             "events": {
                                 "tma_to_mxu": 0,
                                 "mxu_to_tma": 1,
