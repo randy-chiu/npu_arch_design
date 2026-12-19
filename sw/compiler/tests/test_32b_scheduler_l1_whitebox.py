@@ -70,10 +70,10 @@ class Test32bCostModelWhitebox(unittest.TestCase):
     def test_roofline_compute_bound_vs_memory_bound_discrimination(self) -> None:
         # 1) Memory-Bound regime on GEN1_4T (low arithmetic intensity: 16x16x64, small M_t*N_t)
         #    TMA_LD loads A(1024B) + B(1024B) = 2048B -> 2048/32 + 16 = 80 cyc
-        #    MXU (1,1,8, phys_k0=8, acc=0) = 30 cyc -> t_tma_ld (80) > t_mxu_first (30): MEMORY BOUND!
+        #    MXU (1,1,8, phys_k0=8, acc=0, D_pipe=3) = 33 cyc -> t_tma_ld (80) > t_mxu_first (33): MEMORY BOUND!
         c_mem = estimate_gemm_tile_cost(16, 16, 256, 16, 16, 64, self.sku_4t)
         self.assertEqual(c_mem.t_tma_ld, 80)
-        self.assertEqual(c_mem.t_mxu_first, 30)
+        self.assertEqual(c_mem.t_mxu_first, 33)
         self.assertGreater(c_mem.t_tma_ld, c_mem.t_mxu_first)
         self.assertGreater(c_mem.t_tma_ld, c_mem.t_mxu_acc)
         self.assertGreater(c_mem.est_mfu, 0.0)
@@ -81,25 +81,27 @@ class Test32bCostModelWhitebox(unittest.TestCase):
 
         # 2) Compute-Bound regime on KV260_ITER1_K2 (high arithmetic intensity: 64x64x128, phys_k0=2)
         #    A=8192B, B=16*4*128=8192B -> TMA_LD (16B/cyc) = 1024 + 16 = 1040 cyc
-        #    MXU (4,4,16, phys_k0=2, acc=0): t_comp=64, 4 + 64 + 15*64 + 18 = 1046 cyc > 1040 -> COMPUTE BOUND!
+        #    MXU (4,4,16, phys_k0=2, acc=0, D_pipe=3): t_comp=64, 4 + 64 + 15*64 + 21 = 1049 cyc > 1040 -> COMPUTE BOUND!
         c_comp_k2 = estimate_gemm_tile_cost(64, 64, 256, 64, 64, 128, self.sku_k2)
         self.assertGreater(c_comp_k2.t_mxu_first, c_comp_k2.t_tma_ld)
         self.assertGreater(c_comp_k2.t_mxu_acc, c_comp_k2.t_tma_ld)
 
         # 3) Compute/ACC-Bound regime on GEN1_4T with acc_en=1 (64x64x64: A=4096B, B=4096B -> TMA_LD=272 cyc)
-        #    t_mxu_first=270 (just memory-bound), t_mxu_acc=522 >> 272 (strongly compute/ACC-bound!)
+        #    t_mxu_first=273, t_mxu_acc=570 >> 272 (strongly compute/ACC-bound with 35-cyc acc_en=1 floor!)
         c_4t = estimate_gemm_tile_cost(64, 64, 256, 64, 64, 64, self.sku_4t)
         self.assertEqual(c_4t.t_tma_ld, 272)
-        self.assertEqual(c_4t.t_mxu_first, 270)
-        self.assertEqual(c_4t.t_mxu_acc, 522)
+        self.assertEqual(c_4t.t_mxu_first, 273)
+        self.assertEqual(c_4t.t_mxu_acc, 570)
         self.assertGreater(c_4t.t_mxu_acc, c_4t.t_tma_ld)
 
     def test_phys_k0_folding_anchors_and_double_buffer_overlap(self) -> None:
-        # Cross-SKU folding anchors: phys_k0 = 8, 4, 2 on (4, 4, 8)
-        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=8, acc_en=0), 270)  # t_comp=8 < 16
-        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=4, acc_en=0), 278)  # t_comp=16 == 16
-        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=2, acc_en=0), 534)  # t_comp=32 > 16
-        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=4, acc_en=1), 530)  # t_comp=16 < 32
+        # Cross-SKU folding anchors with 3-stage mac_pe (D_pipe=3): phys_k0 = 8, 4, 2 on (4, 4, 8)
+        self.assertEqual(estimate_t_mxu(1, 1, 1, phys_k0=8, acc_en=0), 26)   # k_t=1 extreme anchor
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=8, acc_en=0), 273)  # t_comp=8 < 16
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=4, acc_en=0), 281)  # t_comp=16 == 16
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=2, acc_en=0), 537)  # t_comp=32 > 16
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=4, acc_en=1), 578)  # t_comp=16 < 35
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=2, acc_en=1), 594)  # t_comp=32 < 35
 
         # k_chunks == 1 vs k_chunks == 4: verify pp_span L1 doubling & exact overlap formula
         c1 = estimate_gemm_tile_cost(32, 32, 64, 32, 32, 64, self.sku_4t, bias_en=True, res_add_en=True, per_channel=True)
@@ -128,23 +130,23 @@ class Test32bCostModelWhitebox(unittest.TestCase):
         c_n4 = estimate_gemm_tile_cost(16, 64, 64, 16, 16, 64, self.sku_4t, bias_en=True)
         self.assertEqual(c_n4.t_tma_ld, 80)          # (1024 + 1024)/32 + 16 = 80
         self.assertEqual(c_n4.t_tma_ld_b_only, 48)   # 1024/32 + 16 = 48 (A stays in L1 BG0!)
-        self.assertEqual(c_n4.t_mxu_first, 30)
+        self.assertEqual(c_n4.t_mxu_first, 33)
         self.assertEqual(c_n4.t_ppu, 21)
         self.assertEqual(c_n4.t_tma_st, 24)
-        # n_idx=0: 80+30+21+24 = 155; n_idx=1..3: 48+30+21+24 = 123 -> 155 + 3*123 = 524 (saves 96 cyc)
-        self.assertEqual(c_n4.total_cycles, 524)
+        # n_idx=0: 80+33+21+24 = 158; n_idx=1..3: 48+33+21+24 = 126 -> 158 + 3*126 = 536 (saves 96 cyc)
+        self.assertEqual(c_n4.total_cycles, 536)
 
-        # Split along N into 2 macro-tiles (16, 64, 32) -> n_idx=0: 229, n_idx=1: 197 -> 426 cyc
+        # Split along N into 2 macro-tiles (16, 64, 32) -> n_idx=0: 232, n_idx=1: 200 -> 432 cyc
         c_n2 = estimate_gemm_tile_cost(16, 64, 64, 16, 32, 64, self.sku_4t, bias_en=True)
-        self.assertEqual((c_n2.t_tma_ld, c_n2.t_tma_ld_b_only, c_n2.total_cycles), (112, 80, 426))
+        self.assertEqual((c_n2.t_tma_ld, c_n2.t_tma_ld_b_only, c_n2.total_cycles), (112, 80, 432))
 
-        # Single macro-tile (16, 64, 64) -> n_chunks=1 -> 176+78+75+48 = 377 cyc (still globally optimal)
+        # Single macro-tile (16, 64, 64) -> n_chunks=1 -> 176+81+75+48 = 380 cyc (still globally optimal)
         c_n1 = estimate_gemm_tile_cost(16, 64, 64, 16, 64, 64, self.sku_4t, bias_en=True)
-        self.assertEqual((c_n1.t_tma_ld, c_n1.t_tma_ld_b_only, c_n1.total_cycles), (176, 144, 377))
+        self.assertEqual((c_n1.t_tma_ld, c_n1.t_tma_ld_b_only, c_n1.total_cycles), (176, 144, 380))
 
-        # KV260_ITER1_K2 (16 B/cyc AXI, phys_k0=2) on (16, 64, 16) x 4: 251 + 3*187 = 812 cyc
+        # KV260_ITER1_K2 (16 B/cyc AXI, phys_k0=2) on (16, 64, 16) x 4: 254 + 3*190 = 824 cyc
         c_k2_n4 = estimate_gemm_tile_cost(16, 64, 64, 16, 16, 64, self.sku_k2, bias_en=True)
-        self.assertEqual((c_k2_n4.t_tma_ld, c_k2_n4.t_tma_ld_b_only, c_k2_n4.total_cycles), (144, 80, 812))
+        self.assertEqual((c_k2_n4.t_tma_ld, c_k2_n4.t_tma_ld_b_only, c_k2_n4.total_cycles), (144, 80, 824))
 
 
 class Test32bTilerAndDdrSpillWhitebox(unittest.TestCase):
