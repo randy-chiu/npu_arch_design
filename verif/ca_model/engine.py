@@ -495,7 +495,14 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
     t_comp = k_eff * c_step
     t_flush = prof.mxu_acc_flush_cycles
     t_preload = prof.mxu_acc_preload_cycles
-    t_acc_rw = (t_flush + t_preload) if acc_en else t_flush
+    d_pipe = prof.mxu_pipe_drain_cycles
+    # 3-stage mac_pe pipeline (rtl/mxu/mac_pe.sv + mxu_top.sv):
+    #   acc_en == 0: last_k_can_fire (flush_row_q >= 12) hides D_pipe=3 on intermediate tiles -> t_acc_rw = 16;
+    #                command tail adds +D_pipe (3) cycles.
+    #   acc_en == 1: single-port ACC must finish D_pipe + 16 = 19 cyc drain+flush before 16-cyc preload ->
+    #                target background lower bound = 32 + D_pipe = 35 cyc; Iter-1 serial MXU_PRELOAD_ACC FSM
+    #                serializes (D_pipe + 16) flush wait + (16 + 1) preload + T_comp per tile.
+    t_acc_rw = (t_flush + t_preload + d_pipe) if acc_en else t_flush
     w4_extra = prof.mxu_w4_dequant_fill if eff_wgt_dtype in (int(DType.INT4), int(DType.UINT4)) else 0
 
     # Iter-1 2KB IBUF_A capacity threshold (mxu_top.sv a_fast_mode_q: a_row_lines <= 4)
@@ -503,27 +510,64 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
         # Slow mode: per output tile fetches 16 lines at 1 line/cyc for each 4-k_t block
         k_blocks = math.ceil(k_eff / 4)
         t_tile_slow = k_blocks * prof.mxu_slow_a_block_cycles + t_comp
-        t_start = max(prof.mxu_fill_cycles + w4_extra, t_preload if acc_en else 0)
-        nominal = float(
-            t_start
-            + t_tile_slow
-            + (n_out_eff - 1) * max(t_tile_slow, t_acc_rw)
-            + t_flush
-            + prof.mxu_drain_cycles
-        )
+        if acc_en and prof.mxu_serial_acc_preload:
+            t_start = prof.mxu_fill_cycles + w4_extra + t_preload + 1
+            t_step_slow = (
+                max(prof.mxu_slow_a_block_cycles, t_flush + d_pipe)
+                + (t_preload + 1)
+                + (k_blocks - 1) * prof.mxu_slow_a_block_cycles
+                + t_comp
+            )
+            nominal = float(
+                t_start
+                + t_tile_slow
+                + (n_out_eff - 1) * t_step_slow
+                + t_flush
+                + d_pipe
+                + prof.mxu_drain_cycles
+            )
+        else:
+            t_start = max(prof.mxu_fill_cycles + w4_extra, t_preload if acc_en else 0)
+            nominal = float(
+                t_start
+                + t_tile_slow
+                + (n_out_eff - 1) * max(t_tile_slow, t_acc_rw)
+                + t_flush
+                + d_pipe
+                + prof.mxu_drain_cycles
+            )
     else:
         a_fill_cyc = math.ceil((sku.m0 * a_row_lines) / 4) if prof.mxu_fast_a_refill_per_mt else 0
         t_fill_eff = max(prof.mxu_fill_cycles + w4_extra, a_fill_cyc + 2 if a_fill_cyc > 0 else 0)
-        t_start = max(t_fill_eff, t_preload if acc_en else 0)
-        mt_refill_extra = (m_tiles - 1) * a_fill_cyc if (prof.mxu_fast_a_refill_per_mt and m_tiles > 1) else 0
-        nominal = float(
-            t_start
-            + t_comp
-            + (n_out_eff - 1) * max(t_comp, t_acc_rw)
-            + mt_refill_extra
-            + t_flush
-            + prof.mxu_drain_cycles
-        )
+        if acc_en and prof.mxu_serial_acc_preload:
+            t_start = t_fill_eff + t_preload + 1
+            t_step_acc = (t_flush + d_pipe) + (t_preload + 1) + t_comp
+            mt_refill_extra = (
+                (m_tiles - 1) * max(0, a_fill_cyc - (t_flush + d_pipe))
+                if (prof.mxu_fast_a_refill_per_mt and m_tiles > 1)
+                else 0
+            )
+            nominal = float(
+                t_start
+                + t_comp
+                + (n_out_eff - 1) * t_step_acc
+                + mt_refill_extra
+                + t_flush
+                + d_pipe
+                + prof.mxu_drain_cycles
+            )
+        else:
+            t_start = max(t_fill_eff, t_preload if acc_en else 0)
+            mt_refill_extra = (m_tiles - 1) * a_fill_cyc if (prof.mxu_fast_a_refill_per_mt and m_tiles > 1) else 0
+            nominal = float(
+                t_start
+                + t_comp
+                + (n_out_eff - 1) * max(t_comp, t_acc_rw)
+                + mt_refill_extra
+                + t_flush
+                + d_pipe
+                + prof.mxu_drain_cycles
+            )
 
     # L1 bank hits: A reused N_tiles times across output columns, B reused M_tiles times across rows
     hits = [0] * sku.l1_num_banks
