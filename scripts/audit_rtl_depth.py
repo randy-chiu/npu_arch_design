@@ -118,7 +118,11 @@ def run_module_audit(
         m for m in replacing_all
         if any(bad in m.lower() for bad in ("inst_mem", "sram", "l1_mem", "acc_mem", "rf_mem", "lut_mem"))
     ]
-    latches = re.findall(r"Latch inferred|\$dlatch\b", combined)
+    # Check final post-opt stat section for real latch cells ($dlatch / $_DLATCH_*),
+    # avoiding false positives from pre-opt proc_dff logs that opt_clean folds away.
+    stat_idx = combined.rfind("Printing statistics.")
+    stat_section = combined[stat_idx:] if stat_idx >= 0 else combined
+    latches = re.findall(r"(?:\$_DLATCH_[A-Z0-9_]*|\$dlatch\b)", stat_section)
     ltp_match = re.search(rf"Longest topological path in {re.escape(top)}\s+\(length=(\d+)\):", combined)
     if not ltp_match:
         ltp_match = re.search(r"Longest topological path in .*?\(length=(\d+)\):", combined)

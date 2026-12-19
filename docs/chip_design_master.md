@@ -123,18 +123,18 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 #### （2）Gen-2（20T）四核集群与 `Shared L2` / 广播 NoC 骨架（`待 Iter-3B 填充`）
 - 100% 复用 `npu_core_top` RTL 复制 4 份，核外新增 4 项组件：① `2–4 MB` 多 Bank `Shared L2`；② 读合并（Read Coalescing）与权重多播广播 Cluster NoC；③ `Global CSU` 4 核 `BARRIER` 硬件汇聚矩阵；④ 128-bit LPDDR5X 适配与每核独立时钟门控。
 
-#### （3）4T 满血版 Yosys 0.71 ASIC PPA 分模块实测综合台账（`Iter-1` 实测回填，完整账单见 [2.2 详设表 4-3](../rtl/docs/2.2_soc_integration_ppa_lld.md)）
+#### （3）4T 满血版 Yosys 0.71 ASIC PPA 与逻辑深度（`ltp -noff`）实测综合台账（`Iter-1 v1.6` 实测回填，完整账单见 [2.2 详设表 4-3](../rtl/docs/2.2_soc_integration_ppa_lld.md) 与 [Yosys PPA/LTP 实测报告](../ppa/gen1_4t_yosys_ppa_ltp_report.md)）
 
-**表 2-1：4T 完整规格（`16×8×16`, `PHYS_K0=8`）Yosys 0.71 综合实测与 Lint/CDC 审计台账**
+**表 2-1：4T 完整规格（`16×8×16`, `PHYS_K0=8`）Yosys 0.71 综合实测、`ltp -noff` 逻辑深度与 Lint/CDC 审计台账**
 
-| 模块名称 | `1.4` Gen-1 全量预算（kGE） | Yosys 0.71 `Iter-1` 实测原语 / 折算门数 | `$mem_v2` 实测 → Gen-1 预算 | 时序 / 功耗状态 | Lint / CDC / Latch 审计与余量 |
+| 模块名称 | `1.4` Gen-1 全量预算（kGE） | Yosys 0.71 `Iter-1 v1.6` 同口径原语 / 折算门数 | `$mem_v2` 实测 → Gen-1 预算 | Yosys `ltp -noff` 深度 / 时序状态 | Lint / CDC / Latch 审计与余量 |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| `Global CSU` + `Core Frontend` | **160 kGE**（140–180） | `45,716 cells` / **`~46 kGE`** | **`2` 块 (`5 KB`)** → `5 KB` | `待 OpenSTA/Vivado` | **`0 Latch / 0 Warn`**（`inst_mem` 同步宏省 `-73.1%`，余 `~114 kGE`） |
-| `TMA_LD & TMA_ST` | **275 kGE**（240–310） | `365,381 cells` / **`~195 kGE`** | `0` 块 → `Line FIFO` | `待 OpenSTA/Vivado` | **`0 Latch / 0 Warn`**（余 `~80 kGE` 供 `OPT-I2-01/03` + `Im2Col`） |
-| `MXU`（`16×8×16` + W4A8） | **1,400 kGE**（1,250–1,550） | `2,532,392 cells` / **`~1,150 kGE`** | **`2` 块 (`32 KB`)** → `36 KB` | `待 OpenSTA/Vivado` | **`0 Latch / 0 Warn`**（`OPT-I2-04` `IBUF_A` 转宏后可再省 `~90 kGE`） |
-| `PPU` + `Vector/SFU`（16-lane） | **450 kGE**（380–520） | `356,047 cells` / **`~225 kGE`** | `0` 块 → `4 KB` (`LUT`) | `待 OpenSTA/Vivado` | **`0 Latch / 0 Warn`**（余 `~225 kGE` 供 `OPT-I2-02/05` + `FP16/SFU`） |
-| `L1 Crossbar` + `soc_top` | **250 kGE**（210–290） | `161,645 cells` / **`~105 kGE`** | **`16` 块 (`256 KB`)** → `256 KB` | `待 OpenSTA/Vivado` | **`0 Latch / 0 Warn`**（开 `CDC=1` 约 `~123 kGE`，余 `>120 kGE`） |
-| **4T 单核总计** | **2,535 kGE（2.22–2.85 MGE）** | **`3,461,181 cells` / `~1,721 kGE`（67.9%）** | **`20` 块 (`293 KB`) → `301 KB`** | **目标 1.0 GHz** *(STA 待补)* | **`0 Latch / 0 Error / 0 裸跨 CDC`；预留 `~814 kGE` 供 Iter-2A/2B** |
+| `Global CSU` + `Core Frontend` | **160 kGE**（140–180） | `45,716 cells` / **`~46 kGE`** | **`2` 块 (`5 KB`)** → `5 KB` | `CSU=30` · `FE=120` *(STA 待补)* | **`0 $_DLATCH / 0 Warn`**（`inst_mem` 同步宏省 `-73.1%`，余 `~114 kGE`） |
+| `TMA_LD & TMA_ST` | **275 kGE**（240–310） | `365,381 cells` / **`~195 kGE`** | `0` 块 → `Line FIFO` | `TMA=248` *(Phase 2A-1 拆拍)* | **`0 $_DLATCH / 0 Warn`**（余 `~80 kGE` 供 `OPT-I2-01/03` + `Im2Col`） |
+| `MXU`（`16×8×16` 3 级 `mac_pe` + W4A8） | **1,400 kGE**（1,250–1,550） | `1,783,405 cells` / **`~1,250 kGE`** | **`2` 块 (`32 KB`)** → `36 KB` | **`mac_pe=37/62` · `mxu_top=57/62`** *(较旧 119 降 -52.1%)* | **`0 $_DLATCH / 0 Warn`**（3 级 DSP/ASIC 流水 + 无异步复位；G3 行列共享可再省 `~170 kGE`） |
+| `PPU` + `Vector/SFU`（16-lane） | **450 kGE**（380–520） | `356,047 cells` / **`~225 kGE`** | `0` 块 → `4 KB` (`LUT`) | `PPU=174` · `VEC=168` *(Phase 2A-1 拆拍)* | **`0 $_DLATCH / 0 Warn`**（余 `~225 kGE` 供 `OPT-I2-02/05` + `FP16/SFU`） |
+| `L1 Crossbar` + `soc_top` | **250 kGE**（210–290） | `161,645 cells` / **`~105 kGE`** | **`16` 块 (`256 KB`)** → `256 KB` | `Xbar=128` *(Phase 2A-1 优化)* | **`0 $_DLATCH / 100% ASYNC_REG`**（开 `CDC=1` 约 `~123 kGE`，余 `>120 kGE`） |
+| **4T 单核总计** | **2,535 kGE（2.22–2.85 MGE）** | **`2,712,194 cells` / `~1,821 kGE`（71.8%）** | **`20` 块 (`293 KB`) → `301 KB`** | **目标 1.0 GHz** *(MXU 已收敛，余项 Phase 2A-1 拆拍)* | **`0 $_DLATCH / 0 Error / 100% ASYNC_REG`；预留 `~714 kGE` 供 Iter-2A/2B** |
 
 ### 2.4 下一步工作计划（`2.2 SoC 集成 & ASIC PPA 综合`）
 - **`Iter-1`**：完成 4T 单核 `npu_soc_top.sv` 顶层集成、时钟/复位树、Lint/CDC 流水线，以及 Verilator 双配置（`PHYS_K0=8` 与 `PHYS_K0=2`）冒烟综合。

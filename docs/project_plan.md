@@ -2,7 +2,7 @@
 
 [TOC]
 
-Status: **Active / Living Plan（项目管理活文档总入口 · Iter-1 `G2-Sim` v1.5 闭环 `PASS`：179/179 用例全绿、RTL Line 85.31%、Yosys `~1,721 kGE / 293 KB / 0 Latch`、CA 24/24 均值 `2.75%`、全仓 14 条 Coding-Ready 白盒详设完备；已据实测复盘动态调整 `Iter-2A` 为 `Phase 2A-0 决策 → Phase 2A-1 底座全流水化 → Phase 2A-2 视觉叠加`）**
+Status: **Active / Living Plan（项目管理活文档总入口 · Iter-1 `G2-Sim` v1.6 闭环 `PASS`：182/182 用例全绿、RTL Line 87.43% [`mac_pe 100%/100%`、`async_fifo_gray 100%`]、Yosys `~1,821 kGE / 293 KB / 0 Latch`、`mxu_top ltp -noff 119→57` [-52.1%]、CA 24/24 均值 `3.08%`、5 大全生命周期 Skill 就绪；已据实测复盘动态调整 `Iter-2A` 为 `Phase 2A-0 决策 → Phase 2A-1 底座全流水化 → Phase 2A-2 视觉叠加`）**
 Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architecture_rationale_4t_20t.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
 > **各模块详细设计（LLD / MAS）直达路径**：所有独立席位详设均按归属域就近挂接在对应头部总设文档的表 0-1 中——[1. 架构设计](architecture_rationale_4t_20t.md)（`1.4` CA 详设与校准报告）、[2. 芯片设计](chip_design_master.md)（`2.1/2.2` RTL MAS）、[3. 软件设计](software_design_master.md)（`3.1` 算子、`3.2a/3.2b/3.2c` 编译器、`3.3` Runtime/HAL）、[4. 测试设计](test_design_master.md)（`4.1–4.4` 验证详设）、[5. FPGA 上板](fpga_bringup.md)（`2.3` KV260 详设）。
@@ -394,41 +394,43 @@ xychart-beta
 | **算子库白盒自测（`3.1 Dev`）** | `sw/kernels/` | **15** | 45+ 组合 | **15/15 PASS** | `gemm_int8` 三分支事件守恒、`a_in_l1/b_in_l1` 双常驻、`validate()` 6 条硬约束与向量微核 |
 | **Runtime 白盒自测（`3.3 Dev`）** | `sw/runtime/tests/test_runtime_unit.cpp` + `npu_mlp_smoke` | **9** | 120+ 注入点 | **9/9 PASS** | ASan+UBSan 0 报错；`.npub` 全畸形边界、48-bit MMIO、`strict_cache=1`、20 轮零泄漏与 CLI 实测 |
 | **黄金功能模型自测（`4.1 PV`）** | `verif/pv_model/test_pv_model.py` | **8** | 30+ 场景 | **8/8 PASS** | 19 条 Iter-1 指令、精确舍入与 6 类硬件异常行为模型 |
-| **周期精确模型校准（`1.4 CA`）** | `verif/ca_model/test_ca_model.py` | **18** | 24 组 RTL 标定点 | **18/18 PASS** | 24/24 点 vs. Verilator RTL 误差 `< 15%`（最大 `9.19%`，均值 `2.75%`；含乒乓后 `mlp_64x192x192` 实机 `21,032/29,199` 拍再校准） |
-| **芯片 L1 七模块单测（`4.1 DV`）** | `verif/ut/run_l1_ut.py` (`ut_l1_suite.cpp`) | **4**（含 7 模块 30+ 子项） | `K0=8` & `K0=2` × 多 Seed 反压 | **4/4 PASS** | 7 大 RTL 模块独立边界（含中途 `CSU_SOFT_RESET`、多拍 `AXI_SLVERR`、4-Master 同 BG 争抢、`WDT=512`），**0 AXI4 违例** |
-| **芯片 L2 多模板 ISG（`4.1 DV`）** | `verif/core_isg/test_l2_core_isg.py` | **3** | `60 K8 + 20 K2`（另 CLI 200 seeds）+ 7 异常恢复 + 3 态 X-init | **3/3 PASS** | A/B/C/D 四模板（含真并发 `TMA_LD\|\|MXU` `pp_xor` 重叠、4 级嵌套循环、`VEC` 4 算子 + `TMA_COPY_L1`），**19/19 ISA RTL 100% 命中**，**6/6 异常 + Soft-Reset 双端 `PV==RTL` 100%** |
+| **周期精确模型校准（`1.4 CA`）** | `verif/ca_model/test_ca_model.py` | **18** | 24 组 RTL 标定点 + `acc_en=1` 专项 | **18/18 PASS** | 同步 3 级 `mac_pe (D_pipe=3)` 后 24/24 点 vs. Verilator RTL 误差 `< 15%`（最大 `9.08%`，均值 `3.08%`，`acc_en=1` `PIPE_BUSY[2]` 0 拍误差） |
+| **芯片 L1 七模块单测（`4.1 DV`）** | `verif/ut/run_l1_ut.py` (`ut_l1_suite.cpp`) | **7**（含 7 模块 + X 态 + 互质双时钟 CDC） | `K0=8/4/2` × 多 Seed 反压 + `100:173/173:100` CDC + 8 初态 X-init | **7/7 PASS** | 7 大 RTL 模块 + `mac_pe` 背靠背流水冒险 + 无复位 X 污染 0 泄漏 + `ASYNC_AXI_CDC=1` 双向互质双时钟压测，**0 AXI4 违例** |
+| **芯片 L2 多模板 ISG（`4.1 DV`）** | `verif/core_isg/test_l2_core_isg.py` | **3** | `60 K8 + 20 K2`（另 CLI 200 seeds）+ 7 异常恢复 + 6 初态 X-init | **3/3 PASS** | A/B/C/D 四模板（含真并发 `TMA_LD\|\|MXU` `pp_xor` 重叠、4 级嵌套循环、`VEC` 4 算子 + `TMA_COPY_L1`），**19/19 ISA RTL 100% 命中**，**6/6 异常 + Soft-Reset 双端 `PV==RTL` 100%** |
 | **独立算子盲测（`4.2 Kernel QA`）** | `verif/kernel_qa/test_kernel_qa.py` | **8** | 56 次真实 RTL 运行 | **8/8 PASS** | 独立 FP64/`Fraction` == `PV` == `RTL(K0=8)` == `RTL(K0=2)` 0-ULP；覆盖 `k_chunks=1/2/3/5`、非对齐尾块、8/8 后处理真值表 |
 | **独立编译器盲测（`4.3 Compiler QA`）** | `verif/compiler_qa/test_*.py` | **30** | 80+ 模型/注入/枚举方案 | **30/30 PASS** | **`23/23 (100%)` 负面注入全命中** + **6 类大规模调度最优性/DDR 流量/L1 效率门禁**（含 `256×512×256` 枚举逼近 `+0.13%`、151M-MAC 全量 `PVModel` 0-ULP 与 3 类实机 Verilator RTL `K0=8/2` 0-ULP） |
 | **驱动与端到端系统 QA（`4.4 E2E`）** | `verif/e2e/test_*.py` | **12** | 40+ 跨栈对拍 | **12/12 PASS** | **真磁盘 `.onnx` → `npuc compile` CLI → `.npub` → 板级 Host CPU C Runtime (`npu_mlp_smoke` & `libnpu_runtime`) → `PVBackend == SimBackend(K0=8/2)` 0-ULP**；`48-bit >4GB`、异常软复位自愈、多模型交替零串扰、`strict_cache=1` 毒化自检 |
-| **全仓回归总计** | **10 大测试套件** | **`179 / 179 PASS`** | **`0 FAIL / 0 SKIP`** | **100% 全绿** | **0 AXI4 协议违例 · 实测 `256×512×256` MFU `68.1%` / DDR `-62.4%` · 捕获闭环 2 个 P0 RTL 死锁 + 5 个编译器隐藏缺陷** |
+| **全仓回归总计** | **10 大测试套件** | **`182 / 182 PASS`** | **`0 FAIL / 0 SKIP`** | **100% 全绿** | **0 AXI4 协议违例 · `mac_pe` Line/Toggle `100%/100%` · `async_fifo_gray` Line `100%` · 实测 `mlp_64x192x192` 周期变动仅 `+0.11%`** |
 
-**表 5-6：`Iter-1` Verilator 实测 RTL 代码覆盖率与硬件特性命中计分卡（`verif/ut/run_coverage.py --seeds 60 --k2-seeds 20`）**
+**表 5-6：`Iter-1`（v1.6 3 级 `mac_pe` 流水化后）Verilator 实测 RTL 代码覆盖率与硬件特性命中计分卡（`verif/ut/run_coverage.py --seeds 60 --k2-seeds 20`）**
 
 | 覆盖维度 / RTL 模块 | 实测分子 / 分母 | 实测覆盖率 | 当前阶段评价与后续演进目标 |
 | :--- | :---: | :---: | :--- |
 | **Iter-1 活性 ISA 指令 RTL 命中率** | `19 / 19` | **`100.0%`** | 全部 19 条 P1 指令均在 Verilator RTL 实测执行并经字节级 SCB 比对 |
 | **硬件异常中断 + Soft-Reset 恢复 RTL 命中率** | `6 / 6`（另含 P3 `BARRIER` 陷阱） | **`100.0%`** | `ILLEGAL_INSN / L1_OOB / AXI_BUS_ERR / EVENT_OVF / LOOP_STACK_ERR / WDT_TIMEOUT` 双端 `PV == RTL` 全闭环 |
-| **全芯片 RTL 汇总（12 个已编译 `.sv`）** | Line `1,138 / 1,334` · Toggle `44,198 / 66,546` | **Line `85.31%` · Toggle `66.42%`** | Iter-1 基线已实测透明化；G3（Iter-2B）准出红线为 Line ≥ 95% / Toggle ≥ 90% |
-| ↳ `mxu_top.sv` / `acc_dual_bank_32kb.sv` | `159/168` / `19/19` | **Line `94.64%` / `100.00%`** | `PHYS_K0=8/2` 与双 Bank `ACC` 主路径高覆盖 |
+| **全芯片 RTL 汇总（14 个可执行 `.sv`）** | Line `1,363 / 1,559` · Toggle `49,451 / 73,654` | **Line `87.43%` · Toggle `67.14%`** | 较 v1.5（`85.31%`）再升 `+2.12%`；G3（Iter-2B）准出红线为 Line ≥ 95% / Toggle ≥ 90% |
+| ↳ `mac_pe.sv` / `mxu_top.sv` / `acc_dual_bank_32kb.sv` | `45/45` · `260/273` · `19/19` | **Line `100.00%` · `95.24%` · `100.00%`** | `mac_pe` Toggle **`100.00%`**（`2,560/2,560`）；`mxu_top` 已达 G3 `≥95%` 红线 |
+| ↳ `async_fifo_gray.sv` / `npu_top.sv` | `72/72` · `9/9` | **Line `100.00%` · `100.00%`** | `100:173 / 173:100` 双向互质双时钟 CDC 压测将 `async_fifo_gray` 从 `55%` 拉至 **`100%`**（Toggle `73.50%`） |
 | ↳ `l1_xbar.sv` / `sp_sram_512x256.sv` | `78/88` / `8/8` | **Line `88.64%` / `100.00%`** | 4-Master 同 BG RR 争抢与越界保护已覆盖（Toggle `88.38%` / `100%`） |
-| ↳ `global_csu.sv` / `npu_top.sv` | `206/234` / `6/6` | **Line `88.03%` / `100.00%`** | MMIO / Doorbell / IRQ / WDT / 中途 Soft-Reset 排空均已命中 |
+| ↳ `global_csu.sv` | `206/234` | **Line `88.03%`** | MMIO / Doorbell / IRQ / WDT / 中途 Soft-Reset 排空均已命中 |
 | ↳ `vector_top.sv` / `ppu_top.sv` | `69/81` / `75/89` | **Line `85.19%` / `84.27%`** | 4 算子 + `row_bcast` + RNE/RTZ + Bias/Act/Res 全组合已命中 |
 | ↳ `core_frontend.sv` / `scalar_rf_256x32.sv` | `233/286` / `11/11` | **Line `81.47%` / `100.00%`** | 4 级嵌套循环/`cnt==0`/`pp_xor`/6 类陷阱已命中（Iter-2A 补 `>512` 跨窗重填拉升至 ≥90%） |
 | ↳ `tma_top.sv` / `axi4_4kb_splitter.sv` | `272/342` / `2/2` | **Line `79.53%` / `100.00%`** | 4KB 拆包、`TMA_COPY_L1` 1D/2D、多拍 `SLVERR` 与 `drain_req` 已命中（Iter-2A 持续拉升） |
 
-#### （6）当前阶段（Iter-1 `G2-Sim` v1.5）实测 PPA 与全栈工程健康度总览看板
+#### （6）当前阶段（Iter-1 `G2-Sim` v1.6）实测 PPA 与全栈工程健康度总览看板
 
-> **看板同步说明**：以下实测数据同时已回填至顶层 [1. 架构设计表 4-3](architecture_rationale_4t_20t.md#44-下一步工作计划与跨迭代-ppa-差距复盘台账14-ppa-量化守护者) 与 [2. 芯片设计表 2-1](chip_design_master.md#23-核心结论4t-单核集成基线20t-集群骨架与-asic-ppa-综合台账)，完整分项原始数据见 [`iter1_ca_calibration_report.md`](../verif/ca_model/iter1_ca_calibration_report.md) 与 [`2.2_soc_integration_ppa_lld.md`](../rtl/docs/2.2_soc_integration_ppa_lld.md)。
+> **看板同步说明**：以下实测数据同时已回填至顶层 [1. 架构设计表 4-3](architecture_rationale_4t_20t.md#44-下一步工作计划与跨迭代-ppa-差距复盘台账14-ppa-量化守护者) 与 [2. 芯片设计表 2-1](chip_design_master.md#23-核心结论4t-单核集成基线20t-集群骨架与-asic-ppa-综合台账)，完整分项原始数据见 [`iter1_ca_calibration_report.md`](../verif/ca_model/iter1_ca_calibration_report.md)、[`2.2_soc_integration_ppa_lld.md`](../rtl/docs/2.2_soc_integration_ppa_lld.md) 与 [`gen1_4t_yosys_ppa_ltp_report.md`](../ppa/gen1_4t_yosys_ppa_ltp_report.md)。
 
-**表 5-6b：`Iter-1` 实测 PPA（Performance / Area / SRAM / Power-STA）与质量总览看板**
+**表 5-6b：`Iter-1`（v1.6）实测 PPA（Performance / Area / SRAM / Logic-Depth / Power-STA）与质量总览看板**
 
-| 评估维度 | 目标预算 / 门禁红线 | Iter-1 实测结果（`main @ 2033032`） | 达成度与关键缺口说明 |
+| 评估维度 | 目标预算 / 门禁红线 | Iter-1 v1.6 实测结果（3 级 `mac_pe` 后） | 达成度与关键缺口说明 |
 | :--- | :--- | :--- | :--- |
-| **逻辑面积（Area · Yosys 4T `K0=8`）** | `2,535 kGE`（`2.22–2.85 MGE`） | **`3,461,181` 原语 ≈ `~1,721 kGE`**（占预算 **`67.9%`**）；`0 Latch / 0 Warn`；`59,180` DFF 比特级可追溯 | **健康（余量 `~814 kGE`）**；`inst_mem` 重构已省前端 `-73.1%`，Phase 2A-1 `IBUF_A` 转宏将再省 `~90 kGE` |
-| **片上存储宏（SRAM `$mem_v2`）** | `301 KB`（精确基线） | **`20` 块 `$mem_v2` = `293 KB`**（`L1 256 + ACC 32 + InstBuf 4 + RF 1 KB`） | **精确闭合**（剩余 `+8 KB` 为 Iter-2A/2B 激活的 `IBUF 4 KB + LUT_SRAM 4 KB`） |
-| **实测性能（Perf · Verilator `K0=8/2`）** | `CA` 误差 `<15%`；4T 满血目标 `MFU ≥55%` | • `CA` 24/24 点均值误差 **`2.75%`**（最大 `9.19%`），4-BG L1 冲突 **`0.00%`**<br>• `3.2b` 大模型调度（满血 CA）：`256×512×256` **MFU `68.1%`**、DDR `-62.4%`、距最优 `+0.13%`<br>• **实机 RTL 短板**：`mlp_64x192x192` **`21,032` 拍** vs 目标 `5,473` 拍（**慢 `3.84×`**），AXI 有效带宽 `5.9–7.6 GB/s` | **软件调度已达标，硬件底座待流水化**；已排入 `Iter-2A Phase 2A-1`（`OPT-I2-01..05`）优先攻克 |
-| **主频与功耗（Freq / Power）** | ASIC `1.0 GHz` / KV260 `100–200 MHz` | **暂缺实测**（本地 Yosys 无标准单元库，尚未跑实板 Vivado STA / OpenSTA） | 已建档为 **`GAP-PPA-STA-PWR`**，随 `G2-Board`（Vivado STA）与 `Phase 2A-1`（评估 OpenSTA）闭环 |
-| **验证质量与代码规模** | 0 FAIL / 0 AXI 违例 / 14 项 LLD 规则 | **`179/179 PASS`** · RTL Line **`85.31%`** · 19/19 ISA · 6/6 双端异常 · `37,962` 有效 LOC · 53 篇 / 84 幅 Mermaid 全绿 | 满足 `G2-Sim` 全部红线；`G2-Board` 待 KV260 到货核销 |
+| **逻辑面积（Area · Yosys 4T `K0=8`）** | `2,535 kGE`（`2.22–2.85 MGE`） | **`2,712,194` 同口径原语（`nomap 2,461,458`）≈ `~1,821 kGE`**（占预算 **`71.8%`**，`CDC=1 ~1,839 kGE`）；`0 $_DLATCH` / `0 Warn`；`124,866` DFF 逐位可追溯 | **健康（余量 `~714 kGE`）**；新增 `256×mac_pe` `AREG/BREG/MREG` 流水增 `+100 kGE` 仍低于 `1,400 kGE` MXU 预算（ASIC G3 行列共享可省 `~170 kGE`） |
+| **片上存储宏（SRAM `$mem_v2`）** | `301 KB`（精确基线） | **`20` 块真同步 `$mem_v2` = `293 KB`**（`L1 256 + ACC 32 + InstBuf 4 + RF 1 KB`），`0` SRAM 宏退化 | **精确闭合**（剩余 `+8 KB` 为 Iter-2A/2B 激活的 `IBUF 4 KB + LUT_SRAM 4 KB`） |
+| **组合逻辑深度（Yosys `ltp -noff`）** | `mac_pe ≤75` · `mxu_top ≤90` | **`mac_pe = 37 (K2) / 51 (K4) / 62 (K8)` PASS**；**`mxu_top = 57 (K2) / 62 (K8)` PASS**（较改造前 `119` 骤降 **`-52.1% / -47.9%`**）；`global_csu = 30`；`tma_top = 248` / `l1_xbar = 128` 待 Phase 2A-1 拆拍 | **MXU 核心时序风险已清零**；`tma_top` / `l1_xbar` 逻辑深度缺口已纳入 `Phase 2A-1` 流水优化单 |
+| **实测性能（Perf · Verilator `K0=8/2`）** | `CA` 误差 `<15%`；4T 满血目标 `MFU ≥55%` | • `CA` 24/24 点均值误差 **`3.08%`**（最大 `9.08%`，`acc_en=1` `PIPE_BUSY[2]` 0 拍误差）<br>• `mlp_64x192x192` 实机 **`21,056 / 29,223` 拍**（较改造前 `+0.11% / +0.08%` 零退化），`64×64×64` 反快 `9` 拍（`-2.61%`） | **3 级流水保持 100% 稳态吞吐**；四引擎串行底座（`OPT-I2-01..05`）仍按计划在 `Phase 2A-1` 优先攻克 |
+| **主频与功耗（Freq / Power）** | ASIC `1.0 GHz` / KV260 `100–200 MHz` | **暂缺实板 STA/功耗**（已补齐 KV260 Vivado `report_utilization` DSP + `register not absorbed` + `report_cdc` + `report_power` 四项硬断言） | 已建档为 **`GAP-PPA-STA-PWR`**，随 `G2-Board`（Vivado STA）与 `Phase 2A-1`（评估 OpenSTA）闭环 |
+| **验证质量与全生命周期 Skill** | 0 FAIL / 0 AXI 违例 / 5 大 Skill | **`182/182 PASS`** · RTL Line **`87.43%`**（`mac_pe 100%` / `async_fifo_gray 100%`）· 8 初态 X-prop 0 污染 · `100:173` 双时钟 CDC PASS · 5 大终局 Skill 就绪 | 满足 `G2-Sim` v1.6 全部红线；`G2-Board` 待 KV260 到货核销 |
 
 ### 5.3 四大问题域分类归档台账（设计类 / 微架构与 PPA 类 / 重要编码 Bug 类 / 管理与分工类）
 
@@ -451,7 +453,7 @@ xychart-beta
 | **`UARCH-02`** | `2.1b TMA` + `2.1c PPU/VEC` | Iter-1 四引擎采用保守串行 FSM（`TMA_LD 2.13` / `TMA_ST 5` / `PPU 4–6` / `VEC 6 cyc`），致 `mlp_64x192x192` 距满血目标慢 **`3.84×`**、AXI 利用率 `<24%` | 绑定 **`OPT-I2-01 / 02 / 03 / 05`**，作为 `Iter-2A Phase 2A-1` 最高优先级先优底座再叠视觉功能 | **已排入 Phase 2A-1** |
 | **`UARCH-03`** | `2.1c MXU` | `IBUF_A (2 KB)` 用 `16,384` FF 实现且 `K_t>128 (K_tiles>16)` 触发慢模式逐行重载，实测 `64×256×64` 暴慢 **`5.5×`** | 绑定 **`OPT-I2-04`**（双缓冲同步 SRAM 宏），一箭双雕消 `5.5×` 性能悬崖并省 **`~90 kGE`** 面积 | **已排入 Phase 2A-1** |
 | **`UARCH-04`** | `3.2b` + `2.1b L1` | 全流水 `PRESET_ITER1_VERILATOR` 下，`256×512×256` 同 BG 乒乓（`B_slot0/1` 同处 `BG1`）引发 `8.32%` 单口 SRAM 同 BG 争用 | 绑定 **`OPT-I2-L1-XBG`**（`Aux` 轻量层将 `B_slot1` 映射至空闲 `BG3` 跨 BG 乒乓归零） | **已排入 Phase 2A-2** |
-| **`UARCH-05`** | `2.1c MXU` + `2.2` + `2.3` | **单拍组合乘法归约树 + 异步复位阻断 DSP48E2 `PREG` 吸收（人类复核暴露）**：`mxu_top.sv` 将 `16×PHYS_K0×16` 乘加全写进单拍 `always_comb`（无 `mac_pe` 叶子与 `use_dsp`）、主块挂异步复位、外部双 `acc_reg0/1` 阻碍 `PREG` 吸收，且 `kv260_iter1.xdc` 用 `get_cells -quiet` 静默吞掉 0 匹配约束；另有 `npu_top.sv:234` 与 `async_fifo_gray.sv` 漏标 `ASYNC_REG`。**根因**：门禁过度依赖“Verilator 功能绿 + Yosys 语法/面积过”，缺失物理可实现性规范、Yosys `ltp` 组合深度门禁与红队第 8 维审查 | 沉淀 `.agents/skills/npu-hw-rtl-physical/SKILL.md`、更新 `2.1/2.2/2.3/5.1` 手册、落地 `scripts/audit_rtl_depth.py`（Yosys `ltp` 门禁），并派发独立 Worktree 执行 **3 级 `mac_pe` 流水重构（方案 A）** + `ASYNC_REG` / XDC 修复 + `1.4 / 3.2b / 4.1` 四方联动回归 | **整改执行中** |
+| **`UARCH-05`** | `2.1c MXU` + `2.2` + `2.3` | **单拍组合乘法归约树 + 异步复位阻断 DSP48E2 `PREG` 吸收（人类复核暴露）**：旧 `mxu_top.sv` 将 `16×PHYS_K0×16` 乘加全塞进单拍 `always_comb`（`ltp -noff = 119`）、主块挂异步复位、外部 `acc_reg0/1` 阻碍 `PREG` 吸收，且 `kv260_iter1.xdc` 用 `get_cells -quiet` 静默吞掉 0 匹配约束；另有 `npu_top.sv:234` 与 `async_fifo_gray.sv` 漏标 `ASYNC_REG` | 已沉淀 5 大全生命周期 Skill、落地 `scripts/audit_rtl_depth.py`（Yosys `ltp -noff` 门禁）与 `check_workflow.py --seat` 边界检查，并完成 6 席独立 Worktree 闭环：抽出 3 级 `mac_pe.sv`（`ltp 119→57` / `mac_pe=37`、无异步复位）、补齐 `ASYNC_REG` 与 KV260 XDC/Tcl 四项硬断言、同步 `1.4 CA` (`3.08%`) & `3.2b cost_model`，`4.1` 补跑多随机种子 X-prop 与 `100:173` 双时钟 CDC 全部 PASS（`mac_pe 100%/100%`、`async_fifo_gray 100%`） | **已闭环（v1.6）** |
 
 **表 5-7c：全栈重要编码缺陷与防回归台账（`BUG-*`）**
 
@@ -484,7 +486,7 @@ xychart-beta
 | 编号 | 类别 / 优先级 | 归属席位 | 问题描述与量化影响 / 备选方案 | 目标闭环阶段 | 当前状态 |
 | :---: | :---: | :---: | :--- | :---: | :---: |
 | **`DEC-I2-KRN-SCHED-BOUNDARY`** | 架构决策 · **P0** | 用户 + `1.3 / 3.1 / 3.2b` | `3.1` 算子库 vs `3.2b` 调度器边界取舍：**路径 A**（CUTLASS/Ascend C 宏块模板，当前模式，含 9 项 `TileSpec` 耦合开关）vs **路径 B**（MLIR/TVM 纯片上微核，DMA/K 循环全上收 `3.2b`） | **Iter-2A `Phase 2A-0`**（编码前必拍板） | **待用户拍板** |
-| **`OPT-I2-01`** | 硬件性能 · **P0** | `2.1b TMA` + `1.4` | `TMA_LD` 单在途串行（`2.13 cyc/beat`）→ 16-deep `AXI Outstanding` + 写缓冲重叠（目标 `1.05 cyc/beat`，整网提速 **`1.8×–2.1×`**） | **Iter-2A `Phase 2A-1`** | **待执行** |
+| **`OPT-I2-01`** | 硬件性能+时序 · **P0** | `2.1b TMA` + `1.4` | `TMA_LD` 单在途串行（`2.13 cyc/beat`）且 Yosys 实测 `tma_top ltp=248` / `l1_xbar ltp=128` → 16-deep `AXI Outstanding` + 写缓冲重叠与关键路径拆拍（目标 `1.05 cyc/beat`、`ltp≤120`，整网提速 **`1.8×–2.1×`**） | **Iter-2A `Phase 2A-1`** | **待执行** |
 | **`OPT-I2-02`** | 硬件性能 · **P0** | `2.1c PPU` + `1.4` | `PPU_STORE` 逐行串行（`4–6 cyc/row`）→ 3 级真流水 **`1 cyc/row`**（PPU 耗时直降 **`4×–6×`**） | **Iter-2A `Phase 2A-1`** | **待执行** |
 | **`OPT-I2-04`** | 硬件性能+面积 · **P0** | `2.1c MXU` + `2.2` | `IBUF_A (2 KB)` 用 `16,384` FF 且 `K_t>128` 掉入慢模式暴慢 `5.5×` → 改造为 2×1KB 双缓冲同步 SRAM 宏（消 `5.5×` 悬崖 + **省 `~90 kGE`** 逻辑面积） | **Iter-2A `Phase 2A-1`** | **待执行** |
 | **`OPT-I2-03`** | 硬件性能 · **P1** | `2.1b TMA` + `1.4` | `TMA_ST` 逐行串行（`5 cyc/32B`，16 KB 需 `2,564` 拍）→ 16-beat 长突发流式写出 + 多在途 `BRESP`（耗时降 **`4×–5×`**） | **Iter-2A `Phase 2A-1`** | **待执行** |
@@ -492,7 +494,7 @@ xychart-beta
 | **`OPT-I2-06` + `OPT-I2-L1-XBG`** | 编译器调度 · **P1** | `3.2b` + `4.3` | 配合 `OPT-I2-04` 消除 `K_t>128` 慢模式并探索 32B 对齐 `N_t`；在 `Aux` 轻量层将 `B_slot1` 映射至空闲 `BG3` 消除全流水态 `BG1` `8.32%` 同 BG 乒乓争用 | **Iter-2A `Phase 2A-2`** | **待执行** |
 | **`GAP-PPA-STA-PWR`** | 工具链盲区 · **P1** | `2.2` + `2.3` + `1.4` | 本地 Yosys 无标准单元库，当前缺真实主频 STA 与动态/静态功耗实测；拟在 `2.2` 评估引入开源 `OpenSTA` + 随 `G2-Board` 采集 Vivado 实测 STA/功耗 | **Iter-2A / 2B** | **跟踪中** |
 | **`G2-Board (WP-17b)`** | 实板门禁 · **异步** | `2.3` + `3.3` + `4.4` | 购入 **Kria KV260** 后在 x86 Vivado 出流（`PHYS_K0=2 @ 100 MHz`）并实板跑通 `run_kv260_smoke.sh` 与 `LinuxUioBackend == PVBackend` | **KV260 到货后并行核销** | **待硬件采购** |
-| **`P2-DOC-MINOR`** | 文档微调 · **P2** | `4.2` / `2.2` | 1 处旁系 CA 均值引用 `verif/docs/4.2_kernel_qa_lld.md:293`（`2.71% → 2.75%`）+ `async_fifo_gray.sv` Iter-2A 补注 `ASYNC_REG` 综合属性 | **Iter-2A 常规同步** | **非阻塞留痕** |
+| **`P2-DOC-MINOR`** | 文档/Lint 微调 · **P2** | `4.2` / `2.1c` | 1 处旁系 CA 均值引用 `verif/docs/4.2_kernel_qa_lld.md:293` + `rtl/mxu/mxu_top.sv:202-203` 2 条 Verilator `-Wall UNUSEDSIGNAL`（`async_fifo_gray.sv` `ASYNC_REG` 已在 v1.6 闭环） | **Iter-2A 常规同步** | **非阻塞留痕** |
 
 ---
 
