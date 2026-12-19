@@ -4,7 +4,7 @@
 
 Status: **Stage 5 FPGA Bring-Up Master / 由芯片团队「FPGA 物理实现 & 上板 Agent（`2.3`）」独立负责维护**
 Companion Masters: [0. 项目管理](project_plan.md) · [2. 芯片与硬件总设计](chip_design_master.md) · [4. 全栈测试总设计](test_design_master.md)
-模块级详设入口：**[2.3 KV260 物理实现与硬件评估客户/FAE 上板手册（v1.3 完备标杆：fpga/kv260/kv260_bringup_lld.md）](../fpga/kv260/kv260_bringup_lld.md)**
+模块级详设入口：**[2.3 KV260 物理实现与硬件评估客户/FAE 上板手册（v1.5 物理门禁完备版：fpga/kv260/kv260_bringup_lld.md）](../fpga/kv260/kv260_bringup_lld.md)**
 
 ---
 
@@ -20,8 +20,8 @@ Companion Masters: [0. 项目管理](project_plan.md) · [2. 芯片与硬件总�
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 1: ISA 冻结与并行开发** | 冻结 64-bit `ISA v1.0` 契约，解耦硬件与编译器/模拟器并行开发 | `npu_isa_v1.md` → `npu_isa_v1.jsonc`、Golden Simulator、模块级 RTL 设计文档 | macOS (本地) | ISA 位域、同步事件与软硬件边界签字冻结 |
 | **Phase 2: 本地 95% 仿真闭环** | 在 Mac 本地覆盖 95% 以上逻辑与周期级性能 Bug | `iverilog`/`verilator` 回归、`cocotb` + `pytest`（含 AXI 随机反压） | macOS (本地) | 算子单测与端到端 Block 与 Python Golden 逐位对齐 |
-| **Phase 3: 开源综合与资源门控** | 在不依赖 Vivado 的前提下预估 LUT/FF/DSP/SRAM 并裁剪宽总线 | Yosys 综合面积报告、8×8 vs 16×16 资源预算表、板卡定型 | macOS (本地) | 估算资源处于安全水位（LUT ≤ 70%，DSP ≤ 80%，RAM ≤ 75%） |
-| **Phase 4: Vivado 综合出流** | 在 x86 环境完成目标芯片综合、布局布线、时序收敛与比特流打包 | `.bit`、`.hwh`、时序报告（WNS ≥ 0）与实际资源报告 | x86 Linux / 云主机 | 目标主频无 Setup/Hold 违例 |
+| **Phase 3: 开源综合与资源门控** | 在不依赖 Vivado 的前提下预估 LUT/FF/DSP/SRAM 并裁剪宽总线 | Yosys 综合面积报告、8×8 vs 16×16 资源预算表、板卡定型 | macOS (本地) | 估算资源处于安全水位（LUT ≤ 70%，DSP：`K0=2` ≤ 60% / `K0=4` ≤ 90%，RAM ≤ 75%） |
+| **Phase 4: Vivado 综合出流** | 在 x86 环境完成目标芯片综合、布局布线、时序收敛与比特流打包 | `.bit.bin`、`.dtbo`、时序（WNS ≥ 0）/资源/CDC/Methodology/Power 签核报告 | x86 Linux / 云主机 | 目标主频无 Setup/Hold 违例，`synth_impl.tcl` 4 项物理硬断言全绿 |
 | **Phase 5: FPGA 上板联调** | NPU 通过 AXI4-Lite + AXI4 Master 挂到 Zynq PS（Ubuntu + PYNQ）跑真模型 | PYNQ Overlay 驱动、实板吞吐/延迟与 Golden 一致性报告 | FPGA 开发板 | 实板推理结果与 Phase 2 仿真 100% 逐字节一致 |
 
 ---

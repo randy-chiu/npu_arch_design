@@ -9,6 +9,10 @@ set proj_name  "npu_kv260_iter1"
 set proj_xpr   [file join $kv260_dir build $proj_name ${proj_name}.xpr]
 set pkg_dir    [file join $kv260_dir build pkg $proj_name]
 
+if {[info exists ::env(KV260_BUILD_MODE)] && [string tolower $::env(KV260_BUILD_MODE)] eq "debug"} {
+  puts "WARN: Exporting DEBUG build (with system_ila). Do NOT use for Release timing/PPA signoff."
+}
+
 file mkdir $pkg_dir
 open_project $proj_xpr
 
