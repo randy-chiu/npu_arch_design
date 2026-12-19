@@ -90,7 +90,7 @@ description: >-
 
 ### 12. 硬件微架构内部白盒详图、逐拍流水线与简洁统一命名铁律（Hardware Internal White-Box & Pipeline Rule）
 - **禁止“黑盒连线图 + 泛泛描述”代替硬件详设**：每份芯片硬件子模块 LLD/MAS（`2.1a / 2.1b / 2.1c / 2.2`）必须包含：
-  1. **模块内部微架构白盒详图（Internal Block Diagram）** + **物理存储/队列容量深度位宽总表**：必须标清每块片上缓冲与队列的精确容量、位宽、深度与实现介质（例如 `InstBuf: 512×64b = 4 KB 1RW BRAM`、`5×8` 命令快照 FIFO 及各管线位宽 `184b / 138b / 118b / 244b / 127b`、`IBUF_A: 64×256b = 2 KB`、`IBUF_B: 2×1024b`、`ACC: 2×256×512b = 32 KB`、`512b` TMA 移位缓冲、`AXI Outstanding = 16`、`PPU 256-Ch` 参数缓冲等）；
+  1. **模块内部微架构白盒详图（Internal Block Diagram）** + **物理存储/队列容量深度位宽总表**：必须标清每块片上缓冲与队列的精确容量、位宽、深度与实现介质（例如 `InstBuf: 512×64b = 4 KB 1RW BRAM`、`5×8` 命令快照 FIFO 及各管线位宽 `184b / 202b / 118b / 244b / 127b`、`IBUF_A: 64×256b = 2 KB`、`IBUF_B: 2×1024b`、`ACC: 2×256×512b = 32 KB`、`512b` TMA 移位缓冲、`PPU 256-Ch` 参数缓冲等）；
   2. **主控状态机（FSM）完整状态与精确跳转条件**；
   3. **核心数据通路逐拍流水时序图（Cycle-Accurate Pipeline Diagram）**：例如 `L1 (BG0/BG1) → L0 (IBUF_A/IBUF_B) → 16×PHYS_K0×16 MAC 归约树 → 热寄存器 acc_reg0/1 → 单口 ACC SRAM` 每一拍谁在搬、谁在算、谁在刷回，并诚实标明当前迭代 FSM 与下代全流水目标的逐拍差异；
   4. **模块命名简洁统一规范**：全仓架构图、SVG 与文档统一使用简明工业术语（如核内前端统一称 **`Core Frontend`**，严禁混用冗长拼接名如 `Core-Local Issue & Loop`）。

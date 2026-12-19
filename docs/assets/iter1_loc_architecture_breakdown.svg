@@ -15,24 +15,24 @@
   </defs>
   <rect class="bg" x="0" y="0" width="1240" height="1246" rx="12"/>
   <text class="title" x="32" y="38">Edge-AI NPU Iter-1 软硬件逻辑模块有效代码量（LOC）架构分布总览</text>
-  <text class="subtitle" x="32" y="60">由 scripts/count_loc.py 实测自动生成 · 全仓有效代码合计 37,958 LOC（不含空行与单行注释，含硬件 RTL/FPGA、软件全栈、独立验证/CA 与 SSOT/工具链）</text>
+  <text class="subtitle" x="32" y="60">由 scripts/count_loc.py 实测自动生成 · 全仓有效代码合计 37,962 LOC（不含空行与单行注释，含硬件 RTL/FPGA、软件全栈、独立验证/CA 与 SSOT/工具链）</text>
   <rect class="card" x="28" y="76" width="1184" height="96" rx="10"/>
   <text class="sec-title" x="46" y="100">顶层四大架构域代码占比（硬件 vs 软件 vs 验证与建模 vs 架构/工程脚手架）</text>
   <rect x="46.0" y="112" width="161.0" height="26" fill="#1d4ed8"/>
   <text class="seg-lbl" x="126.5" y="129" text-anchor="middle">14.0%</text>
   <rect x="46" y="149" width="12" height="12" rx="3" fill="#1d4ed8"/>
   <text class="legend" x="64" y="159">硬件RTL+FPGA: 5,323 LOC (14.0%, 23文件)</text>
-  <rect x="207.0" y="112" width="446.2" height="26" fill="#0f766e"/>
-  <text class="seg-lbl" x="430.1" y="129" text-anchor="middle">38.9%</text>
+  <rect x="207.0" y="112" width="446.1" height="26" fill="#0f766e"/>
+  <text class="seg-lbl" x="430.0" y="129" text-anchor="middle">38.9%</text>
   <rect x="334" y="149" width="12" height="12" rx="3" fill="#0f766e"/>
   <text class="legend" x="352" y="159">软件全栈: 14,753 LOC (38.9%, 58文件)</text>
-  <rect x="653.2" y="112" width="456.8" height="26" fill="#7c3aed"/>
-  <text class="seg-lbl" x="881.6" y="129" text-anchor="middle">39.8%</text>
+  <rect x="653.1" y="112" width="456.8" height="26" fill="#7c3aed"/>
+  <text class="seg-lbl" x="881.5" y="129" text-anchor="middle">39.8%</text>
   <rect x="622" y="149" width="12" height="12" rx="3" fill="#7c3aed"/>
   <text class="legend" x="640" y="159">独立验证+CA: 15,105 LOC (39.8%, 49文件)</text>
-  <rect x="1110.0" y="112" width="84.0" height="26" fill="#b45309"/>
+  <rect x="1109.9" y="112" width="84.1" height="26" fill="#b45309"/>
   <rect x="910" y="149" width="12" height="12" rx="3" fill="#b45309"/>
-  <text class="legend" x="928" y="159">SSOT+脚本: 2,777 LOC (7.3%, 10文件)</text>
+  <text class="legend" x="928" y="159">SSOT+脚本: 2,781 LOC (7.3%, 10文件)</text>
   <rect class="card" x="28" y="188" width="1184" height="380" rx="10"/>
   <rect x="28" y="188" width="6" height="380" rx="3" fill="#1d4ed8"/>
   <text class="sec-title" x="46" y="214">硬件芯片与 FPGA（RTL + Bring-up） — 小计 5,323 LOC（占全仓 14.0%）</text>
