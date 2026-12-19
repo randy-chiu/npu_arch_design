@@ -94,6 +94,7 @@ class KernelExtraConfig:
     act_zp: int = 0
     out_to_ddr: bool = True
     a_in_l1: bool = False
+    b_in_l1: bool = False
     res_in_l1: bool = False
     bias_in_l1: bool = False
     quant_l1_loaded: bool = False
@@ -173,6 +174,7 @@ class KernelExtraConfig:
             act_zp=int(ex.get("act_zp", 0)),
             out_to_ddr=bool(ex.get("out_to_ddr", True)),
             a_in_l1=bool(ex.get("a_in_l1", False)),
+            b_in_l1=bool(ex.get("b_in_l1", False)),
             res_in_l1=bool(ex.get("res_in_l1", False)),
             bias_in_l1=bool(ex.get("bias_in_l1", False)),
             quant_l1_loaded=bool(ex.get("quant_l1_loaded", False)),

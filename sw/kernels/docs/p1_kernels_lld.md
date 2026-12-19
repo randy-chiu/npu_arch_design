@@ -20,7 +20,7 @@
 
 为驾驭这套全显式硬件，编译与算子栈按职责正交拆分为四棒单向流水线，其中 **`3.1` NPU 算子微内核库（`sw/kernels/`）** 承担承上启下的 **第 3 棒——单宏块（Single Macro-Tile）五管道微核流水编排**：
 
-1. **第 1 棒（`3.2a` 前端与量化）**：导入 `.onnx`、执行无环子图切分与硬件级序感知融合，完成定点量化定标，输出与片上地址无关的 `GraphIR`；
+1. **第 1 棒（`3.2a` 前端与量化）**：导入 `.onnx`、执行无环子图切分与硬件级序感知融合，完成全目标混合精度（`INT8/UINT8/W4A8 + FP16/BF16/FP32`）定型与边界量化/反量化求解（`Iter-1` 先落地 `INT8/INT32` 路径），输出与片上地址无关的 `GraphIR`；
 2. **第 2 棒（`3.2b` 调度与 L1 规划）**：统筹全局跨层视野，基于 5 管道闭式 Roofline 模型切分矩阵乘 `(M, K, N)` 宏块、离线完成 6D 分形权重重排、规划 4-BG `L1` Arena 地址与跨层 Cascading 驻留策略，向本模块签发只读的 **`TileSpec`** 派工单；
 3. **第 3 棒（本模块 `3.1` 算子微内核库）**：严格只读消费单张 `TileSpec`，专注**单个宏块时空边界内部**的极致指令编排——执行 6 条出厂合法性门禁、将 L1 宏块映射至硬件 `M0×K0×N0 = 16×8×16` 原子分形微块网格、编排 `k_chunks = 1 / 2 / >=3` 三分支双缓冲与 `@AGU` 乒乓翻转、精确裁切非 `16/8` 对齐尾块，产出块内事件 100% 净零守恒的符号指令序列 **`List[KernelOp]`**；
 4. **第 4 棒（`3.2c` 代码生成与打包）**：拼接全图所有 Tile 的 `List[KernelOp]`，反向注入跨 Tile / 跨层同步事件（`EVT[6..12, 14]`），消去冗余 Shadow CSR 写，运行 5 管道向量时钟静态死锁与数据竞争门禁，最后按硬件 SSOT 编码为 64-bit 机器码并封装 `.npub`。
@@ -130,7 +130,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **1. 几何尺寸与有效尾块边界** | 对齐宏块：`spec.m_tile, spec.k_tile, spec.n_tile`<br>真实有效区：`cfg.m_valid, cfg.n_valid, cfg.k_last_valid` | `m_tile / k_tile / n_tile` 是向上对齐到硬件粒度的片上分配尺寸；**配置 `TMA_LOAD_2D` 与 `TMA_STORE_2D` 外部搬运形状时，必须使用 `cfg.m_valid`、`cfg.n_valid` 与 `cfg.k_last_valid`**，以防越界读写 DDR。 |
 | **2. 片上预分配地址空间** | `spec.l1_bufs["a" / "out" / ...]`<br>`spec.acc_bank_id`（`0` 或 `1`）<br>`spec.agu_slots`（元组 `0..7`） | • `L1` 行地址：`0x0000 .. 0x1FFF`（256 KB，每行 `32 B`），直接取 `sl.base_line`，双缓冲 Pong 基址为 `sl.base_line ^ sl.pp_xor`<br>• `ACC` 地址：`0 -> 0xC000`，`1 -> 0xC800`<br>• `@AGU` 别名操作数：调 `agu_alias(slot)` 映射至 `0xEF00 + slot`<br>• 标量寄存器：`S0 = 0xF000`（硬连线只读 `0`），通用槽 `S4..S255 = 0xF004..0xF0FF` |
-| **3. 片外 DDR 基址与级联驻留标志** | `spec.ext_base_ids["a" / "out" / ...]`<br>`cfg.ext_offsets` / `cfg.ext_strides_b`<br>`cfg.a_in_l1` / `cfg.out_to_ddr` | • `EXT_BASE` 约定：`0`=权重段、`1`=中间激活池、`4/7`=用户输入、`5`=用户输出、`6`=只读常量/LUT<br>• **级联守则**：若 `cfg.a_in_l1 == True`，输入已由前层留在 `l1_bufs["a"]`，**必须跳过 `TMA_LOAD_2D`**；若 `cfg.out_to_ddr == False`，结果留驻 L1 供后层直读，**必须跳过末尾 `TMA_STORE_2D`**。 |
+| **3. 片外 DDR 基址与级联驻留标志** | `spec.ext_base_ids["a" / "b" / "out" / ...]`<br>`cfg.ext_offsets` / `cfg.ext_strides_b`<br>`cfg.a_in_l1` / `cfg.b_in_l1` / `cfg.out_to_ddr` | • `EXT_BASE` 约定：`0`=权重段、`1`=中间激活池、`4/7`=用户输入、`5`=用户输出、`6`=只读常量/LUT<br>• **驻留守则**：若 `cfg.a_in_l1 == True`（L1 级联或 `A-stationary "MN"` 复用）跳过 `LD_A`；若 `cfg.b_in_l1 == True`（`B-stationary "NM"` 权重常驻复用）跳过 `LD_B`；若 `cfg.out_to_ddr == False` 跳过末尾 `TMA_STORE_2D`。 |
 | **4. 块内私有同步事件槽** | `cfg.events` 字典（槽号 `0..15`） | • 矩阵类算子默认用槽 `0..4`（`tma_to_mxu=0, mxu_to_tma=1, mxu_to_ppu=2, ppu_to_st=3, tma_to_ppu=4`）<br>• 向量类算子默认用槽 `5, 13`（`tma_to_vec=5, vec_to_st=13`）<br>• **红线**：严禁私自占用 `6..12, 14`（专供 `3.2c` 跨 Tile 调度器注入跨块同步），且块内每个槽必须满足动态 `#SET == #WAIT`！ |
 
 ---
@@ -208,7 +208,7 @@ KERNEL_REGISTRY: Dict[str, MicroKernelTemplate] = {
 | :--- | :---: | :--- | :--- |
 | **`E_KRN_UNSUPPORTED_OP`** | `3.1` 路由 | `spec.op_kind` 未在 `KERNEL_REGISTRY` 注册，或与模板类 `self.op_kind` 不一致 | 检查 `sw/kernels/registry.py` 是否已登记该 `op_kind`，确认拼写与 `TileSpec.op_kind` 完全一致。 |
 | **`E_KRN_DTYPE_UNSUPPORTED`** | `3.1` 基类 | Iter-1 P1 下 `act_dtype / wgt_dtype / out_dtype` 非 `"INT8"` | Iter-1 硬件通路锁定纯 `INT8` 输入输出；`INT4 / FP16 / BF16` 须在 Iter-2A/2B 对应 SKU 能力位开启后放行。 |
-| **`E_KRN_SHAPE_INVALID`** | `3.1` 基类/子类 | 分块维度 `<= 0`、`m_valid > m_tile`、`n_valid > n_tile`、`k_last_valid > k_tile` 或 `a_in_l1=True` 时 `k_chunks != 1` | 确保有效尾块尺寸落在 `[1, *_tile]` 闭区间内；当上游激活直接驻留 L1 级联时，整条 $K$ 维已在片上，不可再切多块 `k_chunks > 1`。 |
+| **`E_KRN_SHAPE_INVALID`** | `3.1` 基类/子类 | 分块维度 `<= 0`、`m_valid > m_tile`、`n_valid > n_tile`、`k_last_valid > k_tile`，或 `a_in_l1=True` / `b_in_l1=True` 时 `k_chunks != 1` | 确保有效尾块尺寸落在 `[1, *_tile]` 闭区间内；当左矩阵 `A` 或右矩阵 `B` 已片上常驻复用时，整条 $K$ 维已在 L1 内，不可再切多块 `k_chunks > 1`。 |
 | **`E_KRN_ACC_OOB`** | `3.1` 基类 | `acc_bank_id` 非 `0/1`，或 $\lceil M_t/16 \rceil \times \lceil N_t/16 \rceil \times 1024 > 16384$ | 单个 `ACC` Bank 物理容量硬顶 `16 KB`（最多 `16` 个 `16×16` INT32 微块，如 `64×64` 或 `32×128`），调小 `M_t` 或 `N_t`。 |
 | **`E_KRN_L1_OOB_OR_OVERLAP`** | `3.1` 基类 | `pp_xor` 非 2 的幂、`base_line & pp_xor != 0`、区间跨越 `pp_xor` 进位位、Ping/Pong 区间重叠或超出 `sku_l1_kb` | 双缓冲基址必须按 `2 * pp_xor` 对齐且 `pp_xor >= next_pow2(line_count)`；检查所有 `L1Slice.ranges()` 是否相交。 |
 | **`E_KRN_L1_SIZE_SHORT`** | `3.1` 子类 | 某 `L1Slice.line_count` 小于该张量规范布局所需的最小 32B 行数 | 按规范公式补足行数：GEMM `a` 需 `M_tiles*16*ceil(K_tiles*8/32)` 行、分形 `b` 需 `K_tiles*N_tiles*4` 行、`bias` 需 `2*N_tiles` 行。 |
@@ -295,7 +295,7 @@ KERNEL_REGISTRY: Dict[str, MicroKernelTemplate] = {
 | | `k_step_ext_a_b / k_step_ext_b_b` | `int` (Bytes) | 沿 $K$ 维每推进 1 个 K-Chunk 时，`A` 的字节步长（`K_t`）与分形 `B` 的字节步长（`K_tiles * N_tiles * 128`） |
 | | `quant_cfg / postop_cfg` | `QuantCsrParams` / `PostOpCsrParams` | 强类型定点缩放参数（`gran, shift_amt, scale_or_l1, zp_or_l1`）与后处理参数（`round_mode, act_type, clamp_min/max`） |
 | | `events` | `Dict[str, int]` (`0..15`) | 顶层 `EventBudget` 的字典落地形态（见表 3-3 正交事件分区） |
-| | `a_in_l1 / bias_in_l1 / res_in_l1 / quant_l1_loaded / out_to_ddr` | `bool` | L1 级联与常驻控制位：控制是否跳过片外 `TMA_LOAD_2D` 或末尾 `TMA_STORE_2D` |
+| | `a_in_l1 / b_in_l1 / bias_in_l1 / res_in_l1 / quant_l1_loaded / out_to_ddr` | `bool` | L1 级联与算子内驻留控制位：分别控制跳过片外 `LD_A`、`LD_B`（`B-stationary` 权重常驻）、`LD_Bias`、`LD_Res`、`LD_Scale/ZP` 或末尾 `TMA_STORE_2D` |
 | | `act_zp / relu_zp / k_loop_lvl / vec_loop_lvl` | `int` | TMA 补零填充值 `act_zp`、独立 ReLU 零点阈值 `relu_zp`（`-128..127`）及硬件循环嵌套层号（`0..3`） |
 | **`KernelOp`**<br>(`sw/kernels/base.py`) | `mnemonic, flags, dst, src0, src1, imm48, csr_id, comment` | 符号指令不可变对象 | `3.1 -> 3.2c` 唯一交付载体：普通指令填 `flags` 与三个 16-bit 操作数 `dst/src0/src1`；`CFG_SETI` 填 `csr_id` 与 48-bit `imm48` |
 
