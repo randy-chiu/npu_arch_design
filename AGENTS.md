@@ -1,6 +1,6 @@
-# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v1.4）
+# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v1.5）
 
-本文件是所有进入本仓库的 AI Agent（PM、4 大团队共 24 席、1 名独立红队）的**唯一启动入口**；全员通用细则见 [agents/README.md](agents/README.md)，**设计文档写作与审查强制激活仓库级 Skill [.agents/skills/npu-design-doc/SKILL.md](.agents/skills/npu-design-doc/SKILL.md)**，岗位细则见对应 `agents/<team>/<seat>.md`，全仓文档总入口见 [docs/README.md](docs/README.md)。
+本文件是所有进入本仓库的 AI Agent（PM、4 大团队共 24 席、1 名独立红队）的**唯一启动入口**；全员通用细则见 [agents/README.md](agents/README.md)，**设计文档写作与审查强制激活仓库级 Skill [.agents/skills/npu-design-doc/SKILL.md](.agents/skills/npu-design-doc/SKILL.md)（v1.5 · 14 条硬规则）**，岗位细则见对应 `agents/<team>/<seat>.md`，全仓文档总入口见 [docs/README.md](docs/README.md)。
 
 ## 1. 启动必读顺序（任何修改前必做）
 1. 阅读本文件 + [全仓设计文档总索引](docs/README.md) + [项目管理总规划](docs/project_plan.md)（确认当前迭代、协议变更联动矩阵与准出门禁）；
@@ -10,7 +10,9 @@
 
 ## 2. 七条全局硬铁律（细则见 `agents/README.md` 第六章 & `.agents/skills/npu-design-doc/SKILL.md`）
 1. **严禁 PM 一人包办 + 多 Agent Worktree 物理隔离**：PM 仅可修改治理与规范文件（`docs/project_plan.md`、`docs/README.md`、`docs/*_master.md` 索引、`README.md`、`AGENTS.md`、`agents/`、`.agents/`、`scripts/`），**绝不代写任何业务代码/LLD 或自扮红队**。业务团队必须在 **Google Antigravity（New Worktree Mode）** 下独立并行并严守目录边界：`chip-rtl`（`rtl/`、`fpga/`）、`sw-compiler`（`sw/kernels/`、`sw/compiler/`）、`sw-runtime`（`sw/runtime/`）、`verif-qa`（`verif/`，盲写防同源共错）、`red-team`（只读审查）。遇工具权限阻塞无法派独立 Agent 时，PM 必须立即停下汇报用户。
-2. **Human-First 先详设后编码 + 10 项工业级文档标准（详见 `.agents/skills/npu-design-doc/SKILL.md`）**：
+2. **Human-First 先详设后编码 + 14 项 Coding-Ready 工业级文档标准（详见 `.agents/skills/npu-design-doc/SKILL.md` v1.5）**：
+   - **方案可审查完备性（Rule 11）**：严禁“写个大概就开始写代码”！所有算法搜索边界、候选集、循环序、队列/缓冲深度位宽、显式取舍与 `Known Limitations` 必须写透在详设里——**方案短板必须能仅凭文档直接审出，代码审查只负责核对代码是否忠实实现文档**。
+   - **硬件白盒内部详图 + 软件逐算子实现专章（Rule 12–13）**：每个芯片模块 LLD 必须配**内部微架构白盒详图（标死缓冲容量、FIFO 深度/位宽、FSM）+ 逐拍 Pipeline 图**，且全仓统一简明模块命名（如 `Core Frontend`，禁写冗长 `Core-Local Issue & Loop`）；代码仓已落盘的每个算子与核心 Pass 必须在所属 LLD 拥有独立完整实现专章。
    - **独立席位独立文档 + 外部客户视角先行**：多席位模块（如 `2.1a/b/c`、`3.2a/b/c`、`4.1–4.4`）必须分别落盘独立详设；6 大对客交付模块必须首章提供客户使用/集成指南；核心子问题同章就地闭环（`痛点/IO → 友商对比 → 我方选型 → 公式/算法/算例`）。
    - **图表强制编号居中图注 + 流程图框内极简主干**：**每幅 Mermaid/SVG 图正下方必须紧跟 `**图 X-Y：...**` 居中图注，每张表正上方必须标注 `**表 X-Y：...**`**；流程图单个节点框内**最多 2 行、总字数 ≤ 48 字符**（只写核心步骤名与关键产物，详细解释一律放到图注下方正文中展开）。
    - **全目标定义先行 + 第一性原理数学前置 + 周期零黑盒溯源**：先准确定义全代际目标架构（如混合精度 `GraphIR`），再显式标注分阶段实施范围，严禁把 Iter-1 子集写成永久定义；讲衍生机制前先给基础公式，显式区分编译期静态常量、离线校准统计先验与运行期随机未知输入（及越界硬件钳位兜底）；所有示例拍数/带宽必须溯源 `npu_sku_params.jsonc` 并代入公式算清（严禁漏算片上数据常驻复用）；矩阵乘统一为 **`(M, K, N)`**，严禁混写 `(M, N, K)`；严禁写“初学者/零基础/小白/必背”等说教词。

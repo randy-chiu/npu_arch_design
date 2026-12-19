@@ -78,29 +78,19 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 | `0x8–0x9` | **`VEC / VEC_EXT`（15 条）**：算术/比较选择/转换量化/重排 + `VEC_REDUCE`/`VEC_TOPK`/`VEC_SFU` | P1: 8 / P2: +6 / P3: +1 | 席位 6 `Vector & SFU` |
 | — | **片上存储与互连底座（四层寄存器 L1/ACC/LUT/S/AGU/CSR）** | P1–P3 | 席位 7 `L1 Crossbar` & 席位 2 `Core Frontend` |
 
-#### （2）7 大硬件子模块 Level 2 MAS 骨架（`待 Iter-1 冻结 Pinlist 并填充详设`）
+#### （2）7 大硬件子模块已冻结微架构核心参数总表（内部白盒详图与逐拍流水线直达各分册 LLD）
 
-1. **席位 1 · `Global CSU`（`rtl/global_csu/`）**：
-   - *职责与接口*：唯一对外控制面桥梁（AXI4-Lite Slave + 1-bit `irq_out`）；维护 48-bit DDR 基址表与只读自发现寄存器（`CSU_ISA_VER / CSU_CAP_MASK / CSU_SKU_GEOM`）；向 1×~4× 核分发命令流、汇聚 `BARRIER` 与 `HALT`、实现异常排空与看门狗。
-   - *待补齐 MAS 项*：MMIO 精确偏移表、多核 `sync_group_id` 派发 FSM、WDT 与异常排空时序、PERF 快照机制。
-2. **席位 2 · `Core Frontend`（`rtl/core_frontend/`）**：
-   - *职责与接口*：**默认 4 KB**（可配 8 KB）取指 FIFO + 64-bit 定长译码（非法/保留位非零触发 `IRQ_ILLEGAL_INSN`）；4 级 HW Loop（`cnt==0` 硬件跳过）；`S0..S255`（1 KB Compiled RF 宏）、`@AGU0..7`（`eff_addr = base_acc ^ (pp_phase ? pp_xor : 0)`）、6-bit 分组 48b Shadow CSR；5 管道按值快照 FIFO；16×4b Event Scoreboard（满 15 反压置位 `EVENT_OVF`）。
-   - *待补齐 MAS 项*：5 管道快照 FIFO 精确位宽/深度、`PIPE_ISSUE(7)` 写回 `S` 寄存器 Hazard 互锁、4 级 Loop 栈溢出保护 FSM。
-3. **席位 3 · `TMA_LD` & `TMA_ST`（`rtl/tma/`）**：
-   - *职责与接口*：全双工独立读写通道 + AXI4 Outstanding=16 追踪；随路 `TMA_LOAD_IM2COL`（无除法器 `(oh, ow)` 滚动地址 + 自动 `pad_val`）；`TMA_KV_APPEND`（发射拍同步自增 `S[seq_pos]` 消 RAW）；`TMA_COPY_L1` / `TMA_TRANSPOSE` / `TMA_RESIZE`。
-   - *待补齐 MAS 项*：AXI4 4KB 拆包与非对齐拼接引擎、Im2Col 坐标滚动 FSM、`IRQ_L1_OOB` 越界检测与 LUT 路由。
-4. **席位 4 · `MXU`（`rtl/mxu/`）**：
-   - *职责与接口*：参数化 `M0×K0×N0 = 16×8×16`（支持 `PHYS_K0=2/4/8`）脉动阵列 + **默认各 2 KB**（可配 4 KB）`IBUF_A/B` Skew FIFO；入口随路 W4A8 分组反量化（`g=32/64/128`）；原生 `M=1` 折叠 GEMV（`gemv_fold_en=1`）；双 Bank `ACC`（`0xC000/0xC800`, 512b, `acc_en=0` 自动清零）。
-   - *待补齐 MAS 项*：W4A8 解包与 Scale/ZP 时序对齐、`gemv_fold_en` 复用 Mux、双 Bank `ACC` 读写仲裁与 FP32/INT32 累加流水划分。
-5. **席位 5 · `PPU`（`rtl/ppu/`）**：
-   - *职责与接口*：紧接 `ACC` 的单遍 3 级融合流水（`PPU_STORE`：Bias → Per-Tensor/Ch/Grp 量化 → 激活/截断 → 可选 L1 残差累加 → 写回 L1）与 FlashAttention 原地缩放（`ACC_RESCALE`）。
-   - *待补齐 MAS 项*：RNE/RTZ 舍入与饱和截断电路、残差源 L1 读端口反压 FIFO、`ACC_RESCALE` 原地读写节拍图。
-6. **席位 6 · `Vector & SFU`（`rtl/vector/`）**：
-   - *职责与接口*：**默认 16-lane**（参数化可配 32-lane）SIMD ALU（操作数落入 `S0..S255` 自动退化 1-lane 标量）；专用谓词 `V_MASK`（仅 `VEC_CMP` 写、`VEC_SEL` 读）；FP32 树形归约 `VEC_REDUCE`；PWL 超越函数 `VEC_SFU` + 8 组 `LUT_SRAM`（`0xE000–0xEEFF`）。
-   - *待补齐 MAS 项*：FP16/FP32/INT8 共享算术数据通路、`VEC_PERM` 奇偶交叉开关、SFU 分段多项式系数与 ULP 误差表。
-7. **席位 7 · `L1 Crossbar`（`rtl/l1_xbar/`）**：
-   - *职责与接口*：**默认 256 KB**（参数化可配 512 KB，ISA 上限 1.5 MB）32B/Line 统一多 Bank 存储（16 Banks = 4×4 Bank Groups，聚合带宽 ≥1024 b/cyc）；5 管道并发 Crossbar 仲裁与公平反压；预留 `0xD000–0xDFFF` 供 Gen-2 Shared L2/NoC 扩展。
-   - *待补齐 MAS 项*：Bank 交织映射位（与编译器 `l1_allocator.py` 严格一致）、Crossbar 端口优先级表、SRAM 宏封装接口。
+**表 1-3：7 大硬件子模块内部缓冲/队列深度、状态机与白盒详图索引表（`Iter-1` 实测冻结基线）**
+
+| 席位与硬件子模块 | 核心内部存储 / 队列容量与位宽 | 主控 FSM 与流水线特性 | 详细内部白盒详图与逐拍时序入口 |
+| :--- | :--- | :--- | :--- |
+| **席位 1 · `Global CSU`**<br>(`rtl/global_csu/`) | `EXT_BASE[0..7]`（`8×48b`）、`64b` 周期 + `5×32b` 管道忙 PMU、`WDT` 计数器、`32b` AXI4-Lite 从口 | 6 态控制与两阶段排空 FSM（`ST_IDLE/RUN/HALT/FAULT/FAULT_DRAIN/RESET_DRAIN`），排空期对外伪装 `RUN` 防页释放踩脏 | [2.1a_frontend_csu_lld.md](../rtl/docs/2.1a_frontend_csu_lld.md)（第二章） |
+| **席位 2 · `Core Frontend`**<br>(`rtl/core_frontend/`) | **`InstBuf`: `512×64b` = `4 KB` 无复位 `1RW` 同步 BRAM**；4 级 Loop 栈；8 槽 `@AGU0..7`；`Scalar RF` `256×32b` (`1 KB`)；**5 条深度为 `8` 的按值快照命令 FIFO**（`LD 8×184b` / `ST 8×138b` / `MXU 8×118b` / `PPU 8×244b` / `VEC 8×127b`）；`16×4b` 事件计分板 | 6 态取指/重填 FSM + `pc_next` 组合前瞻预取实现 `1.0 IPC` 零气泡循环跳转；支持 `>512` 条跨窗重填与队头本地 `WAIT/SET_EVENT` 闭环 | [2.1a_frontend_csu_lld.md](../rtl/docs/2.1a_frontend_csu_lld.md)（第三~五章） |
+| **席位 3 · `TMA_LD & TMA_ST`**<br>(`rtl/tma/`) | 3 颗纯组合 `axi4_4kb_splitter`；`LD` / `ST` 各配 **`512-bit (64 B)` 双行移位拼装缓冲**；`AR/AW` 独立 Outstanding 追踪（上限 `16`）；`RID[3]` 静态读响应路由 | 全双工 `IFETCH / TMA_LD / TMA_ST / TMA_COPY_L1` 四子引擎；任意 1B 非对齐起址 + 行尾 `zpad` + `WSTRB` 裁边 + `ld_discard_mode` 防 `SLVERR` 死锁 | [2.1b_tma_l1xbar_lld.md](../rtl/docs/2.1b_tma_l1xbar_lld.md)（第二~三章） |
+| **席位 4 · `MXU` & `ACC`**<br>(`rtl/mxu/`) | **`IBUF_A`: `64×256b = 2 KB` 条带缓冲**；**`IBUF_B`: `2×1024b (2×128 B)` 乒乓缓冲**；`16×PHYS_K0×16` 归约树（`K0=8/4/2`）；**`2×1 KB` 热累加器 `acc_reg0/1`**；**`2×256×512b = 32 KB` 双 Bank 单口 `ACC` SRAM** | 6 态主控 FSM（`IDLE/CHK_BOUNDS/FILL_A/PRELOAD_ACC/COMPUTE/DRAIN_WAIT`）+ 后台 `IBUF_B` 预取与 `16` 拍 `ACC` 刷回重叠；`Iter-2A` 推进 `OPT-I2-01..06` 全流水化 | [2.1c_mxu_ppu_vec_lld.md](../rtl/docs/2.1c_mxu_ppu_vec_lld.md)（第二~三章） |
+| **席位 5 · `PPU`**<br>(`rtl/ppu/`) | `256-Ch` 参数缓冲（`Bias 256×32b` + `Scale/ZP`）；`512-bit` `ACC` 异 Bank 专用读口；`16 B` 半行 `WSTRB` 写口 | `64-bit` 中间精度五级融合出站（`Bias → Scale/RNE/RTZ+ZP → Act → ResAdd → Sat`）；Iter-1 `4 cyc/row` 功能态 → Iter-2A 满血 `1 cyc/row` 三级全流水 | [2.1c_mxu_ppu_vec_lld.md](../rtl/docs/2.1c_mxu_ppu_vec_lld.md)（第四章） |
+| **席位 6 · `Vector & SFU`**<br>(`rtl/vector/`) | `16-Lane` INT8 / `8-Lane` INT32 SIMD 数据通路（复用 `1-Lane` 32b 标量 ALU）；Iter-2B 增配 `4 KB LUT_SRAM` (`0xE000–0xEEFF`) 与 `V_MASK` | 地址窗口自动切换 `L1` SIMD 与 `S0..S255` 标量模式；支持 `row_bcast_en` 行广播与逐字节尾块 `WSTRB` 保护 | [2.1c_mxu_ppu_vec_lld.md](../rtl/docs/2.1c_mxu_ppu_vec_lld.md)（第五章） |
+| **席位 7 · `L1 Crossbar`**<br>(`rtl/l1_xbar/`) | **`256 KB`（`8,192×32 B`）= `4 BG × 4 Bank × 16 KB` 单口同步 SRAM**；9 主端口（`M0..M8`，聚合峰值 `512 B/cyc`） | 前置组合 `L1_OOB`（`>=0x2000`）硬封锁 + 16 路 Per-Bank 无饥饿 RR 仲裁 + `M3/M4` `4-Line (128 B)` 原子全赢授权 | [2.1b_tma_l1xbar_lld.md](../rtl/docs/2.1b_tma_l1xbar_lld.md)（第四章） |
 
 > **存储搬运硬件实现边界**：`DDR ↔ L1`（显式 `TMA_LD/ST`）、`L1 → IBUF_A/B → 阵列`（`MXU` 内部硬件自动预取，不暴露 ISA 指令）与 `ACC → L1`（显式 `PPU_STORE` 融合写回）的权威微架构契约定义见 [架构总设计 2.4 节](architecture_rationale_4t_20t.md#24-核心结论三大权威产出微架构框图--4t20t-芯片规格总表--isa-v10)，7 席 RTL 必须严格遵循。
 

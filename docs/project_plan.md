@@ -426,6 +426,17 @@ xychart-beta
 | **`BUG-COMP-03`** | **P1** | `csr_optimizer.py` | Iter-1 v1.3 `3.2` 白盒单测 | Pass A LICM 未检查循环内写之前是否存在同 CSR 消费者便提前外提；Pass B 在 `cnt==0 / dyn_sreg_cnt` 可跳过循环出口未失效 `loop_kills` → 补齐 `_csr_may_be_read_by` 守卫与出口 shadow 失效 | `5f520b3` · `test_32c_codegen_gates_whitebox.py` |
 | **`BUG-COMP-04`** | **P2** | `isa_spec.py` | Iter-1 v1.3 `3.2` 白盒单测 | `_FLAGS_LAYOUTS` 与 `_STATIC_RSVD_MASKS` 仅录入了 Iter-1 19 条指令，缺 20 条 P2/P3 位域 → 按 `npu_isa_v1.md` 补齐全量 39 条定义 | `5f520b3` · `test_32c_codegen_gates_whitebox.py` (39/39 往返) |
 
+### 5.4 Pre-Iter-2A 待拍板架构遗留决策台账（Open Architectural Decisions）
+
+以下在 Iter-1 深度复盘中暴露的架构边界与性能优化议题，已按“双轨不插队 + Iter Gate 人类拍板”原则正式建档，**必须在启动 `Iter-2A` 编码前由用户与架构团队联合评审裁决**：
+
+**表 5-8：Pre-Iter-2A 待拍板架构遗留决策与优化跟踪表**
+
+| 编号 | 议题与涉及模块 | 核心痛点与备选路径对比 | 当前临时基线 | 决策门禁与责任席位 |
+| :---: | :--- | :--- | :--- | :--- |
+| **`DEC-I2-KRN-SCHED-BOUNDARY`** | **`3.1` 算子库 vs `3.2b` 调度器职责边界与耦合取舍** | • **路径 A（CUTLASS / Ascend C 宏块模板流派 · 当前模式）**：`3.1` 微核管单个输出宏块全流水（`TMA_LD + K 循环双缓冲 + MXU + PPU + TMA_ST`），通过 `TileSpec` 的 `k_chunks / a_in_l1 / b_in_l1 / out_to_ddr` 与 `3.2b` 协同；优点是 K 维双缓冲与未来 FlashAttention 内循环高内聚高 MFU，缺点是每增一种片上复用策略（如 `B-Stationary` 的 `b_in_l1`）需跨模块协同改 `TileSpec` 与 `3.1`。<br>• **路径 B（TVM TensorIR / MLIR 纯片上计算流派）**：把 `TMA_LD/ST` 与 `K` 循环双缓冲全部上收 `3.2b` 调度器，`3.1` 瘦身为只认 L1/ACC 的纯片上计算微核，彻底消除 `*_in_l1` 耦合；优点是算子作者 100% 不感知 Schedule，缺点是 `3.2b` 需通用合成 `k_chunks=1/2/≥3` 与 FlashAttention 双 `ACC` 特殊流水。 | 暂沿用**路径 A**，且已在 `3.1` / `3.2b` 详设中白纸黑字写明全部耦合契约 | **Iter-2A 启动前必审拍板**（用户拍板 · `1.3` + `3.1` + `3.2b` 联合出具 Conv2D / FlashAttn 双路径样例对比） |
+| **`OPT-I2-L1-XBG`** | **`3.2b` 跨 BG 乒乓消除 `BG1` `8.32%` 单口争用** | 全流水 `PRESET_ITER1_VERILATOR` 下，`256×512×256` 同 BG 乒乓（`B_slot0/1` 同处 `BG1`）使 `MXU(0.94) + TMA_LD(0.25) = 1.19 > 1.0 req/bank/cyc`，产生 `8.32%` 同 BG 争用；在 `Aux` 轻量层将 `B_slot1` 映射到空闲 `BG3` 可使争用归 `0%`。 | Iter-1 保持 `BG0/1/2/3` 固定语义映射（`RTL_CALIBRATED` 下争用 `0%`） | Iter-2A 随 `OPT-I2-01..06` RTL 全流水化一并排期落地（`3.2b` + `4.3`） |
+
 ---
 
 ## 六、 架构持续演进机制与未来扩展路线（双轨并行，不阻塞 Gen-1 主线）

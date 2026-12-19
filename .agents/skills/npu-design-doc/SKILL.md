@@ -6,13 +6,13 @@ description: >-
   any Markdown design document under docs/, rtl/docs/, fpga/, sw/*/docs/, or verif/.
 ---
 
-# Edge-AI NPU 工业级设计文档写作与审查规范（v1.4）
+# Edge-AI NPU 工业级设计文档写作与审查规范（v1.5）
 
 本 Skill 沉淀自项目多轮人类架构师走查复盘，是全仓撰写与审查 `HLD / LLD / MAS` 设计文档的强制执行标准，并与 `scripts/render_docs_html.py` 及 `scripts/check_workflow.py` 自动化静态门禁严格绑定。
 
 ---
 
-## 一、 十一条核心完备性与表达铁律
+## 一、 十四条核心完备性与表达铁律（Rule 0 – Rule 13）
 
 ### 0. 全目标架构定义先行、分阶段实施显式标注（Full-Target First, Phased Delivery Scoped）
 - **严禁把“当前迭代（如 Iter-1）只实现了某子集”误写成“模块的永久架构定义”**！
@@ -81,3 +81,21 @@ description: >-
   /opt/homebrew/bin/python3 scripts/check_workflow.py
   ```
   确认 0 未解析表格、0 Mermaid 标签污染、0 缺失图注、0 臃肿流程图方框、0 断链。
+
+### 11. 方案可审查完备性与显式边界/局限清单（Design-First Reviewability & Explicit Bounds）
+- **核心铁律**：**方案是否有短板、是否最优，必须能仅凭设计文档直接审出来；代码审查只负责核查“代码是否忠实实现文档（实现 Bug）”，绝不允许用“先写个大概文档、再靠读源码挖方案短板”替代深度设计！**
+- **强制落地内容**：
+  1. **禁止模糊套话**：严禁用“枚举合法候选集 / 适当缓冲 / 通过调度算法择优”一笔带过；所有算法候选集上下界（如 `k_cands = (32..2048)`、`m/n_cands`）、循环遍历序（`MN` vs `NM`）、并发重叠粒度、仲裁策略与精确剪枝规则必须白纸黑字写透；
+  2. **强制设《设计边界、显式取舍与当前已知局限（Known Limitations & Non-Goals）》小节/表**：主动列出本阶段刻意未做的优化、当前存在的已知性能/并发短板（例如 `Iter-1` 非流水 FSM 或同 BG 乒乓 `8.32%` 争用 `OPT-I2-L1-XBG`）及跨模块耦合点，让人类架构师在编码前就能一眼把关拍板。
+
+### 12. 硬件微架构内部白盒详图、逐拍流水线与简洁统一命名铁律（Hardware Internal White-Box & Pipeline Rule）
+- **禁止“黑盒连线图 + 泛泛描述”代替硬件详设**：每份芯片硬件子模块 LLD/MAS（`2.1a / 2.1b / 2.1c / 2.2`）必须包含：
+  1. **模块内部微架构白盒详图（Internal Block Diagram）** + **物理存储/队列容量深度位宽总表**：必须标清每块片上缓冲与队列的精确容量、位宽、深度与实现介质（例如 `InstBuf: 512×64b = 4 KB 1RW BRAM`、`5×8` 命令快照 FIFO 及各管线位宽 `184b / 138b / 118b / 244b / 127b`、`IBUF_A: 64×256b = 2 KB`、`IBUF_B: 2×1024b`、`ACC: 2×256×512b = 32 KB`、`512b` TMA 移位缓冲、`AXI Outstanding = 16`、`PPU 256-Ch` 参数缓冲等）；
+  2. **主控状态机（FSM）完整状态与精确跳转条件**；
+  3. **核心数据通路逐拍流水时序图（Cycle-Accurate Pipeline Diagram）**：例如 `L1 (BG0/BG1) → L0 (IBUF_A/IBUF_B) → 16×PHYS_K0×16 MAC 归约树 → 热寄存器 acc_reg0/1 → 单口 ACC SRAM` 每一拍谁在搬、谁在算、谁在刷回，并诚实标明当前迭代 FSM 与下代全流水目标的逐拍差异；
+  4. **模块命名简洁统一规范**：全仓架构图、SVG 与文档统一使用简明工业术语（如核内前端统一称 **`Core Frontend`**，严禁混用冗长拼接名如 `Core-Local Issue & Loop`）。
+
+### 13. 软件/算子“逐组件、逐算子完整实现专章”铁律（Per-Operator / Per-Pass Coding-Ready Catalog）
+- **代码仓里已落盘的每一个算子与每一个核心 Pass，都必须在所属 LLD 中拥有一一对应的独立完整实现专章/专节**（严禁“代码已经实现了 4 个算子，文档里只写通用框架或把 3 个算子挤成几行摘要”）：
+  - 每个算子专节必须自包含：**① 位精确数学语义与边界定义 → ② 片上 L1/ACC 布局与 `TileSpec` 字段映射 → ③ 完整指令发射模板/全分支控制流（如 `k_chunks=1/2/≥3`、尾块剥离、`*_in_l1` 常驻开关、行循环 `@AGU`） → ④ 跨管道事件同步图与退场归零证明 → ⑤ 尾块保护与闭式周期公式**；
+  - 凡涉及跨模块契约耦合（如 `3.1` 算子库与 `3.2b` 调度器通过 `TileSpec` 的分工边界），必须在详设中以对照表把“谁管什么、有哪些耦合开关”交代彻底。

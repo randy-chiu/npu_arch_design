@@ -82,7 +82,7 @@ Parent Doc: [端侧 AI NPU 芯片与硬件总设计文档](chip_design_master.md
 ### OPT-04｜极简控制面 → `1× Global CSU` + 核内 4 级硬件 Loop（去 SU 标量微核）
 
 - **触发场景**：4T 单核到 20T 四核扩展时，若每个 NPU Core内都像云端大芯片一样内置一个完整标量 CPU（SU），控制面面积、I-Cache 和功耗占比会在端侧急剧放大。
-- **优化设计**：全芯片仅保留 1 份 **`Global CSU`**（负责 Host MMIO、40/48-bit 基址表、多核分发与 `CLUSTER_BARRIER`）；每个 NPU Core内只留极轻量的 `Core-Local Issue & 4-Level HW Loop` 状态机，专门服务矩阵/向量的规则嵌套循环（`M/N/K/Batch`）。
+- **优化设计**：全芯片仅保留 1 份 **`Global CSU`**（负责 Host MMIO、40/48-bit 基址表、多核分发与 `CLUSTER_BARRIER`）；每个 NPU Core 内只留极轻量的 **`Core Frontend`**（含 `512×64b` 同步取指缓冲、4 级硬件 Loop、8 槽 `@AGU`、5×8 快照 FIFO 与 `16×4b` 事件计分板），专门服务矩阵/向量的规则嵌套循环（`M/N/K/Batch`）。
 - **软件协同代价**：所有不规则控制流、动态 Shape 计算与复杂地址偏移全部前移至 Host CPU Runtime 或 NPU Compiler 静态展开。
 - **当前结论（`Adopt`）**：锁定为家族架构常量。
 

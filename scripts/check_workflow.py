@@ -130,6 +130,10 @@ def check_human_first_lld_quality(targets: set[str], errors: list[str]) -> None:
                 errors.append(
                     f"Tone Gate (AGENTS.md Rule 2): '{rel}' contains forbidden condescending term {bw!r}."
                 )
+        if "Core-Local Issue" in full_text or "Core Local Issue" in full_text:
+            errors.append(
+                f"Naming Gate (npu-design-doc Skill Rule 12): '{rel}' uses verbose 'Core-Local Issue'; unify to concise 'Core Frontend'."
+            )
         m_mnk = bad_mnk_re.search(full_text)
         if m_mnk:
             errors.append(

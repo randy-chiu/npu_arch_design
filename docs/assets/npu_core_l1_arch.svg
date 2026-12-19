@@ -107,10 +107,10 @@
   <line x1="752" y1="168" x2="752" y2="239" stroke="#4F46E5" stroke-width="1.8" stroke-dasharray="5,3" marker-end="l l"/>
   <path d="M 752 179 L 960 179 L 960 191" fill="none" stroke="#818CF8" stroke-width="1.4" stroke-dasharray="4,3" marker-end="l l"/>
 
-  <!-- ==================== INSIDE NPU Core 0: TOP SLIM CORE-LOCAL ISSUE STRIP ==================== -->
+  <!-- ==================== INSIDE NPU Core 0: TOP SLIM CORE FRONTEND STRIP ==================== -->
   <rect x="244" y="282" width="1044" height="52" rx="8" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.4"/>
-  <text x="260" y="304" fill="#312E81" font-size="11.5" font-weight="700">Core-Local Issue &amp; Loop（核内轻量命令发射器）</text>
-  <text x="260" y="321" fill="#4338CA" font-size="9.6">指令流译码 · 多层零开销硬件循环 · 无核内通用标量微核 (SU)</text>
+  <text x="260" y="304" fill="#312E81" font-size="11.5" font-weight="700">Core Frontend（核内指令前端：InstBuf 4KB · 4-Loop · 8-@AGU）</text>
+  <text x="260" y="321" fill="#4338CA" font-size="9.6">512×64b 1RW BRAM · 5×8 快照 FIFO · 16×4b 事件计分板 · 无核内 SU</text>
 
   <rect x="656" y="292" width="98" height="32" rx="5" fill="#FFFFFF" stroke="#6366F1" stroke-width="1.1"/>
   <text x="705" y="312" fill="#312E81" font-size="10.2" font-weight="700" text-anchor="middle">TMA Queue</text>

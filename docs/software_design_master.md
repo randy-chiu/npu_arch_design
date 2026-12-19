@@ -32,7 +32,9 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 ## 一、 `3.1 NPU 算子库（1 席）`：Micro-Kernel 模板库与 `TileSpec` 落地设计
 
-> **模块独立详细设计（LLD）直达**：[3.1 NPU 算子微内核详设（sw/kernels/docs/p1_kernels_lld.md）](../sw/kernels/docs/p1_kernels_lld.md)
+> **模块独立详细设计（LLD）与已落地逐算子实现直达**：[3.1 NPU 算子微内核详设（sw/kernels/docs/p1_kernels_lld.md）](../sw/kernels/docs/p1_kernels_lld.md)  
+> - **已落地 4 大算子完整实现专节**：`gemm_int8`（第四章：`k_chunks=1/2/≥3` + K 尾块剥离 + `a_in_l1/b_in_l1` + `PPU_STORE` 融合）、`bias_add_int8` / `relu_int8` / `residual_add_int8`（第五章逐算子独立模板与事件流）。  
+> - **Pre-Iter-2A 遗留架构决策（`DEC-I2-KRN-SCHED-BOUNDARY`）**：当前沿用 CUTLASS/Ascend C 宏块模板边界（`3.1` 含单块 DMA+K 循环，`3.2b` 管外层空间切分与 `TileSpec` 驻留开关）；Iter-2A 启动前将结合 `Conv2D / FlashAttention` 正式评审是否转向 MLIR/TVM 纯片上计算边界（见 [`docs/project_plan.md`](project_plan.md#54-pre-iter-2a-待拍板架构遗留决策台账open-architectural-decisions) 表 5-8）。
 
 ### 1.1 职责与目标
 - **核心目标**：接收编译器中段（`3.2` 调度与 L1 规划子 Agent）下发的合法 **`TileSpec`** 参数，为视觉 CNN/ViT 与 3B–10B LLM 核心算子提供参数化、符号化的 **Micro-Kernel 调度模板**，在单 Tile 内榨干 5 条异步管道并发、L1 Ping/Pong 双缓冲与双 Bank `ACC` 重叠效率。
