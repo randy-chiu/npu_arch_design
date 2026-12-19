@@ -512,10 +512,10 @@ sequenceDiagram
     CSU-->>HAL: "7. 拉高 irq_out (ALL_DONE=0x01 或 FAULT=0x02..0x40)"
     HAL->>CSU: "8. 快照 IRQ_STATUS / CORE_STATUS(fault_pc) / COMP_CODE / PERF_CYCLE / PIPE_BUSY0..4"
     HAL->>CSU: "9. 单一所有权 RW1C: 写 CSU_IRQ_STATUS = irq_st (0x0010)"
-    alt "存在 FAULT 位 (bits[6:1] != 0) 或 wait_irq 超时"
+    alt 存在 FAULT 位 (bits[6:1] != 0) 或 wait_irq 超时
         HAL->>CSU: "10a. 写 CSU_SOFT_RESET=0x80000000 -> 轮询 STATE==IDLE(排空 AXI) -> 重写 IRQ_ENABLE=0x7F"
         HAL-->>APP: "返回 NPU_ERR_HW_FAULT(-4) 或 NPU_ERR_TIMEOUT(-5) + 精确 fault_pc"
-    else "正常完成 (ALL_DONE == 1)"
+    else 正常完成 (ALL_DONE == 1)
         HAL-->>APP: "10b. 返回 NPU_OK(0) + 完整 PMU 周期账本"
         APP->>HAL: "11. sync_cache(out_buf, INVALIDATE) [释放 submit_lock]"
     end

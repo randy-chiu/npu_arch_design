@@ -600,7 +600,7 @@ sequenceDiagram
     participant PPU as "Pipe 3: PPU"
     participant ST as "Pipe 1: TMA_ST"
 
-    Note over LD,MXU: "Prologue (预取 C0->Ping, C1->Pong; 启动 C0 计算)"
+    Note over LD,MXU: Prologue (预取 C0->Ping, C1->Pong · 启动 C0 计算)
     LD->>LD: "Load A0, B0 -> Ping"
     LD-->>MXU: "SET EVT[0] (+1 RAW, 计=1)"
     LD->>LD: "Load A1, B1 -> Pong"
@@ -609,7 +609,7 @@ sequenceDiagram
     MXU-->>LD: "SET EVT[1] (+1 WAR, 计=1)"
 
     Note over LD,MXU: "Steady LOOP (cnt = steady_cnt, @AGU 自动翻转 Ping/Pong)"
-    loop "i = 2 .. k_chunks - 1"
+    loop i = 2 .. k_chunks - 1
         LD->>LD: "WAIT EVT[1] (-1 WAR) + Load Ai, Bi -> @AGU_ld"
         LD-->>MXU: "SET EVT[0] (+1 RAW)"
         MXU->>MXU: "WAIT EVT[0] (-1 RAW) + MXU_GEMM C(i-1) (@AGU_mxu, acc_en=1)"

@@ -2,7 +2,7 @@
 
 [TOC]
 
-> **文档状态**：Iter-1 v1.4 冻结总览与跨模块接口真源（`2.1` 七模块并行 RTL + `2.2` SoC 顶层集成总入口 · 无代码倾倒重构版）  
+> **文档状态**：Iter-1 v1.5 冻结总览与跨模块接口真源（`2.1` 七模块并行 RTL + `2.2` SoC 顶层集成总入口 · 纯净工程设计契约版）  
 > **归属主设计文档**：[`docs/chip_design_master.md`](../../docs/chip_design_master.md)  
 > **上游锁定硬件单一真源（SSOT）**：  
 > - 指令集与寄存器编码：[`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) → `rtl/include/npu_isa_v1.svh`（`sha256: 8c353a80f6c30c89`）· [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md)  
@@ -20,8 +20,8 @@
 | 分册编号 | 归属席位 | 独立详细设计文档（点击直达） | 覆盖 RTL 模块与核心内容 |
 | :---: | :---: | :--- | :--- |
 | **总览（本篇）** | `2.1` + `2.2` | **[`rtl/docs/p1_mas_pinlist.md`](./p1_mas_pinlist.md)** | `NPU Core` 7 大模块全局拓扑、时钟/复位域、16-bit 统一片上地址空间、5 管道异步派单机制、`§2.1~§2.3` 冻结 ISA/CSR/L1 契约真源表与跨模块 `valid/ready` Pinlist 汇总 |
-| **分册 `2.1a`** | `2.1` 席位 1 & 2 | **[`rtl/docs/2.1a_frontend_csu_lld.md`](./2.1a_frontend_csu_lld.md)** | **`Global CSU` & `Core Frontend`**：MMIO 控制面、7 源 RW1C 中断与两阶段排空软复位（`BUG-RTL-01` 防死锁）、`512×64b` 无复位单口同步 BRAM `inst_mem`（省 `73.1%` 单元）与 1.0 IPC 预取、4 级 Loop、`@AGU0..7`、Shadow CSR 快照与 `16×4b` 事件计分板 |
-| **分册 `2.1b`** | `2.1` 席位 3 & 7 | **[`rtl/docs/2.1b_tma_l1xbar_lld.md`](./2.1b_tma_l1xbar_lld.md)** | **`TMA_LD/ST` & `L1 Crossbar`**：全双工 2D DMA、48-bit 寻址、AXI4 4KB 拆包器（`axi4_4kb_splitter`）、`TMA_COPY_L1` 1D/2D 搬运、多拍 `SLVERR` 丢弃排空状态机（`BUG-RTL-02` 根治）、`256 KB` 4-BG×4-Bank 单口 SRAM 零冲突证明与 9 主端口轮询 Crossbar |
+| **分册 `2.1a`** | `2.1` 席位 1 & 2 | **[`rtl/docs/2.1a_frontend_csu_lld.md`](./2.1a_frontend_csu_lld.md)** | **`Global CSU` & `Core Frontend`**：MMIO 控制面、7 源 RW1C 中断与两阶段排空软复位（`CSU→TMA drain_req` 组合封锁协议）、`512×64b` 无复位单口同步 BRAM `inst_mem`（省 `73.1%` 单元）与 1.0 IPC 预取、4 级 Loop、`@AGU0..7`、Shadow CSR 快照与 `16×4b` 事件计分板 |
+| **分册 `2.1b`** | `2.1` 席位 3 & 7 | **[`rtl/docs/2.1b_tma_l1xbar_lld.md`](./2.1b_tma_l1xbar_lld.md)** | **`TMA_LD/ST` & `L1 Crossbar`**：全双工 2D DMA、48-bit 寻址、AXI4 4KB 拆包器（`axi4_4kb_splitter`）、`TMA_COPY_L1` 1D/2D 搬运、多拍 `SLVERR` 丢弃排空状态机（`ld_discard_mode` 防死锁协议）、`256 KB` 4-BG×4-Bank 单口 SRAM 零冲突证明与 9 主端口轮询 Crossbar |
 | **分册 `2.1c`** | `2.1` 席位 4, 5 & 6 | **[`rtl/docs/2.1c_mxu_ppu_vec_lld.md`](./2.1c_mxu_ppu_vec_lld.md)** | **`MXU`、`PPU` & `Vector ALU`**：`M0×K0×N0 = 16×8×16` 分形矩阵引擎与 `PHYS_K0=8/4/2` 时分折叠、双热累加寄存器 + `32 KB` 双 Bank `ACC` 与 $T_{\text{MXU}}$ 闭式周期推导、`PPU` 单遍 3 级融合重量化/激活/残差流水线、16-Lane SIMD / 1-Lane 标量统一向量引擎 |
 | **分册 `2.2`** | `2.2` SoC & PPA | **[`rtl/docs/2.2_soc_integration_ppa_lld.md`](./2.2_soc_integration_ppa_lld.md)** | **SoC 顶层集成、CDC 与 ASIC PPA**：面向外部 SoC 客户的硬件 IP 集成用户指南、`npu_top / npu_kv260_top` 顶层互联、格雷码双时钟异步 FIFO（`async_fifo_gray`）以及 Yosys 0.71 综合审计（20 块 `$mem_v2` 宏推断与 `2,535 kGE / 301 KB` PPA 台账） |
 | **配套 `2.3`** | `2.3` FPGA 上板 | **[`fpga/kv260/kv260_bringup_lld.md`](../../fpga/kv260/kv260_bringup_lld.md)** | **Kria KV260 折叠实现与板级验证**：`PHYS_K0=2/4` Vivado BD、ZynqMP `S_AXI_HP0_FPD` 挂载、设备树 `uio_pdrv_genirq / udmabuf` 与实板 Bring-up 流程 |
@@ -55,7 +55,7 @@
 1. **单核内同步时钟域 + 边界集中式 CDC 隔离**：核内全部 7 大子模块（`global_csu`、`core_frontend`、`tma_top`、`mxu_top`、`ppu_top`、`vector_top`、`l1_xbar`）100% 运行在单一同步时钟 `clk_core` 下，彻底消除核内跨时钟域时序收敛风险。外部 `s_axil_*` 与 `m_axi_*` 运行在 `clk_axi` 域，仅在 `npu_top` 壳层通过 `ASYNC_AXI_CDC` 参数选择同频直连或经 `async_fifo_gray` 格雷码双时钟异步 FIFO 桥接；`rst_n` 异步输入经两级同步器（`ASYNC_REG = "TRUE"`）分别产生异步置位、同步释放的 `rst_core_n` 与 `rst_axi_n`。
 2. **标准 AMBA `valid/ready` 握手稳定性**：全芯片所有跨模块及外部总线接口均严格遵守“主端拉高 `valid` 后，在 `valid && ready` 同拍握手成功前，严禁撤回 `valid` 或变更 `payload`；且 `valid` 绝不组合依赖 `ready`”，从根源上杜绝组合逻辑环路。
 3. **无复位同步读 SRAM/BRAM 宏推断铁律**：片上全部大容量存储阵列——包括 `16 × 16 KB` L1 单口 SRAM、`2 × 16 KB` 双 Bank `ACC`、`2 × 1 KB` `IBUF_A/B`、**`4 KB`（`512×64b`）指令缓冲 `inst_mem`** 以及 `1 KB`（`256×32b`）标量寄存器堆 `S0..S255`——一律采用**无复位写 + 同步注册读（或分布式 LUTRAM 宏）**封装，确保 Yosys 综合 `0` 条 `Replacing memory ... with list of registers` 告警、Vivado 100% 映射硬件 BRAM/LUTRAM。
-4. **单一真源（SSOT）零魔数与异常实打 RTL 闭环**：全部 Opcode、Class、CSR 编号、MMIO 偏移与地址常量均由 `rtl/include/npu_isa_v1.svh` 与 `npu_sku_params.svh` 自动派生；全部 6 类硬件异常中断与两阶段排空软复位均在 Verilator RTL 与 `PV Model` 双端逐拍闭环验证。
+4. **单一真源（SSOT）零魔数与异常双端等价契约**：全部 Opcode、Class、CSR 编号、MMIO 偏移与地址常量均由 `rtl/include/npu_isa_v1.svh` 与 `npu_sku_params.svh` 自动派生；全部 6 类硬件异常中断与两阶段排空软复位严格遵守硬件 RTL 与架构参考模型（`PV Model`）逐拍等价契约。
 
 ### 0.3 `rtl/` 目录源码物理落盘清单
 
@@ -255,7 +255,7 @@ flowchart TB
 | :--- | :---: | :---: | :--- | :--- |
 | `core_start_valid` / `core_start_ready` | `CSU → Frontend` | `1 / 1` | 单拍启动脉冲 | Doorbell 对齐校验通过后拉高 1 拍，触发 `Frontend` 清零 `EVT / Loop / AGU / Shadow CSR(G1..G6)` 并启动取指 |
 | `core_cmd_base_addr` / `core_cmd_len_bytes` | `CSU → Frontend` | `48 / 32` | 启动后稳态保持 | 64B 对齐的 `.npub` 指令流 48-bit 物理首址与 8B 对齐的总字节长度 |
-| `core_stop_fetch`（接 `TMA.drain_req_i`） | `CSU → Frontend & TMA` | `1` | 同步排空封锁电平 | 在 `ST_FAULT_DRAIN / ST_RESET_DRAIN / ST_FAULT` 及 `core_soft_rst_req` 期间恒为 `1`，同步封锁新 `AR/AW` 并触发 `TMA` 在途读丢弃排空（`BUG-RTL-01` 修复关键线） |
+| `core_stop_fetch`（接 `TMA.drain_req_i`） | `CSU → Frontend & TMA` | `1` | 同步排空封锁电平 | 在 `ST_FAULT_DRAIN / ST_RESET_DRAIN / ST_FAULT` 及 `core_soft_rst_req` 期间恒为 `1`，同步封锁新 `AR/AW` 并触发 `TMA` 在途读丢弃排空，从微架构上根除软复位与在途 DMA 排空竞态 |
 | `core_soft_rst_req` | `CSU → 全核 6 模块` | `1` | 排空后单拍脉冲 | `ST_RESET_DRAIN` 等到 `!axi_inflight_any` 当拍拉高 1 拍，同步清零全核控制状态机与 FIFO |
 | `axi_inflight_any` | `TMA → CSU` | `1` | 实时在途事务指示 | `rd_outst_q != 0`、`wr_outst_q != 0`、`ar_hold_valid_q`、`aw_hold_valid_q` 或 `w_hold_valid_q` 任一为真时输出 `1` |
 | `core_halt_valid / notify / comp_code` | `Frontend → CSU` | `1 / 1 / 16` | 停机排空完成电平 | 前端译出 `HALT` 且 5 管道 FIFO 全空、5 执行引擎 `pipe_idle` 全为 `1` 时拉高；`CSU` 再等 `!axi_inflight_any` 后转 `ST_HALT` |
@@ -340,20 +340,20 @@ flowchart TB
 | **全通路随机背压** | AXI 5 通道随机 `ready=0`、同 Bank 9 主争抢、5 管道 FIFO 满 | 所有接口死守 `valid` 稳定不撤回；单条管道 FIFO 满（`cnt == 8`）仅在前端下一条指令恰好发往该满管道时暂停 `PC`，其余未满管道与已在途引擎继续全速运行 |
 | **事件计数溢出** | 某事件槽 `evt_cnt_q[i] == 15` 且同拍净增 `> 15` | 前端在 FIFO 队头拦截该 `SET_EVENT`，拒绝回绕至 `0` 并立即上报 `IRQ_EVENT_OVF` 进入 `FE_FAULT` |
 | **循环边界与栈保护** | `LOOP_BEGIN` `cnt == 0`；同层重复入栈；无匹配 `LOOP_END` | `cnt == 0` 单拍跳过循环体（`PC + 1 + end_pc_off`）；重复激活或空栈弹出当拍触发 `IRQ_LOOP_STACK_ERR` |
-| **多拍 AXI 总线错误** | 4~16 拍读突发连续返回 `RRESP = SLVERR/DECERR` | `TMA_LD` 锁存 `ld_err_drain_q = 1` 进入 `ld_discard_mode`：不写 L1、不涨 `ld_stage_cnt_q`、恒拉高 `m_axi_rready = 1` 抽干剩余拍直至 `RLAST` 后停机上报 `IRQ_AXI_BUS_ERR`（`BUG-RTL-02` 根治契约） |
-| **中途软复位与异常排空** | 多行 DMA 在途时触发异常或 Host 写 `CSU_SOFT_RESET` | `CSU` 置 `core_stop_fetch = 1` 直达 `TMA.drain_req_i` 封锁一切新 `AR/AW`，在途读丢弃至 `RLAST`、已发 `AW` 补齐 `WLAST` 等齐 `BRESP`；在 `!axi_inflight_any` 前对外恒报 `STATE = RUN(2'b01)`，排空完毕后再发 `core_soft_rst_req` 脉冲转 `IDLE/FAULT`（`BUG-RTL-01` 根治契约） |
+| **多拍 AXI 总线错误** | 4~16 拍读突发连续返回 `RRESP = SLVERR/DECERR` | `TMA_LD` 锁存 `ld_err_drain_q = 1` 进入 `ld_discard_mode`：不写 L1、不涨 `ld_stage_cnt_q`、恒拉高 `m_axi_rready = 1` 抽干剩余拍直至 `RLAST` 后停机上报 `IRQ_AXI_BUS_ERR`，彻底消除多拍错误缓冲反压死锁 |
+| **中途软复位与异常排空** | 多行 DMA 在途时触发异常或 Host 写 `CSU_SOFT_RESET` | `CSU` 置 `core_stop_fetch = 1` 直达 `TMA.drain_req_i` 封锁一切新 `AR/AW`，在途读丢弃至 `RLAST`、已发 `AW` 补齐 `WLAST` 等齐 `BRESP`；在 `!axi_inflight_any` 前对外恒报 `STATE = RUN(2'b01)`，排空完毕后再发 `core_soft_rst_req` 脉冲转 `IDLE/FAULT`（历史验证与缺陷追踪归档见 [`docs/project_plan.md`](../../docs/project_plan.md) §5.3） |
 
 ---
 
-## 5. 验证充分度与综合质量签核矩阵总览（v1.4 硬门禁实测基线）
+## 5. 可综合性、存储宏映射与跨端等价工程准出契约
 
-依据 `AGENTS.md` v1.4 反“冒烟全绿即充分”与 SRAM 宏综合铁律，芯片 RTL 交付已通过以下四维量化门禁实测签核（验证侧详设见 `verif/docs/`）：
+本芯片 RTL 交付须长期满足以下四维工程与综合质量硬约束（各迭代实测覆盖率、测试通过流水与缺陷台账统一归档于 [`docs/project_plan.md`](../../docs/project_plan.md) §5.2–§5.3 及 [`docs/test_design_master.md`](../../docs/test_design_master.md)）：
 
-**表 5-1：芯片 RTL 验证充分度与 Yosys 综合质量实测签核矩阵**
+**表 5-1：芯片 RTL 可综合性、存储宏映射与跨端等价工程准出契约表**
 
-| 签核维度 | 门禁检查工具与目标 | Iter-1 v1.4 实测交付结果 |
+| 工程质量维度 | 架构与工具约束基线 | 强制冻结硬标准 |
 | :--- | :--- | :--- |
-| **1. 语法、Lint 与零锁存器** | `verilator --lint-only -Wall` + `yosys` (`proc; opt`) | `K0=8/AXI=256`、`K0=2/AXI=128`、`ASYNC_AXI_CDC=1`、`npu_kv260_top` 全配置 **0 Warning / 0 Error / 0 Latch (`$dlatch == 0`)** |
-| **2. SRAM / BRAM 宏推断审计** | `yosys` `memory_bram / $mem_v2` 审计（严查 DFF 展开） | 全芯片 **20 块存储宏（16 L1 + 2 ACC + `inst_mem` + `scalar_rf`）0 条 `Replacing memory` 告警**；`inst_mem` 同步 BRAM 化使 `core_frontend` 单元数直降 **`-73.1%`** |
-| **3. 活性 ISA 与异常 RTL 命中率** | L1 7 模块独立 UT + L2 A/B/C/D 四模板随机 ISG + 负面注入 | **19/19（100%）Iter-1 指令**（含 4 级嵌套循环、`cnt==0`、`pp_xor`、`TMA_COPY_L1`、`VEC` 4 算子）与 **6/6（100%）硬件异常 + 软复位恢复** 全部在 Verilator RTL 实测命中且 `PV == RTL(K0=8) == RTL(K0=2)` 0-ULP |
-| **4. RTL 代码覆盖率与 CA 校准** | Verilator `--coverage-line --coverage-toggle` + `1.4 CA` 24 点校准 | 全芯片 12 个已编译 `.sv` 实测 **Line Coverage `85.31%`（`1,138 / 1,334`）、Toggle `66.42%`**（Iter-2B G3 目标 Line ≥ 95%）；CA 24/24 标定点周期均值误差 **`2.75%`**（最大 `9.19% < 15%`） |
+| **1. 语法、Lint 与零锁存器** | `verilator --lint-only -Wall` + `yosys`（`proc; opt`） | `K0=8/AXI=256`、`K0=2/AXI=128`、`ASYNC_AXI_CDC=1`、`npu_kv260_top` 全参数组合 **0 Warning / 0 Error / 0 Latch（`$dlatch == 0`）** |
+| **2. SRAM / BRAM 宏推断约束** | `yosys` `memory_bram / $mem_v2` 综合审计 | 全芯片 **20 块大容量存储宏（16×L1 + 2×ACC + `inst_mem` + `scalar_rf`）0 条 `Replacing memory` 告警**，严禁退化为触发器阵列 |
+| **3. 全量 ISA 与硬件异常双端等价** | 冻结 SSOT（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc`） | 当轮全量活性 ISA 指令与 6 类硬件异常及软复位恢复均须满足 `PV Model == RTL(K0=8) == RTL(K0=2/4)` 0-ULP 逐字节一致 |
+| **4. 闭式周期方程与 CA 模型对齐** | `§3.4` $T_{\text{MXU}}$ 与 `2.1b` `TMA` 闭式公式 | 全核周期行为须与 `1.4 CA Model` 精确标定对齐，保持周期误差在架构准出红线内（`< 15%`） |
