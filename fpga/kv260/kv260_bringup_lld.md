@@ -2,7 +2,7 @@
 
 [TOC]
 
-- **文档编号**：`FPGA-LLD-KV260-v1.4`（对应工作包 **`WP-13` / `WP-17b`** 首次上板冒烟 → **`WP-31`** Iter-3A 时序收敛终验 · Human-First v1.4 就地闭环标杆版）
+- **文档编号**：`FPGA-LLD-KV260-v1.5`（对应工作包 **`WP-13` / `WP-17b`** 首次上板冒烟 → **`WP-31`** Iter-3A 时序收敛终验 · 对齐 `npu-design-doc` v1.6 & `npu-hw-rtl-physical` v1.1 物理签核门禁）
 - **责任席位**：`2.3 FPGA 物理实现与上板工程师`（FPGA Bring-up Engineer）
 - **归属交付文件**：[`rtl/soc_top/npu_kv260_top.sv`](../../rtl/soc_top/npu_kv260_top.sv) · [`fpga/kv260/tcl/create_bd.tcl`](tcl/create_bd.tcl) · [`tcl/synth_impl.tcl`](tcl/synth_impl.tcl) · [`tcl/export_pkg.tcl`](tcl/export_pkg.tcl) · [`xdc/kv260_iter1.xdc`](xdc/kv260_iter1.xdc) · [`dts/npu_kv260.dtsi`](dts/npu_kv260.dtsi) · [`dts/shell.json`](dts/shell.json) · [`scripts/run_kv260_smoke.sh`](scripts/run_kv260_smoke.sh)
 - **上游锁定真源（SSOT）**：[`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc)（`KV260_ITER1_K2` & `KV260_ITER3A_K4`）· [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md) · [`docs/fpga_bringup.md`](../../docs/fpga_bringup.md) · [`docs/chip_design_master.md`](../../docs/chip_design_master.md)（第三章）
@@ -67,10 +67,10 @@ flowchart LR
 | 真实仓库路径 | 产物类别 | 核心工程职责与上下游契约 |
 | :--- | :---: | :--- |
 | [`rtl/soc_top/npu_kv260_top.sv`](../../rtl/soc_top/npu_kv260_top.sv) | RTL 顶层薄封装 | 例化 `npu_top`（锁定 `PHYS_K0=2, L1_KB=256, AXI_DATA_W=128, AXI_ADDR_W=48, AXI_OUTSTANDING=8`），向 Vivado BD 暴露标准 `ap_clk/ap_rst_n/s_axil_*/m_axi_*/irq_out` 端口 |
-| [`fpga/kv260/tcl/create_bd.tcl`](tcl/create_bd.tcl) | Vivado 建图脚本 | 创建 `xck26-sfvc784-2LV-c` 工程，导入 `rtl/` 单真源，构建 `zynq_ultra_ps_e` + 双 `smartconnect` + `proc_sys_reset` + `npu_kv260_top` 拓扑并分配 48-bit 地址段 |
-| [`fpga/kv260/tcl/synth_impl.tcl`](tcl/synth_impl.tcl) | 综合实现与门禁 | 批处理运行 `synth_1 → impl_1 → write_bitstream`，生成时序/资源/CDC/DRC 四份报告，并自动断言 `GATE-FPGA-04`（`WNS>=0, TNS==0, WHS>=0, failed_nets==0, latches==0`） |
-| [`fpga/kv260/tcl/export_pkg.tcl`](tcl/export_pkg.tcl) | 固件打包脚本 | 导出 `.xsa`，调用 `bootgen -arch zynqmp -process_bitstream bin` 生成 `.bit.bin`，调用 `dtc -@` 编译 `.dtbo`，连同 `shell.json` 归集至 `fpga/kv260/build/pkg/npu_kv260_iter1/` |
-| [`fpga/kv260/xdc/kv260_iter1.xdc`](xdc/kv260_iter1.xdc) | 物理与时序约束 | 声明复位/CDC 同步链 `ASYNC_REG TRUE`、强制 L1/ACC `RAM_STYLE BLOCK` 与 MXU `USE_DSP YES`，预留 Iter-3A 双时钟格雷码 `set_max_delay -datapath_only` 约束 |
+| [`fpga/kv260/tcl/create_bd.tcl`](tcl/create_bd.tcl) | Vivado 建图脚本 | 创建 `xck26-sfvc784-2LV-c` 工程，导入 `rtl/` 单真源（含 3 级 `mac_pe.sv` 叶子核），构建 `zynq_ultra_ps_e` + 双 `smartconnect` + `proc_sys_reset` + `npu_kv260_top` 拓扑并支持 `release` / `debug`（带 `system_ila`）双构建隔离 |
+| [`fpga/kv260/tcl/synth_impl.tcl`](tcl/synth_impl.tcl) | 综合实现与硬门禁 | 运行 `synth_1`（综合后快失败 3 项硬断言）→ `impl_1 → write_bitstream`，生成 7 份签核报告（时序/资源/分级资源/CDC/Methodology/Power/DRC），自动断言 `GATE-FPGA-04` 全部 4 项物理红线 |
+| [`fpga/kv260/tcl/export_pkg.tcl`](tcl/export_pkg.tcl) | 固件打包脚本 | 导出 `.xsa`，调用 `bootgen -arch zynqmp -process_bitstream bin` 生成 `.bit.bin`，调用 `dtc -@` 编译 `.dtbo`，连同 `shell.json` 归集至 `fpga/kv260/build/pkg/npu_kv260_iter1/`（Debug 构建导出时显式告警防混用） |
+| [`fpga/kv260/xdc/kv260_iter1.xdc`](xdc/kv260_iter1.xdc) | 物理与时序约束 | **零裸 `-quiet` 漏匹配约束**：覆盖 `rst_*_sync / irq_sync_q / async_fifo_gray` 的 `ASYNC_REG TRUE`、L1 `bank_mem` / ACC `acc_mem` 的 `RAM_STYLE BLOCK`、3 级 `mac_pe` 的 `USE_DSP YES`，以及 Iter-3A 双时钟 `set_max_delay -datapath_only` + `set_bus_skew` 模板（严禁 `set_false_path`） |
 | [`fpga/kv260/dts/npu_kv260.dtsi`](dts/npu_kv260.dtsi) | 唯一权威设备树 | 全仓唯一 KV260 Device Tree Overlay 真源：同时挂载 PL 固件、`edge-npu@a0000000`（`generic-uio`, 64 KB, `SPI 89` Level-High）与 `udmabuf0`（64 MiB CMA，`sync-mode=1`） |
 | [`fpga/kv260/dts/shell.json`](dts/shell.json) | `xmutil` 清单 | Kria `XRT_FLAT` 单槽位动态应用描述文件，供 `sudo xmutil loadapp npu_kv260_iter1` 识别加载 |
 | [`fpga/kv260/scripts/run_kv260_smoke.sh`](scripts/run_kv260_smoke.sh) | 实板验机脚本 | 板端五步自动化冒烟：加载 Overlay → 核验 `/dev/uio0` & `udmabuf0` sysfs 属性 → 探测 CSU ID → 运行 `npu_mlp_smoke`（`uio` vs `pv`）→ `cmp -s` 逐字节对拍与 `/proc/interrupts` 审计 |
@@ -110,12 +110,17 @@ AMD 官方发售的 KV260 基础盒装（Starter Kit）**默认不包含电源�
 XCK26（Kria K26 SOM）属于 **AMD Vivado Basic / ML Standard Edition（原 WebPACK 免费授权版，零 License 采购费用）** 原生支持的免费器件（安装 Vivado 2022.2 ~ 2024.2 时勾选 `SoCs -> Kria SOMs and Starter Kits` 即可，同时确认系统装有 `device-tree-compiler` 即 `dtc` 工具）。由于 Vivado 不支持 macOS，推荐在 x86_64 Ubuntu 工作站或云主机上克隆本仓，在仓库根目录依次执行以下三条无头批处理命令（分别完成建图、综合实现与 `GATE-FPGA-04` 时序签核、以及 `.xsa/.bit.bin/.dtbo` 打包）：
 
 ```bash
+# Release Build（默认，零 ILA 开销，用于时序收敛与最终签核）
 vivado -mode batch -nojournal -nolog -source fpga/kv260/tcl/create_bd.tcl
 vivado -mode batch -nojournal -nolog -source fpga/kv260/tcl/synth_impl.tcl
 vivado -mode batch -nojournal -nolog -source fpga/kv260/tcl/export_pkg.tcl
+
+# Debug Build（可选，仅在线抓 AXI4/AXIL/IRQ 波形时开启，强制 ILA BRAM <= 10%）
+KV260_BUILD_MODE=debug vivado -mode batch -nojournal -nolog -source fpga/kv260/tcl/create_bd.tcl
+KV260_BUILD_MODE=debug vivado -mode batch -nojournal -nolog -source fpga/kv260/tcl/synth_impl.tcl
 ```
 
-三条命令全部返回 `0` 后，时序与资源审计报告位于 `fpga/kv260/build/reports/{timing_summary,utilization_hier,cdc,drc}.rpt`，可直接上板部署的四件套固件包完整生成在 `fpga/kv260/build/pkg/npu_kv260_iter1/` 目录下（内含 `npu_kv260_iter1.bit.bin`、`npu_kv260_iter1.dtbo`、`npu_kv260_iter1.xsa` 与 `shell.json`）。
+三条 Release 命令全部返回 `0` 后，完整物理签核报告位于 `fpga/kv260/build/reports/{timing_summary,utilization,utilization_hier,cdc,methodology,power,drc}.rpt`，可直接上板部署的四件套固件包完整生成在 `fpga/kv260/build/pkg/npu_kv260_iter1/` 目录下（内含 `npu_kv260_iter1.bit.bin`、`npu_kv260_iter1.dtbo`、`npu_kv260_iter1.xsa` 与 `shell.json`）。Iter-3A 切换高算力折叠态时，传入 `KV260_PHYS_K0=4 KV260_ASYNC_CDC=1` 即可自动切换至 `PHYS_K0=4` DSP 门限与双时钟 `ASYNC_REG` 校验。
 
 ---
 
@@ -161,7 +166,7 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 | **2. `/dev/uio0` 节点不存在，或运行 `npu_mlp_smoke` 报 `Permission denied` / `UIO open failed`** | ① 内核 `uio_pdrv_genirq` 未配置 `of_id=generic-uio`，导致设备树 `compatible = "generic-uio"` 无人认领；② 普通用户无 `/dev/uio0` 与 `/dev/udmabuf0` 读写权限 | ① 执行 `sudo modprobe uio_pdrv_genirq of_id=generic-uio`（或写入内核 cmdline）；② 核验 `cat /sys/class/uio/uio0/name` 为 `edge-npu`；③ 用 `sudo` 运行或配置 `/etc/udev/rules.d/99-edge-npu.rules` 赋予 `0660` 权限 |
 | **3. `/dev/udmabuf0` 缺失，或报 `64 MiB CMA allocation failed`（`DMA_SIZE != 67108864`）** | ① 未加载 `u-dma-buf` 内核模块；② Linux 启动预留的 CMA 连续物理内存池过小或被桌面/显示服务碎片化占满 | ① 检查 `grep -i cma /proc/meminfo` 确认 `CmaFree >= 80000 kB`；② 在内核启动参数设置 `cma=256M` 并重启（无头评估可关闭图形桌面 `sudo systemctl set-default multi-user.target` 释放大块连续内存） |
 | **4. 推理不报错且收到中断，但输出与 `PVBackend` 比对存在随机字节差异（Cache 脏数据）** | ① 私自在设备树节点上加了 `dma-coherent` 骗过驱动跳过了显式刷缓存，而物理总线接的是非一致性 `S_AXI_HP0_FPD`；② 用户缓冲未按 Cortex-A53 `64B` Cache Line 对齐导致相邻变量写回污染 D2H 缓冲 | ① 确保严格使用本仓 [`dts/npu_kv260.dtsi`](dts/npu_kv260.dtsi)（**严禁声明 `dma-coherent`**，且 `udmabuf0` 保持 `sync-mode = <1>`）；② 确保所有通过 `NpuHal` 分配的输入/输出 DMA 偏移均为 `64B` 整数倍，并在 Doorbell 前 Clean、IRQ 后 Invalidate |
-| **5. Vivado `synth_impl.tcl` 在 `GATE-FPGA-04` 报 `WNS < 0` 时序违例或 LUT 暴涨超 90%** | ① 漏加载 [`xdc/kv260_iter1.xdc`](xdc/kv260_iter1.xdc) 或误改 SRAM 模板导致 256 KB L1 退化为 LUTRAM/DFF；② 超前在高拥塞配置下跑高频未启用异步时钟隔离 | ① 打开 `build/reports/utilization_hier.rpt` 确认 `u_l1_xbar` 占用 `64` 块 `RAMB36E2`、`u_mxu` 占用 `16` 块 `RAMB36E2` 与 `512` 颗 `DSP48E2`（`LATCHES == 0`）；② 打开 `timing_summary.rpt` 定位首条负裕量路径，按第六章策略开启 `PhysOpt` 或 `ASYNC_AXI_CDC=1` |
+| **5. Vivado `synth_impl.tcl` 在 `GATE-FPGA-04` 报断言失败（XDC 0 匹配、DSP 未吸收寄存器、FF 爆炸、时序/功耗/CDC 超标）** | ① 改动 RTL 模块层级导致 `.xdc` 漏匹配（已禁止裸 `-quiet` 吞错）；② `mac_pe.sv` 误挂异步复位触发 `DSP48E2 register not absorbed` 或退化为软 LUT 乘法；③ 破坏 SRAM 模板致 256 KB L1 / 32 KB ACC 退化为巨量 FF；④ `report_cdc` / `report_methodology` 存在 Critical Warning 或功耗超 15 W / $T_j > 85^\circ\text{C}$ | ① 按终端失败的 Assertion 编号直查 `build/reports/{synth_utilization,utilization_hier,timing_summary,cdc,methodology,power}.rpt` 与 `synth_1/runme.log`；② 核验 `u_l1_xbar` 占用 `64×RAMB36E2`（FF ≤ 4,096）、`u_acc_sram` 占用 `16×RAMB36E2`、`u_mxu` 占用 `512`（`K0=2`）或 `1,024`（`K0=4`）颗 `DSP48E2` 且 **0 条 `register not absorbed`**；③ Release 签核务必切回 `KV260_BUILD_MODE=release`（剥离 ILA） |
 
 ---
 
@@ -170,7 +175,7 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 ### 3.1 子问题目标、硬件矛盾与精确 I/O
 
 - **子问题硬件矛盾**：Gen-1 4T 单核标准阵列几何为 **`M0×K0×N0 = 16×8×16`**（全代际混合精度承载 `2,048` 个 `INT8/W4A8` MAC 与 Iter-2B `1,024` 个 `FP16/BF16` MAC，Iter-1 先落地 `INT8` 路径），配套 `256 KB` 16-Bank L1 Scratchpad 与 `32 KB` 双 Bank `ACC`（承载 `INT32` 与 Iter-2B `FP32` 累加；Iter-3A KV260 `PHYS_K0=4` 仅折内积维，全量混合精度 DataType 100% 满血不裁切）。然而目标入门级评估板 **AMD Kria KV260（XCK26）** 全片总共仅有 **`1,248` 颗 `DSP48E2`**、`117,120` 个 6-LUT、`144` 块 `BRAM36` 与 `64` 块 `URAM288`——若直接原样综合 `2,048` 个 MAC，单 `MXU` 就需要 `164%` 的 DSP（溢出部分被迫用数万 LUT 拼软乘法器，直接导致全片 >95% LUT 拥塞死锁）。
-- **精确 I/O**：输入与 ASIC/Verilator 100% 同一套 `rtl/` 代码与同一份 `.npub` 二进制；通过顶层编译期参数与存储原语映射约束，输出在 XCK26 安全水位（`LUT <= 70%, DSP <= 80%, BRAM/URAM <= 75%`）内一次收敛的硬件网表。
+- **精确 I/O**：输入与 ASIC/Verilator 100% 同一套 `rtl/` 代码与同一份 `.npub` 二进制；通过顶层编译期参数与存储/DSP 原语映射约束，输出在 XCK26 分级安全水位（`LUT <= 70%, BRAM/URAM <= 75%`；DSP 按折叠态分级：`PHYS_K0=2` 时 **`512 <= DSP <= 60%`**，`PHYS_K0=4` 时 **`1,024 <= DSP <= 90%`** 配合 `PCOUT→PCIN` 级联与 Pblock/`PhysOpt`）内一次收敛的硬件网表。
 
 ---
 
@@ -183,7 +188,7 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 | **流派 1：缩小空间输出维 `M0×N0` 并砍半 `L1` SRAM（如改为 `8×8×8` + `64 KB L1`）** | 把脉动阵列长宽与片上缓存同比例砍小以塞进小 FPGA | LUT/DSP/BRAM 均大幅下降 | **软硬件彻底分叉灾难**：6D 分形权重排布粒度（`16×8×16`）、`ACC` 每微块 32 行步长、编译器 `3.2b` L1 Bank Group 基址（`0x0800 / 0x1000 / 0x1800`）与 `.npub` 二进制全部失效，沦为“在板上验证了另一颗芯片” |
 | **流派 2：1 DSP 双 INT8 打包（SIMD MAC Packing）硬塞 2,048 MAC** | 利用 UltraScale+ `DSP48E2` 27×18 乘法器拼凑双路 INT8 乘加（约需 1,024+ DSP + 大量预加/解包纠偏 LUT） | 勉强塞进 1,248 DSP（占比 >85%） | **重写 `MXU` 算术 RTL + 布线极度拥塞**：破坏了 ASIC 标准单元综合的纯净 RTL，引入符号扩展串扰 Bug 风险，且无法平滑支撑后续 FP16/BF16 模式 |
 | **流派 3：采购超大型企业级原型机（AMD VU19P / Synopsys HAPS）** | 全尺寸不折叠直接放进数百万 LUT 的超大 FPGA | 1:1 容纳多核集群 | **单台成本 `$30,000 ~ $150,000+`** 且无内置硬核 ARM Cortex-A53 PS，与 `$249` 敏捷桌面级全栈软硬协同定位背道而驰 |
-| **流派 4（我方选型）：死守 `M0×N0=16×16` 与 `256 KB L1 / 32 KB ACC` 100% 满血，仅在内积维 $K_0$ 做 `PHYS_K0=2/4` 硬件时分折叠** | 仅通过顶层 `parameter PHYS_K0 = 2`（Iter-1）或 `4`（Iter-3A）将单拍内积树从 8 缩为 2 或 4，`mxu_top` 状态机自动分 4 拍或 2 拍流式吃掉同一 `K0=8` 逻辑微块 | `PHYS_K0=2` 仅占 **43.6% DSP、30.3% LUT、62.5% BRAM**；`PHYS_K0=4` 约占 **84% DSP（或局部 LUT 辅助 ≤80%）、55% LUT** | **零 RTL 分叉 + 100% `.npub` 逐比特通用**：片上地址空间、16-Bank 拓扑、分形权重与 `ACC` 几何一字不改，软件完全无感知！ |
+| **流派 4（我方选型）：死守 `M0×N0=16×16` 与 `256 KB L1 / 32 KB ACC` 100% 满血，仅在内积维 $K_0$ 做 `PHYS_K0=2/4` 硬件时分折叠** | 仅通过顶层 `parameter PHYS_K0 = 2`（Iter-1）或 `4`（Iter-3A）将单拍内积树从 8 缩为 2 或 4，`mxu_top` 状态机自动分 4 拍或 2 拍流式吃掉同一 `K0=8` 逻辑微块 | `PHYS_K0=2` 仅占 **43.6% DSP (≤60%)、30.3% LUT、62.5% BRAM**；`PHYS_K0=4` 约占 **85.9% DSP (≤90% 级联门限)、47.1% LUT** | **零 RTL 分叉 + 100% `.npub` 逐比特通用**：片上地址空间、16-Bank 拓扑、分形权重与 `ACC` 几何一字不改，软件完全无感知！ |
 
 ---
 
@@ -210,11 +215,11 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 | **目标主频 / AXI4 数据口** | **`100 MHz`** / `1×128b HP0` (`Outst=8`) | **`150–200 MHz`** / `2×128b HP0+HP1` (`Outst=16`) | **`1.0 GHz`** / `2×256b` (`Outst=16`) | `WNS >= 0.000 ns, TNS == 0` |
 | **`Global CSU + Core Frontend`** | `~4,200 LUT` / `0 DSP` / `2 BRAM36` | `~4,500 LUT` / `0 DSP` / `2 BRAM36` | 标准单元 + `InstFIFO/RF` SRAM | 含 4KB `InstFIFO` + 1KB `RF` |
 | **`TMA_LD + TMA_ST` (含 4KB 拆包)** | `~5,500 LUT` / `0 DSP` / `4 BRAM36` | `~8,200 LUT` / `0 DSP` / `6 BRAM36` | 标准单元 + 读写弹性 FIFO | Iter-3A 升级 16-deep 双通道 |
-| **`MXU` (阵列 + `IBUF` + 32KB `ACC`)** | `~9,500 LUT` / **`512 DSP`** / **`18 BRAM36`** | `~18,500 LUT` / **`960~1,024 DSP`** / **`18 BRAM36`** | 2,048 MAC + `32 KB ACC` 宏 | `ACC` 恒占 `16 BRAM36` 满血 |
+| **`MXU` (阵列 + `IBUF` + 32KB `ACC`)** | `~9,500 LUT` / **`512 DSP`** / **`18 BRAM36`** | `~18,500 LUT` / **`1,024 DSP`** *(或双打包 512)* / **`18 BRAM36`** | 2,048 MAC + `32 KB ACC` 宏 | `mac_pe` 3 级流水 · `ACC` 恒占 `16 BRAM36` |
 | **`PPU + Vector` (16-lane 满血)** | `~6,800 LUT` / **`32 DSP`** / `2 BRAM36` | `~11,500 LUT` / **`48 DSP`** / `2 BRAM36` | 16-lane PPU + 16-lane VEC/SFU | `VEC/PPU` 并行度不折叠 |
-| **`L1 Crossbar` (256 KB, 16 Banks)** | `~6,500 LUT` / `0 DSP` / **`64 BRAM36`** | `~7,500 LUT` / `0 DSP` / **`64 BRAM36`** | 16 × `512×256b` 单口 SRAM 宏 | `16 × 4 = 64 BRAM36` 满血 |
+| **`L1 Crossbar` (256 KB, 16 Banks)** | `~6,500 LUT` / `0 DSP` / **`64 BRAM36`** | `~7,500 LUT` / `0 DSP` / **`64 BRAM36`** | 16 × `512×256b` 单口 SRAM 宏 | `16 × 4 = 64 BRAM36` 满血（FF ≤ 4,096） |
 | **`AXI SmartConnect + Reset IP`** | `~3,000 LUT` / `0 DSP` / `0 BRAM36` | `~5,000 LUT` / `0 DSP` / `0 BRAM36` | SoC NoC / Interconnect | ZynqMP 硬核 PS 不占 PL LUT |
-| **XCK26 全片合计占比** *(总量: 117.1K LUT / 1,248 DSP / 144 BRAM / 64 URAM)* | **`~35.5K LUT (30.3%)`**<br>**`544 DSP (43.6%)`**<br>**`90 BRAM36 (62.5%)`** / `0 URAM` | **`~55.2K LUT (47.1%)`**<br>**`~1,008 DSP (80.8% -> 软硬混排 <=80%)`**<br>**`92 BRAM36 (63.9%)`** / `0 URAM` | Yosys 4T 满血面积基线<br>(`~2.54 MGE` + `301 KB SRAM`) | **LUT ≤ 70% · DSP ≤ 80%**<br>**BRAM ≤ 75% · URAM ≤ 75%** |
+| **XCK26 全片合计占比** *(总量: 117.1K LUT / 1,248 DSP / 144 BRAM / 64 URAM)* | **`~35.5K LUT (30.3%)`**<br>**`544 DSP (43.6%)`**<br>**`90 BRAM36 (62.5%)`** / `0 URAM` | **`~55.2K LUT (47.1%)`**<br>**`1,072 DSP (85.9%, PCOUT级联)`**<br>**`92 BRAM36 (63.9%)`** / `0 URAM` | Yosys 4T 满血面积基线<br>(`~2.54 MGE` + `301 KB SRAM`) | **LUT ≤ 70% · BRAM/URAM ≤ 75%**<br>**DSP：`K0=2` ≤ 60% / `K0=4` ≤ 90%** |
 
 > **小算例 —— 同一条 `(M_t, K_t, N_t) = (64, 64, 64)` `MXU_GEMM` 指令在三档 `PHYS_K0` 下的硬件折叠行为（参数溯源 `arch/configs/npu_sku_params.jsonc`）**：
 > 依据 `common.{M0=16, K0=8, N0=16}`，编译器对 `64×64 × 64×64` 矩阵乘仅发射 **1 条** 64-bit 指令 `MXU_GEMM`（微块网格 `(m_t, k_t, n_t) = (4, 8, 4)`，输出微块数 $N_{\text{out}} = 4 \times 4 = 16$，`acc_en = 0`）。代入全栈锁定的无冲突闭式周期方程 $T_{\text{MXU}}(0) = T_{\text{start}}(0) + T_{\text{comp}} + (N_{\text{out}}-1)\max(T_{\text{comp}}, 16) + 16 + 2$（其中首块 `IBUF_A` 预热 $T_{\text{start}}(0)=4$，折叠因子 $F_K = 8/\text{PHYS\_K0}$，$T_{\text{comp}} = K_{\text{tiles}} \cdot F_K = 8 F_K$，后台单口 `512b ACC` 刷写窗口为 `16` 拍，末块刷回与握手为 `16+2=18` 拍）：
@@ -422,10 +427,11 @@ sequenceDiagram
 
 | 收敛维度 | Iter-1 首次上板冒烟 (`KV260_ITER1_K2`) | Iter-3A 量产级实板终验 (`KV260_ITER3A_K4`) | `.xdc` / RTL 物理落地机制 |
 | :--- | :--- | :--- | :--- |
-| **时钟与 CDC 拓扑** | 单时钟 `pl_clk0 = 100 MHz`（`10.0 ns`），`ASYNC_AXI_CDC = 0`，0 跨时钟路径 | 双独立时钟：`clk_axi = 100/150 MHz`（接 HP0+HP1），`clk_core = 150–200 MHz`（`6.67–5.0 ns`），`ASYNC_AXI_CDC = 1` | 启用 `async_fifo_gray.sv`；对格雷码跨时钟总线施加 `set_max_delay -datapath_only 5.000` 与 `ASYNC_REG TRUE` |
-| **256 KB L1 & Crossbar 路径** | `RAM_STYLE BLOCK` 映射 `64×RAMB36E2`，10 ns 周期裕量充裕（`WNS > +2.0 ns`） | 关键路径位于 `16-Bank BRAM 输出 → 16:1 256-bit 读交换矩阵 → MXU IBUF` | 使能 `RAMB36E2` 原生硬件输出寄存器（`DOA_REG/DOB_REG = 1`，把 BRAM `Tcko` 从 `~1.8 ns` 压至 `~0.45 ns`），并在 Crossbar 读回级插入流水切分 |
-| **`MXU` 乘加树与 `PPU` 定点缩放** | `USE_DSP YES` 映射 `512 + 32 = 544` 颗 `DSP48E2` | `1,024 MAC` + `PPU/VEC` 若超 80% DSP 红线，将部分低位宽辅助加乘定向至 LUT，核心阵列锁死 `DSP48E2` | 激活 `DSP48E2` 内部输入/乘法/累加三级硬件流水寄存器（`AREG/BREG + MREG + PREG`），消除 DSP 级联组合长链 |
-| **Vivado 实现策略** | 默认 `Vivado Synthesis Defaults` + `Performance_Explore` | `Flow_PerfOptimized_high` + **`Performance_ExplorePostRoutePhysOpt`** | 自动执行布局后扇出复制（High-Fanout Replication，针对 `ShadowCSR` 广播与复位树）及跨寄存器重定时（Retiming） |
+| **时钟与 CDC 拓扑** | 单时钟 `pl_clk0 = 100 MHz`（`10.0 ns`），`ASYNC_AXI_CDC = 0`，仅复位同步链受控 | 双独立时钟：`clk_axi = 100/150 MHz`（HP0+HP1），`clk_core = 150–200 MHz`（`6.67–5.0 ns`），`ASYNC_AXI_CDC = 1` | `kv260_iter1.xdc` **零裸 `-quiet`** 约束 `rst_*_sync / irq_sync_q / async_fifo_gray` 为 `ASYNC_REG TRUE`；双时钟格雷码指针强制 `set_max_delay -datapath_only 5.000` + `set_bus_skew 4.500`（**严禁误用 `set_false_path`**） |
+| **256 KB L1 & ACC 存储推断** | `RAM_STYLE BLOCK` 映射 `64×RAMB36E2`（L1）+ `16×RAMB36E2`（ACC），10 ns 周期裕量充裕 | 关键路径位于 `16-Bank BRAM 输出 → 16:1 256-bit 读交换矩阵 → MXU IBUF` | XDC 锁定 `*u_l1_xbar*/*bank_mem*` 与 `*u_mxu*/*acc_mem*`（配合 RTL `(* ram_style = "block" *)`），综合后断言 L1/ACC 未退化为巨量 FF（FF ≤ 4,096） |
+| **`MXU` 3 级 `mac_pe` 与 DSP48E2** | `USE_DSP YES` 映射 `512` 颗 MXU DSP + `32` 颗 PPU/VEC DSP（`544 / 1,248 = 43.6% <= 60%`） | `1,024` 颗 MXU DSP + `~48` 颗辅助 DSP（`~85.9% <= 90%`），配合 `PCOUT→PCIN` 同列级联与 Pblock/`PhysOpt`（或显式双打包压至 `≤ 65%`） | XDC 匹配独立 3 级叶子模块 `mac_pe`（替代无效 `*mac_prod*`，RTL 同步标注 `(* use_dsp = "yes" *)`）；数据通路无异步复位确保 **`0` 条 `DSP48E2 register not absorbed`** |
+| **Debug ILA vs Release 双构建** | 默认 `KV260_BUILD_MODE=release`（0 ILA）；实板抓波形时切 `KV260_BUILD_MODE=debug` 插入 1024-deep `system_ila` | 同样严格分离：Debug 仅用于板端排障，Release 纯净无 ILA 专攻 `150–200 MHz` 物理收敛与 PPA 签核 | `create_bd.tcl` 隔离构建，`synth_impl.tcl` 对 Debug 构建强制断言 **ILA BRAM ≤ 10%（≤ 14.4 块 BRAM36）**，`export_pkg.tcl` 导出 Debug 包时打印警示 |
+| **Vivado 策略与功耗/热签核** | `Vivado Synthesis Defaults` + `Performance_Explore`；实估片上总功耗 `~4–6 W` | `Flow_PerfOptimized_high` + **`Performance_ExplorePostRoutePhysOpt`**；执行高扇出复制与重定时 | `report_power` 硬断言片上总功耗 **`<= 15.0 W`**（满足 KV260 12V/3A = 36 W 适配器与 K26 SOM 25 W 轨）且结温 **`Tj <= 85.0 °C`**（`-2LV-c` 商业级上限） |
 
 ---
 
@@ -436,9 +442,9 @@ sequenceDiagram
 ```mermaid
 flowchart LR
     G1["GATE-FPGA-01: 双配置仿真\nK0=8 / K0=2 / PV 0-ULP"]
-    G2["GATE-FPGA-02: Yosys 审计\n0 Latch / 20 块存储宏推断"]
+    G2["GATE-FPGA-02: Yosys 审计\n0 Latch / 0 Replacing mem"]
     G3["GATE-FPGA-03: 协议与四态\nfaxi 0 违例 + xsim 无 X 态"]
-    G4["GATE-FPGA-04: 物理实现签核\nWNS>=0 / TNS==0 / 水位达标"]
+    G4["GATE-FPGA-04: 物理实现签核\n时序 / DSP / XDC / 功耗门禁"]
     BRD["准许部署 KV260 实板\n执行 TC-FPGA-01..06 验收"]
 
     G1 --> G2 --> G3 --> G4 --> BRD
@@ -446,18 +452,27 @@ flowchart LR
 
 **图 6-1：KV260 比特流导出上板前四道自动化准入门禁（`GATE-FPGA-01..04`）串行签核流程图**
 
-四道门禁按执行成本从秒级仿真向分钟级布局布线逐层递进拦截：`GATE-FPGA-01` 先用秒级 Verilator 双配置仿真排除 `PHYS_K0=2` 折叠算术缺陷；`GATE-FPGA-02` 用 Yosys 0.71 拦截隐式 Latch、多驱动与伪 SRAM 触发器展开；`GATE-FPGA-03` 在随机背压下以 `faxi` 协议断言与 Vivado `xsim` 四态仿真消灭 AXI4 边界违例与 BRAM/DSP 未初始化 `X` 态传染；最后由 `GATE-FPGA-04` 在 `synth_impl.tcl` 批处理末尾自动断言时序（`WNS >= 0, TNS == 0, WHS >= 0`）与资源安全水位，四关全通后方可导出 `.bit.bin` 部署实板。
+四道门禁按执行成本从秒级仿真向分钟级布局布线逐层递进拦截：`GATE-FPGA-01` 先用秒级 Verilator 双配置仿真排除 `PHYS_K0=2` 折叠算术缺陷；`GATE-FPGA-02` 用 Yosys + `audit_rtl_depth.py` 拦截隐式 Latch、超标组合深度与伪 SRAM 触发器展开；`GATE-FPGA-03` 在随机背压下以 `faxi` 协议断言与 Vivado `xsim` 四态仿真消灭 AXI4 边界违例与 BRAM/DSP 未初始化 `X` 态传染；最后由 `GATE-FPGA-04` 在 `synth_impl.tcl` 中分两阶段快失败拦网——综合后即刻核验 XDC 零漏匹配、DSP 规模与日志零 `register not absorbed` 及防 FF 爆炸，实现后完成时序（`WNS >= 0, TNS == 0, WHS >= 0`）、CDC/Methodology 零 Critical Warning 与功耗/热预算签核，四关全通后方可导出 `.bit.bin` 部署实板。
 
 **表 6-3：上板前四道不可跳闸自动化准入门禁（`GATE-FPGA-01..04`）**
 
 | 门禁编号 | 责任与联动席位 | 执行工具与检查口径 | 一票否决红线标准 |
 | :--- | :---: | :--- | :--- |
 | **`GATE-FPGA-01`** | `4.4` + `2.2` (`WP-17a`) | 板级 Host C Runtime 链接 Verilator `Vnpu_top`（分别编译 `PHYS_K0=8` 与 `PHYS_K0=2`）对拍 `PVBackend` | 三方推理输出 **0 字节差异（0-ULP）**，证明 `PHYS_K0=2` 折叠逻辑无功能缺陷 |
-| **`GATE-FPGA-02`** | `2.2` + `2.3` | `yosys` 读取全套 `rtl/`（传入 `PHYS_K0=2, AXI_DATA_W=128`）做综合语法与结构审计 | **`0` Inferred Latch**、`0` 多驱动冲突、`0` 组合逻辑环、SRAM 未被误展开为巨型触发器阵列 |
+| **`GATE-FPGA-02`** | `2.2` + `2.3` | `yosys` + `scripts/audit_rtl_depth.py --top all --phys-k0 2` 综合结构与组合深度审计 | **`0` Inferred Latch**、**`0` 条 `Replacing memory`**、`0` 组合逻辑环，关键模块 `ltp` 深度达标 |
 | **`GATE-FPGA-03`** | `4.1 HW DV` (`WP-16b`) | 随机反压下跑 AXI4 协议断言（`faxi` / AXI Checker）+ x86 Vivado `xsim` 四态（`0/1/X/Z`）冒烟 | **0 AXI4 协议违例**（无跨 4KB、无超 16-beat、无 `VALID` 撤回）；复位释放后无未知 `X` 态传染挂死状态机 |
-| **`GATE-FPGA-04`** | `2.3 FPGA` (`WP-13`) | `vivado -mode batch -source fpga/kv260/tcl/synth_impl.tcl` 第 40–66 行内建 Tcl 硬断言 | **`WNS >= 0.0 ns`、`TNS == 0.0 ns`、`WHS >= 0.0 ns`、`FAILED_NETS == 0`、`LATCHES == 0`**，且 LUT ≤ 70%、DSP ≤ 80%、BRAM ≤ 75% |
+| **`GATE-FPGA-04`** | `2.3 FPGA` (`WP-13`) | `vivado -mode batch -source fpga/kv260/tcl/synth_impl.tcl` 内建综合后与实现后 4 项硬断言（详见表 6-4） | **`WNS >= 0, TNS == 0, WHS >= 0, FAILED_NETS == 0, LATCHES == 0`**，且表 6-4 全部 4 项物理断言 100% PASS |
 
-**表 6-4：KV260 实板 Bring-up 递进式验收测试矩阵（`TC-FPGA-01..06`，支撑 `WP-17b` 与 `WP-31`）**
+**表 6-4：`fpga/kv260/tcl/synth_impl.tcl` 综合后与实现后四项物理硬断言细则（任一不满足即 `error` 退出）**
+
+| 断言编号 | 执行时机 | 核查对象与 Tcl 检查机制 | 硬性通过判据（违例立即熔断） |
+| :---: | :---: | :--- | :--- |
+| **断言 ①** | **综合后**（快失败） | 统计 `mac_pe / DSP48E2`、L1 `bank_mem`、ACC `acc_mem`、`rst_*_sync`（及 `ASYNC_AXI_CDC=1` 时的 `irq_sync_q` 与 `async_fifo_gray` 格雷码同步 FF）实际匹配数 | 所有关键约束匹配数 **`> 0`**（`rst_sync >= 2`、`irq_sync_q >= 2`），且所有同步 FF 均实际挂有 `ASYNC_REG == TRUE`，彻底根除 `-quiet` 静默漏匹配 |
+| **断言 ②** | **综合后 + 实现后** | 结合 `report_utilization` 与网表原语统计，按 `KV260_PHYS_K0` 分级校验 DSP48E2 规模及全片 LUT/BRAM/URAM 水位 | **`K0=2`：`MXU DSP >= 512` 且总 DSP ≤ 60%**；**`K0=4`：`MXU DSP >= 1,024` 且总 DSP ≤ 90%**（`KV260_DSP_DUAL_PACK=1` 时 `>= 512` 且 ≤ 65%）；全片 `LUT <= 70%`, `BRAM <= 75%`, `URAM <= 75%`；Debug 构建 `ILA BRAM <= 10%` |
+| **断言 ③** | **综合后**（快失败） | 扫描 `synth_1/runme.log` 捕获未吸收寄存器告警，并分模块核查 `u_l1_xbar` 与 `u_acc_sram` 的 BRAM/URAM/FF 原语数 | 日志中 **`0` 条 `DSP48E2 register not absorbed`**（及同类 `not absorbed into DSP` 告警）；L1 映射 `>= 64 BRAM36`（或 `>= 16 URAM`）且 `FF <= 4,096`，ACC 映射 `>= 16 BRAM36`（或 `>= 2 URAM`）且 `FF <= 4,096` |
+| **断言 ④** | **实现后**（最终签核） | 自动生成并解析 `cdc.rpt`、`methodology.rpt` 与 `power.rpt`（叠加 `WNS/TNS/WHS/THS` 与 `FAILED_NETS/LATCHES` 门禁） | `report_cdc` **`0` Critical Warning**；`report_methodology` **`0` Critical Warning**；`report_power` 满足 KV260 12V/3A 热供电预算（**`Total On-Chip Power <= 15.0 W`** 且 **`Tj <= 85.0 °C`**） |
+
+**表 6-5：KV260 实板 Bring-up 递进式验收测试矩阵（`TC-FPGA-01..06`，支撑 `WP-17b` 与 `WP-31`）**
 
 | 用例编号 | 验收层级与场景 | 实板输入激励与探测动作 | 硬性通过判据 |
 | :--- | :--- | :--- | :--- |
@@ -467,3 +482,18 @@ flowchart LR
 | **`TC-FPGA-04`** | 单算子尾块 GEMM + Bias + ReLU | 下发对齐 `(32, 64, 32)` 与非 16 对齐尾块 `(13, 64, 25)` 单层 `.npub` | `LinuxUioBackend == PVBackend` 0 字节差异（0-ULP） |
 | **`TC-FPGA-05`** | **主验收用例：真实 `.onnx → .npub` 多轮连续推理** | 运行 `run_kv260_smoke.sh` 加载标准 2-Layer INT8 MLP Bundle（Iter-3A 扩至 YOLOv8s + Qwen2.5-3B 切片），连续背靠背执行 10 轮 | 10 轮输出与 `PVBackend` **100% 0 字节差异**；无跨轮 L1/ACC/CSR 状态串扰；`CSU_PERF_CYCLE` 抖动 `< 5%` 且与 `CA Model (kv260)` 误差 `< 15%` |
 | **`TC-FPGA-06`** | 硬件异常注入与 `CSU_SOFT_RESET` 热恢复 | 故意下发非法指令（`CLASS=0xF`）与 L1 越界地址（`0x2000`）触发错误中断 → 执行 `CSU_SOFT_RESET` 排空复位 → 立即重跑 `TC-FPGA-05` | 精确捕获 `ILLEGAL_INSN / L1_OOB` 与出错 `CUR_PC`；软复位期间 **ZynqMP HP0 零挂死**（无需重启板卡），紧接重跑的合法 MLP 100% Bit-Exact 通过 |
+
+---
+
+### 6.5 设计边界、显式取舍与当前已知局限（Known Limitations & Non-Goals）
+
+为确保方案短板与演进边界在进入实板综合前即完全透明，下表显式列出 `2.3` KV260 物理实现方案的当前非目标与已知物理边界：
+
+**表 6-6：`2.3` KV260 物理实现显式取舍、设计边界与已知局限清单**
+
+| 维度 | 当前阶段显式取舍 / 已知局限 | 工程依据与后续演进路径 |
+| :--- | :--- | :--- |
+| **1. `Iter-1` 单时钟与单口 HP0** | `create_bd.tcl` 当前默认实例化 `KV260_ITER1_K2`（`PHYS_K0=2, 100 MHz, 1×128b HP0, ASYNC_AXI_CDC=0`），暂未在 BD 中激活第二路 `HP1` 与 `pl_clk1` | 优先将 PS–PL 驱动、48-bit 分段 DDR4、Cache 刷洗与中断闭环从高频 CDC 拥塞中正交解耦；`Iter-3A (WP-31)` 启用 `HP0+HP1` + `pl_clk1 = 150–200 MHz` + 解注释 `.xdc` 第 4 节 `set_max_delay -datapath_only` |
+| **2. `K0=4` 高 DSP 占比收敛余量** | `PHYS_K0=4` 在常规 1 MAC/DSP 映射下消耗 `1,072 / 1,248 (85.9%)` 颗 DSP48E2，布局布线拥塞显著高于 `K0=2 (43.6%)` | 通过分级门限（`K0=2 ≤ 60%` vs `K0=4 ≤ 90%`）消除与旧 `≤ 80%` 的纸面冲突；Iter-3A 实板冲 200 MHz 时结合 DSP48E2 `PCOUT→PCIN` 同列级联、Pblock 区域约束与 `PostRoutePhysOpt`（或按需开启 `KV260_DSP_DUAL_PACK=1`） |
+| **3. UIO 单租户与实板免内核态驱动** | `npu_kv260.dtsi` 采用 `generic-uio + u-dma-buf`（64 MiB CMA），仅适用于特权单进程评估与 Bring-up，不提供多进程 IOMMU 隔离 | 零树外 `.ko` 维护风险，快速锤炼纯 C `NpuHal` 8 原语；量产多进程隔离与 DMA 安全沙箱由 `3.3` 在量产 SoC 上平滑切换至 Linux `drivers/accel/`（DRM + IOMMU）后端 |
+| **4. 离线主机无 Vivado 实测局限** | Apple Silicon macOS 开发机无法原生运行 x86 Vivado，本地仅能通过 `yosys / audit_rtl_depth.py` 与 `tclsh` 语法/模拟门禁预检 | 真实 `WNS / report_utilization / report_cdc / report_power` 实测数据须在 x86 Linux Vivado 宿主机跑通三条批处理脚本后回填 [`docs/fpga_bringup.md`](../../docs/fpga_bringup.md) 表 4-1 实测台账 |
