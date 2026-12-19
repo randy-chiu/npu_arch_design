@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import re
 import subprocess
 import sys
@@ -10,6 +11,108 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# Seat-level directory allowlists for automated Worktree boundary enforcement (G1)
+SEAT_ALLOWLISTS: dict[str, tuple[str, ...]] = {
+    "0.1": ("AGENTS.md", "README.md", "agents/", ".agents/", "docs/project_plan.md", "docs/README.md",
+            "docs/architecture_rationale_4t_20t.md", "docs/chip_design_master.md",
+            "docs/software_design_master.md", "docs/test_design_master.md", "docs/fpga_bringup.md",
+            "docs/assets/", "scripts/"),
+    "1.1": ("docs/architecture_rationale_4t_20t.md", "docs/algo_to_arch_optimization.md", "arch/"),
+    "1.2": ("arch/", "docs/architecture_rationale_4t_20t.md", "docs/chip_parameterized_spec.md", "rtl/include/"),
+    "1.3": ("sw/compiler/ir/", "sw/runtime/include/", "docs/architecture_rationale_4t_20t.md", "docs/software_design_master.md"),
+    "1.4": ("verif/ca_model/", "ppa/", "docs/architecture_rationale_4t_20t.md"),
+    "2.1": ("rtl/", "docs/assets/uarch_"),
+    "2.1a": ("rtl/global_csu/", "rtl/core_frontend/", "rtl/common/", "rtl/docs/2.1a_", "rtl/docs/p1_mas_pinlist.md"),
+    "2.1b": ("rtl/tma/", "rtl/l1_xbar/", "rtl/common/", "rtl/docs/2.1b_", "rtl/docs/p1_mas_pinlist.md"),
+    "2.1c": ("rtl/mxu/", "rtl/ppu/", "rtl/vector/", "rtl/common/", "rtl/docs/2.1c_", "rtl/docs/p1_mas_pinlist.md"),
+    "2.2": ("rtl/soc_top/", "rtl/common/", "rtl/docs/2.2_", "ppa/"),
+    "2.3": ("fpga/", "docs/fpga_bringup.md"),
+    "3.1": ("sw/kernels/",),
+    "3.2": ("sw/compiler/",),
+    "3.2a": ("sw/compiler/frontend/", "sw/compiler/midend/", "sw/compiler/docs/3.2a_", "sw/compiler/test_", "sw/compiler/tests/"),
+    "3.2b": ("sw/compiler/backend/", "sw/compiler/docs/3.2b_", "sw/compiler/test_", "sw/compiler/tests/"),
+    "3.2c": ("sw/compiler/backend/", "sw/compiler/ir/", "sw/compiler/isa_spec.py", "sw/compiler/cli.py",
+             "sw/compiler/docs/3.2c_", "sw/compiler/test_", "sw/compiler/tests/"),
+    "3.3": ("sw/runtime/",),
+    "4.1": ("verif/pv_model/", "verif/ut/", "verif/core_isg/", "verif/docs/4.1_", "verif/docs/", "sw/runtime/hal/npu_sim_bridge"),
+    "4.2": ("verif/kernel_qa/", "verif/docs/4.2_"),
+    "4.3": ("verif/compiler_qa/", "verif/docs/4.3_"),
+    "4.4": ("verif/e2e/", "verif/docs/4.4_"),
+    "5.1": (),  # Strictly read-only
+}
+
+# Cross-team frozen contract files that trigger Table 2-1 sync warning (G2)
+FROZEN_CONTRACT_FILES: tuple[str, ...] = (
+    "arch/configs/npu_isa_v1.jsonc",
+    "arch/configs/npu_sku_params.jsonc",
+    "rtl/common/npu_p1_pkg.sv",
+    "rtl/docs/p1_mas_pinlist.md",
+    "sw/kernels/tile_spec.py",
+    "sw/compiler/ir/graph_ir.py",
+    "sw/compiler/ir/schedule_ir.py",
+    "sw/compiler/ir/npub_format.py",
+    "sw/runtime/include/npu_hal.h",
+    "sw/runtime/include/npu_npub.h",
+    "sw/runtime/hal/npu_sim_bridge.h",
+)
+
+
+def diff_files_against(base_ref: str | None) -> set[str]:
+    diff_args = ["git", "diff", "--name-only", f"{base_ref}...HEAD", "--"] if base_ref else ["git", "diff", "--name-only", "HEAD", "--"]
+    tracked = subprocess.run(diff_args, cwd=ROOT, check=True, capture_output=True, text=True)
+    untracked = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    raw = {
+        line.strip()
+        for line in (tracked.stdout + "\n" + untracked.stdout).splitlines()
+        if line.strip()
+    }
+    return {
+        p for p in raw
+        if not p.startswith("archive/") and not p.endswith(".gitkeep")
+    }
+
+
+def check_seat_boundary_and_contracts(
+    seat: str | None,
+    base_ref: str | None,
+    allow_contract: bool,
+    errors: list[str],
+) -> None:
+    if not seat:
+        return
+    if seat not in SEAT_ALLOWLISTS:
+        errors.append(f"Seat Boundary Gate: unknown seat '{seat}'. Valid seats: {', '.join(sorted(SEAT_ALLOWLISTS))}")
+        return
+    touched = diff_files_against(base_ref)
+    allow = SEAT_ALLOWLISTS[seat]
+    for path in sorted(touched):
+        if path.startswith("archive/v0_legacy/"):
+            errors.append(f"Seat Boundary Gate ({seat}): forbidden edit to '{path}'.")
+            continue
+        if not allow:
+            errors.append(f"Seat Boundary Gate ({seat} read-only): must NOT modify '{path}'.")
+            continue
+        if not any(path == a or path.startswith(a) for a in allow):
+            errors.append(
+                f"Seat Boundary Gate ({seat}): out-of-scope modification '{path}' (allowed prefixes: {', '.join(allow)})."
+            )
+    contract_hits = [p for p in sorted(touched) if p in FROZEN_CONTRACT_FILES]
+    if contract_hits:
+        msg = (
+            f"CONTRACT_TOUCHED ({seat}): modified frozen cross-team contract(s): {', '.join(contract_hits)}. "
+            "Verify docs/project_plan.md Table 2-1 downstream sync before merging."
+        )
+        if allow_contract:
+            print(f"WARN {msg}")
+        else:
+            errors.append(msg + " Pass --allow-contract-sync after PM confirms Table 2-1 sync.")
 
 
 def changed_files() -> set[str]:
@@ -296,13 +399,21 @@ def require(condition: bool, message: str, errors: list[str]) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Edge-AI NPU workflow, LLD & Worktree boundary gate.")
+    parser.add_argument("--all-llds", action="store_true", help="Run Mermaid & LLD checks across all active LLDs.")
+    parser.add_argument("--seat", type=str, default=None, help="Enforce seat directory allowlist (e.g. 2.1, 3.2b, 4.1, 5.1).")
+    parser.add_argument("--base", type=str, default=None, help="Git base ref for --seat diff (e.g. main).")
+    parser.add_argument("--allow-contract-sync", action="store_true", help="Downgrade CONTRACT_TOUCHED to warning after PM sync approval.")
+    args = parser.parse_args()
+
     errors: list[str] = []
     check_master_index_coverage(errors)
     check_rendered_html_integrity(errors)
+    check_seat_boundary_and_contracts(args.seat, args.base, args.allow_contract_sync, errors)
     files = changed_files()
     check_human_first_lld_quality(set(all_active_lld_docs()) | files, errors)
     # Check Mermaid visual gates on modified LLD docs during isolated worktree edits, and across ALL LLDs once merged/clean (or with --all-llds)
-    mermaid_targets = set(all_active_lld_docs()) if (not files or "--all-llds" in sys.argv) else files
+    mermaid_targets = set(all_active_lld_docs()) if (not files or args.all_llds) else files
     check_mermaid_visual_gates(mermaid_targets, errors)
 
     if not files:

@@ -105,6 +105,7 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | **7. 用户态 `NpuHal` / Runtime C API / Sim 桥接 ABI** | `sw/runtime/include/npu_hal.h` & `sw/runtime/hal/npu_sim_bridge.h` | `1.3`（`4.1` 联签桥接 ABI） | `3.3 Host 驱动(3 后端)`、`4.1 HW DV (npu_sim_bridge)`、`4.4 Sys QA`、未来推理框架 Adapter | Mac 仿真包与 KV260 真机包双编译通过 |
 | **8. FPGA 折叠参数 `PHYS_K0`（`2 / 4 / 8`）** | `rtl/include/npu_sku_params.svh`（由 SSOT 派生） | `2.3 FPGA`（`1.2` 审批） | `2.1c MXU` 时分状态机、`2.2 Verilator 双配置`、`1.4 CA Model` 周期折算系数、`5. FPGA 文档台账` | `PHYS_K0=2/4/8` 仿真结果逐比特一致 |
 | **9. Gen-2 `Shared L2` 与多核 `BARRIER` 协议** | `arch/specs/npu_isa_v1.md` (§5.4 P3 `BARRIER`) & `npu_sku_params.jsonc` | `1.2 芯片微架构 & ISA 架构师` | `2.1a Global CSU`、`2.2 Cluster NoC/L2`、`3.2 TP4/DP4 切分`、`3.3 多核提交`、`4.1` 集群压力测试 | 4 核一致性 + 防慢核死锁测试通过 |
+| **10. 微架构流水级数 / 启动排空拍数** | `rtl/docs/2.1*_lld.md` & `rtl/include/npu_sku_params.svh` | `2.1`（`1.2` & `1.4` 联签） | `2.1`（RTL + MAS 闭式周期公式）、`1.4 CA Model`（24 点重标定）、`3.2b cost_model.py`、`4.1 HW DV`（背靠背冒险与 MFU 非退化） | `CA vs. RTL < 15%` + Yosys `ltp` 通过 + 0-ULP 回归 |
 
 ### 受控变更流程（`G1.5 ECO`）
 - **允许范围**：`Iter-0` 冻结后，**禁止静默修改已冻结的 64-bit 指令编码**。仅允许向后兼容的参数级微调（如 FIFO 深度、AXI Burst 长度、Bank 映射调整）。
@@ -450,6 +451,7 @@ xychart-beta
 | **`UARCH-02`** | `2.1b TMA` + `2.1c PPU/VEC` | Iter-1 四引擎采用保守串行 FSM（`TMA_LD 2.13` / `TMA_ST 5` / `PPU 4–6` / `VEC 6 cyc`），致 `mlp_64x192x192` 距满血目标慢 **`3.84×`**、AXI 利用率 `<24%` | 绑定 **`OPT-I2-01 / 02 / 03 / 05`**，作为 `Iter-2A Phase 2A-1` 最高优先级先优底座再叠视觉功能 | **已排入 Phase 2A-1** |
 | **`UARCH-03`** | `2.1c MXU` | `IBUF_A (2 KB)` 用 `16,384` FF 实现且 `K_t>128 (K_tiles>16)` 触发慢模式逐行重载，实测 `64×256×64` 暴慢 **`5.5×`** | 绑定 **`OPT-I2-04`**（双缓冲同步 SRAM 宏），一箭双雕消 `5.5×` 性能悬崖并省 **`~90 kGE`** 面积 | **已排入 Phase 2A-1** |
 | **`UARCH-04`** | `3.2b` + `2.1b L1` | 全流水 `PRESET_ITER1_VERILATOR` 下，`256×512×256` 同 BG 乒乓（`B_slot0/1` 同处 `BG1`）引发 `8.32%` 单口 SRAM 同 BG 争用 | 绑定 **`OPT-I2-L1-XBG`**（`Aux` 轻量层将 `B_slot1` 映射至空闲 `BG3` 跨 BG 乒乓归零） | **已排入 Phase 2A-2** |
+| **`UARCH-05`** | `2.1c MXU` + `2.2` + `2.3` | **单拍组合乘法归约树 + 异步复位阻断 DSP48E2 `PREG` 吸收（人类复核暴露）**：`mxu_top.sv` 将 `16×PHYS_K0×16` 乘加全写进单拍 `always_comb`（无 `mac_pe` 叶子与 `use_dsp`）、主块挂异步复位、外部双 `acc_reg0/1` 阻碍 `PREG` 吸收，且 `kv260_iter1.xdc` 用 `get_cells -quiet` 静默吞掉 0 匹配约束；另有 `npu_top.sv:234` 与 `async_fifo_gray.sv` 漏标 `ASYNC_REG`。**根因**：门禁过度依赖“Verilator 功能绿 + Yosys 语法/面积过”，缺失物理可实现性规范、Yosys `ltp` 组合深度门禁与红队第 8 维审查 | 沉淀 `.agents/skills/npu-hw-rtl-physical/SKILL.md`、更新 `2.1/2.2/2.3/5.1` 手册、落地 `scripts/audit_rtl_depth.py`（Yosys `ltp` 门禁），并派发独立 Worktree 执行 **3 级 `mac_pe` 流水重构（方案 A）** + `ASYNC_REG` / XDC 修复 + `1.4 / 3.2b / 4.1` 四方联动回归 | **整改执行中** |
 
 **表 5-7c：全栈重要编码缺陷与防回归台账（`BUG-*`）**
 
@@ -471,6 +473,7 @@ xychart-beta
 | **`MGT-03`** | Iter-1 v1.3 | **硬件单板采购与仿真主线强耦合**：未购 KV260 导致 `G2` 闸门定义不清 | 拆分为 **`G2-Sim`**（本地仿真/覆盖率/Yosys 闭环）与 **`G2-Board`**（实板异步核销）双门禁 | **已闭环** |
 | **`MGT-04`** | Iter-1 v1.5 | **底层有实测数、顶层总设看板留白**：`1.4` / `2.2` 已出实测 PPA，但顶层 `architecture_rationale` 表 4-3 与 `chip_design_master` 表 2-1 仍残留 `待填充` | 已全量回填顶层 PPA 看板，并将“顶层看板同步回填 + 活文档四台账维护”写入 `0.1_project_manager.md` 第 5 节 | **已闭环** |
 | **`MGT-05`** | Iter-1 v1.5 | **PPA 协同偏“事后开票”而非 Stage 1 前置对拍**：RTL 先写串行功能版，末尾才发现 `3.84×` 缺口导致下轮返工 | 正式调整 `Iter-2A` 计划为 **`Phase 2A-1 底座全流水化 → Phase 2A-2 视觉叠加`**，并强制 `1.4` 在 Stage 1 对着白盒 Pipeline 图前置签核拍数 | **已写入 Iter-2A 计划** |
+| **`MGT-06`** | Iter-1 v1.6 | **“仿真绿 = 物理可综合”门禁盲区与 Skill 仅覆盖文档**：仓库仅有 1 份文档 Skill，缺覆盖全生命周期最终目标（KV260 + ASIC 流片 + Gen-2 20T + CNN/LLM）的领域工程 Skill 与 Worktree 自动越界校验 | 升级为 **5 大全生命周期领域 Skill（`.agents/skills/npu-*/SKILL.md`）**，组织 5 大团队代表围绕最终目标完成 Skill 自查补全，并在 `check_workflow.py` 落地 `--seat` 越界与冻结契约漂移门禁 | **已闭环（v1.6）** |
 
 ### 5.4 全栈遗留问题、待拍板决策与优化项动态台账（Open Backlog & Optimization Tracker）
 

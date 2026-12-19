@@ -6,7 +6,7 @@ description: >-
   any Markdown design document under docs/, rtl/docs/, fpga/, sw/*/docs/, or verif/.
 ---
 
-# Edge-AI NPU 工业级设计文档写作与审查规范（v1.5）
+# Edge-AI NPU 工业级设计文档写作与审查规范（v1.6）
 
 本 Skill 沉淀自项目多轮人类架构师走查复盘，是全仓撰写与审查 `HLD / LLD / MAS` 设计文档的强制执行标准，并与 `scripts/render_docs_html.py` 及 `scripts/check_workflow.py` 自动化静态门禁严格绑定。
 
@@ -47,7 +47,8 @@ description: >-
   - 例如讲“残差等价类零点锁定”前，必须先给出仿射量化/反量化公式 $q = \text{clip}(\text{round}(r/s)+z)$ 与 $\hat{r} = s(q-z)$、矩阵乘定点复合乘子 $M = \frac{s_X s_W}{s_Y} \approx \frac{\text{scale\_u16}}{2^{\text{shift}}}$，再推导为何两个整数在硬件中直接相加 `a_q + X_q` 要求二者刻度尺完全一致（$s_A = s_X = s_Y$）且零点偏移为 $0$（$z_X = z_Y = 0$，否则单位不等且零点被重复相加）。
 - **严格区分编译期已知常量、离线校准统计先验与运行期随机未知输入**：
   - 必须向读者讲明：**离线编译器绝不可能预测实际推理时的随机输入值**！
-  - 涉及数值范围/动态分布时，必须显式区分三类量：① **编译期精确已知的静态常量**（如 `.onnx` 固化的权重 $W$、偏置 $B$）；② **编译期基于代表性校准集（`calib.json` 32～128 批业务样本）统计估计并固化的先验标尺**（静态 PTQ 的激活 $s_X, s_H, s_Y$）；③ **运行期每次推理变化的真实动态输入**——并交代当运行期输入超出校准统计范围时的**硬件饱和钳位兜底机制**（如 `[-128, +127]` Saturation Clip 防溢出翻转）或动态在线量化方案。
+  - 涉及数值范围/动态分布时，必须显式区分三类量：① **编译期精确已知的静态常量**（如 `.onnx` 固化的权重 $W$、偏置 $B$）；② **编译期基于代表性校准集（`calib.json` 32～128 批业务样本）统计估计并固化的先验标尺**（静态 PTQ 的激活 $s_X, s_H, s_Y$）；③ **运行期每次推理变化的真实动态输入**——并交代当运行期输入超出校准统计范围时的**硬件饱和钳位兜底机制**（如 `[-128, +127]` Saturation Clip 防溢出翻转）或动态在线量化方案；
+  - 凡涉及浮点（FP16/BF16）、W4A8 或 SFU 非线性算术详设，须附**《数值边界行为表》**（显式标明 `±0 / Subnormal(FTZ) / ±Inf / NaN / 饱和 / 最大 ULP` 硬件与软件一致语义）。
 
 ### 4. 性能/周期数字零黑盒溯源 + 片上数据驻留复用审计 + 搜索空间全透明
 - **严禁天降魔数拍数**：端到端走查或方案对比中出现的**每一个周期数/带宽数**（如 `TMA_LD = 80 拍`、`MXU = 30 拍`、`PPU = 21 拍`、`TMA_ST = 24 拍`），都必须：
@@ -79,11 +80,12 @@ description: >-
   2. `sequenceDiagram` 中 `par / and / loop / alt / else / opt` 块标题**严禁包裹双引号 `"..."`**（直接写裸文本标题）。
 - 每次修改设计文档后，必须依次运行并通过：
   ```bash
-  /opt/homebrew/bin/python3 scripts/audit_svgs.py
-  /opt/homebrew/bin/python3 scripts/render_docs_html.py
-  /opt/homebrew/bin/python3 scripts/check_workflow.py --all-llds
+  python3 scripts/audit_svgs.py
+  python3 scripts/render_docs_html.py
+  python3 scripts/check_workflow.py --all-llds
   ```
   确认 0 未解析表格、0 Mermaid 语法/标签错误、0 SVG 遮挡/重叠、0 缺失图注、0 臃肿流程图方框、0 断链。
+- 凡涉及 PPA 实测或预估数据表，必须注明**物理基线口径**（工艺节点/电压频点/SKU `PHYS_K0`/DDR 有效带宽/是否含 SRAM 宏与功耗）；多核/DMA/并发模块详设须附**内存序与异常恢复时序图**。
 
 ### 11. 方案可审查完备性与显式边界/局限清单（Design-First Reviewability & Explicit Bounds）
 - **核心铁律**：**方案是否有短板、是否最优，必须能仅凭设计文档直接审出来；代码审查只负责核查“代码是否忠实实现文档（实现 Bug）”，绝不允许用“先写个大概文档、再靠读源码挖方案短板”替代深度设计！**
@@ -96,8 +98,9 @@ description: >-
   1. **模块内部微架构白盒详图（SVG）+ 物理存储/队列容量深度位宽总表**：标死每块缓冲与队列的精确容量、位宽、深度与实现介质（如 `InstBuf: 512×64b = 4 KB 1RW BRAM`、`5×8` 快照 FIFO `184b / 202b / 118b / 244b / 127b`、`IBUF_A: 64×256b = 2 KB`、`IBUF_B: 2×1024b`、`ACC: 2×256×512b = 32 KB`、`512b` TMA 移位缓冲、`PPU 256-Ch` 参数缓冲等）；
   2. **主控状态机（FSM）完整状态与精确跳转条件**；
   3. **核心数据通路逐拍流水时序甘特图（SVG）**：如 `L1 → L0 (IBUF_A/B) → 16×PHYS_K0×16 MAC → acc_reg0/1 → 单口 ACC SRAM` 逐拍重叠与停顿，并标明当前迭代 FSM 与下代全流水目标的差异；
-  4. **本模块承接 ISA 指令的内部执行全流程**：每个硬件模块必须显式讲清归属其执行的每条核心 ISA 指令（如 `MXU` 讲清 `MXU_GEMM`、`PPU` 讲清 `PPU_STORE`、`VEC` 讲清 `VEC_*`、`TMA` 讲清 `TMA_LOAD_2D/STORE_2D/COPY_L1`、`Frontend` 讲清 `LOOP/AGU/CFG/EVENT`）从命令快照进入模块到执行退休的完整内部流转，并与具象算例无缝融合；
-  5. **模块命名简洁统一规范**：全仓架构图、SVG 与文档统一使用简明工业术语（如核内前端统一称 **`Core Frontend`**，严禁混用冗长拼接名如 `Core-Local Issue & Loop`）。
+  4. **本模块承接 ISA 指令的“对照白盒 SVG 逐站内部执行走查”**：每个硬件模块不仅要列出归属其执行的 ISA 指令，**还必须在白盒微架构详图（SVG）紧邻或显式锚定处，选取至少 1–2 条代表性具体 ISA 指令（以及控制面的 `DOORBELL → RUN → HALT/IRQ`），严格对照白盒 SVG 中的物理模块框与队列名称逐站讲清内部执行流**（例如 `Core Frontend` 对照 `图 1-1` 逐站追踪 `InstBuf → 64b Decoder → @AGU0..7 / 4-Loop / Shadow CSR → 5×8 Snapshot FIFO → 16×4b Scoreboard` 每站读写了什么寄存器与状态；`TMA/L1` 对照 `uarch_tma_l1xbar.svg` 追踪 `TMA_LOAD_2D`；`MXU/PPU/VEC` 对照 `uarch_mxu_datapath.svg / uarch_ppu_vec.svg` 追踪 `MXU_GEMM / PPU_STORE / VEC_*`），确保人类读者对照架构图一眼看透每条指令在硅片内部怎么跑通；
+  5. **物理可实现性与流水切片显式标注**：算术核详设必须同步标清独立叶子模块（如 `mac_pe`）、DSP48E2/ASIC 流水级划分（`AREG/MREG/PREG`）、复位策略（控制异步复位 vs 数据通路同步/无复位）与片上存储推断介质（`BRAM/URAM/LUTRAM/FF` 精确预算）；
+  6. **模块命名简洁统一规范**：全仓架构图、SVG 与文档统一使用简明工业术语（如核内前端统一称 **`Core Frontend`**，严禁混用冗长拼接名如 `Core-Local Issue & Loop`）。
 
 ### 13. 软件/算子“逐组件、逐算子完整实现专章”铁律（Per-Operator / Per-Pass Coding-Ready Catalog）
 - **代码仓里已落盘的每一个算子与每一个核心 Pass，都必须在所属 LLD 中拥有一一对应的独立完整实现专章/专节**（严禁“代码已经实现了 4 个算子，文档里只写通用框架或把 3 个算子挤成几行摘要”）：
