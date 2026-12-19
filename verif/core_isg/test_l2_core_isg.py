@@ -50,6 +50,7 @@ RTL_SV_FILES = [
     "rtl/tma/axi4_4kb_splitter.sv",
     "rtl/tma/tma_top.sv",
     "rtl/mxu/acc_dual_bank_32kb.sv",
+    "rtl/mxu/mac_pe.sv",
     "rtl/mxu/mxu_top.sv",
     "rtl/ppu/ppu_top.sv",
     "rtl/vector/vector_top.sv",
@@ -82,12 +83,17 @@ def build_l2_runner(
     build_dir = REPO_ROOT / "build" / f"verif_l2_{tag}"
     exe = build_dir / "Vnpu_top"
     if exe.exists() and not force_rebuild:
-        # Rebuild if C++ harness sources are newer than exe
-        src_mtime = max(
+        # Rebuild if C++ harness or RTL sources are newer than exe
+        mtime_candidates = [
             (REPO_ROOT / "verif" / "ut" / "common" / "npu_sim_bridge.cpp").stat().st_mtime,
             (REPO_ROOT / "verif" / "core_isg" / "l2_runner.cpp").stat().st_mtime,
-        )
-        if exe.stat().st_mtime >= src_mtime:
+            *(
+                (REPO_ROOT / p).stat().st_mtime
+                for p in RTL_SV_FILES
+                if (REPO_ROOT / p).exists()
+            ),
+        ]
+        if exe.stat().st_mtime >= max(mtime_candidates):
             return exe
     build_dir.mkdir(parents=True, exist_ok=True)
     sv_paths = [str(REPO_ROOT / p) for p in RTL_SV_FILES if (REPO_ROOT / p).exists()]
@@ -447,16 +453,32 @@ class TestL2CoreIsg(unittest.TestCase):
         for m, cnt in stats["isa_rtl_hits"].items():
             self.assertGreater(cnt, 0, msg=f"Iter-1 ISA mnemonic {m} had 0 RTL hits!")
 
-        # Genuine --x-initial unique parity: rand_reset=0 (all 0s) vs rand_reset=1 (all 1s) vs rand_reset=2 (random)
+        # Genuine multi-seed --x-initial unique parity: rand_reset=0 (all 0s), rand_reset=1 (all 1s),
+        # and 4 distinct random-hash seeds (rand_reset=2) across all 4 templates A/B/C/D
         exe_k8 = build_l2_runner(phys_k0=8, axi_data_w=256)
+        x_rand_seeds = (1337, 20260416, 0x5A5A5A5A, 0x9E3779B9)
         for tpl in ("A", "B", "C", "D"):
             tc_x = NpuIsg(77).generate_by_template(tpl, high_48b_addr=True)
             r0 = run_case_on_verilator(exe_k8, tc_x, "phys_k0=8,seed=77,max_stall=2,axi_check=1,rand_reset=0")
             r1 = run_case_on_verilator(exe_k8, tc_x, "phys_k0=8,seed=77,max_stall=2,axi_check=1,rand_reset=1")
-            r2 = run_case_on_verilator(exe_k8, tc_x, "phys_k0=8,seed=77,max_stall=2,axi_check=1,rand_reset=2,rand_seed=1337")
             self.assertEqual(r0["out_blobs"], r1["out_blobs"], msg=f"X-init 0 vs 1 mismatch on tpl {tpl}")
-            self.assertEqual(r0["out_blobs"], r2["out_blobs"], msg=f"X-init 0 vs rand mismatch on tpl {tpl}")
             self.assertEqual(r0["total_cycles"], r1["total_cycles"], msg=f"X-init cycle drift on tpl {tpl}")
+            for rseed in x_rand_seeds:
+                r2 = run_case_on_verilator(
+                    exe_k8,
+                    tc_x,
+                    f"phys_k0=8,seed=77,max_stall=2,axi_check=1,rand_reset=2,rand_seed={rseed}",
+                )
+                self.assertEqual(
+                    r0["out_blobs"],
+                    r2["out_blobs"],
+                    msg=f"X-init 0 vs rand(seed={rseed}) mismatch on tpl {tpl}",
+                )
+                self.assertEqual(
+                    r0["total_cycles"],
+                    r2["total_cycles"],
+                    msg=f"X-init cycle drift (seed={rseed}) on tpl {tpl}",
+                )
 
 
 def _cli_main() -> int:

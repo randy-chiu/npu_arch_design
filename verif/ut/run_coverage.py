@@ -124,6 +124,8 @@ def _run_l1_cov(
     cov_path: pathlib.Path,
     *,
     wdt_timeout_cyc: int | None = None,
+    async_axi_cdc: bool = False,
+    extra_cfg: str = "",
     seed: int = 42,
     max_stall: int = 4,
 ) -> Tuple[int, str]:
@@ -131,11 +133,14 @@ def _run_l1_cov(
         phys_k0,
         axi_data_w,
         wdt_timeout_cyc=wdt_timeout_cyc,
+        async_axi_cdc=async_axi_cdc,
         coverage=True,
     )
     cfg = f"phys_k0={phys_k0},seed={seed},max_stall={max_stall},axi_check=1,cov={cov_path}"
     if wdt_timeout_cyc is not None:
         cfg += ",wdt_mode=1"
+    if extra_cfg:
+        cfg += f",{extra_cfg}"
     proc = subprocess.run([str(exe), cfg], capture_output=True, text=True, env=_env())
     combined = (proc.stdout or "") + (proc.stderr or "")
     return proc.returncode, combined
@@ -168,13 +173,18 @@ def main() -> int:
     print("=" * 84)
     l1_results: Dict[str, Tuple[int, str]] = {}
     l1_runs = [
-        ("L1_K0_8", 8, 256, None, 42, 4),
-        ("L1_K0_2", 2, 128, None, 42, 4),
-        ("L1_WDT512", 8, 256, 512, 42, 2),
+        ("L1_K0_8", 8, 256, None, False, "", 42, 4),
+        ("L1_K0_4", 4, 128, None, False, "", 42, 4),
+        ("L1_K0_2", 2, 128, None, False, "", 42, 4),
+        ("L1_WDT512", 8, 256, 512, False, "", 42, 2),
+        ("L1_CDC_100_173", 8, 256, None, True, "cdc_stress=1,core_freq=100,axi_freq=173", 42, 4),
+        ("L1_CDC_173_100", 8, 256, None, True, "cdc_stress=1,core_freq=173,axi_freq=100", 42, 4),
     ]
-    for label, k0, dw, wdt, seed, stall in l1_runs:
+    for label, k0, dw, wdt, cdc, xcfg, seed, stall in l1_runs:
         dat_p = dat_dir / f"{label}.dat"
-        rc, out_txt = _run_l1_cov(k0, dw, dat_p, wdt_timeout_cyc=wdt, seed=seed, max_stall=stall)
+        rc, out_txt = _run_l1_cov(
+            k0, dw, dat_p, wdt_timeout_cyc=wdt, async_axi_cdc=cdc, extra_cfg=xcfg, seed=seed, max_stall=stall
+        )
         l1_results[label] = (rc, out_txt)
         print(f"--- {label} (exit={rc}) ---")
         for line in out_txt.strip().splitlines():
