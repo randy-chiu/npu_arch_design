@@ -290,7 +290,7 @@ def main() -> int:
                 print(f"- {error}")
             print("See AGENTS.md and agents/README.md.")
             return 1
-        print("PASS workflow check: clean worktree (Master Index & v1.3 LLD Gates 100% covered)")
+        print("PASS workflow check: clean worktree (Master Index & v1.4 LLD Gates 100% covered)")
         return 0
 
     arch_doc_changed = has_prefix(
