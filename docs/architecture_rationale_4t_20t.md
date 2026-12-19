@@ -378,7 +378,7 @@ $$P_{\text{eff}} = \min\Big(P_{\text{peak}} \times \eta_{\mu\text{arch}},\;\; I_
 | 维度 / 关键参数 | Gen-1（4T 单核 @ 1.0 GHz）目标预算 | Gen-2（20T 四核 @ 1.25 GHz）目标预算 | 测量来源与验收门禁 |
 | :--- | :--- | :--- | :--- |
 | **配套外部 DDR 与 AXI4** | **64-bit LPDDR5-5500**（有效 ~32–35 GB/s）；双 256-bit AXI4，`Outstanding=16`，`Burst ≥ INCR16/32` | **128-bit LPDDR5X-8000**（有效 ~100 GB/s）；256-bit/核 AXI4，`Outstanding=16/核` | `CA Model` / Verilator AXI Monitor（有效利用率 ≥ 80%） |
-| **逻辑面积（7 大子模块拆解）** | `待 Iter-0 拆解`（总核目标 ~2.20–2.85 MGE） | `待 Iter-0 拆解`（4× 核 + Shared L2/NoC） | Yosys 开源标准单元库 4T 满血综合 |
+| **逻辑面积（7 大子模块拆解）** | **2,535 kGE**（允许 `2.22–2.85 MGE`，明细见表 4-2b；`Iter-1` 实测 `~1,721 kGE = 67.9%`） | `4×核 + Shared L2/NoC`（待 Iter-3B 综合） | Yosys 4T 满血综合（`0 Latch`） |
 | **片上 SRAM 预算** | `L1 256–512 KB + ACC 32 KB + IBUF 4–8 KB + InstFIFO 4–8 KB` | `4×L1 (512 KB/核) + Shared L2 2–4 MB` | SRAM 宏模型 + KV260 BRAM/URAM 实测 |
 | **目标主频与时序** | ASIC 1.0 GHz / KV260 150–200 MHz（Iter-1 冒烟 100 MHz） | ASIC 1.25 GHz | Vivado STA（WNS ≥ 0）/ ASIC 综合 |
 | **核心性能与 `CA Model` 精度** | 视觉/Prefill MFU ≥ 55%；3B Decode ≥ 15 tok/s | MFU ≥ 55%；10B Decode ≥ 15 tok/s | `CA Model` vs. RTL 周期误差 **`< 15%`** |
@@ -400,14 +400,14 @@ $$P_{\text{eff}} = \min\Big(P_{\text{peak}} \times \eta_{\mu\text{arch}},\;\; I_
 | **`L1 Crossbar` + `soc_top`** | **250** | `210–290` | `L1 256` | 16-Bank × 5 管道多端口 Crossbar 仲裁与反压、时钟门控、复位同步及 AXI 异步 FIFO |
 | **Gen-1 4T 单核总计** | **2,535 kGE** | **2.22–2.85 MGE** | **301 KB（精确）** | 纯逻辑预算严格落在 `2.20–2.85 MGE` 目标带内，目标主频 **1.0 GHz** |
 
-**表 4-3：Iter-1 ~ Iter-3 跨迭代 PPA 实测差距复盘与优化派单台账（`待 1.4 按迭代填充`）**
+**表 4-3：Iter-1 ~ Iter-3 跨迭代 PPA 实测差距复盘与优化派单台账（由 `1.4` 与 PM 每轮强制回填）**
 
-| 迭代节点 | 评测负载 | CA 预测 vs. RTL 误差 | 实测 PPA（面积 / MFU / 带宽 / 主频） | 与目标差距（Delta） | 根因定位与下轮优化单（Ticket） |
-| :--- | :--- | :---: | :---: | :---: | :--- |
-| **`Iter-1`（P1 冒烟 + KV260 100 MHz）** | MLP / GEMM 微基准 | `待填充` | `待填充` | `待填充` | `待填充（含 G1.5 ECO 建议）` |
-| **`Iter-2A`（视觉闭环）** | YOLOv8s / ResNet-18 | `待填充` | `待填充` | `待填充` | `待填充` |
-| **`Iter-2B`（LLM + 4T Yosys PPA）** | Qwen2.5-3B（Prefill/Decode） | `待填充` | `待填充` | `待填充` | `待填充（含 OPT-01 PPU→VEC 旁路裁决）` |
-| **`Iter-3A/3B`（KV260 终验 + 20T）** | 3B 实板 + 10B 4 核 TP4 | `待填充` | `待填充` | `待填充` | `待填充（Gen-2 演进输入）` |
+| 迭代节点 | 评测负载 | CA 预测 vs. RTL 误差 | 实测 PPA（面积 / MFU / 带宽 / 主频功耗） | 与目标差距（Delta） | 根因定位与下轮优化单（Ticket） |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| **`Iter-1`（P1 `G2-Sim` 闭环 · 2026-12-19 实测）** | 7 微基准 + 5 真实 `.onnx → .npub` MLP × `K0=8/2`（24 点） | **24/24 `<15%`**<br>均值 **`2.75%`**<br>最大 **`9.19%`** | • **面积（Yosys 4T `K0=8`）**：`3,461,181` 原语 ≈ **`~1,721 kGE`**（占预算 `67.9%`，`0 Latch`，`inst_mem` 重构省前端 `-73.1%`）；**`20×$mem_v2 = 293 KB`**（距 `301 KB` 差 `+8 KB` P2 宏）<br>• **性能（Verilator `K0=8`）**：`mlp_64x192x192` **`21,032` 拍**（`MFU_eff = 10.95%`），AXI 有效带宽 `5.9–7.6 GB/s`，L1 冲突 **`0.00%`**<br>• **主频/功耗**：`待 Vivado STA / OpenSTA 实测` | • 面积余量充裕（留 `~814 kGE`）<br>• 性能距 4T 满血流水目标（`5,473` 拍 / `MFU 42.10%`）仍有 **`2.93×–3.84×`** 缺口；AXI 带宽利用率 `<24%` | • 根因：Iter-1 四引擎为功能优先串行 FSM（`TMA_LD 2.13` / `TMA_ST 5` / `PPU 4–6` / `VEC 6 cyc`）且 `K_t>128` 触发 `IBUF_A` 慢模式（暴慢 `5.5×`）<br>• **已派发 Iter-2A Phase 2A-1 优化单**：**`OPT-I2-01..05`**（硬件底座全流水化 + `IBUF_A` 转宏再省 `~90 kGE`）+ **`OPT-I2-06` / `OPT-I2-L1-XBG`**（详见 [Iter-1 校准报告](../verif/ca_model/iter1_ca_calibration_report.md)） |
+| **`Iter-2A`（底座流水化 + 视觉 YOLOv8s）** | Phase 2A-1 基准 + YOLOv8s / ResNet-18 | `目标 <15%` | `待 Phase 2A-1/2A-2 实测回填` | `目标 MFU ≥55% / 冲突 <5%` | 先落地 `OPT-I2-01..05` 再叠视觉通路 |
+| **`Iter-2B`（LLM + 4T Yosys/STA PPA）** | Qwen2.5-3B（Prefill/Decode） | `目标 <15%` | `待实测回填（补齐 OpenSTA 主频与功耗）` | `目标 3B Decode ≥15 tok/s` | `含 OPT-01 PPU→VEC 旁路实测裁决` |
+| **`Iter-3A/3B`（KV260 终验 + 20T）** | 3B 实板 + 10B 4 核 TP4 | `目标 <15%` | `待实测回填（KV260 150–200 MHz WNS≥0）` | `目标 4 核线性扩展` | `Gen-2 演进输入` |
 
 ---
 

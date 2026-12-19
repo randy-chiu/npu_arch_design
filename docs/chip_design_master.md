@@ -123,18 +123,18 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 #### （2）Gen-2（20T）四核集群与 `Shared L2` / 广播 NoC 骨架（`待 Iter-3B 填充`）
 - 100% 复用 `npu_core_top` RTL 复制 4 份，核外新增 4 项组件：① `2–4 MB` 多 Bank `Shared L2`；② 读合并（Read Coalescing）与权重多播广播 Cluster NoC；③ `Global CSU` 4 核 `BARRIER` 硬件汇聚矩阵；④ 128-bit LPDDR5X 适配与每核独立时钟门控。
 
-#### （3）4T 满血版 Yosys ASIC PPA 分模块综合台账骨架（`待 2.2 按迭代回填`）
+#### （3）4T 满血版 Yosys 0.71 ASIC PPA 分模块实测综合台账（`Iter-1` 实测回填，完整账单见 [2.2 详设表 4-3](../rtl/docs/2.2_soc_integration_ppa_lld.md)）
 
-**表 2-1：4T 完整规格（`16×8×16`, `PHYS_K0=8`）Yosys ASIC PPA 综合与 Lint/CDC 审计台账（`待填充`）**
+**表 2-1：4T 完整规格（`16×8×16`, `PHYS_K0=8`）Yosys 0.71 综合实测与 Lint/CDC 审计台账**
 
-| 模块名称 | `1.4` 预算门数（kGE，不含 SRAM） | Yosys 实测门数（kGE） | SRAM 宏容量（KB） | 关键路径与估算主频 | Lint / CDC / Latch 审计 |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `Global CSU` + `Core Frontend` | **160 kGE**（140–180） | `待 Iter-1/2B` | `InstFIFO 4 KB + 1 KB RF` | `待实测` | `0 Latch / 0 Error` |
-| `TMA_LD & TMA_ST` | **275 kGE**（240–310） | `待 Iter-1/2B` | `AXI/Im2Col FIFO` | `待实测` | `0 Latch / 0 Error` |
-| `MXU`（`16×8×16` + W4A8） | **1,400 kGE**（1,250–1,550） | `待 Iter-1/2B` | `IBUF 2×2 KB + ACC 32 KB` | `待实测` | `0 Latch / 0 Error` |
-| `PPU` + `Vector/SFU`（16-lane） | **450 kGE**（380–520） | `待 Iter-1/2B` | `LUT_SRAM 4 KB` | `待实测` | `0 Latch / 0 Error` |
-| `L1 Crossbar` + `soc_top` | **250 kGE**（210–290） | `待 Iter-1/2B` | `L1 256 KB（默认）` | `待实测` | `0 Latch / 0 Error` |
-| **4T 单核总计** | **2,535 kGE（2.22–2.85 MGE）** | `待 Iter-2B` | **301 KB（精确基线）** | **目标 1.0 GHz** | **全部清零** |
+| 模块名称 | `1.4` Gen-1 全量预算（kGE） | Yosys 0.71 `Iter-1` 实测原语 / 折算门数 | `$mem_v2` 实测 → Gen-1 预算 | 时序 / 功耗状态 | Lint / CDC / Latch 审计与余量 |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `Global CSU` + `Core Frontend` | **160 kGE**（140–180） | `45,716 cells` / **`~46 kGE`** | **`2` 块 (`5 KB`)** → `5 KB` | `待 OpenSTA/Vivado` | **`0 Latch / 0 Warn`**（`inst_mem` 同步宏省 `-73.1%`，余 `~114 kGE`） |
+| `TMA_LD & TMA_ST` | **275 kGE**（240–310） | `365,381 cells` / **`~195 kGE`** | `0` 块 → `Line FIFO` | `待 OpenSTA/Vivado` | **`0 Latch / 0 Warn`**（余 `~80 kGE` 供 `OPT-I2-01/03` + `Im2Col`） |
+| `MXU`（`16×8×16` + W4A8） | **1,400 kGE**（1,250–1,550） | `2,532,392 cells` / **`~1,150 kGE`** | **`2` 块 (`32 KB`)** → `36 KB` | `待 OpenSTA/Vivado` | **`0 Latch / 0 Warn`**（`OPT-I2-04` `IBUF_A` 转宏后可再省 `~90 kGE`） |
+| `PPU` + `Vector/SFU`（16-lane） | **450 kGE**（380–520） | `356,047 cells` / **`~225 kGE`** | `0` 块 → `4 KB` (`LUT`) | `待 OpenSTA/Vivado` | **`0 Latch / 0 Warn`**（余 `~225 kGE` 供 `OPT-I2-02/05` + `FP16/SFU`） |
+| `L1 Crossbar` + `soc_top` | **250 kGE**（210–290） | `161,645 cells` / **`~105 kGE`** | **`16` 块 (`256 KB`)** → `256 KB` | `待 OpenSTA/Vivado` | **`0 Latch / 0 Warn`**（开 `CDC=1` 约 `~123 kGE`，余 `>120 kGE`） |
+| **4T 单核总计** | **2,535 kGE（2.22–2.85 MGE）** | **`3,461,181 cells` / `~1,721 kGE`（67.9%）** | **`20` 块 (`293 KB`) → `301 KB`** | **目标 1.0 GHz** *(STA 待补)* | **`0 Latch / 0 Error / 0 裸跨 CDC`；预留 `~814 kGE` 供 Iter-2A/2B** |
 
 ### 2.4 下一步工作计划（`2.2 SoC 集成 & ASIC PPA 综合`）
 - **`Iter-1`**：完成 4T 单核 `npu_soc_top.sv` 顶层集成、时钟/复位树、Lint/CDC 流水线，以及 Verilator 双配置（`PHYS_K0=8` 与 `PHYS_K0=2`）冒烟综合。
