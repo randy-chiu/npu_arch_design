@@ -18,14 +18,16 @@ Edge-AI NPU 主动舍弃了核内通用标量微核（No-SU），将张量分块
 
 矩阵乘维度顺序与全栈硬件阵列 `M0×K0×N0 = 16×8×16`（`A[M,K] × B[K,N] = C[M,N]`）严格对齐为 **`(M, K, N)`**。当同一份 `.npub` 运行在 ASIC 满血版（`GEN1_4T, PHYS_K0=8`）或 KV260 FPGA 折叠版（`KV260_ITER1_K2, PHYS_K0=2`）时，硬件内部微拍折叠对 `.npub` 指令流与 Host Runtime **100% 透明**——Runtime 无需任何条件分支或重编译，仅在任务完成后的性能计数器 `total_cycles` 与 `pipe_busy[2]`（`MXU` 活跃拍数）上如实反映物理折叠比。
 
+> **全代际混合精度承载与分阶段演进范围**：`.npub` 容器格式与 `sw/runtime/` 运行时天然数据类型无关，全目标统一承载 **`INT8 / UINT8 / W4A8 / FP16 / BF16 / FP32`** 混合精度模型（包含视觉检测头 `FP16` 出站、LLM `W4A8 + FP16/BF16` Prefill/Decode 共享权重多入口与 KV-Cache 绑定），通过 `128B Header` 中的 `req_cap_mask` 与硬件 `CSU_CAP_MASK` 完成加载期能力协商。分阶段落地方面：**`Iter-1`** 先闭环单核 `CAP_INT8` 同步推理、`npu_hal.h` 与三后端对拍；**`Iter-2A`** 承接视觉 `UINT8 / FP16` 出站模型；**`Iter-2B`** 扩展 `W4A8 / FP16 / BF16` LLM 多入口、`npu_kv_bind_table` 外部 KV 池与兼容超集 `npu_runtime.h` 异步流接口；**`Iter-3B`** 零重写上层 `core/` 演进至 Gen-2 四核集群与 `LinuxAccelDrmBackend`。
+
 **表 1-1：`3.3 Host Runtime & NpuHal` 精确输入/输出契约与职责边界总表**
 
 | 方向 | 接口对象 | 生产方 / 消费方 | 精确形态与必须满足的契约不变量 |
 | :---: | :--- | :---: | :--- |
 | **输入 1** | `.npub` 模型字节流 | `3.2c` `npuc compile` | 128B Little-Endian Header + 64B 对齐的 `CmdStream / WeightBlob / ConstBlob`；携带独立 `header_crc32` 与 `payload_crc32`（IEEE 802.3 多项式 `0xEDB88320`） |
-| **输入 2** | 量化输入张量与 `seq_pos` | 客户 C/C++ 业务进程 | 写入 64B 对齐 DMA 缓冲 `cpu_vaddr` 的行主序张量（如 `X[M, K]` INT8），以及每轮动态标量 `seq_pos`（`uint32_t`，MLP 默认 `0`，LLM Decode 逐步递增） |
+| **输入 2** | 推理输入张量与 `seq_pos` | 客户 C/C++ 业务进程 | 写入 64B 对齐 DMA 缓冲 `cpu_vaddr` 的行主序张量（统一承载 `INT8 / UINT8 / FP16 / BF16 / FP32` 混合精度，Iter-1 先落地 `X[M, K]` `INT8`），以及每轮动态标量 `seq_pos`（`uint32_t`，MLP 默认 `0`，LLM Decode 逐步递增） |
 | **输入 3** | 底层硬件 / 仿真设备 | `2.3` KV260 / `4.1` DV | KV260：`/dev/uio0`（`0xA000_0000` 64 KB MMIO + GIC SPI 89）与 `/dev/udmabuf0`（64 MiB CMA）；仿真：`pv_worker.py` 共享内存进程或 Verilator `npu_sim_bridge` |
-| **输出 1** | 推理输出张量 | 客户 C/C++ 业务进程 | 经 HAL 自动完成 D2H `NPU_CACHE_INVALIDATE` 后的 `out_buf.cpu_vaddr`（如 `Y[M, N]` INT8），保证三端（`PV == Verilator == KV260`）0-ULP 逐字节一致 |
+| **输出 1** | 推理输出张量 | 客户 C/C++ 业务进程 | 经 HAL 自动完成 D2H `NPU_CACHE_INVALIDATE` 后的 `out_buf.cpu_vaddr`（支持 `INT8 / UINT8 / FP16 / BF16 / FP32` 全代际混合精度输出，Iter-1 先落地 `Y[M, N]` `INT8`），保证三端（`PV == Verilator == KV260`）0-ULP 逐字节一致 |
 | **输出 2** | `npu_job_result_t` 账本 | 客户监控 / `1.4` / `4.4` | 64-bit `total_cycles`、5 管道繁忙拍数 `pipe_busy[0..4]`、`HALT` 完成码 `comp_code`、锁存中断字 `irq_status` 及故障定位 `fault_pc` |
 | **输出 3** | 库与 CLI 交付物 | 客户应用 / BSP 工程师 | 静态/动态库 `libnpu_runtime_kv260.a/.so`、`libnpu_runtime_mac.a`，公开头文件 `npu_hal.h`（演进兼容 `npu_runtime.h`）与 CLI `npu_mlp_smoke` |
 

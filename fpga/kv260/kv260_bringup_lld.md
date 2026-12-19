@@ -143,7 +143,7 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 | :--- | :--- | :--- |
 | **`--backend <pv\|uio>`** | `uio` 或 `pv` | 选择运行后端：`uio` 走真实 KV260 PL 硬件（`LinuxUioBackend`）；`pv` 走板端 Python 黄金真值子进程（`PVBackend`）用于本地自对拍 |
 | **`--dev <path>`** | `/dev/uio0` | 指定 UIO 字符设备节点路径（默认 `/dev/uio0`） |
-| **`--probe-only`** | 无附加值 | 仅映射 MMIO 读取 `CSU_ISA_VER (0x01010000)`、`CSU_CAP_MASK_LO (0x1)` 与 `CSU_SKU_GEOM (0x10400448)` 打印后退出，用于快速确认 PL 是否点亮 |
+| **`--probe-only`** | 无附加值 | 仅映射 MMIO 读取 `CSU_ISA_VER (0x01010000)`、`CSU_CAP_MASK_LO`（Iter-1 报 `0x1` `CAP_INT8`，Iter-3A 随全量 35 ISA 点亮 `W4A8 / FP16 / BF16` 等混合精度特性位）与 `CSU_SKU_GEOM (0x10400448)` 打印后退出，用于快速确认 PL 是否点亮 |
 | **`--bundle <dir>`** | `./mlp_iter1_bundle` | 加载统一自包含 Test Bundle 目录（自动解析 `manifest.json` 内的 `.npub`、输入与期望输出字节数） |
 | **`--verify`** | 无附加值 | 在 `--bundle` 模式下，推理完成后自动与包内 `expected_output` 做逐字节 0-ULP 校验（不一致返回非 0） |
 | **`--npub / --input / --output / --expected`** | 文件路径 | 不依赖 Bundle 目录，直接传入单个 `.npub` 模型文件、原始输入 `.bin`、输出保存路径（别名 `--out`）及可选黄金参考 `.bin` |
@@ -169,7 +169,7 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 
 ### 3.1 子问题目标、硬件矛盾与精确 I/O
 
-- **子问题硬件矛盾**：Gen-1 4T 单核标准阵列几何为 **`M0×K0×N0 = 16×8×16`**（即单拍并行执行 `2,048` 个 INT8 MAC），配套 `256 KB` 16-Bank L1 Scratchpad 与 `32 KB` 双 Bank INT32 `ACC`。然而目标入门级评估板 **AMD Kria KV260（XCK26）** 全片总共仅有 **`1,248` 颗 `DSP48E2`**、`117,120` 个 6-LUT、`144` 块 `BRAM36` 与 `64` 块 `URAM288`——若直接原样综合 `2,048` 个 MAC，单 `MXU` 就需要 `164%` 的 DSP（溢出部分被迫用数万 LUT 拼软乘法器，直接导致全片 >95% LUT 拥塞死锁）。
+- **子问题硬件矛盾**：Gen-1 4T 单核标准阵列几何为 **`M0×K0×N0 = 16×8×16`**（全代际混合精度承载 `2,048` 个 `INT8/W4A8` MAC 与 Iter-2B `1,024` 个 `FP16/BF16` MAC，Iter-1 先落地 `INT8` 路径），配套 `256 KB` 16-Bank L1 Scratchpad 与 `32 KB` 双 Bank `ACC`（承载 `INT32` 与 Iter-2B `FP32` 累加；Iter-3A KV260 `PHYS_K0=4` 仅折内积维，全量混合精度 DataType 100% 满血不裁切）。然而目标入门级评估板 **AMD Kria KV260（XCK26）** 全片总共仅有 **`1,248` 颗 `DSP48E2`**、`117,120` 个 6-LUT、`144` 块 `BRAM36` 与 `64` 块 `URAM288`——若直接原样综合 `2,048` 个 MAC，单 `MXU` 就需要 `164%` 的 DSP（溢出部分被迫用数万 LUT 拼软乘法器，直接导致全片 >95% LUT 拥塞死锁）。
 - **精确 I/O**：输入与 ASIC/Verilator 100% 同一套 `rtl/` 代码与同一份 `.npub` 二进制；通过顶层编译期参数与存储原语映射约束，输出在 XCK26 安全水位（`LUT <= 70%, DSP <= 80%, BRAM/URAM <= 75%`）内一次收敛的硬件网表。
 
 ---
