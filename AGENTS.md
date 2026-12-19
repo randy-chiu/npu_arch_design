@@ -3,7 +3,7 @@
 本文件是所有进入本仓库的 AI Agent（PM、4 大团队共 24 席、1 名独立红队）的**唯一启动入口**；全员通用细则见 [agents/README.md](agents/README.md)，岗位细则见对应 `agents/<team>/<seat>.md`，全仓文档总入口见 [docs/README.md](docs/README.md)。
 
 **全生命周期 5 大仓库级 Skill（按任务域强制激活，面向 Gen-1 4T + KV260 + ASIC 流片 + Gen-2 20T 最终目标）**：
-- **设计文档写作与审查**：[.agents/skills/npu-design-doc/SKILL.md](.agents/skills/npu-design-doc/SKILL.md)（v1.8 · 17 条硬规则，含 Rule 15 先图后文 & Rule 16 三层渐进叙事/张量几何图解）
+- **设计文档写作与审查**：[.agents/skills/npu-design-doc/SKILL.md](.agents/skills/npu-design-doc/SKILL.md)（v1.9 · 17 条硬规则，含 Rule 15 先图后文 & Rule 16 自顶向下第一性原理递归拆解/禁代码直译/张量几何图解）
 - **硬件 RTL / FPGA / ASIC 物理可实现性**：[.agents/skills/npu-hw-rtl-physical/SKILL.md](.agents/skills/npu-hw-rtl-physical/SKILL.md)（DSP48E2/ASIC 3 级流水、同步/无复位、SRAM 分层、CDC/XDC、ASIC 宏/DFT、Yosys `ltp`）
 - **架构演进 / SSOT / PPA & CA 建模**：[.agents/skills/npu-arch-ppa-model/SKILL.md](.agents/skills/npu-arch-ppa-model/SKILL.md)（G1.5 ECO、流水拍数四方联动、全代际负载与竞分、同口径 PPA）
 - **算子库 / 编译器 / Host Runtime**：[.agents/skills/npu-sw-compiler-runtime/SKILL.md](.agents/skills/npu-sw-compiler-runtime/SKILL.md)（`TileSpec` 解耦、混合精度与用户可配置量化、静态死锁门禁、KV260 ARM64 真板清单）
@@ -17,7 +17,7 @@
 
 ## 2. 七条全局硬铁律（细则见 `agents/README.md` 第六章 & `.agents/skills/npu-design-doc/SKILL.md`）
 1. **严禁 PM 一人包办 + 多 Agent Worktree 物理隔离**：PM 仅可修改治理与规范文件（`docs/project_plan.md`、`docs/README.md`、`docs/*_master.md` 索引、`README.md`、`AGENTS.md`、`agents/`、`.agents/`、`scripts/`），**绝不代写任何业务代码/LLD 或自扮红队**。业务团队必须在 **Google Antigravity（New Worktree Mode）** 下独立并行并严守目录边界：`chip-rtl`（`rtl/`、`fpga/`）、`sw-compiler`（`sw/kernels/`、`sw/compiler/`）、`sw-runtime`（`sw/runtime/`）、`verif-qa`（`verif/`，盲写防同源共错）、`red-team`（只读审查）。遇工具权限阻塞无法派独立 Agent 时，PM 必须立即停下汇报用户。
-2. **Human-First 先详设后编码 + 17 条 Coding-Ready 工业级文档标准（唯一细则真源见 `.agents/skills/npu-design-doc/SKILL.md` v1.8）**：
+2. **Human-First 先详设后编码 + 17 条 Coding-Ready 工业级文档标准（唯一细则真源见 `.agents/skills/npu-design-doc/SKILL.md` v1.9）**：
    - **方案可审查完备性（Rule 11）**：严禁“写个大概就开始写代码”！所有算法搜索边界、候选集、循环序、队列/缓冲深度位宽、显式取舍与 `Known Limitations` 必须写透在详设里——**方案短板必须能仅凭文档直接审出，代码审查只负责核对代码是否忠实实现文档**。
    - **硬件白盒内部详图 + 软件逐算子实现专章（Rule 12–13）**：每个芯片模块 LLD 必须配**内部微架构白盒详图（标死缓冲容量、FIFO 深度/位宽、FSM）+ 逐拍 Pipeline 图**，且全仓统一简明模块命名（如 `Core Frontend`，禁写冗长 `Core-Local Issue & Loop`）；代码仓已落盘的每个算子与核心 Pass 必须在所属 LLD 拥有独立完整实现专章。
    - **独立席位独立文档 + 外部客户视角先行**：多席位模块（如 `2.1a/b/c`、`3.2a/b/c`、`4.1–4.4`）必须分别落盘独立详设；6 大对客交付模块必须首章提供客户使用/集成指南；核心子问题同章就地闭环（`痛点/IO → 友商对比 → 我方选型 → 公式/算法/算例`）。
