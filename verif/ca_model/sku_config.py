@@ -241,9 +241,10 @@ class MicroarchTimingProfile:
     halt_drain_overhead: int = 1
     model_ifetch_axi: bool = True
     ifetch_cold_start_cycles: int = 0          # Additional CSU->IFETCH->InstFIFO->Decode startup latency (Iter-1 RTL: 9 cyc)
-    # MXU (2x ping-pong hot acc_tile_reg + 512b ACC SRAM, #24 P1-2)
+    # MXU (3-stage pipelined mac_pe AREG/MREG/PREG + 1KB aux_reg + 512b ACC SRAM)
     mxu_fill_cycles: int = 4
     mxu_drain_cycles: int = 2
+    mxu_pipe_drain_cycles: int = 3             # 3-stage mac_pe drain depth D_pipe (Stage2 MREG + Stage3 PREG + s3_done->aux_reg)
     mxu_acc_flush_cycles: int = 16
     mxu_acc_preload_cycles: int = 16
     mxu_l1_rd_lines_per_cyc: int = 8
@@ -252,6 +253,7 @@ class MicroarchTimingProfile:
     mxu_ibuf_a_fast_max_stride: int = 0        # 0: ideal unlimited IBUF_A; 4: Iter-1 2KB IBUF_A fast/slow mode threshold
     mxu_slow_a_block_cycles: int = 18          # Iter-1 slow mode: 16 lines @ 1 line/cyc + 2 FSM cycles per 4-k_t block
     mxu_fast_a_refill_per_mt: bool = False     # True: account for 4-line/cyc IBUF_A reload on each m_t band
+    mxu_serial_acc_preload: bool = False       # False: overlapped target max(T_comp, 32+D_pipe); True: Iter-1 serial MXU_PRELOAD_ACC FSM
     # PPU (16 elems/cyc, 3-stage pipe, bias preload = 2*N_tiles)
     ppu_elems_per_cyc: int = 16
     ppu_pipe_stages: int = 3
@@ -324,9 +326,11 @@ PRESET_ITER1_RTL_CALIBRATED = MicroarchTimingProfile(
     tma_st_row_overhead_cycles=1,
     mxu_fill_cycles=4,
     mxu_drain_cycles=2,
+    mxu_pipe_drain_cycles=3,
     mxu_ibuf_a_fast_max_stride=4,
     mxu_slow_a_block_cycles=18,
     mxu_fast_a_refill_per_mt=True,
+    mxu_serial_acc_preload=True,
     ppu_pipe_stages=1,
     ppu_cycles_per_row=4,
     ppu_res_extra_cycles_per_row=2,

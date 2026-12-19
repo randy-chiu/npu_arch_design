@@ -372,17 +372,21 @@ class TestCaModelP1(unittest.TestCase):
             model.simulate_insns(dl_insns)
 
     def test_tc_ca_ut_05_mxu_p1_2_closed_form_and_phys_k0_folding(self) -> None:
-        """TC-CA-UT-05: Verify exact #24 P1-2 T_mxu anchors: 30/54, 270/534, 522/546, 534/2070."""
+        """TC-CA-UT-05: Verify exact 3-stage mac_pe (D_pipe=3) T_mxu anchors for target & rtl_cal."""
         prof = replace(PRESET_ITER1_VERILATOR, model_ifetch_axi=False)
         m_k8 = CaModel.from_sku("GEN1_4T", profile=prof)
         m_k2 = CaModel.from_sku("KV260_ITER1_K2", profile=prof)
 
         cases = [
             # (m_t, n_t, k_t, acc_en, expected_k8, expected_k2)
-            (1, 1, 8, 0, 30, 54),
-            (4, 4, 8, 0, 270, 534),
-            (4, 4, 8, 1, 522, 546),
-            (4, 4, 32, 0, 534, 2070),
+            # acc_en=0: T_start + T_comp + (N_out-1)*max(T_comp, 16) + 16 + 3 + 2
+            # acc_en=1: T_start + T_comp + (N_out-1)*max(T_comp, 35) + 16 + 3 + 2
+            (1, 1, 1, 0, 26, 29),
+            (1, 1, 8, 0, 33, 57),
+            (1, 4, 8, 1, 150, 174),
+            (4, 4, 8, 0, 273, 537),
+            (4, 4, 8, 1, 570, 594),
+            (4, 4, 32, 0, 537, 2073),
         ]
         for m_t, n_t, k_t, acc_en, exp_k8, exp_k2 in cases:
             prog = [
@@ -394,6 +398,23 @@ class TestCaModelP1(unittest.TestCase):
             r2 = m_k2.simulate_insns(prog)
             self.assertEqual(r8.pipe_busy[int(PipeId.MXU)], exp_k8, f"K8 mismatch for {(m_t, n_t, k_t, acc_en)}")
             self.assertEqual(r2.pipe_busy[int(PipeId.MXU)], exp_k2, f"K2 mismatch for {(m_t, n_t, k_t, acc_en)}")
+
+        # Also verify Iter-1 RTL serial MXU_PRELOAD_ACC FSM exact anchors (rtl/mxu/mxu_top.sv)
+        prof_rtl = replace(PRESET_ITER1_RTL_CALIBRATED, model_ifetch_axi=False, ifetch_cold_start_cycles=0)
+        m_rtl_k8 = CaModel.from_sku("GEN1_4T", profile=prof_rtl)
+        m_rtl_k2 = CaModel.from_sku("KV260_ITER1_K2", profile=prof_rtl)
+        for m_t, n_t, k_t, acc_en, exp_k8, exp_k2 in [
+            (1, 1, 8, 0, 39, 63),
+            (1, 4, 8, 1, 188, 284),
+            (4, 4, 8, 1, 716, 1100),
+        ]:
+            prog = [
+                _cfg(CsrId.CSR_MXU_SHAPE, _mxu_shape(m_t, n_t, k_t)),
+                _enc("MXU_GEMM", flags=(1 << 5) | (acc_en << 4), dst=0xC000, src0=0x0000, src1=0x0800),
+                _enc("HALT", flags=1, dst=0),
+            ]
+            self.assertEqual(m_rtl_k8.simulate_insns(prog).pipe_busy[int(PipeId.MXU)], exp_k8)
+            self.assertEqual(m_rtl_k2.simulate_insns(prog).pipe_busy[int(PipeId.MXU)], exp_k2)
 
     def test_tc_ca_ut_06_ppu_store_bias_perch_res(self) -> None:
         """TC-CA-UT-06: PPU_STORE 16 elems/cyc, bias=2*N_t, gran=1 (never special-casing zp_addr=0), res_add."""
@@ -618,7 +639,7 @@ class TestCaModelP1(unittest.TestCase):
         ] + [_enc("HALT", flags=1, dst=0)]
         res = model.simulate_insns(prog)
         self.assertEqual(res.pipes[PipeId.MXU].retired_cmds, 16)
-        self.assertEqual(res.pipe_busy[int(PipeId.MXU)], 16 * 30)
+        self.assertEqual(res.pipe_busy[int(PipeId.MXU)], 16 * 33)
         self.assertGreater(res.frontend_fifo_stall_cycles, 0)
 
     def test_tc_ca_ut_13_dual_config_invariants_and_mlp_speed(self) -> None:
@@ -731,15 +752,15 @@ class TestCaModelP1(unittest.TestCase):
         m_k8 = CaModel.from_sku("GEN1_4T", profile=PRESET_ITER1_RTL_CALIBRATED)
         m_k2 = CaModel.from_sku("KV260_ITER1_K2", profile=PRESET_ITER1_RTL_CALIBRATED)
 
-        # Locked Verilator npu_top RTL measurements (live Vnpu_top + SimBackend PMU CSU_PERF_CYCLE/PIPE_BUSY0..4,
-        # strict_cache=1, max_stall=0, axi_check=1) taken on main @ 0510a96 AFTER the 3.2b Scheme-1 scheduler
-        # optimizations (uncapped K_t>256, A/B-stationary reuse, inter-tile B/Out/Aux Ping-Pong overlap).
+        # Locked Verilator npu_top RTL measurements (live 3-stage mac_pe Vnpu_top + l2_runner PMU
+        # CSU_PERF_CYCLE/PIPE_BUSY0..4, seed=17, max_stall=0, axi_check=1, 0-ULP bit-exact) taken on
+        # main @ 4c31fb1 AFTER 2.1's 3-stage DSP48E2/ASIC mac_pe pipeline refactor (D_pipe=3).
         mlp_rtl_baselines = [
-            ("mlp_16x64x64_res", 16, 64, 64, 64, False, 1803, (1068, 179, 174, 706, 0), 2297, (1420, 243, 324, 706, 0)),
-            ("mlp_13x48x48_tail", 13, 48, 32, 48, False, 1143, (531, 146, 113, 458, 0), 1334, (673, 172, 154, 458, 0)),
-            ("mlp_13x37x53_postrelu", 13, 37, 45, 53, True, 1238, (643, 162, 152, 506, 0), 1541, (842, 206, 222, 506, 0)),
-            ("mlp_32x128x128_res", 32, 128, 128, 128, False, 6404, (3808, 675, 676, 2690, 0), 9214, (5152, 931, 2212, 2690, 0)),
-            ("mlp_64x192x192_res", 64, 192, 192, 192, False, 21032, (10501, 5656, 13408, 7884, 0), 29199, (13942, 6680, 20208, 7881, 0)),
+            ("mlp_16x64x64_res", 16, 64, 64, 64, False, 1799, (1064, 179, 174, 706, 0), 2296, (1416, 243, 330, 706, 0)),
+            ("mlp_13x48x48_tail", 13, 48, 32, 48, False, 1145, (531, 146, 116, 458, 0), 1337, (673, 172, 160, 458, 0)),
+            ("mlp_13x37x53_postrelu", 13, 37, 45, 53, True, 1239, (643, 162, 153, 506, 0), 1547, (842, 206, 228, 506, 0)),
+            ("mlp_32x128x128_res", 32, 128, 128, 128, False, 6391, (3792, 675, 682, 2690, 0), 9204, (5136, 931, 2218, 2690, 0)),
+            ("mlp_64x192x192_res", 64, 192, 192, 192, False, 21056, (10501, 5656, 13433, 7886, 0), 29223, (13942, 6680, 20232, 7880, 0)),
         ]
         for name, m, di, dh, do, post_relu, rtl8, pb8, rtl2, pb2 in mlp_rtl_baselines:
             w1, b1 = _det_w(di * dh, 11), _det_w(dh, 12)
