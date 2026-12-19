@@ -213,8 +213,26 @@ def check_mermaid_visual_gates(targets: set[str], errors: list[str]) -> None:
                         f"Figure Caption Gate (npu-design-doc Skill Rule 1): '{rel}:{end_ln}' Mermaid diagram is missing "
                         "a '**图 X-Y：...**' caption immediately below it."
                     )
-                # Rule 2: Check crisp flowchart box limits (<= 2 lines, <= 48 chars)
                 first_stmt = next((ml.strip() for ml in m_lines if ml.strip() and not ml.strip().startswith("%%")), "")
+                # Rule 10: Mermaid 11 syntax guard (bare ';' in sequence/state diagrams & quoted par/and/loop/alt/else)
+                if first_stmt.startswith(("sequenceDiagram", "stateDiagram")):
+                    for off, ml in enumerate(m_lines, start=1):
+                        ms = ml.strip()
+                        if not ms or ms.startswith("%%"):
+                            continue
+                        if ";" in ms:
+                            errors.append(
+                                f"Mermaid 11 Syntax Gate (Skill Rule 10): '{rel}:{start_ln + off}' contains bare ';' "
+                                f"inside {first_stmt.split()[0]} ({ms!r}), which triggers Mermaid 11 parse error; replace ';' with ',' or '·'."
+                            )
+                        if first_stmt.startswith("sequenceDiagram") and re.match(
+                            r'^(par|and|loop|alt|else|opt)\s+"', ms
+                        ):
+                            errors.append(
+                                f"Mermaid 11 Syntax Gate (Skill Rule 10): '{rel}:{start_ln + off}' quotes block header "
+                                f"({ms!r}); omit quotes around par/and/loop/alt/else/opt titles in Mermaid 11."
+                            )
+                # Rule 2: Check crisp flowchart box limits (<= 2 lines, <= 48 chars)
                 if first_stmt.startswith(("flowchart", "graph")):
                     for off, ml in enumerate(m_lines, start=1):
                         ms = ml.strip()

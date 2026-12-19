@@ -12,7 +12,7 @@ description: >-
 
 ---
 
-## 一、 十四条核心完备性与表达铁律（Rule 0 – Rule 13）
+## 一、 十五条核心完备性与表达铁律（Rule 0 – Rule 14）
 
 ### 0. 全目标架构定义先行、分阶段实施显式标注（Full-Target First, Phased Delivery Scoped）
 - **严禁把“当前迭代（如 Iter-1）只实现了某子集”误写成“模块的永久架构定义”**！
@@ -73,14 +73,17 @@ description: >-
 - 单块代码/伪代码 **$\le 20$ 行**（硬门禁 $\le 25$ 行），整篇源码块占比 **`< 8%`**（硬门禁 $\le 15\%$），**0 处** `#ifndef / #include / from __future__` 样板倾倒。
 - 默认读者无该子域前置背景把原理讲透，但**正式文档中严禁出现 `"初学者" / "零基础" / "小白" / "必背"` 等说教字眼**。
 
-### 10. 离线 HTML 所见即所得三门禁必过
+### 10. 离线 HTML 所见即所得与 Mermaid 11 语法零报错门禁
+- **Mermaid 11 语法防坑硬约束（由 `scripts/check_workflow.py` 自动拦截）**：
+  1. `sequenceDiagram` / `stateDiagram` 中**严禁出现裸分号 `;`**（Mermaid 11 词法器会将 `;` 当作语句终止符导致 `syntax error in text`，请改用顿号 `、`、逗号 `,` 或 `·`）；
+  2. `sequenceDiagram` 中 `par / and / loop / alt / else / opt` 块标题**严禁包裹双引号 `"..."`**（直接写裸文本标题）。
 - 每次修改设计文档后，必须依次运行并通过：
   ```bash
   /opt/homebrew/bin/python3 scripts/audit_svgs.py
   /opt/homebrew/bin/python3 scripts/render_docs_html.py
-  /opt/homebrew/bin/python3 scripts/check_workflow.py
+  /opt/homebrew/bin/python3 scripts/check_workflow.py --all-llds
   ```
-  确认 0 未解析表格、0 Mermaid 标签污染、0 缺失图注、0 臃肿流程图方框、0 断链。
+  确认 0 未解析表格、0 Mermaid 语法/标签错误、0 SVG 遮挡/重叠、0 缺失图注、0 臃肿流程图方框、0 断链。
 
 ### 11. 方案可审查完备性与显式边界/局限清单（Design-First Reviewability & Explicit Bounds）
 - **核心铁律**：**方案是否有短板、是否最优，必须能仅凭设计文档直接审出来；代码审查只负责核查“代码是否忠实实现文档（实现 Bug）”，绝不允许用“先写个大概文档、再靠读源码挖方案短板”替代深度设计！**
@@ -88,14 +91,19 @@ description: >-
   1. **禁止模糊套话**：严禁用“枚举合法候选集 / 适当缓冲 / 通过调度算法择优”一笔带过；所有算法候选集上下界（如 `k_cands = (32..2048)`、`m/n_cands`）、循环遍历序（`MN` vs `NM`）、并发重叠粒度、仲裁策略与精确剪枝规则必须白纸黑字写透；
   2. **强制设《设计边界、显式取舍与当前已知局限（Known Limitations & Non-Goals）》小节/表**：主动列出本阶段刻意未做的优化、当前存在的已知性能/并发短板（例如 `Iter-1` 非流水 FSM 或同 BG 乒乓 `8.32%` 争用 `OPT-I2-L1-XBG`）及跨模块耦合点，让人类架构师在编码前就能一眼把关拍板。
 
-### 12. 硬件微架构内部白盒详图、逐拍流水线与简洁统一命名铁律（Hardware Internal White-Box & Pipeline Rule）
-- **禁止“黑盒连线图 + 泛泛描述”代替硬件详设**：每份芯片硬件子模块 LLD/MAS（`2.1a / 2.1b / 2.1c / 2.2`）必须包含：
-  1. **模块内部微架构白盒详图（Internal Block Diagram）** + **物理存储/队列容量深度位宽总表**：必须标清每块片上缓冲与队列的精确容量、位宽、深度与实现介质（例如 `InstBuf: 512×64b = 4 KB 1RW BRAM`、`5×8` 命令快照 FIFO 及各管线位宽 `184b / 202b / 118b / 244b / 127b`、`IBUF_A: 64×256b = 2 KB`、`IBUF_B: 2×1024b`、`ACC: 2×256×512b = 32 KB`、`512b` TMA 移位缓冲、`PPU 256-Ch` 参数缓冲等）；
+### 12. 硬件微架构内部白盒 SVG 详图、逐拍流水线、ISA 执行流与简洁命名铁律（Hardware White-Box SVG & ISA Flow Rule）
+- **禁止“黑盒连线图 + 泛泛描述”代替硬件详设，复杂硬件微架构图优先使用几何审计通过的 SVG**：Mermaid 流程图仅适合轻量拓扑/状态机；凡涉及多端口位宽总线、多 Bank SRAM 阵列、队列深度/位宽标注与逐拍硬件 Pipeline 波形甘特图，**优先采用自定义高清 SVG（落盘 `docs/assets/uarch_*.svg` 并通过 `scripts/audit_svgs.py` 0 遮挡/0 重叠校验）**！每份芯片硬件子模块 LLD/MAS（`2.1a / 2.1b / 2.1c / 2.2`）必须包含：
+  1. **模块内部微架构白盒详图（SVG）+ 物理存储/队列容量深度位宽总表**：标死每块缓冲与队列的精确容量、位宽、深度与实现介质（如 `InstBuf: 512×64b = 4 KB 1RW BRAM`、`5×8` 快照 FIFO `184b / 202b / 118b / 244b / 127b`、`IBUF_A: 64×256b = 2 KB`、`IBUF_B: 2×1024b`、`ACC: 2×256×512b = 32 KB`、`512b` TMA 移位缓冲、`PPU 256-Ch` 参数缓冲等）；
   2. **主控状态机（FSM）完整状态与精确跳转条件**；
-  3. **核心数据通路逐拍流水时序图（Cycle-Accurate Pipeline Diagram）**：例如 `L1 (BG0/BG1) → L0 (IBUF_A/IBUF_B) → 16×PHYS_K0×16 MAC 归约树 → 热寄存器 acc_reg0/1 → 单口 ACC SRAM` 每一拍谁在搬、谁在算、谁在刷回，并诚实标明当前迭代 FSM 与下代全流水目标的逐拍差异；
-  4. **模块命名简洁统一规范**：全仓架构图、SVG 与文档统一使用简明工业术语（如核内前端统一称 **`Core Frontend`**，严禁混用冗长拼接名如 `Core-Local Issue & Loop`）。
+  3. **核心数据通路逐拍流水时序甘特图（SVG）**：如 `L1 → L0 (IBUF_A/B) → 16×PHYS_K0×16 MAC → acc_reg0/1 → 单口 ACC SRAM` 逐拍重叠与停顿，并标明当前迭代 FSM 与下代全流水目标的差异；
+  4. **本模块承接 ISA 指令的内部执行全流程**：每个硬件模块必须显式讲清归属其执行的每条核心 ISA 指令（如 `MXU` 讲清 `MXU_GEMM`、`PPU` 讲清 `PPU_STORE`、`VEC` 讲清 `VEC_*`、`TMA` 讲清 `TMA_LOAD_2D/STORE_2D/COPY_L1`、`Frontend` 讲清 `LOOP/AGU/CFG/EVENT`）从命令快照进入模块到执行退休的完整内部流转，并与具象算例无缝融合；
+  5. **模块命名简洁统一规范**：全仓架构图、SVG 与文档统一使用简明工业术语（如核内前端统一称 **`Core Frontend`**，严禁混用冗长拼接名如 `Core-Local Issue & Loop`）。
 
 ### 13. 软件/算子“逐组件、逐算子完整实现专章”铁律（Per-Operator / Per-Pass Coding-Ready Catalog）
 - **代码仓里已落盘的每一个算子与每一个核心 Pass，都必须在所属 LLD 中拥有一一对应的独立完整实现专章/专节**（严禁“代码已经实现了 4 个算子，文档里只写通用框架或把 3 个算子挤成几行摘要”）：
   - 每个算子专节必须自包含：**① 位精确数学语义与边界定义 → ② 片上 L1/ACC 布局与 `TileSpec` 字段映射 → ③ 完整指令发射模板/全分支控制流（如 `k_chunks=1/2/≥3`、尾块剥离、`*_in_l1` 常驻开关、行循环 `@AGU`） → ④ 跨管道事件同步图与退场归零证明 → ⑤ 尾块保护与闭式周期公式**；
   - 凡涉及跨模块契约耦合（如 `3.1` 算子库与 `3.2b` 调度器通过 `TileSpec` 的分工边界），必须在详设中以对照表把“谁管什么、有哪些耦合开关”交代彻底。
+
+### 14. 设计文档纯净性铁律：严禁验证流水账与测试缺陷日志渗入设计文档（Pure Engineering Design Tone）
+- **核心边界**：具体某轮次验证过程发现的问题清单、盲测压测流水账、缺陷编号明细（`BUG-RTL-*`）与 Git Commit 哈希，**一律集中归档于项目管理台账 [`docs/project_plan.md`](../../../docs/project_plan.md) §5.3**，绝不能直接照搬成硬件/软件模块设计文档中的“测试流水账”。
+- **设计文档的正确工程写法**：模块详设应保持**永恒的架构与工程设计视角**；若某项防呆电路/协议源于早期系统验证暴露的方案漏洞，只需客观陈述“**某类边界场景下曾暴露的架构竞态/死锁机理 → 为根除该漏洞所采用的方案变更与硬件固化约束**”（必要时括号注一句“缺陷验证历史归档见 `docs/project_plan.md` §5.3”），严禁在设计正文中大段叙述“在 v1.3 硬件盲测压测中某测试团队捕获了某缺陷详见提交 `a26e002`”。

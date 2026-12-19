@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 740" width="1360" height="740" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+  <defs>
+    <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-t" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6D28D9"/>
+    </marker>
+    <marker id="arr-o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#C2410C"/>
+    </marker>
+    <marker id="arr-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B91C1C"/>
+    </marker>
+    <marker id="arr-s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <filter id="sh" x="-2%" y="-2%" width="104%" height="106%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0F172A" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="1360" height="740" fill="#F8FAFC"/>
+
+  <text x="680.0" y="28" fill="#0F172A" font-size="15.5" font-weight="700" text-anchor="middle">2.1b TMA_LD/ST 全双工访存引擎与 16-Bank L1 Crossbar 内部微架构白盒详图</text>
+  <text x="680.0" y="46" fill="#475569" font-size="10.5" font-weight="400" text-anchor="middle">AXI4 256b (4T) / 128b (KV260) · 3× 纯组合 4KB 拆包器 · 双 512b (64B) 移位缓冲 · 9 主端口 × 4-BG×4-Bank (256 KB) 无冲突互连</text>
+  <rect x="24" y="66" width="176" height="650" rx="9" fill="#F1F5F9" stroke="#475569" stroke-width="1.8" filter="url(#sh)"/>
+  <rect x="24" y="66" width="176" height="28" rx="9" fill="#334155" stroke="#475569" stroke-width="1.4"/>
+  <rect x="25" y="86" width="174" height="8" rx="0" fill="#334155" stroke="none" stroke-width="0"/>
+  <text x="38" y="85" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="start">片外 48b AXI4</text>
+  <rect x="38" y="114" width="148" height="134" rx="6" fill="#FFFFFF" stroke="#64748B" stroke-width="1.3"/>
+  <text x="112.0" y="133.85333333333335" fill="#1E3A8A" font-size="11" font-weight="700" text-anchor="middle">AXI4 读通道</text>
+  <text x="112.0" y="153.944" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">AR (48b Addr, ID4)</text>
+  <text x="112.0" y="174.61066666666667" fill="#1D4ED8" font-size="9.2" font-weight="600" text-anchor="middle">R (256b / 128b)</text>
+  <text x="112.0" y="195.21333333333334" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">RRESP / RLAST</text>
+  <text x="112.0" y="215.944" fill="#0F766E" font-size="9.2" font-weight="600" text-anchor="middle">4T: 32 B/cyc</text>
+  <text x="112.0" y="236.61066666666667" fill="#0F766E" font-size="9.2" font-weight="600" text-anchor="middle">K2: 16 B/cyc</text>
+  <rect x="38" y="396" width="148" height="140" rx="6" fill="#FFFFFF" stroke="#64748B" stroke-width="1.3"/>
+  <text x="112.0" y="416.3533333333333" fill="#9A3412" font-size="11" font-weight="700" text-anchor="middle">AXI4 写通道</text>
+  <text x="112.0" y="437.444" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">AW (48b Addr, ID=0)</text>
+  <text x="112.0" y="459.1106666666667" fill="#C2410C" font-size="9.2" font-weight="600" text-anchor="middle">W (256b/128b+WSTRB)</text>
+  <text x="112.0" y="480.7773333333334" fill="#B91C1C" font-size="9.2" font-weight="600" text-anchor="middle">B (BRESP 落盘确认)</text>
+  <text x="112.0" y="502.38" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">AxLEN&lt;=15 (&lt;=16拍)</text>
+  <text x="112.0" y="524.0466666666666" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">严守不跨 4KB 页界</text>
+  <rect x="38" y="566" width="148" height="130" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+  <text x="112.0" y="585.36" fill="#991B1B" font-size="10.5" font-weight="700" text-anchor="middle">排空安全门控</text>
+  <text x="112.0" y="605.04" fill="#B91C1C" font-size="9.5" font-weight="700" text-anchor="middle">drain_req_i = 1</text>
+  <text x="112.0" y="624.88" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">同拍封锁新 AR/AW</text>
+  <text x="112.0" y="644.88" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">读拍线速丢弃</text>
+  <text x="112.0" y="664.88" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">写拍补齐 WLAST</text>
+  <text x="112.0" y="684.88" fill="#991B1B" font-size="9" font-weight="600" text-anchor="middle">回传 axi_inflight</text>
+  <rect x="230" y="66" width="514" height="650" rx="9" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#sh)"/>
+  <rect x="230" y="66" width="514" height="28" rx="9" fill="#0F766E" stroke="#0D9488" stroke-width="1.4"/>
+  <rect x="231" y="86" width="512" height="8" rx="0" fill="#0F766E" stroke="none" stroke-width="0"/>
+  <text x="244" y="85" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="start">tma_top（全双工 2D DMA + IFETCH + 片上 TMA_COPY_L1）</text>
+  <rect x="248" y="110" width="174" height="152" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="335.0" y="131.19333333333333" fill="#1E3A8A" font-size="10.5" font-weight="700" text-anchor="middle">AR 保持仲裁器</text>
+  <text x="335.0" y="154.444" fill="#1D4ED8" font-size="9.2" font-weight="600" text-anchor="middle">IFETCH (ARID=0) 优先</text>
+  <text x="335.0" y="178.11066666666667" fill="#0F766E" font-size="9.2" font-weight="600" text-anchor="middle">TMA_LD (ARID=8) 次之</text>
+  <text x="335.0" y="201.71333333333334" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">ar_hold_q 防撤销</text>
+  <text x="335.0" y="225.444" fill="#6D28D9" font-size="9.2" font-weight="600" text-anchor="middle">R 通道按 RID[3] 分流</text>
+  <text x="335.0" y="249.04666666666668" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">rd_outst_q 在途追踪</text>
+  <rect x="448" y="108" width="278" height="84" rx="6" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.3"/>
+  <text x="587.0" y="129.69333333333333" fill="#1E3A8A" font-size="10.5" font-weight="700" text-anchor="middle">子引擎 1: IFETCH 取指引擎</text>
+  <text x="587.0" y="153.944" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">axi4_4kb_splitter #0 + 64b 切片输出</text>
+  <text x="587.0" y="178.54666666666668" fill="#B91C1C" font-size="9" font-weight="600" text-anchor="middle">drain 时 IF_EMIT 立即退 IF_R 抽干 RLAST</text>
+  <rect x="448" y="206" width="278" height="156" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.3"/>
+  <text x="587.0" y="227.52666666666667" fill="#0F766E" font-size="10.5" font-weight="700" text-anchor="middle">子引擎 2: TMA_LOAD_2D (Pipe 0)</text>
+  <text x="587.0" y="251.444" fill="#1E293B" font-size="9.2" font-weight="600" text-anchor="middle">axi4_4kb_splitter #1 (0 拍纯组合拆包)</text>
+  <text x="587.0" y="275.87333333333333" fill="#0F766E" font-size="9.5" font-weight="700" text-anchor="middle">ld_stage_q: 512-bit (64 B = 2 Lines)</text>
+  <text x="587.0" y="300.0466666666666" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">任意 1B 起址剥离前导 + 行尾 zpad 补 act_zp</text>
+  <text x="587.0" y="324.38" fill="#B91C1C" font-size="9" font-weight="600" text-anchor="middle">ld_discard_mode: 多拍 SLVERR 恒拉 rready=1</text>
+  <text x="587.0" y="348.6493333333333" fill="#C2410C" font-size="8.8" font-weight="600" text-anchor="middle">Iter-1: 2 cyc/32B · Iter-2A OPT-I2-01 流水</text>
+  <rect x="248" y="386" width="478" height="160" rx="6" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.3"/>
+  <text x="487.0" y="410.36" fill="#9A3412" font-size="10.5" font-weight="700" text-anchor="middle">子引擎 3: TMA_STORE_2D (Pipe 1 · AXI4 写通道)</text>
+  <text x="487.0" y="439.944" fill="#1E293B" font-size="9.2" font-weight="600" text-anchor="middle">axi4_4kb_splitter #2 (不跨 4KB 页界 · 扣除 f_off 防第 17 拍)</text>
+  <text x="487.0" y="470.04" fill="#C2410C" font-size="9.5" font-weight="700" text-anchor="middle">st_stage_q: 512-bit (64 B) 移位缓冲 + 首末拍逐字节 WSTRB 裁边</text>
+  <text x="487.0" y="499.944" fill="#B91C1C" font-size="9.2" font-weight="600" text-anchor="middle">wr_outst_q BRESP 屏障：收齐全部 BVALID 才拉高 pipe_idle_o[1]</text>
+  <text x="487.0" y="529.88" fill="#9A3412" font-size="9" font-weight="600" text-anchor="middle">Iter-1: 5 cyc/32B (16KB=2,564拍) · Iter-2A OPT-I2-03 长突发流水</text>
+  <rect x="248" y="566" width="478" height="130" rx="6" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.3"/>
+  <text x="487.0" y="590.36" fill="#6D28D9" font-size="10.5" font-weight="700" text-anchor="middle">子引擎 4: TMA_COPY_L1 (Pipe 1 复用 · 1D 整行 / 2D 字节移位)</text>
+  <text x="487.0" y="619.944" fill="#1E293B" font-size="9.2" font-weight="600" text-anchor="middle">复用 Port M1 (读 L1 32B) + Port M2 (写 L1 32B + 逐字节 WSTRB)</text>
+  <text x="487.0" y="649.944" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">1D 整行复制: 32B/拍直通 · 2D 裁切复制: 支持非对齐行距与尾字节保护</text>
+  <text x="487.0" y="679.88" fill="#B91C1C" font-size="9" font-weight="600" text-anchor="middle">前置双端 L1_OOB 越界校验 (src/dst &gt;= 0x2000 立即禁写报中断)</text>
+  <line x1="186" y1="176" x2="246" y2="176" stroke="#1D4ED8" stroke-width="1.9" marker-end="url(#arr-b)" marker-start="url(#arr-b)"/>
+  <line x1="422" y1="150" x2="446" y2="150" stroke="#4338CA" stroke-width="1.6" marker-end="url(#arr-p)" marker-start="url(#arr-p)"/>
+  <line x1="422" y1="232" x2="446" y2="232" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arr-t)" marker-start="url(#arr-t)"/>
+  <line x1="248" y1="466" x2="188" y2="466" stroke="#C2410C" stroke-width="1.9" marker-end="url(#arr-o)" marker-start="url(#arr-o)"/>
+  <rect x="784" y="66" width="552" height="650" rx="9" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#sh)"/>
+  <rect x="784" y="66" width="552" height="28" rx="9" fill="#1D4ED8" stroke="#2563EB" stroke-width="1.4"/>
+  <rect x="785" y="86" width="550" height="8" rx="0" fill="#1D4ED8" stroke="none" stroke-width="0"/>
+  <text x="798" y="85" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="start">l1_xbar &amp; 16× sp_sram_512x256（256 KB 统一暂存器 · 聚合 512 B/cyc）</text>
+  <rect x="802" y="110" width="148" height="224" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3"/>
+  <text x="876.0" y="132.735" fill="#1E3A8A" font-size="10.5" font-weight="700" text-anchor="middle">9 并发主端口</text>
+  <text x="876.0" y="158.941" fill="#0F766E" font-size="8.8" font-weight="600" text-anchor="middle">M0: TMA_LD 写 32B</text>
+  <text x="876.0" y="185.691" fill="#C2410C" font-size="8.8" font-weight="600" text-anchor="middle">M1: TMA_ST 读 32B</text>
+  <text x="876.0" y="212.441" fill="#6D28D9" font-size="8.8" font-weight="600" text-anchor="middle">M2: COPY_L1 写 32B</text>
+  <text x="876.0" y="239.191" fill="#1D4ED8" font-size="8.8" font-weight="700" text-anchor="middle">M3: MXU A 组读 128B</text>
+  <text x="876.0" y="265.941" fill="#1D4ED8" font-size="8.8" font-weight="700" text-anchor="middle">M4: MXU B 组读 128B</text>
+  <text x="876.0" y="292.691" fill="#475569" font-size="8.8" font-weight="400" text-anchor="middle">M5/M6: PPU 读/写 32B</text>
+  <text x="876.0" y="319.441" fill="#475569" font-size="8.8" font-weight="400" text-anchor="middle">M7/M8: VEC 读/写 32B</text>
+  <rect x="802" y="356" width="148" height="174" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+  <text x="876.0" y="378.9306666666667" fill="#991B1B" font-size="10.2" font-weight="700" text-anchor="middle">前置安全与仲裁</text>
+  <text x="876.0" y="405.88" fill="#B91C1C" font-size="9" font-weight="700" text-anchor="middle">addr &gt;= 0x2000 禁写</text>
+  <text x="876.0" y="433.2133333333333" fill="#B91C1C" font-size="9" font-weight="400" text-anchor="middle">立即报 IRQ_L1_OOB</text>
+  <text x="876.0" y="460.61066666666665" fill="#1E3A8A" font-size="9.2" font-weight="700" text-anchor="middle">16 路 Per-Bank RR</text>
+  <text x="876.0" y="487.88" fill="#1D4ED8" font-size="9" font-weight="600" text-anchor="middle">M3/M4 4-Line 组读:</text>
+  <text x="876.0" y="515.1493333333333" fill="#0F766E" font-size="8.8" font-weight="600" text-anchor="middle">4 Bank 全赢原子授权</text>
+  <rect x="802" y="550" width="148" height="146" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.3"/>
+  <text x="876.0" y="570.5973333333334" fill="#0F766E" font-size="10.2" font-weight="700" text-anchor="middle">物理地址映射</text>
+  <text x="876.0" y="592.944" fill="#0F766E" font-size="9.2" font-weight="700" text-anchor="middle">line[12:11] -&gt; BG0..3</text>
+  <text x="876.0" y="615.6106666666666" fill="#1D4ED8" font-size="9.2" font-weight="700" text-anchor="middle">line[1:0]  -&gt; Bank0..3</text>
+  <text x="876.0" y="638.2133333333334" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">line[10:2] -&gt; 9b Row</text>
+  <text x="876.0" y="660.816" fill="#1E293B" font-size="8.8" font-weight="600" text-anchor="middle">连续 4 行天然落 4 体</text>
+  <text x="876.0" y="683.5466666666666" fill="#0F766E" font-size="9" font-weight="700" text-anchor="middle">跨张量 0.00% 冲突</text>
+  <rect x="988" y="110" width="328" height="126" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.4"/>
+  <text x="1152.0" y="133.86" fill="#1E3A8A" font-size="10.5" font-weight="700" text-anchor="middle">BG0: Bank 0..3 (64 KB · 激活 A)</text>
+  <text x="1152.0" y="162.444" fill="#334155" font-size="9.2" font-weight="600" text-anchor="middle">0x0000..0x07FF · 4 × (512×256b 1RW)</text>
+  <text x="1152.0" y="191.444" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">M3 组读 128B/cyc + M0 写</text>
+  <text x="1152.0" y="220.316" fill="#64748B" font-size="8.8" font-weight="400" text-anchor="middle">32-bit 逐字节 WSTRB · 1 拍同步读</text>
+  <line x1="950" y1="173" x2="986" y2="173" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-b)" marker-start="url(#arr-b)"/>
+  <rect x="988" y="258" width="328" height="126" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.4"/>
+  <text x="1152.0" y="281.86" fill="#0F766E" font-size="10.5" font-weight="700" text-anchor="middle">BG1: Bank 4..7 (64 KB · 分形权重 B)</text>
+  <text x="1152.0" y="310.444" fill="#334155" font-size="9.2" font-weight="600" text-anchor="middle">0x0800..0x0FFF · 4 × (512×256b 1RW)</text>
+  <text x="1152.0" y="339.444" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">M4 组读 128B/cyc + M0 写</text>
+  <text x="1152.0" y="368.316" fill="#64748B" font-size="8.8" font-weight="400" text-anchor="middle">32-bit 逐字节 WSTRB · 1 拍同步读</text>
+  <line x1="950" y1="321" x2="986" y2="321" stroke="#0D9488" stroke-width="1.7" marker-end="url(#arr-b)" marker-start="url(#arr-b)"/>
+  <rect x="988" y="406" width="328" height="126" rx="6" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.4"/>
+  <text x="1152.0" y="429.86" fill="#6D28D9" font-size="10.5" font-weight="700" text-anchor="middle">BG2: Bank 8..11 (64 KB · 输出/级联)</text>
+  <text x="1152.0" y="458.444" fill="#334155" font-size="9.2" font-weight="600" text-anchor="middle">0x1000..0x17FF · 4 × (512×256b 1RW)</text>
+  <text x="1152.0" y="487.444" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">M6 PPU 写 + M1 ST / M7 VEC 读</text>
+  <text x="1152.0" y="516.316" fill="#64748B" font-size="8.8" font-weight="400" text-anchor="middle">32-bit 逐字节 WSTRB · 1 拍同步读</text>
+  <line x1="950" y1="469" x2="986" y2="469" stroke="#7C3AED" stroke-width="1.7" marker-end="url(#arr-b)" marker-start="url(#arr-b)"/>
+  <rect x="988" y="554" width="328" height="126" rx="6" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.4"/>
+  <text x="1152.0" y="577.86" fill="#9A3412" font-size="10.5" font-weight="700" text-anchor="middle">BG3: Bank 12..15 (64 KB · Aux/Res)</text>
+  <text x="1152.0" y="606.444" fill="#334155" font-size="9.2" font-weight="600" text-anchor="middle">0x1800..0x1FFF · 4 × (512×256b 1RW)</text>
+  <text x="1152.0" y="635.444" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">Bias/Scale/ZP/Res (M5/M0 并发)</text>
+  <text x="1152.0" y="664.316" fill="#64748B" font-size="8.8" font-weight="400" text-anchor="middle">32-bit 逐字节 WSTRB · 1 拍同步读</text>
+  <line x1="950" y1="617" x2="986" y2="617" stroke="#EA580C" stroke-width="1.7" marker-end="url(#arr-b)" marker-start="url(#arr-b)"/>
+  <line x1="726" y1="260" x2="800" y2="152" stroke="#0F766E" stroke-width="1.8" marker-end="url(#arr-t)"/>
+  <text x="764" y="194" fill="#0F766E" font-size="9" font-weight="700" text-anchor="middle">M0</text>
+  <line x1="800" y1="180" x2="726" y2="444" stroke="#C2410C" stroke-width="1.8" marker-end="url(#arr-o)"/>
+  <text x="764" y="336" fill="#C2410C" font-size="9" font-weight="700" text-anchor="middle">M1</text>
+  <line x1="726" y1="610" x2="800" y2="210" stroke="#6D28D9" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-p)"/>
+  <text x="766" y="446" fill="#6D28D9" font-size="9" font-weight="700" text-anchor="middle">M2</text>
+</svg>

@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 740" width="1360" height="740" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+  <defs>
+    <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-t" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6D28D9"/>
+    </marker>
+    <marker id="arr-o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#C2410C"/>
+    </marker>
+    <marker id="arr-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B91C1C"/>
+    </marker>
+    <marker id="arr-s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <filter id="sh" x="-2%" y="-2%" width="104%" height="106%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0F172A" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="1360" height="740" fill="#F8FAFC"/>
+
+  <text x="680.0" y="28" fill="#0F172A" font-size="15.5" font-weight="700" text-anchor="middle">2.1a Global CSU &amp; Core Frontend 内部微架构白盒详图（Iter-1 冻结实测位宽与深度）</text>
+  <text x="680.0" y="46" fill="#475569" font-size="10.5" font-weight="400" text-anchor="middle">实测存储：InstBuf 512×64b (4KB 1RW BRAM) · Scalar RF 256×32b (1KB) · 5×8 快照 FIFO (总 7,000 b) · 16×4b 事件计分板</text>
+  <rect x="24" y="60" width="1312" height="146" rx="9" fill="#EEF2FF" stroke="#4F46E5" stroke-width="1.8" filter="url(#sh)"/>
+  <rect x="24" y="60" width="1312" height="28" rx="9" fill="#4338CA" stroke="#4F46E5" stroke-width="1.4"/>
+  <rect x="25" y="80" width="1310" height="8" rx="0" fill="#4338CA" stroke="none" stroke-width="0"/>
+  <text x="38" y="79" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="start">Global CSU（全片唯一控制面 · AXI4-Lite 32b 从口 + 6 态排空软复位 + 48b 基址表 + PMU）</text>
+  <rect x="42" y="102" width="168" height="86" rx="6" fill="#FFFFFF" stroke="#818CF8" stroke-width="1.3"/>
+  <text x="126.0" y="124.18666666666667" fill="#312E81" font-size="11" font-weight="700" text-anchor="middle">AXI4-Lite 32b Slave</text>
+  <text x="126.0" y="149.04" fill="#4338CA" font-size="9.5" font-weight="400" text-anchor="middle">64KB MMIO 窗口</text>
+  <text x="126.0" y="174.2133333333333" fill="#64748B" font-size="9" font-weight="400" text-anchor="middle">未映射区恒回 OKAY</text>
+  <rect x="240" y="102" width="236" height="86" rx="6" fill="#FFFFFF" stroke="#818CF8" stroke-width="1.3"/>
+  <text x="358.0" y="121.02" fill="#312E81" font-size="11" font-weight="700" text-anchor="middle">控制与地址寄存器组</text>
+  <text x="358.0" y="139.54" fill="#1E293B" font-size="9.5" font-weight="600" text-anchor="middle">EXT_BASE[0..7]: 8×48b (384b)</text>
+  <text x="358.0" y="158.444" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">CMD_BASE(48b) / CMD_LEN(32b)</text>
+  <text x="358.0" y="177.444" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">DOORBELL / COMP_CODE(16b)</text>
+  <rect x="506" y="102" width="252" height="86" rx="6" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.3"/>
+  <text x="632.0" y="121.02" fill="#9A3412" font-size="11" font-weight="700" text-anchor="middle">6 态控制与两阶段排空 FSM</text>
+  <text x="632.0" y="139.54" fill="#C2410C" font-size="9.5" font-weight="600" text-anchor="middle">IDLE/RUN/HALT/FAULT</text>
+  <text x="632.0" y="158.54" fill="#B91C1C" font-size="9.5" font-weight="600" text-anchor="middle">FAULT_DRAIN / RESET_DRAIN</text>
+  <text x="632.0" y="177.38" fill="#64748B" font-size="9" font-weight="400" text-anchor="middle">排空期对外 STATE 伪装 2&#x27;b01(RUN)</text>
+  <rect x="788" y="102" width="240" height="86" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+  <text x="908.0" y="121.02" fill="#991B1B" font-size="11" font-weight="700" text-anchor="middle">7 源 RW1C 中断 &amp; 看门狗</text>
+  <text x="908.0" y="139.444" fill="#1E293B" font-size="9.2" font-weight="400" text-anchor="middle">IRQ_STATUS[6:0] &amp; ENABLE[6:0]</text>
+  <text x="908.0" y="158.38" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">硬件置位优先于软件 W1C</text>
+  <text x="908.0" y="177.38" fill="#B91C1C" font-size="9" font-weight="600" text-anchor="middle">WDT_CNT: 全核无进展报 TIMEOUT</text>
+  <rect x="1058" y="102" width="258" height="86" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.3"/>
+  <text x="1187.0" y="121.02" fill="#0F766E" font-size="11" font-weight="700" text-anchor="middle">硬件 PMU 性能计数器组</text>
+  <text x="1187.0" y="139.54" fill="#1E293B" font-size="9.5" font-weight="600" text-anchor="middle">PERF_CYCLE: 64-bit 总拍数</text>
+  <text x="1187.0" y="158.444" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">PIPE_BUSY[0..4]: 5×32b 饱和计数</text>
+  <text x="1187.0" y="177.38" fill="#0F766E" font-size="9" font-weight="400" text-anchor="middle">S3 只读周期镜像 -&gt; Scalar RF</text>
+  <line x1="210" y1="145" x2="238" y2="145" stroke="#4338CA" stroke-width="1.7" marker-end="url(#arr-p)"/>
+  <line x1="476" y1="145" x2="504" y2="145" stroke="#4338CA" stroke-width="1.7" marker-end="url(#arr-p)"/>
+  <line x1="758" y1="145" x2="786" y2="145" stroke="#B91C1C" stroke-width="1.7" marker-end="url(#arr-r)"/>
+  <line x1="1028" y1="145" x2="1056" y2="145" stroke="#0F766E" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-t)"/>
+  <line x1="358" y1="206" x2="358" y2="242" stroke="#4338CA" stroke-width="1.7" marker-end="url(#arr-p)"/>
+  <text x="366" y="228" fill="#4338CA" font-size="9.2" font-weight="600" text-anchor="start">ext_base_flat (384b RO G0)</text>
+  <line x1="632" y1="206" x2="632" y2="242" stroke="#B91C1C" stroke-width="1.7" marker-end="url(#arr-r)"/>
+  <text x="640" y="228" fill="#B91C1C" font-size="9.2" font-weight="600" text-anchor="start">start / drain_req / soft_rst</text>
+  <line x1="1180" y1="242" x2="1180" y2="206" stroke="#0F766E" stroke-width="1.7" marker-end="url(#arr-t)"/>
+  <text x="1172" y="228" fill="#0F766E" font-size="9.2" font-weight="600" text-anchor="end">pipe_busy[4:0] / fault / halt</text>
+  <rect x="24" y="244" width="1312" height="476" rx="9" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8" filter="url(#sh)"/>
+  <rect x="24" y="244" width="1312" height="28" rx="9" fill="#1D4ED8" stroke="#2563EB" stroke-width="1.4"/>
+  <rect x="25" y="264" width="1310" height="8" rx="0" fill="#1D4ED8" stroke="none" stroke-width="0"/>
+  <text x="38" y="263" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="start">Core Frontend（核内单发射 1.0 IPC 前端 · 无核内标量 CPU No-SU · 5 管道非阻塞快照派单）</text>
+  <rect x="42" y="290" width="212" height="124" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="148.0" y="311.08" fill="#1E3A8A" font-size="11.5" font-weight="700" text-anchor="middle">InstBuf (inst_mem)</text>
+  <text x="148.0" y="333.56" fill="#1D4ED8" font-size="10.5" font-weight="700" text-anchor="middle">512 × 64-bit = 4 KB</text>
+  <text x="148.0" y="355.944" fill="#1E293B" font-size="9.2" font-weight="600" text-anchor="middle">无复位 1RW 同步 BRAM ($mem_v2)</text>
+  <text x="148.0" y="378.68" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">读写相位互斥 (FETCH vs RUN)</text>
+  <text x="148.0" y="401.48" fill="#0F766E" font-size="9" font-weight="400" text-anchor="middle">跨 512 窗自动重填 (win_base/cnt)</text>
+  <rect x="42" y="434" width="212" height="80" rx="6" fill="#F8FAFC" stroke="#64748B" stroke-width="1.3"/>
+  <text x="148.0" y="452.11" fill="#1E3A8A" font-size="10.5" font-weight="700" text-anchor="middle">pc_next 组合前瞻预取</text>
+  <text x="148.0" y="469.194" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">顺序 PC+1 / cnt==0 前跳</text>
+  <text x="148.0" y="486.694" fill="#0F766E" font-size="9.2" font-weight="600" text-anchor="middle">LOOP_END 0 气泡回跳</text>
+  <text x="148.0" y="504.13" fill="#64748B" font-size="9" font-weight="400" text-anchor="middle">反压 stall 时冻结 rdata_q</text>
+  <line x1="148" y1="434" x2="148" y2="416" stroke="#1D4ED8" stroke-width="1.6" marker-end="url(#arr-b)"/>
+  <rect x="42" y="540" width="212" height="64" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.3"/>
+  <text x="148.0" y="558.2" fill="#0F766E" font-size="10" font-weight="700" text-anchor="middle">来自 TMA IFETCH (64b 流)</text>
+  <text x="148.0" y="575.944" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">ARID=0 高优突发取指</text>
+  <text x="148.0" y="593.88" fill="#64748B" font-size="9" font-weight="400" text-anchor="middle">收满 target 条切 FE_RUN</text>
+  <line x1="148" y1="540" x2="148" y2="516" stroke="#0F766E" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arr-t)"/>
+  <text x="154" y="531" fill="#0F766E" font-size="8.8" font-weight="600" text-anchor="start">ifetch_rsp 64b</text>
+  <rect x="292" y="290" width="216" height="124" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="400.0" y="310.91999999999996" fill="#1E3A8A" font-size="11" font-weight="700" text-anchor="middle">64-bit 单拍全字段译码与派单</text>
+  <text x="400.0" y="333.08" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">CLASS[63:60] / OP[59:54] / FLAGS</text>
+  <text x="400.0" y="355.944" fill="#B91C1C" font-size="9.2" font-weight="600" text-anchor="middle">rsvd(0) / G0 只读 / S0..3 保护</text>
+  <text x="400.0" y="378.744" fill="#0F766E" font-size="9.2" font-weight="600" text-anchor="middle">@AGU(0xEF00..07) 单拍解引用</text>
+  <text x="400.0" y="401.54400000000004" fill="#1D4ED8" font-size="9.2" font-weight="600" text-anchor="middle">Shadow CSR 按值打包快照</text>
+  <line x1="254" y1="352" x2="290" y2="352" stroke="#1D4ED8" stroke-width="2.0" marker-end="url(#arr-b)"/>
+  <text x="272" y="344" fill="#1D4ED8" font-size="9.5" font-weight="700" text-anchor="middle">64b</text>
+  <rect x="292" y="434" width="216" height="80" rx="6" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.3"/>
+  <text x="400.0" y="452.014" fill="#6D28D9" font-size="10.2" font-weight="700" text-anchor="middle">4 级硬件循环栈 (Loop Stack)</text>
+  <text x="400.0" y="469.13" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">active[4×1b] / start_pc[4×30b]</text>
+  <text x="400.0" y="486.63" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">loop_cnt[4×32b] (含动态 S 槽)</text>
+  <text x="400.0" y="504.13" fill="#6D28D9" font-size="9" font-weight="600" text-anchor="middle">cnt==0 跳过 · 嵌套异常硬拦截</text>
+  <rect x="292" y="530" width="216" height="86" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.3"/>
+  <text x="400.0" y="548.7" fill="#0F766E" font-size="10" font-weight="700" text-anchor="middle">8 槽 @AGU0..7 (8×217b = 1,736b)</text>
+  <text x="400.0" y="567.38" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">base_acc(32b) + saved(32b)</text>
+  <text x="400.0" y="586.38" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">step[0..3](4×32b) + pp_xor(16b)</text>
+  <text x="400.0" y="605.38" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">eff = base_acc ^ (phase ? xor : 0)</text>
+  <rect x="536" y="434" width="224" height="80" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3"/>
+  <text x="648.0" y="452.014" fill="#1E3A8A" font-size="10.2" font-weight="700" text-anchor="middle">Scalar RF (S0..S255 · 1 KB)</text>
+  <text x="648.0" y="469.13" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">256×32b 无复位 RAM ($mem_v2)</text>
+  <text x="648.0" y="486.63" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">2W(MOVI/VEC) + 3R 组合读口</text>
+  <text x="648.0" y="504.13" fill="#1D4ED8" font-size="9" font-weight="600" text-anchor="middle">S0=0 / S1=ID / S2=N / S3=CYC</text>
+  <rect x="536" y="530" width="224" height="86" rx="6" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.3"/>
+  <text x="648.0" y="548.764" fill="#9A3412" font-size="10.2" font-weight="700" text-anchor="middle">6-bit 分组 48b Shadow CSR</text>
+  <text x="648.0" y="567.38" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">G1 量化/后处理 (8×48b)</text>
+  <text x="648.0" y="586.38" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">G3/G4 TMA LD/ST (6×48b)</text>
+  <text x="648.0" y="605.38" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">G5 MXU/PPU + G6 VEC (3×48b)</text>
+  <line x1="400" y1="414" x2="400" y2="432" stroke="#6D28D9" stroke-width="1.5" marker-end="url(#arr-p)" marker-start="url(#arr-p)"/>
+  <path d="M 508 386 L 648 386 L 648 432" fill="none" stroke="#EA580C" stroke-width="1.5" marker-end="url(#arr-o)"/>
+  <rect x="790" y="286" width="266" height="336" rx="9" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.8" filter="url(#sh)"/>
+  <rect x="790" y="286" width="266" height="26" rx="9" fill="#0F766E" stroke="#0D9488" stroke-width="1.4"/>
+  <rect x="791" y="304" width="264" height="8" rx="0" fill="#0F766E" stroke="none" stroke-width="0"/>
+  <text x="804" y="303" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="start">5×8 按值快照命令 FIFO (总 7,000 b)</text>
+  <rect x="804" y="322" width="238" height="50" rx="6" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.2"/>
+  <text x="923.0" y="341.264" fill="#0F766E" font-size="10.2" font-weight="700" text-anchor="middle">Pipe 0: TMA_LD FIFO</text>
+  <text x="923.0" y="360.816" fill="#334155" font-size="8.8" font-weight="400" text-anchor="middle">Depth = 8 × 184 bit (1,472 b) · 含 19b 事件头</text>
+  <rect x="804" y="380" width="238" height="50" rx="6" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.2"/>
+  <text x="923.0" y="399.264" fill="#0F766E" font-size="10.2" font-weight="700" text-anchor="middle">Pipe 1: TMA_ST FIFO</text>
+  <text x="923.0" y="418.816" fill="#334155" font-size="8.8" font-weight="400" text-anchor="middle">Depth = 8 × 202 bit (1,616 b) · 含 19b 事件头</text>
+  <rect x="804" y="438" width="238" height="50" rx="6" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.2"/>
+  <text x="923.0" y="457.264" fill="#1D4ED8" font-size="10.2" font-weight="700" text-anchor="middle">Pipe 2: MXU FIFO</text>
+  <text x="923.0" y="476.816" fill="#334155" font-size="8.8" font-weight="400" text-anchor="middle">Depth = 8 × 118 bit (944 b) · 含 19b 事件头</text>
+  <rect x="804" y="496" width="238" height="50" rx="6" fill="#FFFFFF" stroke="#6D28D9" stroke-width="1.2"/>
+  <text x="923.0" y="515.264" fill="#6D28D9" font-size="10.2" font-weight="700" text-anchor="middle">Pipe 3: PPU FIFO</text>
+  <text x="923.0" y="534.816" fill="#334155" font-size="8.8" font-weight="400" text-anchor="middle">Depth = 8 × 244 bit (1,952 b) · 含 19b 事件头</text>
+  <rect x="804" y="554" width="238" height="50" rx="6" fill="#FFFFFF" stroke="#C2410C" stroke-width="1.2"/>
+  <text x="923.0" y="573.264" fill="#C2410C" font-size="10.2" font-weight="700" text-anchor="middle">Pipe 4: VEC FIFO</text>
+  <text x="923.0" y="592.816" fill="#334155" font-size="8.8" font-weight="400" text-anchor="middle">Depth = 8 × 127 bit (1,016 b) · 含 19b 事件头</text>
+  <line x1="508" y1="342" x2="788" y2="342" stroke="#1D4ED8" stroke-width="2.0" marker-end="url(#arr-b)"/>
+  <text x="648" y="334" fill="#1D4ED8" font-size="9.2" font-weight="700" text-anchor="middle">按值快照 (含解引用地址 + CSR + 19b evt_hdr)</text>
+  <rect x="1092" y="286" width="224" height="152" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+  <text x="1204.0" y="307.3533333333333" fill="#991B1B" font-size="11" font-weight="700" text-anchor="middle">16×4b 事件计分板</text>
+  <text x="1204.0" y="330.54" fill="#1E293B" font-size="9.5" font-weight="600" text-anchor="middle">evt_cnt_q[0..15] (0..15)</text>
+  <text x="1204.0" y="354.0466666666667" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">同拍 5 管原子 +add/-sub 仲裁</text>
+  <text x="1204.0" y="377.71333333333337" fill="#B91C1C" font-size="9" font-weight="600" text-anchor="middle">满 15 溢出报 IRQ_EVENT_OVF</text>
+  <text x="1204.0" y="401.38" fill="#6D28D9" font-size="9" font-weight="600" text-anchor="middle">pipe_just_launched_q[4:0]</text>
+  <text x="1204.0" y="424.98266666666666" fill="#64748B" font-size="8.8" font-weight="400" text-anchor="middle">(发射首拍防 SET 误退休护锁)</text>
+  <rect x="1092" y="464" width="224" height="158" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.3"/>
+  <text x="1204.0" y="484.09142857142854" fill="#0F766E" font-size="11" font-weight="700" text-anchor="middle">后端 5 大异步执行引擎</text>
+  <text x="1204.0" y="504.65828571428574" fill="#1E293B" font-size="9.2" font-weight="400" text-anchor="middle">Pipe 0: TMA_LD  (cmd_ld_valid)</text>
+  <text x="1204.0" y="525.8011428571428" fill="#1E293B" font-size="9.2" font-weight="400" text-anchor="middle">Pipe 1: TMA_ST  (cmd_st_valid)</text>
+  <text x="1204.0" y="546.944" fill="#1E293B" font-size="9.2" font-weight="400" text-anchor="middle">Pipe 2: MXU     (cmd_mxu_valid)</text>
+  <text x="1204.0" y="568.0868571428571" fill="#1E293B" font-size="9.2" font-weight="400" text-anchor="middle">Pipe 3: PPU     (cmd_ppu_valid)</text>
+  <text x="1204.0" y="589.2297142857142" fill="#1E293B" font-size="9.2" font-weight="400" text-anchor="middle">Pipe 4: VEC     (cmd_vec_valid)</text>
+  <text x="1204.0" y="610.3085714285714" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">回传 pipe_idle_i[4:0] 触发 SET</text>
+  <line x1="1056" y1="362" x2="1090" y2="362" stroke="#B91C1C" stroke-width="1.7" marker-end="url(#arr-r)" marker-start="url(#arr-r)"/>
+  <line x1="1056" y1="540" x2="1090" y2="540" stroke="#0F766E" stroke-width="1.9" marker-end="url(#arr-t)"/>
+  <line x1="1204" y1="464" x2="1204" y2="440" stroke="#0F766E" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arr-t)"/>
+  <rect x="42" y="638" width="1274" height="66" rx="6" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text x="679.0" y="661.2" fill="#1E3A8A" font-size="10" font-weight="700" text-anchor="middle">本模块承接 ISA 执行流：LOOP_BEGIN/END (4 级循环) · AGU_INIT/STEP (@AGU0..7) · CFG_SETI (48b CSR) · MOVI (S4..S255) · SET/WAIT_EVENT (队头/ISSUE) · HALT (全核排空)</text>
+  <text x="679.0" y="689.008" fill="#475569" font-size="9.4" font-weight="400" text-anchor="middle">关键门控：PIPE_ISSUE(7) 的 WAIT_EVENT 阻塞译码级；其余 Pipe 0..4 的 WAIT/SET 下沉至各自 8 深 FIFO 队头本地闭环，前端 0 停顿超前发射下一轮循环</text>
+</svg>

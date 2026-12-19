@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 720" width="1360" height="720" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+  <defs>
+    <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-t" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6D28D9"/>
+    </marker>
+    <marker id="arr-o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#C2410C"/>
+    </marker>
+    <marker id="arr-r" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B91C1C"/>
+    </marker>
+    <marker id="arr-s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <filter id="sh" x="-2%" y="-2%" width="104%" height="106%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0F172A" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+  <rect x="0" y="0" width="1360" height="720" fill="#F8FAFC"/>
+
+  <text x="680.0" y="28" fill="#0F172A" font-size="15.5" font-weight="700" text-anchor="middle">2.1c PPU 64-bit 融合后处理流水线与 Vector ALU / 标量统一数据通路白盒详图</text>
+  <text x="680.0" y="46" fill="#475569" font-size="10.5" font-weight="400" text-anchor="middle">上半区：PPU_STORE 256-Ch 参数缓冲 + 64b 五级算术融合 (16B 半行 WSTRB) · 下半区：Vector 16-Lane INT8 / 8-Lane INT32 / 1-Lane 标量复用</text>
+  <rect x="24" y="66" width="1312" height="314" rx="9" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.8" filter="url(#sh)"/>
+  <rect x="24" y="66" width="1312" height="28" rx="9" fill="#6D28D9" stroke="#7C3AED" stroke-width="1.4"/>
+  <rect x="25" y="86" width="1310" height="8" rx="0" fill="#6D28D9" stroke="none" stroke-width="0"/>
+  <text x="38" y="85" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="start">席位 5 · PPU (ppu_top · Pipe 3)：单遍 64-bit 融合出站（Iter-1 串行 4/6 拍/半行 → Iter-2A OPT-I2-02 3 级真流水 1 拍/半行）</text>
+  <rect x="42" y="112" width="186" height="100" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="135.0" y="132.514" fill="#1E3A8A" font-size="10.2" font-weight="700" text-anchor="middle">双体 ACC 异 Bank 读口</text>
+  <text x="135.0" y="154.886" fill="#1D4ED8" font-size="9.8" font-weight="700" text-anchor="middle">512-bit = 16 × INT32</text>
+  <text x="135.0" y="177.13" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">每行 16 列一次性送出</text>
+  <text x="135.0" y="199.63" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">异 Bank 并发 0 停顿</text>
+  <rect x="42" y="228" width="186" height="132" rx="6" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.3"/>
+  <text x="135.0" y="247.43066666666667" fill="#9A3412" font-size="10.2" font-weight="700" text-anchor="middle">256-Ch 参数缓冲 (BG3 M5)</text>
+  <text x="135.0" y="267.38" fill="#334155" font-size="9" font-weight="600" text-anchor="middle">bias_buf:  256×32b (1 KB)</text>
+  <text x="135.0" y="287.7133333333333" fill="#334155" font-size="9" font-weight="600" text-anchor="middle">scale_buf: 256×16b (512B)</text>
+  <text x="135.0" y="308.0466666666666" fill="#334155" font-size="9" font-weight="600" text-anchor="middle">zp_buf:    256×16b (512B)</text>
+  <text x="135.0" y="328.38" fill="#C2410C" font-size="9" font-weight="600" text-anchor="middle">res_row_q: 128b 残差行</text>
+  <text x="135.0" y="348.6493333333333" fill="#64748B" font-size="8.8" font-weight="400" text-anchor="middle">总 16,384 FF (256 通道)</text>
+  <rect x="268" y="118" width="250" height="170" rx="6" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.3"/>
+  <text x="393.0" y="140.78933333333333" fill="#4C1D95" font-size="10.8" font-weight="700" text-anchor="middle">Stage 1: 64-bit 偏置 + 乘缩</text>
+  <text x="393.0" y="166.944" fill="#1E293B" font-size="9.2" font-weight="600" text-anchor="middle">16 路并行 INT64 扩展防回绕</text>
+  <text x="393.0" y="193.61066666666667" fill="#6D28D9" font-size="9.2" font-weight="600" text-anchor="middle">v0 = int64(ACC) + int64(Bias[c])</text>
+  <text x="393.0" y="220.27733333333333" fill="#6D28D9" font-size="9.2" font-weight="600" text-anchor="middle">prod = v0 × uint64(scale_u16[c])</text>
+  <text x="393.0" y="246.88" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">支持 Per-Tensor(0) / Per-Ch(1)</text>
+  <text x="393.0" y="273.5466666666667" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">锁存 s1_prod_q[0..15] (64b)</text>
+  <rect x="558" y="118" width="254" height="170" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="685.0" y="140.78933333333333" fill="#1E3A8A" font-size="10.8" font-weight="700" text-anchor="middle">Stage 2: 精确舍入 + ZP + 激活</text>
+  <text x="685.0" y="166.944" fill="#1E293B" font-size="9.2" font-weight="600" text-anchor="middle">shift_amt ∈ [0..47] 幅值右移</text>
+  <text x="685.0" y="193.61066666666667" fill="#1D4ED8" font-size="9.2" font-weight="600" text-anchor="middle">RNE (向偶舍入) / RTZ (向零截断)</text>
+  <text x="685.0" y="220.27733333333333" fill="#1D4ED8" font-size="9.2" font-weight="600" text-anchor="middle">q = ±round(|prod| &gt;&gt; s) + zp[c]</text>
+  <text x="685.0" y="246.88" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">Act: NONE / RELU(zp) / CLAMP / RELU6</text>
+  <text x="685.0" y="273.5466666666667" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">严格对齐 Option-A 级序 (Act→Res)</text>
+  <rect x="852" y="118" width="232" height="170" rx="6" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.3"/>
+  <text x="968.0" y="140.78933333333333" fill="#9A3412" font-size="10.8" font-weight="700" text-anchor="middle">Stage 3: 残差直加 + 饱和</text>
+  <text x="968.0" y="166.88" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">res_add_en=1 (CSR_POSTOP[37]):</text>
+  <text x="968.0" y="193.61066666666667" fill="#C2410C" font-size="9.2" font-weight="600" text-anchor="middle">y = act_q + int64(Res[m, n])</text>
+  <text x="968.0" y="220.27733333333333" fill="#B91C1C" font-size="9.2" font-weight="700" text-anchor="middle">饱和钳位至 [-128, +127]</text>
+  <text x="968.0" y="246.944" fill="#1E293B" font-size="9.2" font-weight="600" text-anchor="middle">打包 16×INT8 = 128-bit</text>
+  <text x="968.0" y="273.48266666666666" fill="#6D28D9" font-size="8.8" font-weight="400" text-anchor="middle">Iter-2A/2B 增出 FP16/BF16</text>
+  <rect x="1124" y="118" width="194" height="170" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.3"/>
+  <text x="1221.0" y="140.69333333333336" fill="#0F766E" font-size="10.5" font-weight="700" text-anchor="middle">L1 Port M6 (BG2 写口)</text>
+  <text x="1221.0" y="166.944" fill="#1E293B" font-size="9.2" font-weight="600" text-anchor="middle">256-bit 写数据 + 32b WSTRB</text>
+  <text x="1221.0" y="193.61066666666667" fill="#0F766E" font-size="9.2" font-weight="700" text-anchor="middle">偶 n_idx: 0x0000_FFFF</text>
+  <text x="1221.0" y="220.27733333333333" fill="#0F766E" font-size="9.2" font-weight="700" text-anchor="middle">奇 n_idx: 0xFFFF_0000</text>
+  <text x="1221.0" y="246.88" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">精确半行落盘，0 踩脏</text>
+  <text x="1221.0" y="273.5466666666667" fill="#B91C1C" font-size="9" font-weight="600" text-anchor="middle">前置 L1_OOB 越界拦截</text>
+  <line x1="228" y1="162" x2="266" y2="162" stroke="#1D4ED8" stroke-width="1.9" marker-end="url(#arr-b)"/>
+  <line x1="228" y1="258" x2="266" y2="258" stroke="#C2410C" stroke-width="1.7" marker-end="url(#arr-o)"/>
+  <line x1="518" y1="203" x2="556" y2="203" stroke="#6D28D9" stroke-width="1.9" marker-end="url(#arr-p)"/>
+  <line x1="812" y1="203" x2="850" y2="203" stroke="#1D4ED8" stroke-width="1.9" marker-end="url(#arr-b)"/>
+  <line x1="1084" y1="203" x2="1122" y2="203" stroke="#0F766E" stroke-width="1.9" marker-end="url(#arr-t)"/>
+  <rect x="268" y="306" width="1050" height="56" rx="6" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text x="793.0" y="326.572" fill="#4C1D95" font-size="9.6" font-weight="700" text-anchor="middle">PPU_STORE 指令执行流：预载 Bias/Scale/ZP (2 cyc/Line) → 逐行读 ACC (512b) [+ 可选读 Res (BG3)] → S1 → S2 → S3 → M6 半行 WSTRB 写回 BG2</text>
+  <text x="793.0" y="349.444" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">Iter-1 串行 FSM 耗时：无残差 4 cyc/半行、含残差 6 cyc/半行；Iter-2A Phase 2A-1 (OPT-I2-02) 打通真 3 级流水后达 1 cyc/半行 (提速 4×–6×)</text>
+  <rect x="24" y="404" width="1312" height="294" rx="9" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.8" filter="url(#sh)"/>
+  <rect x="24" y="404" width="1312" height="28" rx="9" fill="#0F766E" stroke="#0D9488" stroke-width="1.4"/>
+  <rect x="25" y="424" width="1310" height="8" rx="0" fill="#0F766E" stroke="none" stroke-width="0"/>
+  <text x="38" y="423" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="start">席位 6 · Vector ALU (vector_top · Pipe 4)：多精度 SIMD 与无 SU 1-Lane 标量复用数据通路</text>
+  <rect x="42" y="452" width="224" height="152" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="154.0" y="473.1933333333333" fill="#1E3A8A" font-size="10.5" font-weight="700" text-anchor="middle">双源统一片上地址路由</text>
+  <text x="154.0" y="496.444" fill="#0F766E" font-size="9.2" font-weight="600" text-anchor="middle">Port M7 (L1 256b 分时读)</text>
+  <text x="154.0" y="520.0466666666666" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">SRC0 / SRC1 &lt; 0xC000 → L1</text>
+  <text x="154.0" y="543.7773333333333" fill="#1D4ED8" font-size="9.2" font-weight="600" text-anchor="middle">Scalar RF 2R 组合口 (0 拍)</text>
+  <text x="154.0" y="567.38" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">0xF000..0xF0FF → S0..S255</text>
+  <text x="154.0" y="591.0466666666667" fill="#6D28D9" font-size="9" font-weight="600" text-anchor="middle">S0=0 硬连线 · 跳过 RD1 加速</text>
+  <rect x="308" y="452" width="250" height="152" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.3"/>
+  <text x="433.0" y="473.1933333333333" fill="#0F766E" font-size="10.5" font-weight="700" text-anchor="middle">4 种操作数寻址模式 Mux</text>
+  <text x="433.0" y="496.38" fill="#334155" font-size="9" font-weight="400" text-anchor="middle">1. 2D 同形逐元素 (L1 ⊕ L1, 6拍)</text>
+  <text x="433.0" y="520.0466666666666" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">2. 张量 × 标量广播 (L1 ⊕ S, 4拍)</text>
+  <text x="433.0" y="543.7133333333334" fill="#1D4ED8" font-size="9" font-weight="600" text-anchor="middle">3. row_bcast_en=1 逐行 1D 广播</text>
+  <text x="433.0" y="567.316" fill="#64748B" font-size="8.8" font-weight="400" text-anchor="middle">   (每行 1 元素广播至整行 N 列)</text>
+  <text x="433.0" y="591.0466666666667" fill="#C2410C" font-size="9" font-weight="600" text-anchor="middle">4. dst∈S4..255 1-Lane 标量 (2拍)</text>
+  <rect x="600" y="452" width="290" height="152" rx="6" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.3"/>
+  <text x="745.0" y="473.28933333333333" fill="#9A3412" font-size="10.8" font-weight="700" text-anchor="middle">16-Lane INT8 / 8-Lane INT32 ALU</text>
+  <text x="745.0" y="496.54" fill="#C2410C" font-size="9.5" font-weight="700" text-anchor="middle">Iter-1: VEC_ADD / SUB / MUL / MAX</text>
+  <text x="745.0" y="520.1106666666666" fill="#1E293B" font-size="9.2" font-weight="600" text-anchor="middle">INT8 升位 INT16 运算防中间溢出</text>
+  <text x="745.0" y="543.7773333333333" fill="#1E293B" font-size="9.2" font-weight="600" text-anchor="middle">INT32 升位 INT64 运算 + sat_en 钳位</text>
+  <text x="745.0" y="567.38" fill="#6D28D9" font-size="9" font-weight="600" text-anchor="middle">Iter-2A/2B 同框架扩 FP16/BF16/FP32</text>
+  <text x="745.0" y="590.9826666666668" fill="#6D28D9" font-size="8.8" font-weight="400" text-anchor="middle">VEC_FMA / CAST / QUANT / REDUCE / SFU</text>
+  <rect x="932" y="452" width="386" height="152" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="1125.0" y="473.1933333333333" fill="#1E3A8A" font-size="10.5" font-weight="700" text-anchor="middle">双路精确写回与尾块 WSTRB 保护</text>
+  <text x="1125.0" y="496.444" fill="#0F766E" font-size="9.2" font-weight="700" text-anchor="middle">• L1 模式 (Port M8, 256b + 32b exec_strb_c):</text>
+  <text x="1125.0" y="520.0466666666666" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">  按 valid_lanes = min(16/8, vec_len - elem_q) 生成掩码</text>
+  <text x="1125.0" y="543.7133333333334" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">  非对齐尾块外字节 WSTRB 严格为 0，零踩脏相邻数据</text>
+  <text x="1125.0" y="567.444" fill="#1D4ED8" font-size="9.2" font-weight="700" text-anchor="middle">• 标量模式 (sreg_wr_en → S4..S255): 1 拍回写 32b</text>
+  <text x="1125.0" y="590.9826666666668" fill="#B91C1C" font-size="8.8" font-weight="600" text-anchor="middle">  (S0..S3 只读保护在前端译码拍拦截，绝不误写)</text>
+  <line x1="266" y1="528" x2="306" y2="528" stroke="#1D4ED8" stroke-width="1.9" marker-end="url(#arr-b)"/>
+  <line x1="558" y1="528" x2="598" y2="528" stroke="#0F766E" stroke-width="1.9" marker-end="url(#arr-t)"/>
+  <line x1="890" y1="528" x2="930" y2="528" stroke="#C2410C" stroke-width="1.9" marker-end="url(#arr-o)"/>
+  <rect x="42" y="622" width="1276" height="58" rx="6" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>
+  <text x="680.0" y="643.072" fill="#0F766E" font-size="9.6" font-weight="700" text-anchor="middle">VEC_* 指令执行流：IDLE 锁存 cmd_vec(127b) → 按源地址路由跳过或执行 RD0/RD1 → VEC_EXEC (16-Lane INT8 / 8-Lane INT32 / 1-Lane 标量)</text>
+  <text x="680.0" y="666.944" fill="#475569" font-size="9.2" font-weight="400" text-anchor="middle">→ 标量直写 S4..S255 退 IDLE，L1 经 VEC_WR_L1 带精确 WSTRB 落盘并步进 elem_q/row_q（Iter-2A OPT-I2-05 升级 2 级全流水达 16 elems/cyc）</text>
+</svg>
