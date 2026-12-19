@@ -70,6 +70,15 @@ struct SimHandle {
     uint64_t fault_addr = 0;
     int      rand_reset = -1;
     uint32_t rand_seed = 0;
+    uint32_t core_freq = 0;
+    uint32_t axi_freq  = 0;
+    bool     dual_clk  = false;
+    uint64_t half_core = 1;
+    uint64_t half_axi  = 1;
+    uint64_t sim_time  = 0;
+    uint64_t next_core_edge = 1;
+    uint64_t next_axi_edge  = 1;
+    bool     axi_driven     = false;
     std::string cov_path;
     npu_verif::Axi4ProtocolChecker checker{kAxiBeatBytes, true};
 
@@ -298,21 +307,74 @@ struct SimHandle {
     }
 
     void step_one_cycle() {
-        tick_axi_slave_before_posedge();
-        dut->clk_core = 0;
-        dut->clk_axi  = 0;
-        dut->eval();
+        if (!dual_clk) {
+            tick_axi_slave_before_posedge();
+            dut->clk_core = 0;
+            dut->clk_axi  = 0;
+            dut->eval();
 #if VM_TRACE_FST
-        if (tfp) tfp->dump(cycle * 2);
+            if (tfp) tfp->dump(cycle * 2);
 #endif
-        tick_axi_slave_on_posedge();
-        dut->clk_core = 1;
-        dut->clk_axi  = 1;
-        dut->eval();
+            tick_axi_slave_on_posedge();
+            dut->clk_core = 1;
+            dut->clk_axi  = 1;
+            dut->eval();
 #if VM_TRACE_FST
-        if (tfp) tfp->dump(cycle * 2 + 1);
+            if (tfp) tfp->dump(cycle * 2 + 1);
 #endif
-        cycle++;
+            cycle++;
+            return;
+        }
+
+        // True asynchronous dual-clock discrete-event stepping (coprime clk_core : clk_axi)
+        while (true) {
+            uint64_t t = std::min(next_core_edge, next_axi_edge);
+            sim_time = t;
+            bool do_core = (next_core_edge == t);
+            bool do_axi  = (next_axi_edge  == t);
+            bool axi_rising  = do_axi && (dut->clk_axi == 0);
+            bool axi_falling = do_axi && (dut->clk_axi == 1);
+
+            if (axi_rising) {
+                if (!axi_driven) {
+                    tick_axi_slave_before_posedge();
+                    dut->eval();
+                    axi_driven = true;
+                }
+                tick_axi_slave_on_posedge();
+                dut->clk_axi = 1;
+                if (do_core) dut->clk_core = dut->clk_core ? 0 : 1;
+                dut->eval();
+#if VM_TRACE_FST
+                if (tfp) tfp->dump(sim_time);
+#endif
+                if (do_core) next_core_edge += half_core;
+                next_axi_edge += half_axi;
+                axi_driven = false;
+                cycle++;
+                return;
+            }
+
+            if (axi_falling) {
+                dut->clk_axi = 0;
+                if (do_core) dut->clk_core = dut->clk_core ? 0 : 1;
+                tick_axi_slave_before_posedge();
+                dut->eval();
+#if VM_TRACE_FST
+                if (tfp) tfp->dump(sim_time);
+#endif
+                if (do_core) next_core_edge += half_core;
+                next_axi_edge += half_axi;
+                axi_driven = true;
+            } else if (do_core) {
+                dut->clk_core = dut->clk_core ? 0 : 1;
+                dut->eval();
+#if VM_TRACE_FST
+                if (tfp) tfp->dump(sim_time);
+#endif
+                next_core_edge += half_core;
+            }
+        }
     }
 };
 
@@ -345,6 +407,10 @@ void parse_cfg(const char *cfg, SimHandle *h, std::string &fst_path) {
                 h->max_stall_cyc = static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 0));
             } else if (k == "axi_check") {
                 h->checker.set_enabled(std::strtol(v.c_str(), nullptr, 0) != 0);
+            } else if (k == "core_freq") {
+                h->core_freq = static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 0));
+            } else if (k == "axi_freq") {
+                h->axi_freq = static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 0));
             }
         }
         pos = comma + 1;
@@ -397,10 +463,25 @@ int npu_sim_create(const char *cfg, void **out_h) {
     h->dut->rst_n          = 0;
     h->dut->eval();
 
-    // 4-cycle active-low rst_n reset sequence (#23 P0-2)
-    for (int i = 0; i < 4; ++i) h->step_one_cycle();
+    if (h->core_freq > 0 && h->axi_freq > 0 && h->core_freq != h->axi_freq) {
+        h->dual_clk       = true;
+        h->half_core      = h->axi_freq;
+        h->half_axi       = h->core_freq;
+        h->sim_time       = 0;
+        h->next_core_edge = h->half_core;
+        h->next_axi_edge  = h->half_axi;
+        h->axi_driven     = false;
+    }
+
+    // 4-cycle active-low rst_n reset sequence (#23 P0-2); extended for dual-clock synchronizers
+    int rst_cycs = 4;
+    if (h->dual_clk) {
+        uint32_t ratio_ceil = (h->axi_freq + h->core_freq - 1u) / h->core_freq;
+        rst_cycs = static_cast<int>(std::max<uint32_t>(8u, 6u * ratio_ceil));
+    }
+    for (int i = 0; i < rst_cycs; ++i) h->step_one_cycle();
     h->dut->rst_n = 1;
-    for (int i = 0; i < 4; ++i) h->step_one_cycle();
+    for (int i = 0; i < rst_cycs; ++i) h->step_one_cycle();
     h->rd_q.clear();
     h->wr_q.clear();
     h->checker.reset();
@@ -458,7 +539,7 @@ int npu_sim_mmio_write32(void *handle, uint32_t offset, uint32_t val) {
     h->dut->eval();
 
     bool aw_done = false, w_done = false;
-    for (int cyc = 0; cyc < 128; ++cyc) {
+    for (int cyc = 0; cyc < 512; ++cyc) {
         bool aw_hs = (!aw_done && h->dut->s_axil_awvalid && h->dut->s_axil_awready);
         bool w_hs  = (!w_done  && h->dut->s_axil_wvalid  && h->dut->s_axil_wready);
         bool b_hs  = (h->dut->s_axil_bvalid && h->dut->s_axil_bready);
@@ -492,7 +573,7 @@ int npu_sim_mmio_read32(void *handle, uint32_t offset, uint32_t *out_val) {
     h->dut->eval();
 
     bool ar_done = false;
-    for (int cyc = 0; cyc < 128; ++cyc) {
+    for (int cyc = 0; cyc < 512; ++cyc) {
         bool ar_hs = (!ar_done && h->dut->s_axil_arvalid && h->dut->s_axil_arready);
         bool r_hs  = (h->dut->s_axil_rvalid && h->dut->s_axil_rready);
         uint32_t r_data = h->dut->s_axil_rdata;

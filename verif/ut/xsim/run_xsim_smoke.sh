@@ -20,6 +20,7 @@ SV_SRCS=(
     "${REPO_ROOT}/rtl/tma/axi4_4kb_splitter.sv"
     "${REPO_ROOT}/rtl/tma/tma_top.sv"
     "${REPO_ROOT}/rtl/mxu/acc_dual_bank_32kb.sv"
+    "${REPO_ROOT}/rtl/mxu/mac_pe.sv"
     "${REPO_ROOT}/rtl/mxu/mxu_top.sv"
     "${REPO_ROOT}/rtl/ppu/ppu_top.sv"
     "${REPO_ROOT}/rtl/vector/vector_top.sv"
