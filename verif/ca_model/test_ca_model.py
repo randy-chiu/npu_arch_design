@@ -732,14 +732,14 @@ class TestCaModelP1(unittest.TestCase):
         m_k2 = CaModel.from_sku("KV260_ITER1_K2", profile=PRESET_ITER1_RTL_CALIBRATED)
 
         # Locked Verilator npu_top RTL measurements (live Vnpu_top + SimBackend PMU CSU_PERF_CYCLE/PIPE_BUSY0..4,
-        # no AXI stall injection) taken on main AFTER the 3.2b k_chunks==1 / n_chunks>1 left-matrix-A L1 stationary
-        # reuse optimization and the BUG-RTL-01/02 + inst_mem sync-BRAM RTL fixes.
+        # strict_cache=1, max_stall=0, axi_check=1) taken on main @ 0510a96 AFTER the 3.2b Scheme-1 scheduler
+        # optimizations (uncapped K_t>256, A/B-stationary reuse, inter-tile B/Out/Aux Ping-Pong overlap).
         mlp_rtl_baselines = [
             ("mlp_16x64x64_res", 16, 64, 64, 64, False, 1803, (1068, 179, 174, 706, 0), 2297, (1420, 243, 324, 706, 0)),
             ("mlp_13x48x48_tail", 13, 48, 32, 48, False, 1143, (531, 146, 113, 458, 0), 1334, (673, 172, 154, 458, 0)),
             ("mlp_13x37x53_postrelu", 13, 37, 45, 53, True, 1238, (643, 162, 152, 506, 0), 1541, (842, 206, 222, 506, 0)),
             ("mlp_32x128x128_res", 32, 128, 128, 128, False, 6404, (3808, 675, 676, 2690, 0), 9214, (5152, 931, 2212, 2690, 0)),
-            ("mlp_64x192x192_res", 64, 192, 192, 192, False, 25897, (10016, 4242, 13260, 7878, 0), 36450, (13568, 5778, 20172, 7878, 0)),
+            ("mlp_64x192x192_res", 64, 192, 192, 192, False, 21032, (10501, 5656, 13408, 7884, 0), 29199, (13942, 6680, 20208, 7881, 0)),
         ]
         for name, m, di, dh, do, post_relu, rtl8, pb8, rtl2, pb2 in mlp_rtl_baselines:
             w1, b1 = _det_w(di * dh, 11), _det_w(dh, 12)

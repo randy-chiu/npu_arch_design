@@ -2,11 +2,11 @@
 
 [TOC]
 
-- **文档编号**：`CA-LLD-P1-v1.4`（对应工作包 **`WP-04`** / **`WP-18`** · Human-First v1.4 就地闭环标杆版）
+- **文档编号**：`CA-LLD-P1-v1.5`（对应工作包 **`WP-04`** / **`WP-18`** · Human-First v1.5 全目标混合精度 + 方案 1 实机重标定版）
 - **责任席位**：`1.4 PPA 量化守护者`（PPA Quantitative Guardian）
 - **对应源码**：[`verif/ca_model/sku_config.py`](sku_config.py) · [`decoder.py`](decoder.py) · [`l1_model.py`](l1_model.py) · [`axi_model.py`](axi_model.py) · [`engine.py`](engine.py) · [`calibration.py`](calibration.py) · [`npu_ca_model.py`](npu_ca_model.py) · [`cli.py`](cli.py) · [`test_ca_model.py`](test_ca_model.py)
 - **上游冻结真源（SSOT）**：[`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) · [`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc) · [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) · [`docs/architecture_rationale_4t_20t.md`](../../docs/architecture_rationale_4t_20t.md)（第四章）· [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md)
-- **关联实测校准报告**：[`verif/ca_model/iter1_ca_calibration_report.md`](iter1_ca_calibration_report.md)（24/24 点 `< 15%` 实测全部通过，均值 `2.71%`、最大 `9.19%`；MLP 基线已按 `3.2b` L1 常驻复用优化后的 `main` 实机 Verilator 重新标定）
+- **关联实测校准报告**：[`verif/ca_model/iter1_ca_calibration_report.md`](iter1_ca_calibration_report.md)（24/24 点 `< 15%` 实测全部通过，均值 `2.75%`、最大 `9.19%`；MLP 基线已按 `main @ 0510a96` 合入 `3.2b` 方案 1 调度优化后的实机 Verilator 重新标定）
 - **矩阵维度记法统一声明**：全篇矩阵乘维度顺序严格统一为 **`(M, K, N)`**（对齐硬件原子分形阵列 **`M0×K0×N0 = 16×8×16`**：$A[M, K] \times B[K, N] = C[M, N]$，其中 $M$ 为输出行数、$K$ 为内积归约深度、$N$ 为输出列数；软件 L1 驻留宏块记为 `(M_t, K_t, N_t)`，单宏块内微块网格记为 `(m_t, k_t, n_t) = (M_t/16, K_t/8, N_t/16)`）。
 
 ---
@@ -17,8 +17,14 @@
 
 在端侧 AI NPU 的软硬件协同设计中，架构师、编译器开发者与外部算法团队面临两个本质正交的验证诉求：**“算得对不对”** 与 **“跑得快不快、瓶颈卡在哪条硬件通路上”**。本仓库在架构层将这两项职责彻底物理剥离：
 
-1. **`4.1 PV Model`（Programmer's View 功能黄金真值模型，位于 `verif/pv_model/`）**：只负责逐比特数值真值计算，执行全部 INT8/INT32/FP16 张量算术，不建模时钟拍数、FIFO 反压或 SRAM Bank 争用；
-2. **`1.4 CA Model`（Cycle-Accurate Performance Model，本模块，位于 `verif/ca_model/`）**：只负责周期精确时序推进与微架构瓶颈诊断。**严禁 `import` `verif/pv_model/` 的任何代码，不分配任何张量数值缓冲，也不执行一次乘加算术**；仅镜像影响控制流与资源时序的轻量硬件状态（`PC`、4 级硬件循环栈、8 槽 `@AGU0..7`、`S0..S255` 标量控制槽、64 槽 48-bit Shadow CSR、`16×4-bit` 事件记分牌、5 管道深度-8 命令 FIFO、4-BG×4-Bank L1 仲裁器及 AXI4 突发/在途滑动窗口），完全基于 **Python 3.14 标准库**（零第三方依赖）在毫秒级时间内输出任意 `.npub` 二进制在多款硬件 SKU 上的周期账本。
+1. **`4.1 PV Model`（Programmer's View 功能黄金真值模型，位于 `verif/pv_model/`）**：面向全代际混合精度指令集（覆盖 `INT8/UINT8/W4A8` 量化矩阵/向量算子与 `FP16/BF16/FP32` 浮点矩阵/非线性算子），只负责逐比特数值真值计算，不建模时钟拍数、FIFO 反压或 SRAM Bank 争用；
+2. **`1.4 CA Model`（Cycle-Accurate Performance Model，本模块，位于 `verif/ca_model/`）**：**全目标定义**为面向 `Gen-1 (4T)` 至 `Gen-2 (20T)` 全 39 条混合精度 ISA 的跨 SKU 周期精确性能仿真与瓶颈诊断引擎——统一覆盖 `INT8 / UINT8 / W4A8` 量化路径与 `FP16 / BF16 / FP32` 浮点路径（含 `MXU` 位宽倍率 $D_{\text{type}}$、`2:4` 结构化稀疏与 `GEMV` 折叠、`PPU` 多数据类型出站、`VEC/SFU` 向量与超越函数、以及多核 `L2/NoC` 集群演进）。**严禁 `import` `verif/pv_model/` 的任何代码，不分配任何张量数值缓冲，也不执行一次乘加算术**；仅镜像影响控制流与资源时序的轻量硬件状态（`PC`、4 级硬件循环栈、8 槽 `@AGU0..7`、`S0..S255` 标量控制槽、64 槽 48-bit Shadow CSR、`16×4-bit` 事件记分牌、5 管道深度-8 命令 FIFO、4-BG×4-Bank L1 仲裁器及 AXI4 突发/在途滑动窗口），完全基于 **Python 3.14 标准库**（零第三方依赖）在毫秒级时间内输出任意 `.npub` 二进制在多款硬件 SKU 上的周期账本。
+
+> **分阶段实施范围（Phased Delivery Scope）**：
+> - **`Iter-1`（当前已落地并完成 24/24 Verilator 实机标定）**：全量实现 P1 23 条指令译码与周期模型（`p1_full`）以及 `iter1_19` 19 条 RTL 子集门控，完成 `INT8/INT32` 量化矩阵乘、融合 `PPU_STORE(INT8)`、`TMA`、`VEC` 在 `GEN1_4T (K0=8)` 与 `KV260_ITER1_K2 (K0=2)` 双配置下的 `< 15%` 实测闭环；
+> - **`Iter-2A`（视觉 CNN 演进）**：激活 `UINT8` 非对称量化路径、`PPU_STORE` 出站 `FP16` 与 `VEC_EXT`（`VEC_FMA/CAST/REDUCE/SFU`）RTL 实测校准，并对齐升级后的 16-deep `TMA_LD` / 3 级真流水 `PPU` / `16-beat TMA_ST`；
+> - **`Iter-2B`（端侧 LLM 演进）**：补齐 `W4A8` 权重量化（含片上解包延迟 $L_{\text{w4}}$）、`FP16/BF16` 矩阵乘（$D_{\text{type}} = 2$）、`2:4` 稀疏与 `GEMV` 折叠周期标定；
+> - **`Gen-2`（20T 四核演进）**：在现有 `GEN2_20T` 单核容量/32-lane 参数化基础上扩展 4 核 `Shared L2 (2 MB) + NoC` 集群并发仲裁。
 
 这种双线物理隔离既根绝了性能模型与功能模拟器共享译码/循环逻辑引发的“同源共错”，又令 `CA Model` 摆脱了庞大张量乘加的计算包袱——在拿到芯片流片或购买 FPGA 开发板之前，即可对编译器产出的真实 `.npub` 包做多配置性能扫参与瓶颈定位；在 RTL 就绪后，则与 Verilator / FPGA 的硬件性能监控单元（`CSU_PERF_CYCLE` 与 `CSU_PERF_PIPE_BUSY[0..4]`）逐管道对拍，守护每轮迭代 PPA 不滑坡。
 
@@ -189,7 +195,7 @@ python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --preset rtl_cal --ef
 | **`mfu_effective < mfu_hw_peak`** | 如非对齐模型 `mlp_13x48x48_tail`（`M=13`）：硬件补齐到 `M_t=16` 执行 `hw_macs=73,728`，但有效算力 `effective_macs=59,904`，`mfu_hw=8.45%` 跌至 `mfu_eff=6.87%`（白损 **18.75%** 阵列功） | **消除非对齐尾块**：在不影响模型精度的前提下，将推理 Batch/Token 数 $M$ 与输出通道数 $N$ 取为 **`16` 的整数倍**，内积维 $K$ 取为 **`8`（理想 `64`）的整数倍** |
 | **`AXI_LATENCY_BOUND`** | `TMA_LD/ST` 忙碌占比 $\ge 45\%$，但 `axi_bw_utilization < 50%`。常见于小尺寸层（如 `16×64×64`），每次搬运数据量过小，时间主要花在 DDR 首拍往返延迟与单笔突发握手上 | **增大单次激活复用度（提高算术强度）**：增大 Batch/序列块 $M$（如从 `16` 增至 `64`~`128`）以复用同一块权重 `B`，或检查是否可通过层间融合激活片上 **L1 Cascading**（省去中间激活落 DDR） |
 | **`AXI_BW_BOUND`** | `TMA_LD/ST` 忙碌占比 $\ge 45\%$ 且 `axi_bw_utilization >= 50%`，外部 DRAM 数据管道已吃满（如大矩阵 `M=1` GEMV 权重流） | **压缩访存字节**：在 Iter-2B 启用 `W4A8` 4-bit 分组权重量化将权重带宽需求砍半，或检查 `axi.boundary_4kb_splits` 是否因外部基址未 64B/4KB 对齐导致突发碎片化 |
-| **`COMPUTE_BOUND`** | `MXU` 忙碌占比 $\ge 45\%$ 且居 5 管道之首（如 `mlp_64x192x192_res` 在 `KV260_ITER1_K2` 上 `MFU_eff` 达 `25.81%`），硬件处于高算力产出理想区 | 若此时 `mxu_active_efficiency` 偏低（如 `< 50%`），说明宏块内积深度 $K_t$ 过小（$k_t \cdot F_K < 16$ 或 $32$ 拍），卡在后台 `ACC_BANK` 刷写/预载下限；应优先保持单块 $K_t \in [64, 128]$（即 $k_t \in [8, 16]$） |
+| **`COMPUTE_BOUND`** | `MXU` 忙碌占比 $\ge 45\%$ 且居 5 管道之首（如 `mlp_64x192x192_res` 在 `KV260_ITER1_K2` 上 `MFU_eff` 达 `32.17%`），硬件处于高算力产出理想区 | 若此时 `mxu_active_efficiency` 偏低（如 `< 50%`），说明宏块内积深度 $K_t$ 过小（$k_t \cdot F_K < 16$ 或 $32$ 拍），卡在后台 `ACC_BANK` 刷写/预载下限；应优先保持单块 $K_t \in [64, 128]$（即 $k_t \in [8, 16]$） |
 | **`PPU_VEC_BOUND`** | `PPU` 或 `VEC` 利用率 $\ge 45\%$ 且高于 `MXU/TMA`（如通道极浅但后处理/逐元素算子极密的轻量网络） | 将独立的 `Add / Relu / Clamp` 合入 `MatMul` 走 `PPU_STORE` 随路硬件融合，避免单独启动 `VEC` 管道往返读写 L1 |
 | **`L1_CONFLICT_BOUND`** | `l1.total_conflict_stall_cycles / total_cycles > 10%`：多条并发管道在同一时间窗集中撞击相同的物理 L1 SRAM Bank | 检查自定义微核或地址分配器是否违背了 `BG0=A, BG1=B, BG2=Out, BG3=Aux` 块分区隔离法则，或 `pp_xor` 双缓冲掩码是否落入同一子 Bank |
 | **`SYNC_BUBBLE_BOUND` / `FRONTEND_ISSUE_BOUND`** | 各管道利用率均 `< 45%`，大量时间耗在串行 `WAIT_EVENT` 空等或深度-8 Command FIFO 满反压 | 开启 `k_chunks >= 2` 的 Ping-Pong 双缓冲预取使 `TMA_LD` 与 `MXU` 重叠；搭配 `--trace-out` 在 Perfetto 中直接定位最宽的空白等待区间 |
@@ -209,7 +215,7 @@ python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --preset rtl_cal --ef
 
 ### 3.1 子问题目标、约束与精确 I/O
 
-- **子问题目标**：选定 `CA Model` 的底层仿真引擎范式与参数化架构，使其在 **纯 Python 3 标准库（0 C++ 编译依赖、0 第三方包）** 约束下，既能对单算子与整网 `.npub` 实现 **`< 15%`（实测均值 `2.71%`）** 的跨 SKU 周期精度，又能保持 **毫秒级（Iter-1 MLP `< 5 ms`，千万拍视觉整网 `~1 s`）** 的极速吞吐。
+- **子问题目标**：选定 `CA Model` 的底层仿真引擎范式与参数化架构，使其在 **纯 Python 3 标准库（0 C++ 编译依赖、0 第三方包）** 约束下，既能对单算子与整网 `.npub` 实现 **`< 15%`（实测均值 `2.75%`）** 的跨 SKU 周期精度，又能保持 **毫秒级（Iter-1 MLP `< 5 ms`，千万拍视觉整网 `~1 s`）** 的极速吞吐。
 - **精确 I/O**：输入硬件规格 `SkuHardwareConfig`、时序配置 `MicroarchTimingProfile` 与解码指令序列 `List[DecodedInsn]`；输出全局结束周期及逐管道忙碌/停顿细目账本。
 
 ---
@@ -421,19 +427,19 @@ for addr, rem in spans:
 
 - **`MXU_GEMM`（`Pipe 2`，含 `PHYS_K0` 折叠与双热累加器 + 512b `ACC_BANK` 端口下限）**：
   1 条 `MXU_GEMM` 指令对应 1 个软件 L1 宏块 `(M_t, K_t, N_t)`，硬件内部自动拆解为 `(m_t, k_t, n_t) = (M_t/16, K_t/8, N_t/16)` 个 `16×8×16` 原子微块（由 `CSR_MXU_SHAPE` 寄存器位段 `[41:28]=m_t`、`[13:0]=k_t`、`[27:14]=n_t` 承载）。输出微块总数 $N_{\text{out}} = m_t \cdot n_t$（`gemv_fold=1` 时 $N_{\text{out}} = n_t, k_{\text{eff}} = \lceil k_t / 16 \rceil$，标准 GEMM 下 $k_{\text{eff}} = k_t$）。
-  定义物理 $K$ 维时分折叠因子 $F_K = K_0 / \text{PHYS\_K0} = 8 / \text{PHYS\_K0}$（`GEN1_4T` 为 `1`、`KV260_ITER3A_K4` 为 `2`、`KV260_ITER1_K2` 为 `4`），数据类型倍率 $D_{\text{type}}$（8-bit 为 `1`，16-bit 为 `2`）。单个 `16×16` 输出微块的阵列乘加耗时为 $T_{\text{comp}} = k_{\text{eff}} \cdot \max(F_K \cdot D_{\text{type}},\, C_{\text{l1\_feed}})$。
-  阵列内部配备 `2×` 1 KB 热寄存器 `acc_tile_reg[0:1]` 乒乓工作，后台由单端口 `512-bit (64 B/cyc)` 的 `ACC_BANK` SRAM 负责落盘与预载：刷写 1 个 `16×16` INT32 微块（`1,024 B`）固定需 $T_{\text{flush}} = 16$ 拍；当累加开关 `acc_en = 1` 时，还需提前从同一单口 `ACC_BANK` 预载旧累加值耗时 $T_{\text{preload}} = 16$ 拍，故单微块后台 `ACC` 读写窗口与启动开销分别为：
+  定义物理 $K$ 维时分折叠因子 $F_K = K_0 / \text{PHYS\_K0} = 8 / \text{PHYS\_K0}$（`GEN1_4T` 为 `1`、`KV260_ITER3A_K4` 为 `2`、`KV260_ITER1_K2` 为 `4`），全目标混合精度数据类型倍率 $D_{\text{type}}$（`INT8/UINT8/W4A8` 为 `1`，`FP16/BF16` 为 `2`；`Iter-1` 先实测闭环 `INT8` 路径，`Iter-2A` 增开 `UINT8`，`Iter-2B` 补齐 `W4A8` 与 `FP16/BF16`）。单个 `16×16` 输出微块的阵列乘加耗时为 $T_{\text{comp}} = k_{\text{eff}} \cdot \max(F_K \cdot D_{\text{type}},\, C_{\text{l1\_feed}})$。
+  阵列内部配备 `2×` 1 KB 热寄存器 `acc_tile_reg[0:1]` 乒乓工作，后台由单端口 `512-bit (64 B/cyc)` 的 `ACC_BANK` SRAM 负责落盘与预载：刷写 1 个 `16×16` 32-bit 累加微块（`INT32 / FP32`，`1,024 B`）固定需 $T_{\text{flush}} = 16$ 拍；当累加开关 `acc_en = 1` 时，还需提前从同一单口 `ACC_BANK` 预载旧累加值耗时 $T_{\text{preload}} = 16$ 拍，故单微块后台 `ACC` 读写窗口与启动开销分别为：
   $$T_{\text{acc\_rw}} = \begin{cases} 32, & \text{acc\_en} = 1 \\ 16, & \text{acc\_en} = 0 \end{cases},\qquad T_{\text{start}} = \max\!\big(L_{\text{fill}}(4) + L_{\text{w4}},\, (\text{acc\_en} ? 16 : 0)\big)$$
   由此导出与 RTL 100% 吻合的满血流水闭式周期方程：
   $$D_{\text{MXU\_GEMM}} = T_{\text{start}} + T_{\text{comp}} + (N_{\text{out}} - 1)\cdot \max\!\big(T_{\text{comp}},\, T_{\text{acc\_rw}}\big) + T_{\text{flush}}(16) + L_{\text{drain}}(2)$$
   *(注：在 `rtl_cal` 预设下，当单行激活跨度 $a_{\text{row\_lines}} > 4$ 即 $k_t > 16$ 超出 Iter-1 2KB `IBUF_A` 快模式容量时，自动切入每 4-`k_t` 块 18 拍的慢模式重载分支，精准复现 `rtl/mxu/mxu_top.sv` 实测行为。)*
 
-- **`PPU_STORE`（`Pipe 3`，片上随路重量化与融合后处理落点）**：
-  矩阵乘累加出的 `INT32` 结果从不直接写出 L1，而是在 `PPU_STORE` 流式通路内一次性完成 **“读 `ACC` (`512b = 16×INT32/cyc`) → 加 `INT32 Bias` → 定点重缩放 `(acc64 * scale_u16) >> shift`（RNE 舍入）→ `ReLU` 激活 → 加 `INT8` 残差 → 饱和钳位 `[-128, +127]` → 打包写回 `L1` (`16×INT8` = 半行/拍，或凑满 1 行写 1 次)”**。预载开销包括 `bias_en=1` 时的 $L_{\text{bias}} = 2 n_t$ 行与 `Per-Channel (gran=1)` 时的 $L_{\text{qparam}} = 2 n_t$ 行（分别读取 `l1_scale_addr` 与 `l1_zp_addr`，**绝不特判 `l1_zp_addr == 0`**，因 `0x0000` 为合法 L1 首地址）。在满血 3 级流水目标下（`16 elems/cyc = 16 cyc/tile`）：
+- **`PPU_STORE`（`Pipe 3`，片上随路重量化与混合精度融合后处理落点）**：
+  矩阵乘累加出的 32-bit 内部和（`INT32` 或 `FP32`）从不直接写出 L1，而是在 `PPU_STORE` 流式通路内一次性完成 **“读 `ACC` (`512b = 16 elems/cyc`) → 加偏置 `Bias` → 定点重缩放 `(acc64 * scale_u16) >> shift` 或浮点缩放（RNE 舍入）→ 融合激活（`ReLU/SiLU` 等）→ 加残差（`INT8/UINT8/FP16/BF16`）→ 饱和钳位 → 打包写回 `L1`（全目标支持 `INT8 / UINT8 / FP16 / BF16` 出站类型；`Iter-1` 先落地 `INT8` 写回与定点缩放，`Iter-2A` 增开 `UINT8 + FP16` 出站，`Iter-2B` 补齐 `BF16` 与 `W4A8` 分组缩放）”**。预载开销包括 `bias_en=1` 时的 $L_{\text{bias}} = 2 n_t$ 行与 `Per-Channel (gran=1)` 时的 $L_{\text{qparam}} = 2 n_t$ 行（分别读取 `l1_scale_addr` 与 `l1_zp_addr`，**绝不特判 `l1_zp_addr == 0`**，因 `0x0000` 为合法 L1 首地址）。在满血 3 级流水目标下（`16 elems/cyc = 16 cyc/tile`）：
   $$D_{\text{PPU\_STORE}} = L_{\text{bias}} + L_{\text{qparam}} + (m_t \cdot n_t) \times \left\lceil \frac{256}{W_{\text{ppu}}} \right\rceil + L_{\text{ppu\_pipe}}(3)$$
 
-- **`VEC / VEC_EXT`（`Pipe 4`，8 条 P1 向量与超越函数指令）**：
-  读取 `CSR_VEC_SHAPE(rows, vec_len, row_stride_lines, row_bcast_en)`（当 `row_stride_lines == 0` 时自动按紧凑行宽 $\lceil \text{vec\_len} \cdot \text{elem\_B} / 32 \rceil$ 推导）；若所有操作数均位于标量寄存器 `S0..S255`（`0xF000..0xF0FF`），自动退化为 2 拍（`VEC_SFU` 3 拍）1-lane 标量运算，零 L1 访存。
+- **`VEC / VEC_EXT`（`Pipe 4`，8 条 P1 混合精度向量与超越函数指令）**：
+  全目标面向 `16-Lane INT8/UINT8/INT16/FP16/BF16` 与 `8-Lane INT32/FP32` SIMD（`Iter-1` 先验证 `INT8/INT32` 核心 4 条与 `p1_full` 8 条周期建模，`Iter-2A/2B` 增量接入 `UINT8/FP16/BF16/FP32` 及 `SFU` 实测标定）。读取 `CSR_VEC_SHAPE(rows, vec_len, row_stride_lines, row_bcast_en)`（当 `row_stride_lines == 0` 时自动按紧凑行宽 $\lceil \text{vec\_len} \cdot \text{elem\_B} / 32 \rceil$ 推导）；若所有操作数均位于标量寄存器 `S0..S255`（`0xF000..0xF0FF`），自动退化为 2 拍（`VEC_SFU` 3 拍）1-lane 标量运算，零 L1 访存。
 
 **表 5-2：`MXU` 经典宏块手算标定锚点与 `VEC` 8 条指令周期汇总表**
 
@@ -485,15 +491,15 @@ for addr, rem in spans:
 | **`mlp_13x48x48_tail`**（非 16 对齐尾块锚点） | `(13, 48, 48)` 补齐尾块 | `1,143` vs `1,038` (**`-9.19%`**) | `1,334` vs `1,253` (**`-6.07%`**) | `1.167×` vs `1.207×` | `AXI_LATENCY` → `AXI_LATENCY` |
 | **`mlp_13x37x53_postrelu`**（三维全奇异尾块） | `(13, 37, 53)` + 独立 `VEC` ReLU | `1,238` vs `1,125` (**`-9.13%`**) | `1,541` vs `1,427` (**`-7.40%`**) | `1.245×` vs `1.268×` | `AXI_LATENCY` → `AXI_LATENCY` |
 | **`mlp_32x128x128_res`**（中等规模多微块） | `(32, 128, 128)` + Residual | `6,404` vs `6,259` (**`-2.26%`**) | `9,214` vs `9,038` (**`-1.91%`**) | `1.439×` vs `1.444×` | `AXI_LATENCY` → `AXI_LATENCY` |
-| **`mlp_64x192x192_res`**（大块跨 `IBUF_A` 门限，`n_chunks=3` 复用 `A`） | `(64, 192, 192)` 多 Tile 流水 | `25,897` vs `25,160` (**`-2.85%`**) | `36,450` vs `35,707` (**`-2.04%`**) | `1.407×` vs `1.419×` | **`COMPUTE_BOUND` → `COMPUTE_BOUND`**（`MFU_eff` `9.16%` → `25.81%`） |
-| **全量 24 / 24 校准总计（硬门禁 `< 15%`）** | **通过率 `100% (24/24)`** | **全局平均绝对误差 = `2.71%`** | **最大绝对误差 = `9.19%`** | 缩放比最大偏差 `3.4%` | 精确捕获 `A` 常驻复用带来的瓶颈迁移 |
+| **`mlp_64x192x192_res`**（大块跨 `IBUF_A` 门限，`n_chunks=4` 复用 `A` + 跨 Tile 乒乓） | `(64, 192, 192)` 多 Tile 乒乓流水 | `21,032` vs `20,185` (**`-4.03%`**) | `29,199` vs `28,649` (**`-1.88%`**) | `1.388×` vs `1.419×` | **`COMPUTE_BOUND` → `COMPUTE_BOUND`**（`MFU_eff` `11.41%` → `32.17%`） |
+| **全量 24 / 24 校准总计（硬门禁 `< 15%`）** | **通过率 `100% (24/24)`** | **全局平均绝对误差 = `2.75%`** | **最大绝对误差 = `9.19%`** | 缩放比最大偏差 `3.4%` | 精确捕获 `A` 复用与跨 Tile 乒乓收益 |
 
-**残留 `-1.91% ~ -9.19%` 误差预算的三项物理归因（为何绝不强行打补丁抹平）**：
+**残留 `-1.88% ~ -9.19%` 误差预算的三项物理归因（为何绝不强行打补丁抹平）**：
 1. **中途流式 `IFETCH` 抢占共享 AXI 读通道（贡献 `-1.5% ~ -4.0%`）**：`CA Model` 在 `t=0` 统一建模指令预取冷启动，而 RTL `core_frontend` 在指令流超过首轮预取窗口时会在运行中途发起短突发 `IFETCH`（`arid[3]=0`），与 `TMA_LD`（`arid[3]=1`）短暂交错约 40–60 拍；
-2. **跨管道 `SET_EVENT → WAIT_EVENT` 硬件触发器同步拍（小模型占 `-3.0% ~ -5.0%`，大模型稀释至 `< 0.5%`）**：RTL 信号量置位到下游管道 FSM 状态跳变存在 1–2 拍寄存器打拍延迟，在总周期仅 `1,143` 拍的极小尾块网络 `mlp_13x48x48_tail` 中累计约 50 拍（占 `~4.4%`），而在 `25,897` 拍网络中自然稀释至 `< 0.3%`；
-3. **`MXU` 微块切换边界握手机制（贡献 `< 1.0%`）**：`TMA_ST` 与 `PPU` 在 5 组真实 MLP 上的 `PIPE_BUSY` 全部 **0 拍误差**（`mlp_13x48x48_tail / mlp_13x37x53_postrelu` 的 `K8` 点 `TMA_LD` 亦 0 拍）；`mlp_16x64x64_res` 与 `mlp_32x128x128_res` 的 `TMA_LD` 仅差 `4 / 16` 拍（`< 0.3%`），残留微差主要来自 `MXU` 跨行 `IBUF` 握手尾拍。
+2. **跨管道 `SET_EVENT → WAIT_EVENT` 硬件触发器同步拍（小模型占 `-3.0% ~ -5.0%`，大模型稀释至 `< 0.5%`）**：RTL 信号量置位到下游管道 FSM 状态跳变存在 1–2 拍寄存器打拍延迟，在总周期仅 `1,143` 拍的极小尾块网络 `mlp_13x48x48_tail` 中累计约 50 拍（占 `~4.4%`），而在 `21,032` 拍网络中自然稀释至 `< 0.3%`；
+3. **`MXU` 微块边界握手与非 32B 对齐 `TMA_ST` 尾拍（贡献 `< 1.5%`）**：在 `GEN1_4T (K0=8)` 上，`TMA_ST` 在全部 5 组真实 MLP（含 `mlp_64x192x192_res` 的 `5,656` 拍）上实现 **0 拍误差**，`PPU` 仅差 `0–4` 拍（`< 0.05%`），`TMA_LD` 差 `0–17` 拍（`< 0.3%`）；在 `KV260_K2` 上，`mlp_64x192x192_res` 的 `n_tile=48 B` 在 128-bit 总线上只需 3 beats/row 而 CA 保守按 2×32B Line 估算（`TMA_ST` `6,680` vs `7,704` 拍），但在跨 Tile 乒乓重叠下被 `MXU/PPU` 掩盖，总周期仅差 `-1.88%`。
 
-更重要的是，通过将同一份 `.npub` 在 `rtl_cal`（当前 Iter-1 实测 `1,803 ~ 25,897` 拍）与 `verilator`（4T 满血流水目标 `616 ~ 6,450` 拍）下直接对比，`1.4` 定量揭示出当前 Iter-1 保守串行 FSM 尚有 **`2.93× ~ 4.02×` 的确定性提速空间**，据此签发了 `OPT-I2-01..06` 六张量化优化工单（升级 16-deep `TMA_LD` 流水、3 级 `PPU` 1-cyc/row 流水、16-beat `TMA_ST` 与双缓冲 `IBUF_A`）。
+更重要的是，通过将同一份 `.npub` 在 `rtl_cal`（当前 Iter-1 实测 `1,803 ~ 21,032` 拍）与 `verilator`（4T 满血流水目标 `616 ~ 5,473` 拍）下直接对比，`1.4` 定量揭示出当前 Iter-1 保守串行 FSM 尚有 **`2.93× ~ 3.84×` 的确定性提速空间**，据此签发了 `OPT-I2-01..06` 六张量化优化工单（升级 16-deep `TMA_LD` 流水、3 级 `PPU` 1-cyc/row 流水、16-beat `TMA_ST` 与双缓冲 `IBUF_A`）。
 
 ---
 
