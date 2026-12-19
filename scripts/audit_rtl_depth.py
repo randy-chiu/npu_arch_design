@@ -38,14 +38,14 @@ RTL_SOURCES = [
 # a clean pipelined 32-bit adder/mux stage measures ~40-90 Yosys techmap levels, whereas
 # an unpipelined 8x8 mult + reduction tree + 32-bit acc exceeds 160+ levels.
 DEFAULT_LTP_LIMITS: dict[str, int] = {
-    "mac_pe": 95,
-    "mxu_top": 130,
-    "ppu_top": 180,     # Iter-2A OPT-I2-02 will tighten to <= 95
-    "vector_top": 180,  # Iter-2A OPT-I2-05 will tighten to <= 95
-    "core_frontend": 140,
-    "tma_top": 140,
-    "l1_xbar": 120,
-    "global_csu": 120,
+    "mac_pe": 75,       # 3-stage DSP/ASIC MAC leaf (K0=2: 37, K0=8: 62)
+    "mxu_top": 90,      # Pipelined MXU top (pre-refactor unpipelined was 119 -> blocked!)
+    "ppu_top": 180,     # Iter-2A OPT-I2-02 will tighten to <= 90
+    "vector_top": 180,  # Iter-2A OPT-I2-05 will tighten to <= 90
+    "core_frontend": 120,
+    "tma_top": 120,
+    "l1_xbar": 100,
+    "global_csu": 90,
     "npu_top": 180,
 }
 
@@ -99,9 +99,9 @@ def run_module_audit(
         f"{read_cmds} "
         f"{param_cmd} "
         f"hierarchy -check -top {top}; "
-        "proc; opt_expr; opt_clean; memory -nomap; opt; "
+        "flatten; proc; opt_expr; opt_clean; memory -nomap; opt; "
         "techmap; opt_clean; "
-        "ltp; stat"
+        f"ltp -noff {top}; stat"
     )
     proc = subprocess.run(
         [yosys_bin, "-p", script],
@@ -119,7 +119,9 @@ def run_module_audit(
         if any(bad in m.lower() for bad in ("inst_mem", "sram", "l1_mem", "acc_mem", "rf_mem", "lut_mem"))
     ]
     latches = re.findall(r"Latch inferred|\$dlatch\b", combined)
-    ltp_match = re.search(r"Longest topological path in .*?\(length=(\d+)\):", combined)
+    ltp_match = re.search(rf"Longest topological path in {re.escape(top)}\s+\(length=(\d+)\):", combined)
+    if not ltp_match:
+        ltp_match = re.search(r"Longest topological path in .*?\(length=(\d+)\):", combined)
     ltp_len = int(ltp_match.group(1)) if ltp_match else -1
 
     limit = max_ltp if max_ltp is not None else DEFAULT_LTP_LIMITS.get(top)
