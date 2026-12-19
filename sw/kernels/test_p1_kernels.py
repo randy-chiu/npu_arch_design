@@ -31,6 +31,7 @@ def _make_gemm_spec(
     gran: int = 0,
     round_mode: int = 0,
     a_in_l1: bool = False,
+    b_in_l1: bool = False,
     out_to_ddr: bool = True,
 ) -> TileSpec:
     mt = (m_tile + 15) // 16
@@ -53,7 +54,9 @@ def _make_gemm_spec(
         "out": L1Slice(0x1000, out_lines, pp_xor=0, bank_group=2),
     }
     bg3_cur = 0x1800
-    ext_base_ids = {"b": 0}
+    ext_base_ids: dict[str, int] = {}
+    if not b_in_l1:
+        ext_base_ids["b"] = 0
     if not a_in_l1:
         ext_base_ids["a"] = 4
     if out_to_ddr:
@@ -113,6 +116,7 @@ def _make_gemm_spec(
             "quant_cfg": q_cfg,
             "postop_cfg": p_cfg,
             "a_in_l1": a_in_l1,
+            "b_in_l1": b_in_l1,
             "out_to_ddr": out_to_ddr,
         },
     )
@@ -181,6 +185,27 @@ class TestP1Kernels(unittest.TestCase):
         self.assertEqual(sum(1 for o in ops if o.mnemonic == "TMA_STORE_2D"), 0)
         self.assertEqual(sum(1 for o in ops if o.mnemonic == "TMA_LOAD_2D"), 1)
         self.assertTrue(verify_static_gates(ops, self.isa).passed)
+
+    def test_ut_krn_04b_gemm_b_in_l1_stationary_reuse(self) -> None:
+        spec = _make_gemm_spec(k_chunks=1, a_in_l1=False, b_in_l1=True, bias_en=True, out_to_ddr=True)
+        # Also test bias_in_l1=True + b_in_l1=True (B-stationary NM inner tile)
+        spec_reuse_aux = TileSpec(
+            **{
+                **spec.__dict__,
+                "ext_base_ids": {k: v for k, v in spec.ext_base_ids.items() if k != "bias"},
+                "extra": {**spec.extra, "bias_in_l1": True},
+            }
+        )
+        ops = emit_kernel(spec_reuse_aux) + [halt_op()]
+        tma_loads = [o for o in ops if o.mnemonic == "TMA_LOAD_2D"]
+        self.assertEqual(len(tma_loads), 1)
+        self.assertEqual(tma_loads[0].dst, spec.l1_bufs["a"].base_line)
+        self.assertNotIn("b", spec_reuse_aux.ext_base_ids)
+        rep = verify_static_gates(ops, self.isa)
+        self.assertTrue(rep.passed)
+        prog = assemble_ops(ops, self.isa)
+        for mi in prog.insns:
+            disassemble_u64(mi.encode_u64(), self.isa)
 
     def test_ut_krn_05_bias_add_single_and_multi_row(self) -> None:
         for m_val, n_val in ((1, 16), (13, 25)):
@@ -328,6 +353,17 @@ class TestP1Kernels(unittest.TestCase):
         with self.assertRaises(KernelValidationError) as ctx2:
             emit_kernel(bad_casc)
         self.assertEqual(ctx2.exception.code, "E_KRN_SHAPE_INVALID")
+
+        bad_b_l1 = _make_gemm_spec(k_chunks=2, b_in_l1=True)
+        with self.assertRaises(KernelValidationError) as ctx3:
+            emit_kernel(bad_b_l1)
+        self.assertEqual(ctx3.exception.code, "E_KRN_SHAPE_INVALID")
+
+        spec_no_b = _make_gemm_spec(k_chunks=1, b_in_l1=False)
+        bad_no_b = TileSpec(**{**spec_no_b.__dict__, "ext_base_ids": {k: v for k, v in spec_no_b.ext_base_ids.items() if k != "b"}})
+        with self.assertRaises(KernelValidationError) as ctx4:
+            emit_kernel(bad_no_b)
+        self.assertEqual(ctx4.exception.code, "E_KRN_EXT_BASE_INVALID")
 
 
 if __name__ == "__main__":

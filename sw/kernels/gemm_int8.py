@@ -51,6 +51,10 @@ class GemmInt8Kernel(MicroKernelTemplate):
             raise KernelValidationError(
                 "E_KRN_SHAPE_INVALID", f"a_in_l1=True requires k_chunks==1, got {spec.k_chunks}"
             )
+        if cfg.b_in_l1 and spec.k_chunks != 1:
+            raise KernelValidationError(
+                "E_KRN_SHAPE_INVALID", f"b_in_l1=True requires k_chunks==1, got {spec.k_chunks}"
+            )
         if spec.gemv_fold_en:
             raise KernelValidationError(
                 "E_KRN_CSR_RANGE_ERR", "gemv_fold_en=True is P2 only (traps in Iter-1 P1)"
@@ -146,7 +150,7 @@ class GemmInt8Kernel(MicroKernelTemplate):
         # Required external bases
         if not cfg.a_in_l1 and "a" not in spec.ext_base_ids:
             raise KernelValidationError("E_KRN_EXT_BASE_INVALID", "Missing ext_base_ids['a']")
-        if "b" not in spec.ext_base_ids:
+        if not cfg.b_in_l1 and "b" not in spec.ext_base_ids:
             raise KernelValidationError("E_KRN_EXT_BASE_INVALID", "Missing ext_base_ids['b']")
         if cfg.out_to_ddr and "out" not in spec.ext_base_ids:
             raise KernelValidationError("E_KRN_EXT_BASE_INVALID", "Missing ext_base_ids['out']")
@@ -252,17 +256,18 @@ class GemmInt8Kernel(MicroKernelTemplate):
                 ops.append(
                     tma_load_2d_lit(spec.ext_base_ids["a"], dst_a, off_a, zero_pad_en=1, comment="Load A")
                 )
-            ops.append(
-                cfg_seti(
-                    CsrId.CSR_TMA_LD_SHAPE,
-                    pack_csr_tma_shape(k_tiles * n_tiles, 128, 0),
-                    f"LD_B fractal {k_tiles*n_tiles}x128B",
+            if not cfg.b_in_l1:
+                ops.append(
+                    cfg_seti(
+                        CsrId.CSR_TMA_LD_SHAPE,
+                        pack_csr_tma_shape(k_tiles * n_tiles, 128, 0),
+                        f"LD_B fractal {k_tiles*n_tiles}x128B",
+                    )
                 )
-            )
-            ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(128, 4), "LD_B stride"))
-            ops.append(
-                tma_load_2d_lit(spec.ext_base_ids["b"], dst_b, off_b, zero_pad_en=0, comment="Load B")
-            )
+                ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(128, 4), "LD_B stride"))
+                ops.append(
+                    tma_load_2d_lit(spec.ext_base_ids["b"], dst_b, off_b, zero_pad_en=0, comment="Load B")
+                )
 
         # Step 2: 3-branch K-dimension double-buffered loop
         a_ping = spec.l1_bufs["a"].base_line

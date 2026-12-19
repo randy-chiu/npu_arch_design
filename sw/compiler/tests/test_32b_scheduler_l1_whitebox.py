@@ -558,13 +558,14 @@ class Test32bLoopAguLowerWhitebox(unittest.TestCase):
         from sw.kernels import emit_kernel
         from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
 
-        # 1) M=64, K=64, N=128 -> (M_t, K_t, N_t)=(64, 64, 64) -> m_chunks=1, k_chunks=1, n_chunks=2: [False, True]
-        # 2) M=128, K=64, N=128 -> (M_t, K_t, N_t)=(128, 64, 32) -> m_chunks=1, k_chunks=1, n_chunks=4: [False, True, True, True]
-        # 3) M=320, K=64, N=320 -> m_chunks >= 2 and n_chunks >= 2 (since M_t, N_t <= 256): verifies cross-m_idx reload + WAR-2 EVT 7!
+        # Wide shapes where A-stationary ("MN") is optimal:
+        # 1) M=64, K=64, N=128 -> m_chunks=1, k_chunks=1, n_chunks>=2
+        # 2) M=128, K=64, N=128 -> m_chunks=1, k_chunks=1, n_chunks>=4
+        # 3) M=384, K=64, N=512 -> m_chunks=3 and n_chunks=16: verifies cross-m_idx A reload + line-granular WAR-2!
         for m, k, n in (
             (64, 64, 128),
             (128, 64, 128),
-            (320, 64, 320),
+            (384, 64, 512),
         ):
             with self.subTest(shape=(m, k, n)):
                 g = OnnxGraph(
@@ -588,13 +589,12 @@ class Test32bLoopAguLowerWhitebox(unittest.TestCase):
                 )
                 self.assertTrue(art.gate_report.passed)
                 tiles = art.schedule_ir.tiles
+                self.assertEqual(tiles[0].extra["loop_order"], "MN")
                 m_chunks = (m + tiles[0].m_tile - 1) // tiles[0].m_tile
                 n_chunks = (n + tiles[0].n_tile - 1) // tiles[0].n_tile
                 self.assertGreaterEqual(n_chunks, 2)
                 exp_a_in_l1 = [n_idx > 0 for _ in range(m_chunks) for n_idx in range(n_chunks)]
-                if m == 64 and n == 128:
-                    self.assertEqual(exp_a_in_l1, [False, True])
-                if m == 320:
+                if m == 384:
                     self.assertGreaterEqual(m_chunks, 2)
                 self.assertEqual(len(tiles), len(exp_a_in_l1))
                 self.assertEqual([bool(t.extra["a_in_l1"]) for t in tiles], exp_a_in_l1)
@@ -641,6 +641,313 @@ class Test32bLoopAguLowerWhitebox(unittest.TestCase):
                 res = PVModel().run_job(mem, cmd_p, len(cmd), [bw, ba, 0, 0, binp, bout, bconst, 0])
                 self.assertEqual(res.status, NPU_OK)
                 self.assertEqual(mem.read_bytes(bout, m * n), bytes(v & 0xFF for v in y_ref))
+
+    def test_uncapped_k_tile_over_256_reduces_ddr_and_pv_bit_exact(self) -> None:
+        from sw.compiler.backend.codegen import compile_onnx_to_npub
+        from sw.compiler.ir.npub_format import unpack_npub
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+        from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
+
+        sku_4t = self.isa.get_sku("GEN1_4T")
+        # 1) 256x512x256: must uncap K_t=512 (k_chunks=1), slashing DDR reads by >= 37.5% vs legacy K_t=256
+        sg_big = Subgraph(
+            "sg_k512", "NPU", ["X", "W", "B"], ["Y"],
+            [OpNode("fc", "Linear", ("X", "W", "B"), ("Y",), attrs={"bias_en": True, "quant_gran": 1})],
+        )
+        ts_big = {
+            "X": TensorDesc("X", (256, 512), "INT8"),
+            "W": TensorDesc("W", (512, 256), "INT8", is_const=True),
+            "B": TensorDesc("B", (256,), "INT32", is_const=True),
+            "Y": TensorDesc("Y", (256, 256), "INT8"),
+        }
+        plan_big = plan_tiling(sg_big, ts_big, sku_4t)[0]
+        self.assertEqual(plan_big.k_tile, 512)
+        self.assertEqual(plan_big.k_chunks, 1)
+        c_new = estimate_gemm_tile_cost(
+            256, 256, 512, plan_big.m_tile, plan_big.n_tile, plan_big.k_tile, sku_4t,
+            bias_en=True, per_channel=True, loop_order=plan_big.loop_order, inter_tile_pp=True,
+        )
+        c_old_k256 = estimate_gemm_tile_cost(
+            256, 256, 512, 64, 64, 256, sku_4t, bias_en=True, per_channel=True, loop_order="MN", inter_tile_pp=False,
+        )
+        ddr_reduction = (c_old_k256.ddr_read_bytes - c_new.ddr_read_bytes) / c_old_k256.ddr_read_bytes
+        self.assertGreaterEqual(ddr_reduction, 0.375)
+
+        # 2) E2E PVModel 0-ULP verification on 128x512x128 with K_t=512, k_chunks=1
+        m, k, n = 128, 512, 128
+        g = OnnxGraph(
+            name="k512_e2e",
+            nodes=[
+                OnnxNode("MatMul", ["X", "W"], ["mm"], name="fc"),
+                OnnxNode("Add", ["mm", "B"], ["Y"], name="bias"),
+            ],
+            initializers=[
+                OnnxTensor("W", [k, n], ONNX_DTYPE_FLOAT, _det_vals(k * n, 401, scale=0.08)),
+                OnnxTensor("B", [n], ONNX_DTYPE_FLOAT, _det_vals(n, 402, scale=0.04)),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, k])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, n])],
+        )
+        x_f = _det_vals(m * k, 403, scale=1.0)
+        npub_blob, art = compile_onnx_to_npub(encode_onnx_model(OnnxModel(graph=g)), [{"X": x_f}], sku_name="GEN1_4T")
+        self.assertTrue(art.gate_report.passed)
+        self.assertEqual(art.schedule_ir.tiles[0].k_tile, 512)
+        self.assertEqual(art.schedule_ir.tiles[0].k_chunks, 1)
+        _, cmd, wgt, _ = unpack_npub(npub_blob)
+        sx, zx = art.graph_ir.tensors["X"].quant.scale[0], art.graph_ir.tensors["X"].quant.zero_point[0]
+        x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
+        y_ref = eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"]
+        base = 0x0001_0000_0000
+        mem = PvMemoryModel()
+        mem.write_bytes(base, cmd)
+        mem.write_bytes(base + 0x10_0000, wgt)
+        mem.write_bytes(base + 0x30_0000, bytes(max(64, art.arena_size)))
+        mem.write_bytes(base + 0x50_0000, bytes(v & 0xFF for v in x_q))
+        mem.write_bytes(base + 0x70_0000, bytes(m * n))
+        res = PVModel().run_job(mem, base, len(cmd), [base + 0x10_0000, base + 0x30_0000, 0, 0, base + 0x50_0000, base + 0x70_0000, 0, 0])
+        self.assertEqual(res.status, NPU_OK)
+        self.assertEqual(mem.read_bytes(base + 0x70_0000, m * n), bytes(v & 0xFF for v in y_ref))
+
+    def test_b_stationary_nm_order_reuse_with_res_and_pv_bit_exact(self) -> None:
+        from sw.compiler.backend.codegen import compile_onnx_to_npub
+        from sw.compiler.ir.npub_format import unpack_npub
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+        from sw.kernels import emit_kernel
+        from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
+
+        # 1) Tall matrix 256x64x64: must pick loop_order="NM", loading B/Bias/Scale/ZP only ONCE!
+        m, k, n = 256, 64, 64
+        g = OnnxGraph(
+            name="b_stationary_256x64x64",
+            nodes=[
+                OnnxNode("MatMul", ["X", "W"], ["mm"], name="fc"),
+                OnnxNode("Add", ["mm", "B"], ["Y"], name="bias"),
+            ],
+            initializers=[
+                OnnxTensor("W", [k, n], ONNX_DTYPE_FLOAT, _det_vals(k * n, 501, scale=0.1)),
+                OnnxTensor("B", [n], ONNX_DTYPE_FLOAT, _det_vals(n, 502, scale=0.05)),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, k])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, n])],
+        )
+        x_f = _det_vals(m * k, 503, scale=1.0)
+        npub_blob, art = compile_onnx_to_npub(encode_onnx_model(OnnxModel(graph=g)), [{"X": x_f}], sku_name="GEN1_4T")
+        self.assertTrue(art.gate_report.passed)
+        tiles = art.schedule_ir.tiles
+        self.assertEqual(tiles[0].extra["loop_order"], "NM")
+        m_chunks = (m + tiles[0].m_tile - 1) // tiles[0].m_tile
+        n_chunks = (n + tiles[0].n_tile - 1) // tiles[0].n_tile
+        self.assertEqual(n_chunks, 1)
+        self.assertGreaterEqual(m_chunks, 4)
+        exp_b_in_l1 = [m_idx > 0 for m_idx in range(m_chunks)]
+        self.assertEqual([bool(t.extra["b_in_l1"]) for t in tiles], exp_b_in_l1)
+        self.assertEqual([bool(t.extra["bias_in_l1"]) for t in tiles], exp_b_in_l1)
+        self.assertEqual([bool(t.extra["quant_l1_loaded"]) for t in tiles], exp_b_in_l1)
+
+        b_base = tiles[0].l1_bufs["b"].base_line
+        total_b_loads = [op for op in art.kernel_ops if op.mnemonic == "TMA_LOAD_2D" and op.dst == b_base]
+        self.assertEqual(len(total_b_loads), 1)
+        for t_idx, tile in enumerate(tiles):
+            t_ops = emit_kernel(tile)
+            b_lds = [op for op in t_ops if op.mnemonic == "TMA_LOAD_2D" and op.dst == b_base]
+            self.assertEqual(len(b_lds), 1 if t_idx == 0 else 0)
+
+        # PVModel 0-ULP check on 256x64x64
+        _, cmd, wgt, _ = unpack_npub(npub_blob)
+        sx, zx = art.graph_ir.tensors["X"].quant.scale[0], art.graph_ir.tensors["X"].quant.zero_point[0]
+        x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
+        y_ref = eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"]
+        base = 0x0001_0000_0000
+        mem = PvMemoryModel()
+        mem.write_bytes(base, cmd)
+        mem.write_bytes(base + 0x10_0000, wgt)
+        mem.write_bytes(base + 0x20_0000, bytes(max(64, art.arena_size)))
+        mem.write_bytes(base + 0x40_0000, bytes(v & 0xFF for v in x_q))
+        mem.write_bytes(base + 0x50_0000, bytes(m * n))
+        res = PVModel().run_job(mem, base, len(cmd), [base + 0x10_0000, base + 0x20_0000, 0, 0, base + 0x40_0000, base + 0x50_0000, 0, 0])
+        self.assertEqual(res.status, NPU_OK)
+        self.assertEqual(mem.read_bytes(base + 0x50_0000, m * n), bytes(v & 0xFF for v in y_ref))
+
+        # 2) 2-layer residual MLP (M=128, di=64, dh=128, do=64): Layer 2 uses NM + fixed bias/scale/zp + double-slot res!
+        m2, di, dh, do = 128, 64, 128, 64
+        blob2 = build_mlp_2layer_onnx(
+            m2, di, dh, do,
+            _det_vals(di * dh, 511), _det_vals(dh, 512),
+            _det_vals(dh * do, 513), _det_vals(do, 514),
+            residual=True,
+        )
+        xf2 = _det_vals(m2 * di, 515, scale=1.0)
+        npub2, art2 = compile_onnx_to_npub(blob2, [{"X": xf2}], sku_name="GEN1_4T")
+        self.assertTrue(art2.gate_report.passed)
+        l1_tiles = [t for t in art2.schedule_ir.tiles if t.extra["node_idx"] == 1]
+        self.assertEqual(l1_tiles[0].extra["loop_order"], "NM")
+        # bias stays fixed while res alternates disjoint slots
+        self.assertEqual(l1_tiles[0].l1_bufs["bias"].base_line, l1_tiles[1].l1_bufs["bias"].base_line)
+        self.assertNotEqual(l1_tiles[0].l1_bufs["res"].base_line, l1_tiles[1].l1_bufs["res"].base_line)
+        _, cmd2, wgt2, _ = unpack_npub(npub2)
+        sx2, zx2 = art2.graph_ir.tensors["X"].quant.scale[0], art2.graph_ir.tensors["X"].quant.zero_point[0]
+        xq2 = [max(-128, min(127, int(round(v / sx2)) + zx2)) for v in xf2]
+        y_ref2 = eval_graph_int8(art2.graph_ir, art2.quant_data, {"X": xq2})["Y"]
+        mem2 = PvMemoryModel()
+        mem2.write_bytes(base, cmd2)
+        mem2.write_bytes(base + 0x10_0000, wgt2)
+        mem2.write_bytes(base + 0x20_0000, bytes(max(64, art2.arena_size)))
+        mem2.write_bytes(base + 0x40_0000, bytes(v & 0xFF for v in xq2))
+        mem2.write_bytes(base + 0x50_0000, bytes(m2 * do))
+        res2 = PVModel().run_job(mem2, base, len(cmd2), [base + 0x10_0000, base + 0x20_0000, 0, 0, base + 0x40_0000, base + 0x50_0000, 0, 0])
+        self.assertEqual(res2.status, NPU_OK)
+        self.assertEqual(mem2.read_bytes(base + 0x50_0000, m2 * do), bytes(v & 0xFF for v in y_ref2))
+
+    def test_inter_tile_ping_pong_disjoint_slots_pv_exact_and_ca_speedup(self) -> None:
+        from sw.compiler.backend import loop_agu_lower as lal
+        from sw.compiler.backend.codegen import compile_onnx_to_npub
+        from sw.compiler.ir.npub_format import unpack_npub
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+        from verif.ca_model.npu_ca_model import PRESET_ITER1_VERILATOR, CaModel
+        from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
+
+        m, k, n = 64, 192, 192
+        g = OnnxGraph(
+            name="inter_tile_pp_64x192x192",
+            nodes=[
+                OnnxNode("MatMul", ["X", "W"], ["mm"], name="fc"),
+                OnnxNode("Add", ["mm", "B"], ["Y"], name="bias"),
+            ],
+            initializers=[
+                OnnxTensor("W", [k, n], ONNX_DTYPE_FLOAT, _det_vals(k * n, 601, scale=0.1)),
+                OnnxTensor("B", [n], ONNX_DTYPE_FLOAT, _det_vals(n, 602, scale=0.05)),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, k])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, n])],
+        )
+        onnx_blob = encode_onnx_model(OnnxModel(graph=g))
+        x_f = _det_vals(m * k, 603, scale=1.0)
+
+        # Compile WITH inter-tile ping-pong (default)
+        npub_pp, art_pp = compile_onnx_to_npub(onnx_blob, [{"X": x_f}], sku_name="GEN1_4T")
+        self.assertTrue(art_pp.gate_report.passed)
+        t0, t1 = art_pp.schedule_ir.tiles[0], art_pp.schedule_ir.tiles[1]
+        self.assertEqual(t0.extra["loop_order"], "MN")
+
+        # Verify even/odd slots are strictly disjoint for streaming B, out, bias, scale, zp
+        def _lines(sl: L1Slice) -> set[int]:
+            out_s: set[int] = set()
+            for lo, hi in sl.ranges():
+                out_s.update(range(lo, hi))
+            return out_s
+
+        for buf_name in ("b", "out", "bias", "scale", "zp"):
+            self.assertEqual(_lines(t0.l1_bufs[buf_name]) & _lines(t1.l1_bufs[buf_name]), set(), f"{buf_name} overlaps")
+
+        # Verify PVModel 0-ULP bit-exact
+        _, cmd, wgt, _ = unpack_npub(npub_pp)
+        sx, zx = art_pp.graph_ir.tensors["X"].quant.scale[0], art_pp.graph_ir.tensors["X"].quant.zero_point[0]
+        x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
+        y_ref = eval_graph_int8(art_pp.graph_ir, art_pp.quant_data, {"X": x_q})["Y"]
+        base = 0x0001_0000_0000
+        mem = PvMemoryModel()
+        mem.write_bytes(base, cmd)
+        mem.write_bytes(base + 0x10_0000, wgt)
+        mem.write_bytes(base + 0x20_0000, bytes(max(64, art_pp.arena_size)))
+        mem.write_bytes(base + 0x40_0000, bytes(v & 0xFF for v in x_q))
+        mem.write_bytes(base + 0x50_0000, bytes(m * n))
+        res = PVModel().run_job(mem, base, len(cmd), [base + 0x10_0000, base + 0x20_0000, 0, 0, base + 0x40_0000, base + 0x50_0000, 0, 0])
+        self.assertEqual(res.status, NPU_OK)
+        self.assertEqual(mem.read_bytes(base + 0x50_0000, m * n), bytes(v & 0xFF for v in y_ref))
+
+        # Compile identical tiling WITHOUT inter-tile ping-pong and verify CaModel speedup >= 15%
+        orig_ap = lal._alloc_pair
+        lal._alloc_pair = lambda alloc, lc, preferred_bg, double_slot: orig_ap(alloc, lc, preferred_bg, False)
+        try:
+            npub_nopp, art_nopp = compile_onnx_to_npub(onnx_blob, [{"X": x_f}], sku_name="GEN1_4T")
+        finally:
+            lal._alloc_pair = orig_ap
+        self.assertTrue(art_nopp.gate_report.passed)
+
+        ca = CaModel.from_sku("GEN1_4T", profile=PRESET_ITER1_VERILATOR)
+        cyc_pp = ca.simulate_npub(npub_pp).total_cycles
+        cyc_nopp = ca.simulate_npub(npub_nopp).total_cycles
+        self.assertLess(cyc_pp, int(cyc_nopp * 0.85), f"Expected >=15% CaModel speedup, got pp={cyc_pp} vs nopp={cyc_nopp}")
+
+    def test_tiler_matches_exhaustive_legal_enumeration_optimality(self) -> None:
+        from sw.compiler.backend.tiler import _can_fit_single_gemm_tile, align_up
+
+        cases = [
+            # (m, k, n, bias_en, res_en, per_ch, sku_name)
+            (16, 64, 64, True, True, True, "GEN1_4T"),
+            (13, 48, 48, True, True, True, "GEN1_4T"),
+            (32, 128, 128, True, True, True, "GEN1_4T"),
+            (64, 64, 128, True, False, True, "GEN1_4T"),
+            (256, 64, 64, True, False, True, "GEN1_4T"),
+            (64, 192, 192, True, True, True, "GEN1_4T"),
+            (128, 384, 128, True, True, True, "GEN1_4T"),
+            (256, 512, 256, True, False, True, "GEN1_4T"),
+            (128, 1536, 128, True, True, True, "GEN1_4T"),
+            (128, 384, 128, True, False, True, "KV260_ITER1_K2"),
+        ]
+        for m, k, n, bias_en, res_en, per_ch, sku_name in cases:
+            with self.subTest(case=(m, k, n, sku_name)):
+                sku = self.isa.get_sku(sku_name)
+                l1_max = (int(sku["l1_kb"]) * 1024) // L1_LINE_BYTES
+                bg_lines = l1_max // 4
+                sg = Subgraph(
+                    "sg_opt", "NPU", ["X", "W"], ["Y"],
+                    [OpNode("fc", "Linear", ("X", "W"), ("Y",), attrs={
+                        "bias_en": bias_en, "res_add_en": res_en, "quant_gran": 1 if per_ch else 0,
+                    })],
+                )
+                ts = {
+                    "X": TensorDesc("X", (m, k), "INT8"),
+                    "W": TensorDesc("W", (k, n), "INT8", is_const=True),
+                    "Y": TensorDesc("Y", (m, n), "INT8"),
+                }
+                plan = plan_tiling(sg, ts, sku)[0]
+
+                m_cap, n_cap, k_cap = align_up(m, M0), align_up(n, N0), align_up(k, K0)
+                fits_single = _can_fit_single_gemm_tile(m_cap, n_cap, k_cap, bg_lines, l1_max, bias_en, res_en, per_ch)
+
+                m_cands = sorted({min(c, m_cap) for c in (16, 32, 48, 64, 96, 128, 192, 256) if min(c, m_cap) >= M0})
+                n_cands = sorted({min(c, n_cap) for c in (16, 32, 48, 64, 96, 128, 192, 256) if min(c, n_cap) >= N0})
+                k_cands = sorted({min(c, k_cap) for c in (8, 16, 32, 64, 128, 192, 256, 384, 512, 768, 1024, 2048) if min(c, k_cap) >= K0})
+
+                best_key = None
+                best_choice = None
+                for mt_v in m_cands:
+                    for nt_v in n_cands:
+                        mt, nt = mt_v // M0, nt_v // N0
+                        if mt * nt > 16:
+                            continue
+                        out_l = mt_v * ((nt_v + L1_LINE_BYTES - 1) // L1_LINE_BYTES)
+                        aux_l = (2 * nt if bias_en else 0) + (2 * nt if per_ch else 0) + (out_l if res_en else 0)
+                        if out_l > bg_lines or aux_l > bg_lines:
+                            continue
+                        for kt_v in k_cands:
+                            kt = kt_v // K0
+                            kc = (k + kt_v - 1) // kt_v
+                            a_l = mt_v * ((kt_v + L1_LINE_BYTES - 1) // L1_LINE_BYTES)
+                            b_l = kt * nt * 4
+                            na = pp_span(a_l) if kc >= 2 else a_l
+                            nb = pp_span(b_l) if kc >= 2 else b_l
+                            if na > bg_lines or nb > bg_lines or na + nb + out_l + aux_l > l1_max:
+                                continue
+                            mc = (m + mt_v - 1) // mt_v
+                            nc = (n + nt_v - 1) // nt_v
+                            use_pp = (not fits_single) and (mc * nc >= 2)
+                            orders = ("MN", "NM") if (kc == 1 and mc > 1) else ("MN",)
+                            for order in orders:
+                                c = estimate_gemm_tile_cost(
+                                    m, n, k, mt_v, nt_v, kt_v, sku,
+                                    bias_en=bias_en, res_add_en=res_en, per_channel=per_ch,
+                                    loop_order=order, inter_tile_pp=use_pp,
+                                )
+                                key = (c.total_cycles, c.ddr_read_bytes, -(mt_v * nt_v), -kt_v, 0 if order == "MN" else 1, mt_v, nt_v)
+                                if best_key is None or key < best_key:
+                                    best_key = key
+                                    best_choice = (mt_v, nt_v, kt_v, order)
+
+                self.assertEqual((plan.m_tile, plan.n_tile, plan.k_tile, plan.loop_order), best_choice)
+                if fits_single:
+                    self.assertEqual((plan.m_chunks, plan.n_chunks, plan.k_chunks), (1, 1, 1))
 
 
 if __name__ == "__main__":
