@@ -6,13 +6,13 @@ description: >-
   any Markdown design document under docs/, rtl/docs/, fpga/, sw/*/docs/, or verif/.
 ---
 
-# Edge-AI NPU 工业级设计文档写作与审查规范（v1.6）
+# Edge-AI NPU 工业级设计文档写作与审查规范（v1.7）
 
 本 Skill 沉淀自项目多轮人类架构师走查复盘，是全仓撰写与审查 `HLD / LLD / MAS` 设计文档的强制执行标准，并与 `scripts/render_docs_html.py` 及 `scripts/check_workflow.py` 自动化静态门禁严格绑定。
 
 ---
 
-## 一、 十五条核心完备性与表达铁律（Rule 0 – Rule 14）
+## 一、 十六条核心完备性与表达铁律（Rule 0 – Rule 15）
 
 ### 0. 全目标架构定义先行、分阶段实施显式标注（Full-Target First, Phased Delivery Scoped）
 - **严禁把“当前迭代（如 Iter-1）只实现了某子集”误写成“模块的永久架构定义”**！
@@ -97,8 +97,8 @@ description: >-
 - **禁止“黑盒连线图 + 泛泛描述”代替硬件详设，复杂硬件微架构图优先使用几何审计通过的 SVG**：Mermaid 流程图仅适合轻量拓扑/状态机；凡涉及多端口位宽总线、多 Bank SRAM 阵列、队列深度/位宽标注与逐拍硬件 Pipeline 波形甘特图，**优先采用自定义高清 SVG（落盘 `docs/assets/uarch_*.svg` 并通过 `scripts/audit_svgs.py` 0 遮挡/0 重叠校验）**！每份芯片硬件子模块 LLD/MAS（`2.1a / 2.1b / 2.1c / 2.2`）必须包含：
   1. **模块内部微架构白盒详图（SVG）+ 物理存储/队列容量深度位宽总表**：标死每块缓冲与队列的精确容量、位宽、深度与实现介质（如 `InstBuf: 512×64b = 4 KB 1RW BRAM`、`5×8` 快照 FIFO `184b / 202b / 118b / 244b / 127b`、`IBUF_A: 64×256b = 2 KB`、`IBUF_B: 2×1024b`、`ACC: 2×256×512b = 32 KB`、`512b` TMA 移位缓冲、`PPU 256-Ch` 参数缓冲等）；
   2. **主控状态机（FSM）完整状态与精确跳转条件**；
-  3. **核心数据通路逐拍流水时序甘特图（SVG）**：如 `L1 → L0 (IBUF_A/B) → 16×PHYS_K0×16 MAC → acc_reg0/1 → 单口 ACC SRAM` 逐拍重叠与停顿，并标明当前迭代 FSM 与下代全流水目标的差异；
-  4. **本模块承接 ISA 指令的“对照白盒 SVG 逐站内部执行走查”**：每个硬件模块不仅要列出归属其执行的 ISA 指令，**还必须在白盒微架构详图（SVG）紧邻或显式锚定处，选取至少 1–2 条代表性具体 ISA 指令（以及控制面的 `DOORBELL → RUN → HALT/IRQ`），严格对照白盒 SVG 中的物理模块框与队列名称逐站讲清内部执行流**（例如 `Core Frontend` 对照 `图 1-1` 逐站追踪 `InstBuf → 64b Decoder → @AGU0..7 / 4-Loop / Shadow CSR → 5×8 Snapshot FIFO → 16×4b Scoreboard` 每站读写了什么寄存器与状态；`TMA/L1` 对照 `uarch_tma_l1xbar.svg` 追踪 `TMA_LOAD_2D`；`MXU/PPU/VEC` 对照 `uarch_mxu_datapath.svg / uarch_ppu_vec.svg` 追踪 `MXU_GEMM / PPU_STORE / VEC_*`），确保人类读者对照架构图一眼看透每条指令在硅片内部怎么跑通；
+  3. **核心数据通路逐拍流水时序甘特图（SVG）**：如 `L1 → L0 (IBUF_A/B) → 3 级 mac_pe (AREG/MREG/PREG) → aux_reg → 单口 ACC SRAM` 逐拍重叠与停顿，并标明当前迭代 FSM 与下代全流水目标的差异；
+  4. **本模块承接 ISA 指令的“对照白盒 SVG 逐站内部执行走查”（必须用 `###` 三级标题入目录）**：每个硬件模块不仅要列出归属其执行的 ISA 指令，**还必须在白盒微架构详图（SVG）紧邻或独立 `###` 三级小节中（确保直接显示在 `[TOC]` 目录栏），选取至少 1–2 条代表性具体 ISA 指令（以及控制面的 `DOORBELL → RUN → HALT/IRQ`），严格遵循 Rule 15 先画时序图/流程图、再对照白盒 SVG 物理框名逐站讲清内部执行流**（例如 `Core Frontend` 对照 `图 1-1` 追踪 `InstBuf → 64b Decoder → @AGU0..7 / 4-Loop / Shadow CSR → 5×8 Snapshot FIFO → 16×4b Scoreboard`；`TMA/L1` 对照 `uarch_tma_l1xbar.svg` 追踪 `TMA_LOAD_2D`；`MXU/PPU/VEC` 对照 `uarch_mxu_datapath.svg / uarch_ppu_vec.svg` 追踪 `MXU_GEMM / PPU_STORE / VEC_*`）；
   5. **物理可实现性与流水切片显式标注**：算术核详设必须同步标清独立叶子模块（如 `mac_pe`）、DSP48E2/ASIC 流水级划分（`AREG/MREG/PREG`）、复位策略（控制异步复位 vs 数据通路同步/无复位）与片上存储推断介质（`BRAM/URAM/LUTRAM/FF` 精确预算）；
   6. **模块命名简洁统一规范**：全仓架构图、SVG 与文档统一使用简明工业术语（如核内前端统一称 **`Core Frontend`**，严禁混用冗长拼接名如 `Core-Local Issue & Loop`）。
 
@@ -110,3 +110,10 @@ description: >-
 ### 14. 设计文档纯净性铁律：严禁验证流水账与测试缺陷日志渗入设计文档（Pure Engineering Design Tone）
 - **核心边界**：具体某轮次验证过程发现的问题清单、盲测压测流水账、缺陷编号明细（`BUG-RTL-*`）与 Git Commit 哈希，**一律集中归档于项目管理台账 [`docs/project_plan.md`](../../../docs/project_plan.md) §5.3**，绝不能直接照搬成硬件/软件模块设计文档中的“测试流水账”。
 - **设计文档的正确工程写法**：模块详设应保持**永恒的架构与工程设计视角**；若某项防呆电路/协议源于早期系统验证暴露的方案漏洞，只需客观陈述“**某类边界场景下曾暴露的架构竞态/死锁机理 → 为根除该漏洞所采用的方案变更与硬件固化约束**”（必要时括号注一句“缺陷验证历史归档见 `docs/project_plan.md` §5.3”），严禁在设计正文中大段叙述“在 v1.3 硬件盲测压测中某测试团队捕获了某缺陷详见提交 `a26e002`”。
+
+### 15. 讲逻辑、流程与具象走查章节“先图后文、图解先行”铁律（Visual-First Logic & Walkthrough Rule）
+- **核心痛点**：任何涉及**控制流、数据流、多模块交互握手、硬件流水/状态机推进、算法步骤或典型 ISA / 端到端具象走查**的章节（例如 `MXU_GEMM` 在 `MXU` 内部的执行细节、`PPU_STORE` / `TMA_LOAD_2D` / `LOOP_END` 走查、编译器多阶段变换与调度循环），**严禁写成大段纯文字墙**！
+- **强制写法（图/表先行 → 对图释文）**：
+  1. **先给直观图表**：进入逻辑细节前，**必须先画一幅贴合本节语义的时序图（`sequenceDiagram`）、流程图（`flowchart`）、状态机图（`stateDiagram-v2`）、流水甘特图（SVG）或结构化对比/阶段表**，让人类读者 5 秒内先建立全局心智模型；
+  2. **再对着图表解释关键细节**：图注（`**图 X-Y：...**`）下方紧跟结构化要点或具象数值算例，**逐一引用图中出现的参与者、阶段名或分支条件**展开边界条件、公式推导与数值验证（严守 Rule 2 框内极简主干与 Rule 10 Mermaid 11 零报错）；
+  3. **目录可直达**：所有核心 ISA 执行走查与关键流程专节须使用 `###`（三级标题）以便直接展示于 `[TOC]` 目录栏，避免深藏于四级标题 `####` 难以定位。
