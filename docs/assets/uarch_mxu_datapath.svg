@@ -24,8 +24,8 @@
   </defs>
   <rect x="0" y="0" width="1360" height="700" fill="#F8FAFC"/>
 
-  <text x="680.0" y="28" fill="#0F172A" font-size="15.5" font-weight="700" text-anchor="middle">2.1c MXU 与双体 32 KB ACC 内部微架构白盒详图（M0×K0×N0 = 16×8×16 · PHYS_K0 ∈ {8, 4, 2}）</text>
-  <text x="680.0" y="46" fill="#475569" font-size="10.5" font-weight="400" text-anchor="middle">硬件透明 L0 预取缓冲 (IBUF_A 2KB + IBUF_B 2×128B 乒乓) → 3D 归约树 → 双热寄存器 acc_reg0/1 (8,192 b/cyc) → 单口 512b ACC SRAM</text>
+  <text x="680.0" y="28" fill="#0F766E" font-size="15.5" font-weight="700" text-anchor="middle">2.1c MXU (3 级流水 mac_pe) 与双体 32 KB ACC 内部微架构白盒详图（16×8×16 · PHYS_K0 ∈ {8, 4, 2}）</text>
+  <text x="680.0" y="46" fill="#475569" font-size="10.5" font-weight="400" text-anchor="middle">硬件透明 L0 预取 (IBUF_A 2KB + IBUF_B 2×128B) → 3 级 mac_pe (AREG/MREG/PREG) → aux_reg (1KB) → 单口 512b ACC SRAM</text>
   <rect x="24" y="68" width="188" height="520" rx="9" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.8" filter="url(#sh)"/>
   <rect x="24" y="68" width="188" height="28" rx="9" fill="#0F766E" stroke="#0D9488" stroke-width="1.4"/>
   <rect x="25" y="88" width="186" height="8" rx="0" fill="#0F766E" stroke="none" stroke-width="0"/>
@@ -70,19 +70,19 @@
   <rect x="522" y="68" width="244" height="520" rx="9" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.8" filter="url(#sh)"/>
   <rect x="522" y="68" width="244" height="28" rx="9" fill="#6D28D9" stroke="#7C3AED" stroke-width="1.4"/>
   <rect x="523" y="88" width="242" height="8" rx="0" fill="#6D28D9" stroke="none" stroke-width="0"/>
-  <text x="536" y="87" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="start">3D 分形点积归约树</text>
+  <text x="536" y="87" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="start">3 级流水 mac_pe 阵列</text>
   <rect x="538" y="126" width="212" height="168" rx="6" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.3"/>
-  <text x="644.0" y="148.62266666666665" fill="#4C1D95" font-size="10.8" font-weight="700" text-anchor="middle">16 × PHYS_K0 × 16 MAC 阵列</text>
-  <text x="644.0" y="174.54" fill="#6D28D9" font-size="9.5" font-weight="700" text-anchor="middle">GEN1_4T (K0=8): 2,048 MAC</text>
-  <text x="644.0" y="200.7773333333333" fill="#475569" font-size="9.2" font-weight="600" text-anchor="middle">KV260 (K0=4/2): 1,024 / 512</text>
-  <text x="644.0" y="227.11066666666665" fill="#1E293B" font-size="9.2" font-weight="400" text-anchor="middle">256 棵 PHYS_K0 级 CSA 树</text>
-  <text x="644.0" y="253.444" fill="#0F766E" font-size="9.2" font-weight="600" text-anchor="middle">INT8×INT8 → 32-bit 精确补码</text>
-  <text x="644.0" y="279.7133333333333" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">0 脉动波阵填充/排空气泡</text>
+  <text x="644.0" y="148.62266666666665" fill="#4C1D95" font-size="10.8" font-weight="700" text-anchor="middle">16×16 叶子 mac_pe (use_dsp)</text>
+  <text x="644.0" y="174.54" fill="#6D28D9" font-size="9.2" font-weight="700" text-anchor="middle">S1 AREG/BREG: 锁存 A/B (无异步复位)</text>
+  <text x="644.0" y="200.7773333333333" fill="#475569" font-size="9.2" font-weight="600" text-anchor="middle">S2 MREG: INT8×INT8→INT16 乘积</text>
+  <text x="644.0" y="227.11066666666665" fill="#1E293B" font-size="9.2" font-weight="600" text-anchor="middle">S3 PREG: 平衡归约 + 32b 累加</text>
+  <text x="644.0" y="253.444" fill="#0F766E" font-size="9.0" font-weight="600" text-anchor="middle">K0=8/4/2: 2,048 / 1,024 / 512 MAC</text>
+  <text x="644.0" y="279.7133333333333" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">ltp -noff: 37 (K0=2) / 62 (K0=8)</text>
   <rect x="538" y="326" width="212" height="114" rx="6" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.3"/>
-  <text x="644.0" y="348.36" fill="#9A3412" font-size="10.5" font-weight="700" text-anchor="middle">首拍零开销清零 Mux</text>
-  <text x="644.0" y="373.816" fill="#475569" font-size="8.8" font-weight="400" text-anchor="middle">first = (k==0 &amp; sub==0 &amp; !acc_en)</text>
-  <text x="644.0" y="399.944" fill="#C2410C" font-size="9.2" font-weight="600" text-anchor="middle">first=1 -&gt; 0 + mac_psum</text>
-  <text x="644.0" y="425.944" fill="#1D4ED8" font-size="9.2" font-weight="600" text-anchor="middle">first=0 -&gt; acc_reg + mac_psum</text>
+  <text x="644.0" y="348.36" fill="#9A3412" font-size="10.5" font-weight="700" text-anchor="middle">Stage 3 Z-Mux (DSP48E2 原生)</text>
+  <text x="644.0" y="373.816" fill="#C2410C" font-size="8.8" font-weight="600" text-anchor="middle">s3_clear=1 → 0 + psum (acc=0)</text>
+  <text x="644.0" y="399.944" fill="#0F766E" font-size="8.8" font-weight="600" text-anchor="middle">s3_load=1 → aux_reg + psum (acc=1)</text>
+  <text x="644.0" y="425.944" fill="#1D4ED8" font-size="8.8" font-weight="600" text-anchor="middle">其余拍 → acc_s3_q + psum 原地累加</text>
   <rect x="538" y="464" width="212" height="108" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3"/>
   <text x="644.0" y="483.064" fill="#1E3A8A" font-size="10.2" font-weight="700" text-anchor="middle">6 态主控 &amp; 前置越界保护</text>
   <text x="644.0" y="502.21599999999995" fill="#475569" font-size="8.8" font-weight="400" text-anchor="middle">IDLE → CHK_BOUNDS → FILL_A</text>
@@ -95,23 +95,23 @@
   <rect x="796" y="68" width="224" height="520" rx="9" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.8" filter="url(#sh)"/>
   <rect x="796" y="68" width="224" height="28" rx="9" fill="#C2410C" stroke="#EA580C" stroke-width="1.4"/>
   <rect x="797" y="88" width="222" height="8" rx="0" fill="#C2410C" stroke="none" stroke-width="0"/>
-  <text x="810" y="87" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="start">前台双热累加寄存器</text>
+  <text x="810" y="87" fill="#FFFFFF" font-size="12" font-weight="700" text-anchor="start">PREG 与后台 aux_reg</text>
   <rect x="812" y="126" width="192" height="152" rx="6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.3"/>
-  <text x="908.0" y="149.72" fill="#9A3412" font-size="11" font-weight="700" text-anchor="middle">acc_reg0 (1 KB FF)</text>
+  <text x="908.0" y="149.72" fill="#9A3412" font-size="10.5" font-weight="700" text-anchor="middle">mac_pe.acc_s3_q (1 KB)</text>
   <text x="908.0" y="177.64" fill="#C2410C" font-size="9.5" font-weight="700" text-anchor="middle">16 × 16 × INT32 = 8,192 b</text>
   <text x="908.0" y="205.88" fill="#1E293B" font-size="9" font-weight="600" text-anchor="middle">带宽: 8,192 b/cyc 原地累加</text>
-  <text x="908.0" y="234.27999999999997" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">act_buf_q == 0 前台累加</text>
-  <text x="908.0" y="262.68" fill="#0F766E" font-size="9" font-weight="400" text-anchor="middle">act_buf_q == 1 后台刷回</text>
+  <text x="908.0" y="234.27999999999997" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">原生吸收为 DSP48E2 PREG</text>
+  <text x="908.0" y="262.68" fill="#475569" font-size="8.8" font-weight="400" text-anchor="middle">无异步复位 · 无 pre-PREG 抽头</text>
   <rect x="812" y="316" width="192" height="152" rx="6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.3"/>
-  <text x="908.0" y="339.71999999999997" fill="#9A3412" font-size="11" font-weight="700" text-anchor="middle">acc_reg1 (1 KB FF)</text>
+  <text x="908.0" y="339.71999999999997" fill="#9A3412" font-size="10.5" font-weight="700" text-anchor="middle">aux_reg (1 KB 无复位 FF)</text>
   <text x="908.0" y="367.64000000000004" fill="#C2410C" font-size="9.5" font-weight="700" text-anchor="middle">16 × 16 × INT32 = 8,192 b</text>
-  <text x="908.0" y="395.88" fill="#1E293B" font-size="9" font-weight="600" text-anchor="middle">与 acc_reg0 微块级乒乓</text>
-  <text x="908.0" y="424.28" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">末 k 拍单拍翻转 act_buf_q</text>
-  <text x="908.0" y="452.68" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">16 拍后台写 512b/cyc 隐藏</text>
+  <text x="908.0" y="395.88" fill="#1E293B" font-size="9" font-weight="600" text-anchor="middle">s3_done 拍捕获 PREG 快照</text>
+  <text x="908.0" y="424.28" fill="#0F766E" font-size="9" font-weight="600" text-anchor="middle">16 拍刷回 ‖ 下块 PREG 重叠</text>
+  <text x="908.0" y="452.68" fill="#475569" font-size="8.8" font-weight="400" text-anchor="middle">acc_en=1 复用承接 16 拍预载</text>
   <rect x="812" y="492" width="192" height="80" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
-  <text x="908.0" y="512.8666666666667" fill="#9A3412" font-size="10" font-weight="700" text-anchor="middle">后台刷写/预载控制器</text>
-  <text x="908.0" y="535.88" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">flush_row 0..15 (16 拍写)</text>
-  <text x="908.0" y="559.2133333333334" fill="#B91C1C" font-size="9" font-weight="600" text-anchor="middle">acc_en=1: +16 拍预载 = 32拍</text>
+  <text x="908.0" y="512.8666666666667" fill="#9A3412" font-size="10" font-weight="700" text-anchor="middle">3 级排空 &amp; 刷写控制</text>
+  <text x="908.0" y="535.88" fill="#475569" font-size="8.8" font-weight="400" text-anchor="middle">D_pipe=3 拍 + 16 拍刷回</text>
+  <text x="908.0" y="559.2133333333334" fill="#B91C1C" font-size="8.8" font-weight="600" text-anchor="middle">acc=0: +3拍/令 · acc=1: +3拍/块</text>
   <line x1="750" y1="370" x2="810" y2="206" stroke="#C2410C" stroke-width="1.9" marker-end="url(#arr-o)"/>
   <line x1="750" y1="392" x2="810" y2="392" stroke="#C2410C" stroke-width="1.9" marker-end="url(#arr-o)"/>
   <text x="780" y="310" fill="#C2410C" font-size="9" font-weight="700" text-anchor="middle">8192b</text>
@@ -141,6 +141,6 @@
   <text x="1035" y="192" fill="#1D4ED8" font-size="9" font-weight="700" text-anchor="middle">512b</text>
   <text x="1035" y="362" fill="#1D4ED8" font-size="9" font-weight="700" text-anchor="middle">512b</text>
   <rect x="24" y="608" width="1312" height="74" rx="6" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.3"/>
-  <text x="680.0" y="633.2" fill="#1E3A8A" font-size="10" font-weight="700" text-anchor="middle">MXU_GEMM 单指令内部全自动执行流：cmd_mxu(118b) 锁存 → MXU_CHK_BOUNDS (4项越界校验) → MXU_FILL_A (BG0 M3 组读 ‖ BG1 M4 预取 B0/B1)</text>
-  <text x="680.0" y="665.072" fill="#334155" font-size="9.6" font-weight="400" text-anchor="middle">→ 可选 MXU_PRELOAD_ACC (acc_en=1 预载16行) → MXU_COMPUTE (m→n→k→sub_k 流式累加 + 后台16拍刷回 ACC_BANK) → MXU_DRAIN_WAIT 排空拉高 pipe_idle[2]</text>
+  <text x="680.0" y="633.2" fill="#1E3A8A" font-size="10" font-weight="700" text-anchor="middle">MXU_GEMM 单指令内部全自动执行流：cmd_mxu(118b) 预计算锁存 → CHK_BOUNDS (零组合乘校验) → FILL_A (M3 组读 ‖ M4 预取 B0/B1)</text>
+  <text x="680.0" y="665.072" fill="#334155" font-size="9.6" font-weight="400" text-anchor="middle">→ 可选 PRELOAD_ACC (写 aux_reg) → COMPUTE (mac_pe S1 AREG→S2 MREG→S3 PREG → s3_done 捕 aux_reg + 16 拍刷回) → DRAIN_WAIT (20 拍) 退休</text>
 </svg>

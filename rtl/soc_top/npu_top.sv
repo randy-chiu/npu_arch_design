@@ -231,7 +231,7 @@ module npu_top #(
       assign m_axi_rready   = c_axi_rready;
     end else begin : gen_async_cdc
       // 2-FF IRQ Synchronizer (clk_core -> clk_axi)
-      logic [1:0] irq_sync_q;
+      (* ASYNC_REG = "TRUE" *) logic [1:0] irq_sync_q;
       always_ff @(posedge clk_axi or negedge rst_axi_n) begin
         if (!rst_axi_n) irq_sync_q <= 2'b00;
         else            irq_sync_q <= {irq_sync_q[0], irq_core};

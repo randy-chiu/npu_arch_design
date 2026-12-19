@@ -19,15 +19,17 @@ module async_fifo_gray #(
 
   localparam int unsigned DEPTH = 1 << ADDR_W;
 
-  logic [DATA_W-1:0] mem [0:DEPTH-1];
+  (* ram_style = "distributed" *) logic [DATA_W-1:0] mem [0:DEPTH-1];
 
   logic [ADDR_W:0] wr_bin_q, wr_gray_q;
   logic [ADDR_W:0] wr_bin_next, wr_gray_next;
-  logic [ADDR_W:0] rd_gray_sync1_q, rd_gray_sync2_q;
+  (* ASYNC_REG = "TRUE" *) logic [ADDR_W:0] rd_gray_sync1_q;
+  (* ASYNC_REG = "TRUE" *) logic [ADDR_W:0] rd_gray_sync2_q;
 
   logic [ADDR_W:0] rd_bin_q, rd_gray_q;
   logic [ADDR_W:0] rd_bin_next, rd_gray_next;
-  logic [ADDR_W:0] wr_gray_sync1_q, wr_gray_sync2_q;
+  (* ASYNC_REG = "TRUE" *) logic [ADDR_W:0] wr_gray_sync1_q;
+  (* ASYNC_REG = "TRUE" *) logic [ADDR_W:0] wr_gray_sync2_q;
 
   logic wr_fire, rd_fire;
   logic wr_full, rd_empty;
