@@ -52,7 +52,7 @@ description: >-
 3. **同口径量化严谨度**（含 5 维 PPA 功耗/端到端拆账、禁折叠态混充满血态）；
 4. **多 Agent Worktree 边界与流程合规**（实跑 `check_workflow.py --seat` + 冻结契约联动）；
 5. **表达与工程可执行性**；
-6. **Human-First 详设质量与反代码倾倒**：直接依据 `.agents/skills/npu-design-doc/SKILL.md`（v1.7 全部 16 条规则，含 Rule 15 讲逻辑先图后文，零重复抄写）；
+6. **Human-First 详设质量与反代码倾倒**：直接依据 `.agents/skills/npu-design-doc/SKILL.md`（v1.8 全部 17 条规则，含 Rule 15 先图后文与 Rule 16 三层渐进叙事/禁黑话/几何图解，零重复抄写）；
 7. **验证充分度与“门禁源码反作弊（Anti-Theater）”抽查**：直读测试与门禁脚本源码（严防 PV-Only、单模板 ISG、无阈值/静默跳过 `return 0` 空转脚本、无依据覆盖率 Waiver）；
 8. **硬件物理可实现性**：直接依据 `.agents/skills/npu-hw-rtl-physical/SKILL.md`（DSP 叶子与多级流水、`audit_rtl_depth` `ltp`、无异步复位数据通路与 X 态隔离、≥1 KB 防 FF 爆炸、CDC `ASYNC_REG`/XDC 零 `-quiet` 漏匹配、ASIC 宏/UPF/DFT/GLS/LEC 签核）。
 
