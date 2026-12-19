@@ -1,4 +1,4 @@
-"""3.2b 5-Pipe Roofline Analytical Cost Model (aligned 100% with #14 & #24 chip-rtl T_mxu)."""
+"""3.2b 5-Pipe Roofline Analytical Cost Model (synced with 2.1 3-stage mac_pe & 1.4 CA Model)."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,6 +11,7 @@ K0 = COMMON_PARAMS["K0"]
 N0 = COMMON_PARAMS["N0"]
 L1_LINE_BYTES = COMMON_PARAMS["L1_LINE_BYTES"]
 TILE_CTRL_OVERHEAD_CYC = 32  # Per-tile CSR setup & cross-pipe event dispatch overhead
+MXU_PIPE_DRAIN_CYC = 3       # 3-stage DSP48E2/ASIC mac_pe drain depth (MREG + PREG + s3_done->aux_reg)
 
 
 def ceil_div(a: int, b: int) -> int:
@@ -46,13 +47,13 @@ class TileCost:
 
 
 def estimate_t_mxu(m_tiles: int, n_tiles: int, k_tiles: int, phys_k0: int, acc_en: int) -> int:
-    """Exact closed-form T_mxu equation locked in #24 (P1-2)."""
+    """Exact closed-form T_mxu equation synced with 2.1 3-stage mac_pe (D_pipe = 3)."""
     f_k = K0 // phys_k0
     n_out = m_tiles * n_tiles
     t_comp = k_tiles * f_k
-    t_acc_rw = 32 if acc_en else 16
+    t_acc_rw = (32 + MXU_PIPE_DRAIN_CYC) if acc_en else 16
     t_start = 16 if acc_en else 4
-    return t_start + t_comp + (n_out - 1) * max(t_comp, t_acc_rw) + 16 + 2
+    return t_start + t_comp + (n_out - 1) * max(t_comp, t_acc_rw) + 16 + MXU_PIPE_DRAIN_CYC + 2
 
 
 def estimate_gemm_tile_cost(

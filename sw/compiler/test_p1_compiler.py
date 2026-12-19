@@ -173,13 +173,14 @@ class TestP1Compiler(unittest.TestCase):
     # ── 3.2b Scheduler, Cost Model, Fractal Packing & L1 Pinning Tests ──
 
     def test_ut_sch_01_cost_model_p1_2_anchors_fractal_and_l1_pinning(self) -> None:
-        # Exact #24 P1-2 anchors: (16x64x16 -> 30/54, 64x64x64 acc0 -> 270/534, acc1 -> 522/546)
-        self.assertEqual(estimate_t_mxu(1, 1, 8, phys_k0=8, acc_en=0), 30)
-        self.assertEqual(estimate_t_mxu(1, 1, 8, phys_k0=2, acc_en=0), 54)
-        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=8, acc_en=0), 270)
-        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=2, acc_en=0), 534)
-        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=8, acc_en=1), 522)
-        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=2, acc_en=1), 546)
+        # Exact 3-stage mac_pe (D_pipe=3) anchors:
+        # (16x64x16 acc0 -> 33/57, 64x64x64 acc0 -> 273/537, acc1 -> 570/594)
+        self.assertEqual(estimate_t_mxu(1, 1, 8, phys_k0=8, acc_en=0), 33)
+        self.assertEqual(estimate_t_mxu(1, 1, 8, phys_k0=2, acc_en=0), 57)
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=8, acc_en=0), 273)
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=2, acc_en=0), 537)
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=8, acc_en=1), 570)
+        self.assertEqual(estimate_t_mxu(4, 4, 8, phys_k0=2, acc_en=1), 594)
 
         # Fractal pack + unpack roundtrip on unaligned K=13, N=25 (clamped K_t=16, N_t=32)
         k_tot, n_tot = 13, 25
