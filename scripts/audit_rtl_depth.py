@@ -49,20 +49,21 @@ DEFAULT_LTP_LIMITS: dict[str, int] = {
     "npu_top": 180,
 }
 
-# Allowed small register-array names that are intentionally synthesized as FFs/LUTRAM
-# (explicitly documented in LLD; true SRAM/BRAM macros like inst_mem/l1/acc/srf must NEVER replace).
-ALLOWED_SMALL_REG_ARRAYS = (
+# Strictly allowlisted small register-array basenames intentionally implemented as FFs/LUTRAM
+# (explicitly budgeted in LLD). ANY Replacing memory outside this allowlist — including
+# bank_mem (256 KB L1), inst_mem (4 KB), acc_mem (32 KB), rf_mem (1 KB), lut_mem (4 KB) —
+# immediately FAILS the gate.
+ALLOWED_SMALL_REG_ARRAYS: frozenset[str] = frozenset({
     "ibuf_b_buf",
     "ibuf_b_vld",
-    "acc_reg0",
-    "acc_reg1",
+    "aux_reg",
     "ibuf_a_lines",
     "bias_buf",
     "scale_buf",
     "zp_buf",
     "fifo_mem",
     "mem",
-)
+})
 
 
 def discover_sources() -> list[str]:
@@ -114,10 +115,11 @@ def run_module_audit(
         return False, f"FAIL {top:16s} Yosys error:\n{combined[-1200:]}"
 
     replacing_all = re.findall(r"Replacing memory (\\?\S+) in module .* with list of registers", combined)
-    sram_macros_exploded = [
-        m for m in replacing_all
-        if any(bad in m.lower() for bad in ("inst_mem", "sram", "l1_mem", "acc_mem", "rf_mem", "lut_mem"))
-    ]
+    sram_macros_exploded: list[str] = []
+    for raw_name in replacing_all:
+        basename = raw_name.lstrip("\\").split(".")[-1]
+        if basename not in ALLOWED_SMALL_REG_ARRAYS:
+            sram_macros_exploded.append(raw_name)
     # Check final post-opt stat section for real latch cells ($dlatch / $_DLATCH_*),
     # avoiding false positives from pre-opt proc_dff logs that opt_clean folds away.
     stat_idx = combined.rfind("Printing statistics.")

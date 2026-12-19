@@ -59,8 +59,24 @@ FROZEN_CONTRACT_FILES: tuple[str, ...] = (
 
 
 def diff_files_against(base_ref: str | None) -> set[str]:
-    diff_args = ["git", "diff", "--name-only", f"{base_ref}...HEAD", "--"] if base_ref else ["git", "diff", "--name-only", "HEAD", "--"]
-    tracked = subprocess.run(diff_args, cwd=ROOT, check=True, capture_output=True, text=True)
+    outputs: list[str] = []
+    if base_ref:
+        committed = subprocess.run(
+            ["git", "diff", "--name-only", f"{base_ref}...HEAD", "--"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        outputs.append(committed.stdout)
+    working = subprocess.run(
+        ["git", "diff", "--name-only", "HEAD", "--"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    outputs.append(working.stdout)
     untracked = subprocess.run(
         ["git", "ls-files", "--others", "--exclude-standard"],
         cwd=ROOT,
@@ -68,9 +84,11 @@ def diff_files_against(base_ref: str | None) -> set[str]:
         capture_output=True,
         text=True,
     )
+    outputs.append(untracked.stdout)
     raw = {
         line.strip()
-        for line in (tracked.stdout + "\n" + untracked.stdout).splitlines()
+        for chunk in outputs
+        for line in chunk.splitlines()
         if line.strip()
     }
     return {

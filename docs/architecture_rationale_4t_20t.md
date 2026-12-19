@@ -378,7 +378,7 @@ $$P_{\text{eff}} = \min\Big(P_{\text{peak}} \times \eta_{\mu\text{arch}},\;\; I_
 | 维度 / 关键参数 | Gen-1（4T 单核 @ 1.0 GHz）目标预算 | Gen-2（20T 四核 @ 1.25 GHz）目标预算 | 测量来源与验收门禁 |
 | :--- | :--- | :--- | :--- |
 | **配套外部 DDR 与 AXI4** | **64-bit LPDDR5-5500**（有效 ~32–35 GB/s）；双 256-bit AXI4，`Outstanding=16`，`Burst ≥ INCR16/32` | **128-bit LPDDR5X-8000**（有效 ~100 GB/s）；256-bit/核 AXI4，`Outstanding=16/核` | `CA Model` / Verilator AXI Monitor（有效利用率 ≥ 80%） |
-| **逻辑面积（7 大子模块拆解）** | **2,535 kGE**（允许 `2.22–2.85 MGE`，明细见表 4-2b；`Iter-1` 实测 `~1,721 kGE = 67.9%`） | `4×核 + Shared L2/NoC`（待 Iter-3B 综合） | Yosys 4T 满血综合（`0 Latch`） |
+| **逻辑面积（7 大子模块拆解）** | **2,535 kGE**（允许 `2.22–2.85 MGE`，明细见表 4-2b；`Iter-1 v1.6` 实测 `~1,821 kGE = 71.8%`） | `4×核 + Shared L2/NoC`（待 Iter-3B 综合） | Yosys 4T 满血综合（`0 $_DLATCH`） |
 | **片上 SRAM 预算** | `L1 256–512 KB + ACC 32 KB + IBUF 4–8 KB + InstFIFO 4–8 KB` | `4×L1 (512 KB/核) + Shared L2 2–4 MB` | SRAM 宏模型 + KV260 BRAM/URAM 实测 |
 | **目标主频与时序** | ASIC 1.0 GHz / KV260 150–200 MHz（Iter-1 冒烟 100 MHz） | ASIC 1.25 GHz | Vivado STA（WNS ≥ 0）/ ASIC 综合 |
 | **核心性能与 `CA Model` 精度** | 视觉/Prefill MFU ≥ 55%；3B Decode ≥ 15 tok/s | MFU ≥ 55%；10B Decode ≥ 15 tok/s | `CA Model` vs. RTL 周期误差 **`< 15%`** |
