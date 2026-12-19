@@ -101,7 +101,7 @@ def run_module_audit(
         f"hierarchy -check -top {top}; "
         "flatten; proc; opt_expr; opt_clean; memory -nomap; opt; "
         "techmap; opt_clean; "
-        f"ltp -noff {top}; stat"
+        "ltp -noff; stat"
     )
     proc = subprocess.run(
         [yosys_bin, "-p", script],
