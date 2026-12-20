@@ -2,23 +2,25 @@
 
 [TOC]
 
-> **文档状态**：Iter-1 v1.5 冻结详设（`3.1` 独立席位 Coding-Ready LLD · 含客户高阶算子开发指南 + `3.1 / 3.2b` 职责与耦合边界矩阵 + 已实现 4 大算子独立完整实现专章 + Rule 11 显式边界与局限清单 · 全篇统一 `(M, K, N)` 矩阵维度记法）  
+> **文档状态**：Iter-1 v1.9 冻结详设（`3.1` 独立席位 Coding-Ready LLD · 已按 Rule 16 四步法重构 `3.1 ↔ 3.2` 终局架构边界并锁定 `DEC-I2-KRN-SCHED-BOUNDARY` 两档策略库 + 5 项白盒契约 API · 含 HW→SW 爆炸半径速查表 + 客户自定义算子指南 + 4 大算子大白话直觉图解与逐指令实现专章 + Rule 11 显式边界与局限清单 · 全篇统一 `(M, K, N)` 矩阵维度记法）  
 > **归属席位**：`3.1` NPU 算子库工程师（`sw/kernels/{__init__,base,registry,gemm_int8,vec_p1,test_p1_kernels}.py`）  
 > **上游锁定真源（SSOT）**：  
 > - 硬件指令集与 SKU 物理参数：[`arch/configs/npu_isa_v1.jsonc`](../../../arch/configs/npu_isa_v1.jsonc) · [`arch/configs/npu_sku_params.jsonc`](../../../arch/configs/npu_sku_params.jsonc) · [`arch/specs/npu_isa_v1.md`](../../../arch/specs/npu_isa_v1.md) · [`arch/configs/README.md`](../../../arch/configs/README.md)  
 > - 芯片微架构时序与片上布局：[`rtl/docs/p1_mas_pinlist.md`](../../../rtl/docs/p1_mas_pinlist.md)  
-> - 软件总设、项目决策台账与冻结 IR 契约：[`docs/software_design_master.md`](../../../docs/software_design_master.md)（第一章）· [`docs/project_plan.md`](../../../docs/project_plan.md)（表 5-8 `DEC-I2-KRN-SCHED-BOUNDARY`）· [`sw/compiler/ir/schedule_ir.py`](../../compiler/ir/schedule_ir.py) · [`sw/compiler/ir/npu_isa_v1.py`](../../compiler/ir/npu_isa_v1.py)  
-> **上下游衔接详设**：[`3.2` 编译器总体架构](../../compiler/docs/3.2_compiler_overview_lld.md) · [`3.2a` 前端与量化](../../compiler/docs/3.2a_frontend_quant_lld.md) · [`3.2b` 调度与 L1 规划](../../compiler/docs/3.2b_scheduler_l1_lld.md)（上游 `TileSpec` 签发方）· [`3.2c` 代码生成与打包](../../compiler/docs/3.2c_codegen_npub_lld.md)（下游 `List[KernelOp]` 消费与 `.npub` 封装方）
+> - 软件总设、项目决策台账与冻结 IR 契约：[`docs/software_design_master.md`](../../../docs/software_design_master.md)（第一章）· [`docs/project_plan.md`](../../../docs/project_plan.md)（表 2-2 HW→SW 爆炸半径矩阵 & 表 5-8 `DEC-I2-KRN-SCHED-BOUNDARY`）· [`sw/compiler/ir/schedule_ir.py`](../../compiler/ir/schedule_ir.py) · [`sw/compiler/ir/npu_isa_v1.py`](../../compiler/ir/npu_isa_v1.py)  
+> **上下游衔接详设**：[`3.2` 编译器总体架构](../../compiler/docs/3.2_compiler_overview_lld.md) · [`3.2a` 前端与量化](../../compiler/docs/3.2a_frontend_quant_lld.md) · [`3.2b` 调度与 L1 规划](../../compiler/docs/3.2b_scheduler_l1_lld.md)（上游全局规划与策略择优方）· [`3.2c` 代码生成与打包](../../compiler/docs/3.2c_codegen_npub_lld.md)（下游 `KernelSegment` 静态链接与 `.npub` 封装方）
 
 ---
 
-## 第一章：模块职责定位、软硬协同边界与 `3.1 / 3.2b` 耦合矩阵
+## 第一章：模块职责定位、终局架构边界与 HW→SW 爆炸半径速查
 
 ### 1.1 全栈四棒接力定位、全代际目标架构定义与分阶段交付范围
 
 在 Edge-AI NPU 离线编译与算子软件栈中，芯片为换取端侧极致算力面积比与确定性延迟，主动砍掉了核内通用标量处理器（No-SU）与硬件自动数据 Cache，仅保留 **单发射非阻塞前端（Core Frontend）+ 5 条异步执行管道（`TMA_LD / TMA_ST / MXU / PPU / VEC`）+ `256 KB`（Gen-2 `512 KB`）4-Bank-Group `L1` Scratchpad + 双 Bank `32 KB` `ACC` + `16×4-bit` 事件记分牌（`EVT[0..15]`）+ 4 级硬件循环与 8 槽地址生成单元（`@AGU0..7`）**。
 
-**全代际目标架构定义（Full-Target `Gen-1 / Gen-2`）**：`3.1` NPU 算子微内核库（`sw/kernels/`）是面向全系列 Edge-AI NPU（`GEN1_4T / KV260_* / GEN2_20T`）的**参数化单宏块（Single Macro-Tile）符号指令模板库与高阶自定义算子扩展层**，全目标覆盖**混合精度定点/浮点矩阵乘（`INT8 / UINT8 / W4A8 / FP16 / BF16`）、视觉随路卷积与缩放（`Conv2D Im2Col / DWConv / Resize`）、大语言模型片上融合核（`M=1 GEMV-Fold / FlashAttention-2 双 ACC 在线 Softmax / RMSNorm / RoPE / SwiGLU`）以及 Gen-2 四核集群片上归约（`L2 AllReduce TP4`）**。各迭代按以下里程碑分阶段增量交付：
+**全代际目标架构定义（Full-Target `Gen-1 / Gen-2` · 已拍板 `DEC-I2-KRN-SCHED-BOUNDARY`）**：`3.1` NPU 算子库（`sw/kernels/`）是面向全系列 Edge-AI NPU（`GEN1_4T / KV260_* / GEN2_20T`）的**类比 `libc / cuBLASLt` 的两档算子策略库与自定义算子扩展层**——每个算子家族（`OpFamily`）对外暴露 **5 项白盒契约 API**，对内提供 **Tier-1 任意 Shape 保底策略（归约算子内置 2-Pass Online 永不 OOM，天然兜底动态 Shape）+ Tier-2 热点 Shape 极致特化策略池（性能优先不迁就复用，含 `FlashAttention-2` 等专家超级核）**，全目标覆盖混合精度矩阵乘（`INT8 / UINT8 / W4A8 / FP16 / BF16`）、视觉卷积与缩放（`Conv2D Im2Col / DWConv / Resize`）、大语言模型片上融合核（`M=1 GEMV-Fold / FlashAttention-2 / RMSNorm / RoPE / SwiGLU`）以及 Gen-2 四核集群片上归约（`L2 AllReduce TP4`）。
+
+**分阶段实施范围显式标注（Rule 0）**：当前 **`Iter-1`** 已按单向只读 `TileSpec` 契约落盘 `4` 个核心 P1 模板并完成 `PV == Verilator RTL (K0=8/2)` 0-ULP 全栈闭环；**`Iter-2A Phase 2A-0`** 将在不破坏既有算子功能与测试的前提下，通过零回归薄封装把 `TileSpec` 9 开关收口演进为 `OpFamily / TacticPool` 与 5 项白盒契约 API（详见 §1.3 表 1-7）：
 
 **表 1-1：`3.1` 算子微内核库全代际目标与分阶段实施范围总表**
 
@@ -101,45 +103,125 @@ flowchart LR
 
 ---
 
-### 1.3 `3.1` 算子库 vs `3.2b` 调度器分工边界与 `TileSpec` 耦合开关总表（`DEC-I2-KRN-SCHED-BOUNDARY`）
+### 1.3 `3.1 ↔ 3.2` 终局架构边界：类比 `GCC/ld ↔ libc` 的两档算子策略库与 5 项白盒契约（`DEC-I2-KRN-SCHED-BOUNDARY` 已拍板）
 
-在无硬件 Cache、全显式软件管理 Scratchpad 的 NPU 栈中，架构审查最核心的问题之一是：**“到底哪些调度控制权归 `3.2b` 调度器、哪些微核编排权归 `3.1` 算子库？二者之间通过哪些契约开关发生耦合？”** 为彻底消除职责模糊带，下两表将全栈时空分工与全部 9 项跨模块耦合开关白纸黑字锁死：
+在无硬件 Cache、全显式软件管理片上 Scratchpad 的 NPU 软件栈中，最根本的架构边界问题就是：**“编译器 `3.2` 与算子库 `3.1` 究竟该怎么分工，才既不会陷入无休止的跨模块开关耦合，又能在复杂算子上榨干芯片峰值性能？”** 本节严格按 **自顶向下第一性原理四步法（问题定义 → 业界竞分与环境异同 → 我方终局架构与双 SVG 图解 → 分阶段演进与当前基线）** 彻底讲透已拍板落定的 **`DEC-I2-KRN-SCHED-BOUNDARY`** 终局边界。
 
-**表 1-4：`3.1` 算子库 vs `3.2b` 调度器 vs `3.2c` 代码生成三方职责边界总表**
+#### （1）第一步 · 问题定义（What & Why）：为什么“单一万能模板”与“全自动合成”都是死胡同？
 
-| 维度 / 工程职责 | **`3.2b` 调度与 L1 规划**（全局/外层空间视野） | **`3.1` 算子微内核库**（单宏块内 5 管道流水） | **`3.2c` 代码生成与打包**（全图拼接与静态安检） |
+用一句大白话概括核心矛盾：**把整个模型高效塞进只有 `256 KB` 的片上高速内存，需要同时解决“全局跨层怎么省片外 DDR 流量”与“单算子块内 5 条异步流水怎么跑零气泡”两件截然不同的事。** 如果分工划歪了，就会掉进以下两个极端陷阱之一：
+
+1. **陷阱一：单一万能模板陷入“布尔开关耦合地狱”**  
+   Iter-1 初期为了快速跑通 MVP，把单个算子（如 `gemm_int8`）写成了“单模板 + 布尔开关”形态。实践立刻暴露了代价：**每当上游 `3.2b` 调度器新增一种片上常驻复用策略（比如从“左矩阵常驻 `A-Stationary`”扩充到“权重常驻 `B-Stationary`”），就必须同时修改 `TileSpec` 契约与 `3.1` 源码，陆续长出 9 个跨模块布尔开关（`a_in_l1 / b_in_l1 / bias_in_l1 / res_in_l1 / quant_l1_loaded / out_to_ddr / ...`）**。若未来再把 `Conv2D Im2Col`、`M=1 Decode`、`W4A8`、`FlashAttention-2` 全硬塞进这套布尔开关体系，分支数量将呈指数爆炸，既拖慢跨团队协作，也让代码难读难测。
+2. **陷阱二：取消算子库、强迫编译器从零合成所有异步微核**  
+   反之，如果走极端把 DMA 与所有块内循环全部上收 `3.2b`、强求通用编译器像 MLIR/TVM 一样自动推导五管道异步双缓冲，面对 **`FlashAttention-2`（双 Bank `ACC` 原地 `ACC_RESCALE` + 片上在线 Softmax 归约）** 或 **`M=1` 脉动阵列折叠** 这类强依赖硬件微架构直觉的超级算子，通用编译 Pass 极难自动搜出接近理论峰值的指令流，还会凭空背上 6–12 个月的重型编译器自研税。
+
+#### （2）第二步 · 业界竞分与我方软硬件环境异同剖析（Benchmarks & Context Delta）
+
+先看业界头部方案怎么解这道题，再逐一对照**我方芯片与研发环境的真实差异**，就能看清哪些值得借鉴、哪些必须果断扬弃：
+
+**表 1-4：业界四大编译器/算子库分工流派与我方软硬件环境异同剖析表**
+
+| 业界流派与代表 | 业界核心分工范式 | 与我方环境的真实异同（Context Delta） | 我方吸收与舍弃结论 |
 | :--- | :--- | :--- | :--- |
-| **循环维度与遍历序** | 拥有**外层空间循环**（`M_chunks × N_chunks` 切分、`"MN"` `A-stationary` vs `"NM"` `B-stationary` 遍历序、跨输出块奇偶双槽展开） | 拥有**单宏块内部归约循环**（`gemm_int8` 的 `k_chunks = 1 / 2 / >=3` K 维双缓冲主循环 + `bias_add_int8` 的 `m_valid > 1` 行广播循环） | 顺序拼接全部 `TileSpec` 产出的 `List[KernelOp]`，末尾追加唯一 `HALT` |
-| **片上 / 片外内存规划** | 拥有 4-BG `L1` 地址分配、跨层 `pin_slice` 级联决策、跨块奇偶双槽、`ACC_BANK0/1` 交替、`EXT_BASE_1` DDR Arena 区间着色与 6D 分形权重打包 | **绝不自行分配地址**；只读消费 `l1_bufs / acc_bank_id / ext_base_ids / ext_offsets`，校验对齐与最小行数并下发片上/片外 DMA 与计算指令 | 追踪每个 Tile 实际读写的 `L1` 行集与 `ACC` Bank，不改地址 |
-| **DMA 与计算流水编排** | 不发具体 ISA 指令；通过 `TileSpec` 开关向 `3.1` 传达哪些输入已在 L1 常驻、输出是否落盘 DDR 以及 `pp_xor / agu_slots` 资源配额 | **完整编排单宏块 5 管道全流水**：`TMA_LD`（条件搬入 A/B/Aux）+ `k_chunks` 双缓冲 + `MXU` + `PPU` / `VEC` + 条件 `TMA_ST` | 仅做局部冗余 Shadow CSR 消除（`csr_dedup`）与 64-bit 编码，不重排算子内流水 |
-| **跨管道事件记分牌** | 不直接发射 `SET/WAIT_EVENT`；在 `TileSpec.extra["events"]` 指定块内槽位映射（矩阵 `0..4`，向量 `5, 13`） | 独占并保证块内私有事件槽 **`EVT[0..5, 13]`** 100% 满足动态 `#SET == #WAIT` 退场归零 | 独占 **`EVT[6..12, 14]`**，自动反向注入跨块 WAR 与跨层 Cascading RAW，并执行 5 管道向量时钟静态死锁/竞争门禁 |
+| **NVIDIA `cuBLASLt` / `CUTLASS` + `TensorRT`** | 算子库提供**多档特化策略池（Tactic Pool）**，每档策略白盒暴露资源与耗时；图编译器做全局规划与策略择优 | **异**：GPU 拥有 `50 MB` 级 L2 Cache 与硬件 Warp 调度，单核容错度高；我方 L1 仅 `256 KB`（片上 `512 B/cyc · ~1 pJ/B` vs 片外 DDR `32 B/cyc · ~20 pJ/B`，存在 **>16× 带宽 / >20× 能耗剪刀差**），**跨层 L1 驻留必须由全局编译器统筹** | **吸收**：多策略池（Tactic Pool）白盒报价 + 编译器全局 DP 择优；**舍弃**：GPU SIMT 线程层级包装 |
+| **Huawei `Ascend C` / `CANN`** | 面向显式 L1/L0/UB 的多管道队列编程，强手写单算子峰值性能 | **同**：同属显式片上存储 + 异步多管道 NPU；**异**：传统单算子独占 L1 容易形成“算子孤岛”，阻碍跨层条带级联 | **吸收**：显式 5 管道 `SET/WAIT_EVENT` 信用双缓冲；**补强**：把跨层 L1 级联与非 L1 资源仲裁归口 `3.2b` |
+| **Arm `Ethos-U Vela` / `CMSIS-NN`** | 全局 SRAM-first 跨层级联（Cascading）+ 确定性静态 Arena + 轻量保底微核 | **同**：均面向端侧小片上 SRAM 极致压榨片外带宽；**异**：Vela 封闭宏算子难以承载 LLM 的 `FlashAttention-2 / W4A8 / RoPE` | **吸收**：全局 L1 级联与静态确定性 Arena；**突破**：用开放的两档策略池替代封闭黑盒 |
+| **`MLIR` / `TVM TensorIR`** | 纯通用编译器从高层算术自动推导分块、双缓冲与代码生成 | **异**：① 无核内标量核（No-SU）且仅有 `16×4b` 事件槽，自动合成极易踩死锁或低 MFU；② **AI 时代研发成本剧变**：过去手工写代码贵，才被迫用复杂编译器或“单一大万能模板”省人手；**在 AI 时代，为热点 Shape 独立编写并验证清爽特化策略的边际成本接近于零** | **舍弃**：重型通用异步软流水自动合成；**确立铁律**：**性能优先，绝不为强求代码复用而牺牲热点 Shape 吞吐** |
 
-**表 1-5：`3.1` ↔ `3.2b` 跨模块 `TileSpec` 耦合开关全量契约表（全部 9 项耦合点）**
+#### （3）第三步 · 我方融合终局方案：类比 `GCC/ld ↔ libc` 的两档算子策略库 + 5 项白盒契约（先图后文）
 
-| 序号 | 耦合开关名与路径 | 签发方 (`3.2b`) 写入时机 | 消费方 (`3.1`) 精确控制流响应 | 跨模块硬约束与校验错误码 |
+结合上述第一性原理与环境异同，本项目已正式拍板 **`DEC-I2-KRN-SCHED-BOUNDARY`** 终局解耦架构——整体设计直接类比经典计算机系统的 **`GCC/ld（编译器与链接器） ↔ libc / cuBLASLt（两档策略库）`**：
+
+![图 1-2：Edge-AI NPU 编译器（3.2）与两档算子策略库（3.1）解耦终局架构（类比 GCC/ld ↔ libc）](../../../docs/assets/compiler_kernel_arch_link.svg)
+
+**图 1-2：Edge-AI NPU 编译器（`3.2`）与两档算子策略库（`3.1`）解耦终局架构（类比 `GCC/ld ↔ libc`）**
+
+对照 **图 1-2** 左、中、右三大板块，全栈四方的清晰职责划分一眼可读：
+- **左列上（`3.2a` 前端与图优化）**：把**通用硬件 `PPU` 尾融合**（吃硬件能力表，稳定不变）与 **30% 与时俱进的数学重写级 Macro-Pattern 插件库**（如 `FlashAttn / RMSNorm / RoPE / SwiGLU`）严格分家，保证未来新模型结构可以增量挂载而不污染底座；
+- **左列中（`3.2b` 整图全局规划器 · 70% 固定通用算法底座）**：专注做好单算子永远看不见的 **6 维全局优化**——① L1/L2 跨层级联（条带接力 0 落 DDR）；② 上下游 Layout 协商消转置；③ 跨算子双 ACC 重叠与 Gen-2 四核 `TP4/DP4` 并行；④ 非 L1 稀缺资源统筹（`ACC / LUT_SRAM / SCALAR_RF / 4-BG` 仲裁）；⑤ 片外 DDR Workspace Arena 生命周期复用；⑥ 全局 DP 策略择优（从 `3.1` 报价中选整图最快组合，无特化命中时自动降级 Tier-1 保底）；
+- **左列下（`3.2c` 后端静态链接器与形式化验证器 · 100% 固定通用底座 · 类比 `ld`）**：接收各算子吐出的独立符号段 `KernelSegment`（类比 `.o` 目标文件），机械完成 5 步收口——① 绑定 L1/ACC/DDR 物理地址重定位；② 自动缝合跨段事件槽 `EVT[6..14]`（与算子块内 `EVT[0..5]` 正交）；③ 跨层 Shadow CSR 链接时优化；④ 形式化证明 **0 死锁 / 0 事件溢出 / 0 内存越界**；⑤ 按 SSOT 编码 64-bit 指令并加双 CRC32 封入 `.npub`；
+- **右列（本模块 `3.1` 两档算子策略库 · 类比 `libc / cuBLASLt`）**：每个算子/宏算子自包含注册为一个算子家族（`OpFamily`），**严禁再往 `TileSpec` 无限堆布尔开关**，而是把所有算法细节收口在 **Tier-1 保底 + Tier-2 热点特化两档策略池** 内部，仅通过中间虚线框的 **5 项白盒契约 API** 与编译器对话。
+
+为了直观理解为什么 `3.2b` 需要从 `3.1` 策略池中选择不同切分策略（而不是拿同一个模板硬套所有形状），先看下面这张**张量切分几何与四级存储搬运阶梯图**：
+
+![图 1-3：矩阵乘张量切分几何（切 M / N / K 物理代价对比）与四级片上存储搬运阶梯](../../../docs/assets/compiler_tiling_geometry.svg)
+
+**图 1-3：矩阵乘张量切分几何（切 `M / N / K` 物理代价对比）与四级片上存储搬运阶梯**
+
+对照 **图 1-3** 的上半区（三种切分几何）与下半区（四级存储阶梯），核心物理直觉一目了然：
+- **为什么必须按 Shape 形态挑策略（上半区三块对比）**：
+  1. **沿 $N$ 维切列（① `A-Stationary` · 左矩阵常驻 `BG0`）**：当激活小、权重宽（$M$ 小 $N$ 大）时，把左矩阵 $A[M_t, K]$ 搬进 `BG0` 常驻，后续列块 $B_0, B_1, B_2, B_3$ 轮流换入 `BG1`、结果 $C_i$ 直接 `acc_en = 0` 写入 `ACC`，零重复搬 $A$ 且无 `ACC` 读改写惩罚；
+  2. **沿 $M$ 维切行（② `B-Stationary` · 权重常驻 `BG1`）**：当 Batch 大或视觉特征图分辨率高（$M$ 大 $N$ 小）时，把昂贵的大权重 $B[K, N_t]$（及 Bias/Scale）一次搬进 `BG1/BG3` 常驻，行条带 $A_0..A_3$ 依次流过 `BG0`——例如在 `256×512×256` 上实测 DDR 读流量直降 **`-62.4%`**；
+  3. **沿 $K$ 维切内积（③ 半成品累加 · 双缓冲）**：仅当整条 $K$ 维大到塞不进片上 `256 KB L1` 时才被迫切 $K$，此时必须启用 Ping/Pong 双缓冲掩盖搬运，且次块起 `acc_en = 1` 会触发单口 `ACC` 读旧+累加+写回（35 拍开销），因此铁律是**“能不切 $K$ 就不切 $K$；必须切 $K$ 时尽量放大 $K_t$”**。
+- **为什么软件与硬件咬合为“两级分块”（下半区四级存储阶梯）**：片外 `LPDDR5`（`32 B/cyc, ~20 pJ/B`）到片上 `L1`（`256 KB` 4-BG、`512 B/cyc, ~1 pJ/B`）是**第 1 级软件宏块 `(M_t, K_t, N_t)`**，由 `3.2b` 规划容量与跨层级联、由 `3.1` 策略负责把数据高效搬入 4-BG；进入 `Level 3 MXU` 后硬件 FSM 自动完成**第 2 级原子微块 `16×8×16`**（3 级 `mac_pe` 流水，支持 `PHYS_K0=8/4/2` 时分折叠且 `.npub` 零修改通用），最终汇入 `Level 4` 双 Bank `ACC`（`2×16 KB`）经 `PPU_STORE` 随路量化回写 `BG2` 或 DDR。
+
+正是为了彻底消除“单模板硬扛所有几何带来的布尔开关爆炸”，`3.1` 算子库确立了 **两档算子策略池** 与 **5 项白盒契约 API** 标准：
+
+**表 1-5：`3.1` 两档算子策略池（Tier-1 保底 vs Tier-2 热点特化）定位与工程准入准则表**
+
+| 策略层级 | 设计定位与覆盖范围 | 核心工程要求与代表策略 | 与 `3.2b` 协作机制 |
+| :---: | :--- | :--- | :--- |
+| **Tier-1**<br>**通用任意 Shape 保底策略** | **正确性兜底防线**：100% 算对任意合法、非对齐、极端大/小 Shape | • 代码极简清爽，不追求极致奇技淫巧，优先 100% 确定性与可读性<br>• **归约类算子（`Softmax / RMSNorm / LayerNorm`）强制内置 2-Pass Online 归约**（第 1 遍分块流式求全局 `max/sum/sqsum`，第 2 遍分块归一化），无论序列长 $S$ 或隐藏维 $D$ 多大**永不 OOM**<br>• **天然兜底未来动态 Shape（Dynamic Shape）** | 每个 `OpFamily` 至少提供 1 个永不失败的 Tier-1 策略；当任何 Tier-2 特化策略未命中或超出 L1 预算时，`3.2b` 自动无感降级选用 Tier-1 |
+| **Tier-2**<br>**热点 Shape 极致特化策略池** | **峰值性能引擎**：面向视觉 CNN / LLM 高频热点 Shape 榨干硬件 MFU | • **性能优先，绝不为强求代码复用而互相迁就**：<br>&nbsp;&nbsp;- **GEMM 池**：`SingleMacro` / `A-Stat` / `B-Stat` / `M=1 Decode Fold`<br>&nbsp;&nbsp;- **Conv/DWConv 池**：`Im2Col 3×3` / `1×1 GEMM` / `Depthwise VEC_FMA`<br>&nbsp;&nbsp;- **Norm/Softmax 池**：`1-Pass 整行驻留 L1` vs `2-Pass 切 N`<br>&nbsp;&nbsp;- **30% 专家超级核**：`FlashAttention-2`（双 `ACC` `ACC_RESCALE` 1-Pass 零落 DDR）<br>• 每个策略必须自带**张量几何图**与**独立 0-ULP 盲测** | 同一 `OpFamily` 下可自由新增/淘汰 Tier-2 策略，**无需修改 `3.2b` 调度器一行代码**，仅通过 `query_tactics()` 参与全局 DP 竞价胜出 |
+
+**表 1-6：`3.1` 算子库向 `3.2` 编译器暴露的 5 项白盒契约 API 总表（对应图 1-2 中间契约层）**
+
+| 契约编号与 API 名称 | 核心白盒声明内容 | 上下游如何消费（彻底取代布尔开关拉扯） |
+| :---: | :--- | :--- |
+| **① `get_trait()`**<br>*(几何依赖与 Online 归约)* | 声明各输入/输出轴的数学依赖（逐元素 / 滑窗 / 归约）、哪些空间轴允许安全切分，以及归约算子支持 `1-Pass 整行驻留` 还是 `2-Pass Online 切分`（永不 OOM） | `3.2b` 据此通用判定相邻两层能否做 **L1/L2 条带级联（Cascading）** 以及归约层是否永不溢片，无需写死算子名 `if op == "Softmax"` |
+| **② `layout_dtype()`**<br>*(排布、精度与打包回调)* | 声明支持的所有输入/输出张量排布（`ND / NHWC / FRACTAL`）与混合精度组合（`INT8 / UINT8 / W4A8 / FP16 / BF16`），并提供**算子专属离线权重打包回调**（6D 分形、W4 分组重排等） | `3.2b` 跨层统一协商上下游排布以**消除冗余转置**；新增权重格式时打包逻辑留在 `3.1` 内部自包含 |
+| **③ `resources()`**<br>*(非 L1 稀缺资源清单)* | 显式申报除 L1 外占用的全部片上稀缺资源：`ACC` Bank 数（`1` 个 vs `FlashAttn` 独占双 Bank）、`LUT_SRAM` 槽位、`@AGU` 槽数、`SCALAR_RF` 寄存器与硬件循环深度 | `3.2b` 统筹全片非 L1 稀缺资源防争抢（例如避免双算子并发时互相踩烂 `LUT_SRAM` 或抢占同一 `ACC_BANK`） |
+| **④ `query_tactics(env)`**<br>*(候选策略与 5 管道报价)* | 输入当前张量形状与可用 L1/BG/带宽环境 `env`，返回所有合法的 Tier-1 + Tier-2 策略候选，每项白盒报价 **L1 行占用、DDR 访存字节、`TMA_LD / TMA_ST / MXU / PPU / VEC` 5 条管道细分拍数**，以及**可吸附的 `PPU` 融合与 Gen-2 多核（`TP4/DP4`）切分声明** | `3.2b` 直接将 5 管道细分拍数输入全局 DP 代价求解器，综合权衡跨层复用、双 ACC 重叠与四核切分，挑出整图耗时最短的策略组合 |
+| **⑤ `emit_ops(tactic_ctx)`**<br>*(符号指令段发射)* | 接收 `3.2b` 最终敲定的策略 ID 与已分配的物理资源绑定（L1/ACC/DDR 地址、事件与 `@AGU` 槽位），吐出块内事件槽 `EVT[0..5, 13]` 100% 净零守恒的独立符号段 **`KernelSegment`**（类比 `.o`） | `3.2c` 链接器把全图所有 `KernelSegment` 拼装重定位，自动缝合跨段事件槽 `EVT[6..14]` 并做形式化 0 死锁/0 溢出证明后封入 `.npub` |
+
+#### （4）第四步 · 分阶段演进路线（Rule 0：Iter-1 当前 `TileSpec` 基线 → `Phase 2A-0` 薄封装）与现行基线契约表
+
+遵循 Rule 0（全目标定义先行、分阶段实施显式标注），**我们绝不推倒重来浪费 Iter-1 已 100% 通过 RTL 0-ULP 验证的 4 个微核代码**，而是按以下平滑路线完成零回归演进：
+
+**表 1-7：`3.1` 算子库从 Iter-1 `TileSpec` 基线到两档策略池的分阶段演进路线图**
+
+| 演进阶段 | 契约与接口形态 | `3.1` 内部实现状态 | 对上游 `3.2b` 与下游 `3.2c` 的影响 |
+| :---: | :--- | :--- | :--- |
+| **`Iter-1`（当前代码基线）** | 单向只读 **`TileSpec`** + 9 项耦合开关（见下表 1-8） | 4 个 P1 算子（`gemm_int8 / bias_add_int8 / relu_int8 / residual_add_int8`）已 100% 过 `PV == RTL(K0=8/2)` 0-ULP | `3.2b` 通过表 1-8 的 9 项开关向 `3.1` 传递驻留与分块意图；`3.2c` 接收 `List[KernelOp]` |
+| **`Iter-2A Phase 2A-0`**<br>*(架构薄封装落地)* | 正式上线 **`OpFamily` + 5 项白盒契约 API**（薄封装既有 `TileSpec` 实现，0 功能回归） | 将 `GemmInt8Kernel` 内部分支拆清为 `Tier-1 Fallback` + `Tier-2 (SingleMacro / A-Stat / B-Stat)` 策略报价，把表 1-8 布尔开关消化进 `OpFamily` 内部 | `3.2b` 停止新增布尔开关，改调 `query_tactics(env)` 选策略；`3.2c` 接收带资源元数据的 `KernelSegment` |
+| **`Iter-2A Phase 2A-2`**<br>*(视觉 YOLOv8s)* | 沿用 5 项白盒契约 API（0 契约变动） | 新增 `Conv2dOpFamily`（`Im2Col 3×3 / 1×1 GEMM`）、`DwConvOpFamily`（`VEC_FMA`）、`ResizeOpFamily` 及 `UINT8 / PPU FP16` 策略 | `3.2b` **0 行调度底座代码改动**即可纳入视觉新策略并叠加跨 BG 乒乓 `OPT-I2-L1-XBG` |
+| **`Iter-2B / Iter-3B`**<br>*(LLM 3B & Gen-2 20T)* | 沿用 5 项白盒契约 API（激活多核切分声明字段） | 补齐 `W4A8 Prefill / M=1 Decode Fold`、`Softmax/RMSNorm`（Tier-1 2-Pass Online 永不 OOM + Tier-2 1-Pass 驻留）、`FlashAttention-2` 专家核及 `L2 AllReduce TP4` | `3.2b` 通用支持 LLM 动态 `seq_pos` 与 Gen-2 4 核 `TP4/DP4` 切分，策略池自由演进 |
+
+为保障人类开发者对照**当前 Iter-1 已落盘源码（`sw/kernels/*.py`）**能 100% 精确核对，下表完整保留 Iter-1 基线的三方职责与 9 项 `TileSpec` 耦合开关契约（即 **`Phase 2A-0` 薄重构时将直接收口进 `GemmOpFamily` 内部的精确清单**）：
+
+**表 1-8：Iter-1 当前基线 `3.1 ↔ 3.2b` `TileSpec` 9 项耦合开关全量契约表（`Phase 2A-0` 收口清单）**
+
+| 序号 | 耦合开关名与路径 | Iter-1 签发方 (`3.2b`) 写入时机 | Iter-1 消费方 (`3.1`) 精确控制流响应 | 跨模块硬约束与校验错误码（`Phase 2A-0` 归属） |
 | :---: | :--- | :--- | :--- | :--- |
-| **1** | **`k_chunks`**<br>(`TileSpec.k_chunks`) | 按 $\lceil K / K_t \rceil$ 计算沿归约维 $K$ 的宏块段数 | 直接路由 `gemm_int8` 进入 **`Branch A (1)` / `Branch B (2)` / `Branch C (>=3)`** 三条迥异流水模板 | 必须 `>= 1`；`>= 2` 强制要求双缓冲 `pp_xor > 0`（`E_KRN_PP_REQUIRED`）；`>= 3` 强制要求 `>= 6` 个 `@AGU` 槽 |
-| **2** | **`a_in_l1`**<br>(`extra["a_in_l1"]`) | ① 跨层 `L1 Cascading` 消费上游驻留激活；② `"MN"` 遍历序下 `n_idx > 0` 复用 `BG0` 常驻 `A` | 置 `True` 时跳过 `LD_A`（`TMA_LOAD_2D` + 对应 `SHAPE/STRIDE`）；向量核若所有源均在 L1 则一并省略 `EVT[5]` | `gemm_int8` 下 `a_in_l1=True` 强制要求 **`k_chunks == 1`**（否则抛 `E_KRN_SHAPE_INVALID`） |
-| **3** | **`b_in_l1`**<br>(`extra["b_in_l1"]`) | `"NM"` `B-stationary` 遍历序下 `m_idx > 0` 复用 `BG1` 常驻分形权重 `B` | 置 `True` 时在 `gemm_int8` 中跳过 `LD_B`（免重读分形权重） | `gemm_int8` 下 `b_in_l1=True` 强制要求 **`k_chunks == 1`**（否则抛 `E_KRN_SHAPE_INVALID`） |
-| **4** | **`bias_in_l1`**<br>(`extra["bias_in_l1"]`) | `"NM"` 遍历序下 `m_idx > 0` 复用 `BG3` 常驻 `Bias`（或独立 `bias_add_int8` 偏置已在 L1） | 置 `True` 时跳过 `LD_Bias`；在 `gemm_int8` 中若无其他 Aux 加载则省略 `EVT[4]` | 置 `False` 且 `bias_en=True` 时必校验 `ext_base_ids["bias"]` 存在（`E_KRN_EXT_BASE_INVALID`） |
-| **5** | **`res_in_l1`**<br>(`extra["res_in_l1"]`) | 残差分支张量已通过 L1 级联驻留在 `BG3` 时置 `True` | 置 `True` 时在 `gemm_int8`（Step 3 Aux）与 `residual_add_int8` 中跳过 `LD_Res` | 置 `False` 且开启残差时必校验 `ext_base_ids["res"]` 存在 |
-| **6** | **`quant_l1_loaded`**<br>(`extra["quant_l1_loaded"]`) | `"NM"` 遍历序下 `m_idx > 0` 复用 `BG3` 常驻 Per-Channel `Scale / ZP` 表 | 当 `gran == 1` 且置 `True` 时跳过 2 条 `LD_Scale / LD_ZP` 搬运 | 置 `False` 且 `gran == 1` 时必校验 `ext_base_ids["scale"/"zp"]` 与 `l1_bufs["scale"/"zp"]` 齐全 |
-| **7** | **`out_to_ddr`**<br>(`extra["out_to_ddr"]`) | 中间层命中跨层 `L1 Cascading`（输出留驻 L1 供下游直读）时置 `False`；否则 `True` | 置 `False` 时跳过末尾 `TMA_STORE_2D` 及对应输出同步槽（`gemm` 省 `EVT[3]`，`vec` 省 `EVT[13]`） | 置 `True` 时必校验 `ext_base_ids["out"]` 与 `ppu_to_st / vec_to_st` 事件槽存在 |
-| **8** | **`pp_xor`**<br>(`L1Slice.pp_xor`) | `3.2b` `L1ArenaAllocator` 为 `k_chunks >= 2` 切片分配 $2 \times \text{next\_pow2}(\text{lines})$ 对齐双缓冲掩码 | `gemm_int8` 据此求 Pong 基址 `base ^ pp_xor` 并填入 `AGU_INIT(pp_xor, pp_lvl_mask)` 驱动硬件单拍异或翻转 | 必为 `0` 或 2 的幂，且满足 `(base & pp_xor) == 0`、`((base + cnt - 1) & pp_xor) == 0`（`E_KRN_L1_OOB_OR_OVERLAP`） |
-| **9** | **`agu_slots`**<br>(`TileSpec.agu_slots`) | `3.2b` `loop_agu_lower` 按算子需求签发互异 `@AGU` 槽位元组（`gemm kc>=3` 派 `(0..5)`，`bias m>1` 派 `(0, 1)`） | `gemm_int8` 依次绑定 `s_ald, s_amx, s_bld, s_bmx, s_ea, s_eb`；`bias_add_int8` 绑定 `s_x, s_y` | 槽号须在 `0..7` 且两两互异；槽数不足抛 `E_KRN_AGU_INVALID` |
+| **1** | **`k_chunks`**<br>(`TileSpec.k_chunks`) | 按 $\lceil K / K_t \rceil$ 计算沿归约维 $K$ 的宏块段数 | 直接路由 `gemm_int8` 进入 **`Branch A (1)` / `Branch B (2)` / `Branch C (>=3)`** 三条流水模板 | `>= 1`；`>= 2` 强制 `pp_xor > 0`（`E_KRN_PP_REQUIRED`）；`>= 3` 强制 `>= 6` 个 `@AGU` 槽 → *收口为 `SingleMacro` vs `KSplitDoubleBuf` 策略* |
+| **2** | **`a_in_l1`**<br>(`extra["a_in_l1"]`) | ① 跨层 `L1 Cascading` 消费上游驻留激活；② `"MN"` 遍历序下 `n_idx > 0` 复用 `BG0` 常驻 `A` | 置 `True` 时跳过 `LD_A`；向量核若所有源均在 L1 则一并省略 `EVT[5]` | `gemm_int8` 下 `a_in_l1=True` 强制 **`k_chunks == 1`**（`E_KRN_SHAPE_INVALID`）→ *收口为 `A-Stat` / 级联输入绑定* |
+| **3** | **`b_in_l1`**<br>(`extra["b_in_l1"]`) | `"NM"` `B-stationary` 遍历序下 `m_idx > 0` 复用 `BG1` 常驻分形权重 `B` | 置 `True` 时在 `gemm_int8` 中跳过 `LD_B`（免重读分形权重） | `gemm_int8` 下 `b_in_l1=True` 强制 **`k_chunks == 1`**（`E_KRN_SHAPE_INVALID`）→ *收口为 `B-Stat` 策略* |
+| **4** | **`bias_in_l1`**<br>(`extra["bias_in_l1"]`) | `"NM"` 遍历序下 `m_idx > 0` 复用 `BG3` 常驻 `Bias`（或独立 `bias_add_int8` 偏置已在 L1） | 置 `True` 时跳过 `LD_Bias`；在 `gemm_int8` 中若无其他 Aux 加载则省略 `EVT[4]` | 置 `False` 且 `bias_en=True` 时必校验 `ext_base_ids["bias"]`（`E_KRN_EXT_BASE_INVALID`）→ *收口为张量驻留位置属性* |
+| **5** | **`res_in_l1`**<br>(`extra["res_in_l1"]`) | 残差分支张量已通过 L1 级联驻留在 `BG3` 时置 `True` | 置 `True` 时在 `gemm_int8`（Step 3 Aux）与 `residual_add_int8` 中跳过 `LD_Res` | 置 `False` 且开启残差时必校验 `ext_base_ids["res"]` → *收口为张量驻留位置属性* |
+| **6** | **`quant_l1_loaded`**<br>(`extra["quant_l1_loaded"]`) | `"NM"` 遍历序下 `m_idx > 0` 复用 `BG3` 常驻 Per-Channel `Scale / ZP` 表 | 当 `gran == 1`（逐通道量化）且置 `True` 时跳过 2 条 `LD_Scale / LD_ZP` 搬运 | 置 `False` 且 `gran == 1` 时必校验 `ext_base_ids` 与 `l1_bufs["scale"/"zp"]` → *收口为 `B-Stat` 策略内部状态* |
+| **7** | **`out_to_ddr`**<br>(`extra["out_to_ddr"]`) | 中间层命中跨层 `L1 Cascading`（输出留驻 L1 供下游直读）时置 `False`；否则 `True` | 置 `False` 时跳过末尾 `TMA_STORE_2D` 及对应输出同步槽（`gemm` 省 `EVT[3]`，`vec` 省 `EVT[13]`） | 置 `True` 时必校验 `ext_base_ids["out"]` 与 `ppu_to_st / vec_to_st` 事件槽 → *收口为输出存储域绑定* |
+| **8** | **`pp_xor`**<br>(`L1Slice.pp_xor`) | `3.2b` `L1ArenaAllocator` 为 `k_chunks >= 2` 切片分配 $2 \times \text{next\_pow2}(\text{lines})$ 对齐双缓冲掩码 | `gemm_int8` 据此求 Pong 基址 `base ^ pp_xor` 并填入 `AGU_INIT` 驱动硬件单拍异或翻转 | 必为 `0` 或 2 的幂且无进位串扰（`E_KRN_L1_OOB_OR_OVERLAP`）→ *保留为 `tactic_ctx` 物理资源绑定* |
+| **9** | **`agu_slots`**<br>(`TileSpec.agu_slots`) | `3.2b` `loop_agu_lower` 按算子需求签发互异 `@AGU` 槽位元组（`gemm kc>=3` 派 6 槽，`bias m>1` 派 2 槽） | `gemm_int8` 依次绑定 `s_ald..s_eb`；`bias_add_int8` 绑定 `s_x, s_y` | 槽号须在 `0..7` 且两两互异（`E_KRN_AGU_INVALID`）→ *由 `resources()` 申报、由 `tactic_ctx` 分配* |
 
-> **为什么当前沿用 CUTLASS / Ascend C 宏块模板流派？——Pre-Iter-2A 遗留架构决策 `DEC-I2-KRN-SCHED-BOUNDARY`**  
-> 从表 1-5 可以直观看出：当前 `3.1` 并非“只认片上地址的纯计算微核”，而是**沿用 NVIDIA CUTLASS / Huawei Ascend C 的宏块模板流派（路径 A）**——由 `3.1` 统筹单个输出宏块内的 `TMA_LD + K 循环双缓冲 + 计算 + TMA_ST`，并通过上述 9 项开关响应 `3.2b` 的外层调度意图。Iter-1 选择路径 A 的核心原因在于：在无核内标量 CPU（No-SU）且仅有 16 槽 4-bit 事件记分牌的约束下，`k_chunks = 1/2/>=3` 残余 `WAR` 排空、K 尾块剥离与辅助张量同末块 `MXU` 重叠需要极度紧密的块内微架构直觉，路径 A 能在最短周期内交付零气泡、100% 事件守恒的高 MFU 流水；但代价是**每当 `3.2b` 新增一种片上复用策略（例如 Iter-1 后期补入 `"NM"` `B-stationary` 复用），就必须跨模块协同在 `TileSpec` 与 `3.1` 中同步增加开关（`b_in_l1`、`bias_in_l1`、`quant_l1_loaded`）**。为此，本项目已在 [`docs/project_plan.md`](../../../docs/project_plan.md) 表 5-8 正式建档 **`DEC-I2-KRN-SCHED-BOUNDARY`**，明确在 **Iter-2A 启动前**结合 `Conv2D Im2Col` 与 `FlashAttention-2` 样例，由人类架构师在以下两条路径中正式拍板：
+---
 
-**表 1-6：`DEC-I2-KRN-SCHED-BOUNDARY` 路径 A（CUTLASS / Ascend C）vs 路径 B（MLIR / TVM 纯片上微核）对比决策表**
+### 1.4 硬件微架构变更对 `3.1` 算子库的爆炸半径速查表（对齐 `project_plan.md` 表 2-2）
 
-| 评估维度 | **路径 A：CUTLASS / Ascend C 宏块模板流派（Iter-1 当前模式）** | **路径 B：MLIR / TVM TensorIR 纯片上微核流派（Iter-2A 候选方案）** |
-| :--- | :--- | :--- |
-| **DMA 与 K 循环归属** | 归 **`3.1` 算子微核**（单宏块完整自包含 `TMA_LD + K-Loop + MXU/PPU/VEC + TMA_ST`） | 全部上收 **`3.2b` 调度器**，`3.1` 瘦身为只认 L1/ACC 地址的纯片上计算微核 |
-| **跨模块耦合开关数** | 9 项开关（表 1-5），每次新增复用策略需 `3.2b` + `3.1` 联改 | **接近 `0`**（彻底消除 `a_in_l1 / b_in_l1 / bias_in_l1 / res_in_l1 / out_to_ddr` 耦合） |
-| **特殊复杂流水表达力** | **极高**：`k_chunks=1/2/>=3` 边界、`Aux` 与末块 `MXU` 重叠、未来 **`FlashAttention-2` 双 `ACC` 在线缩放循环**高内聚手写即达峰值 MFU | **受限**：`3.2b` 必须建设通用异步循环与双缓冲合成器，很难自动推导出 `FlashAttention-2` 跨 `ACC0/ACC1/VEC/TMA` 四管道细粒度流水 |
-| **外部客户自定义算子门槛** | 客户须自行配齐 `TMA_LD / EVT / TMA_ST`（易踩 `EVT` 泄漏坑，需依赖 `3.2c` 静态门禁兜底） | 客户只写片上 `VEC/MXU` 计算序列，DMA 与双缓冲完全由编译器托管 |
-| **Pre-Iter-2A 评审动作** | 维持为当前基线；Iter-2A 启动前由 `1.3 + 3.1 + 3.2b` 联合输出 `Conv2D` 与 `FlashAttention-2` 双路径原型对比，请人类架构师最终拍板（亦可考虑混合折中：常规逐元素/GEMM 走路径 B，强耦合融合核 `FlashAttn` 保留路径 A） | 同左，在 Iter-2A Gate 统一裁决，严禁迭代中途插队重构 |
+在芯片迭代做 PPA（性能/功耗/面积）优化时，并不是所有硬件改动都会逼着算子库大返工。为了防止软硬联动时盲目恐慌或误踩核爆红线，下表严格对齐 [`docs/project_plan.md`](../../../docs/project_plan.md#22-硬件微架构-ppa-变更对软件全栈的量化耦合与爆炸半径矩阵hw--sw-blast-radius) **表 2-2**，从 **`3.1` 算子库视角** 将常见硬件变更按 **L0（零代码变动）/ L1（局部增量）/ L2（全栈红线）** 三级速查量化：
+
+**表 1-9：硬件微架构 PPA 变更对 `3.1` 算子库的爆炸半径与隔离机理速查表**
+
+| 硬件变更维度（典型 PPA 调整） | 耦合级别 / 爆炸半径 | 对 `3.1` 算子库的实际影响范围 | 隔离机理与 `3.1` 应对动作 |
+| :--- | :---: | :--- | :--- |
+| **1. `PHYS_K0` 折叠（`8/4/2`）、`L1` 容量（`256→512 KB`）、AXI 带宽（`128→256b`）、主频** | **L0 · 零代码变动** | **0 行修改**；既有算子模板与产出的 `.npub` 指令流 100% 逐比特通用 | 全部参数经 `arch/configs/npu_sku_params.jsonc` SSOT 动态注入；`validate()` 动态读取 `sku_l1_kb` |
+| **2. 硬件引擎流水级数 / 启动排空拍数（如 `mac_pe` 3 级 `D_pipe=3`、TMA 16-Outstanding、PPU 3 级流水）** | **L1 · 低（仅刷新报价）** | **指令发射序列 0 改动**；仅需刷新 `query_tactics()` 中对应管道的耗时估算公式（与 `1.4 CA` / `3.2b cost_model` 同口径对齐） | `3.1` 符号指令与微架构内部流水拍数解耦，硬件提速后算子无需重编即可白嫖吞吐红利 |
+| **3. 新增正交数据类型（`UINT8 / W4A8 / FP16 / BF16`）、`SFU` 函数或 `LUT_SRAM` 槽位** | **L1 · 中（增量扩展）** | 既有 `INT8` 模板 **0 破坏**；仅按两档策略池新增对应 `OpFamily` / Tier-2 策略并登记 `resources()` 资源清单 | ISA 已预留 `dtype[3:0]` 与 `sfu_func_id` 槽位；`OpContract` 将新资源需求隔离在对应算子内部 |
+| **4. `ACC` 单双口内部优化（保持 `0xC000 / 0xC800` 地址映射与 `16 KB/Bank` 兼容）** | **L1 · 低（仅刷新报价）** | 指令序列 0 改动；若扩容单 Bank 容量则仅放宽 `validate()` `16 KB` 上界常数（若变更 `0xC000` 地址映射则升 L2） | 统一引用 `ONCHIP_ADDR_MAP` SSOT 常量，不硬编码地址魔数 |
+| **5. `PPU` 硬件融合能力增删或级序改动（如新增出站 `FP16` vs 反转 `Act → Res` 级序）** | **L1–L2 · 中高（高警惕）** | 新增出站精度属 L1 增量；**若反转既有硬件级序（如改为 `Res → Act`）会直接破坏所有已融合算子的数学等价性，严禁轻动！** | 硬件级序须保持向后兼容，超出固定级序的拓扑（如 Post-Residual ReLU）交由 `3.1` 独立片上 `VEC` 微核级联兜底 |
+| **6. `L1` `4-BG` 分区架构或 `pp_xor` 异或翻转公式变更** | **L2 · 红线** | 动摇全部双缓冲无进位串扰校验（不变量 2）及 `BG0/BG1/BG2/BG3` 零冲突供数假设，需重构 `base.py` 与多 K-Chunk 模板 | 非重大 PPA 收益严禁改动；所有双缓冲检查集中在 `base.py` 统一校验以收敛影响面 |
+| **7. 原子阵列几何 `M0×K0×N0 = 16×8×16` 或 6D 分形权重排布变更** | **L2 · 极高（核爆级）** | **全库矩阵算子重写**：牵动 `M_tiles/K_tiles/N_tiles` 网格、`128 B = 4 Lines` 分形搬运步长、`ACC` Tile-Major 排布与全部基线测试 | **Iter-0 冻结后原则永久锁定**；KV260 上板通过 L0 参数 `PHYS_K0=2/4` 时分折叠解决资源约束，绝不改动逻辑 `16×8×16` |
+| **8. 同步与控制原语变更（`16×4b` Event 槽位、4 级 Loop 栈、8 槽 `@AGU`、6-bit Shadow CSR 分组）** | **L2 · 红线** | 直接冲击 `EVT[0..5, 13]` vs `EVT[6..14]` 正交分区、6 槽 `@AGU` 乒乓配对与 `pack_csr_*` 全套位域打包器 | 严禁擅改已冻结编码与槽数；任何微调必须走 `G1.5 ECO` 四方联签并同步刷新 `npu_isa_v1.jsonc` SSOT |
 
 ---
 
@@ -309,8 +391,8 @@ KERNEL_REGISTRY: Dict[str, MicroKernelTemplate] = {
 
 基于上述对比与端侧 4T/20T 芯片物理约束，我方做出三项有明确量化收益的架构决策：
 
-1. **全局 L1 规划权归 `3.2b`、块内五管道编排权归 `3.1`，以只读 `TileSpec` 为唯一单向契约（详见 §1.3 表 1-4 / 表 1-5 耦合边界矩阵）**：  
-   由 `3.2b` 站在全图视角分配 4-BG `L1Slice` 并决定外层 `MN/NM` 遍历序与跨层 Cascading（例如 2-Layer MLP 中间激活 `H[16, 64]` 直接驻留 `BG2: 0x1000`，使运行时片外激活池 **`arena_size = 0 B`**，省去 100% 中间层 DDR 读写往返）；`3.1` 只读消费 `TileSpec` 给定的地址、分块尺寸与 9 项耦合开关，专注把单块内的 `TMA_LD / MXU / PPU / VEC / TMA_ST` 编排到零气泡。当出现性能问题时，**DDR 带宽与 L1 容量问题找 `3.2b`，单算子 MFU 与指令气泡找 `3.1`**，权责边界一目了然（关于是否进一步将 DMA 与 K 循环上收 `3.2b` 的架构演进评审，见 §1.3 表 1-6 `DEC-I2-KRN-SCHED-BOUNDARY`）。
+1. **全局 L1 规划权归 `3.2b`、块内五管道编排权归 `3.1`，Iter-1 以只读 `TileSpec` 落地并在 `Phase 2A-0` 收口为 5 项白盒契约（详见 §1.3 表 1-5～1-8）**：  
+   由 `3.2b` 站在全图视角分配 4-BG `L1Slice` 并决定外层 `MN/NM` 遍历序与跨层 Cascading（例如 2-Layer MLP 中间激活 `H[16, 64]` 直接驻留 `BG2: 0x1000`，使运行时片外激活池 **`arena_size = 0 B`**，省去 100% 中间层 DDR 读写往返）；`3.1` 只读消费给定的地址、分块尺寸与资源绑定，专注把单块内的 `TMA_LD / MXU / PPU / VEC / TMA_ST` 编排到零气泡。当出现性能问题时，**DDR 带宽与 L1 容量问题找 `3.2b`，单算子 MFU 与指令气泡找 `3.1`**，权责边界一目了然（`DEC-I2-KRN-SCHED-BOUNDARY` 已拍板定型为类比 `GCC/ld ↔ libc` 的两档算子策略库，表 1-8 中的 9 项开关将在 `Iter-2A Phase 2A-0` 通过薄封装收口至 `OpFamily` 策略池内，见 §1.3）。
 2. **零侵入扩展冻结契约（`KernelExtraConfig.from_tile_spec`）+ 符号化 `KernelOp` 输出**：  
    不向冻结的 `sw/compiler/ir/schedule_ir.py` 塞入数十个算子特化可选字段，而是在 `sw/kernels/base.py` 将 `spec.extra` 一次性解析为不可变 `@dataclass(frozen=True)` 对象 `KernelExtraConfig`——既保持跨团队冻结 IR **0 行修改**，又在微核入口获得 100% 静态类型与值域检查。同时微核只输出符号化 `KernelOp`，交由 `3.2c` 查 `npu_isa_v1.jsonc` 编码并统一消除跨块冗余 Shadow CSR 写。
 3. **“融合主干 + 独立正交向量微核”双轨并存（基于 `npu_sku_params.jsonc` 的量化周期硬账）**：  
@@ -394,6 +476,9 @@ KERNEL_REGISTRY: Dict[str, MicroKernelTemplate] = {
 
 ### 3.5 `validate(spec)` 六条出厂数学不变量与正反小算例推导
 
+> **大白话直觉：为什么每次发射指令前都要过这 6 道安检门？**  
+> 本芯片没有操作系统虚拟内存保护，也没有硬件自动 Cache 兜底——一旦传入的片上地址算错 1 行或双缓冲掩码撞车，芯片就会静默踩烂隔壁张量甚至永久卡死。其中最容易让读者发懵的是第 2 条 **`pp_xor`（乒乓异或掩码）**：为了省掉加法器进位延迟，硬件 `@AGU` 切 Ping/Pong 缓冲区不用“加/减偏移量”，而是像**拨动开关一样，只把地址的某一个二进制位在 `0` 和 `1` 之间单拍翻转（`addr ^ pp_xor`）**。因此缓冲区起点和终点都绝不能碰到这个“开关位”——否则一拨开关，Pong 区间就会折叠回 Ping 自己的肚子里发生自相残杀！
+
 微核每次调用 `emit(spec)` 前，必须先通过以下 6 条数学不变量校验，将一切硬件越界、地址混叠或信号量溢出隐患消灭在指令发射之前：
 
 1. **不变量 1（双 `ACC` Bank `16 KB` 物理容量硬顶）**：  
@@ -419,25 +504,12 @@ KERNEL_REGISTRY: Dict[str, MicroKernelTemplate] = {
 
 ## 第四章（专章二 · 算子 1 完整实现）：`gemm_int8`（`GemmInt8Kernel`，`sw/kernels/gemm_int8.py`）全分支指令编排详设
 
-### 4.1 算子数学语义、片上布局映射与专属合法性校验
+### 4.1 大白话物理直觉、片上布局图解与专属合法性校验
 
-- **核心工程痛点**：
-  1. **粒度失配痛点**：硬件 `MXU` 的物理原子计算粒度是 `M0×K0×N0 = 16×8×16`（单微块仅算 `8` 步内积），而实际模型层的 `(M, K, N)` 高达数百至数千。若软件直接按 `(16, 8, 16)` 发指令，一个 `(16, 64, 64)` 小块就会碎裂成 `32` 条 `MXU_GEMM` 指令并触发 `28` 次慢速后台 `ACC` 读写累加；反之，当内积维 $K$ 很大（如 $K = 2048$）时，整条 $K$ 又放不进 `256 KB L1`，必须沿 $K$ 切成 `k_chunks` 段边搬边算。
-  2. **双缓冲残余信用与越界读痛点**：在无分支预测与无通用标量 CPU 的硬件循环（`LOOP_BEGIN / LOOP_END`）上实现 Ping/Pong 双缓冲时，若不区分 `k_chunks = 1`、`2` 与 `>= 3`，统一套用同一套循环模板会导致 `k_chunks = 1` 或 `2` 时产生 `LOOP(cnt <= 0)` 非法/空转指令以及**无人消费的残余 `WAR` 事件令牌**；此外，当 $K$ 不是 $K_t$ 的整数倍（`k_last_valid < K_t`）时，若让稳态 `@AGU` 循环盲目按满块 `row_bytes = K_t` 预取最后一块，会越界读取片外 DDR 未分配地址！
-
-- **两级分块软硬协同映射与 `PPU_STORE` 位精确融合数据通路**：  
-  `GemmInt8Kernel` 通过 `CSR_MXU_SHAPE` 将软件 L1 宏块 `(M_t, K_t, N_t)` 无缝桥接至硬件 `16×8×16` 微块流式状态机：
-  1. **片上规范数据排布**：记微块网格数 $M_{\text{tiles}} = \lceil M_t / 16 \rceil$、$K_{\text{tiles}} = \lceil K_t / 8 \rceil$、$N_{\text{tiles}} = \lceil N_t / 16 \rceil$。
-     - **左矩阵激活 `A`（驻 `BG0`）**：保持自然 2D 行主序 `[M_tiles * 16, K_tiles * 8]` INT8，L1 行步长 $\text{a\_l1\_stride} = \lceil (K_{\text{tiles}} \times 8) / 32 \rceil$ Lines；
-     - **右矩阵权重 `B`（驻 `BG1`）**：由 `3.2b` 离线重排为微块分形序 `(k_t, n_t, k0=8, n0=16)` INT8（`0 <= k_t < K_tiles`, `0 <= n_t < N_tiles`）。每个 `8×16` 分形砖占 `128 B = 4` 个连续 32B Line，整个 `(K_t, N_t)` 权重块在 DDR `EXT_BASE_0` 中严格物理连续，单条 `TMA_LOAD_2D` 以 `rows = K_tiles * N_tiles, row_bytes = 128, ext_stride_b = 128, l1_stride_lines = 4` 全速长突发搬入；
-     - **累加器 `ACC`（`0xC000` 或 `0xC800`）**：Tile-Major 排布，微块 `(m_t, n_t)` 位于 `acc_base + (m_t * N_tiles + n_t) * 32`，块内为 `16×16` 行主序 INT32（`32` Lines = `1,024 B`）。
-  2. **单指令驱动微块流与跨 SKU 折叠透明性**：微核将 `(M_tiles, K_tiles, N_tiles)` 写入 `CSR_MXU_SHAPE` 后，**每个 K-Chunk 仅发射 1 条 `MXU_GEMM`**（首块 `acc_en=0` 清零覆写，后续块 `acc_en=1` 原地累加）。硬件 `MXU` 状态机自动遍历全部 $M_{\text{tiles}} \times K_{\text{tiles}} \times N_{\text{tiles}}$ 个 `16×8×16` 微块，同时从 `BG0` 读 `A`、从 `BG1` 读 `B`（零 Bank Group 冲突）。在 KV260 `PHYS_K0=2` 折叠网表上，硬件自动把每个 `16×8×16` 微块拆为 $8/2 = 4$ 拍时分复用完成，微核指令一字不改。
-  3. **`PPU_STORE` 五级位精确算术流水（锁定 Option A）**：当全部 `k_chunks` 累加完成后，单条 `PPU_STORE` 从 `ACC` 流式读出 INT32，在 64-bit 中间位宽下依次执行（其中权重 $W$、偏置 $B$ 为**编译期静态常量**，`scale / zp` 为**离线校准统计先验**，而输入激活 $X$ 为**运行期随机动态输入**，由第 ⑤ 级硬件饱和钳位做越界防翻转兜底）：
-     - **① INT64 偏置累加（防 INT32 回绕）**：$v = \text{int64}(\text{ACC}[m, n]) + (\text{bias\_en} \;?\; \text{int64}(\text{Bias}[n]) : 0)$；
-     - **② 定点乘缩与精确舍入**：令 $p = v \cdot \text{uint64}(\text{scale}[n])$，右移位数 $s = \text{shift\_amt} \in [0, 47]$。当 $s > 0$ 时对幅值 $|p|$ 提取商 $q_0 = |p| \gg s$、余数 $r = |p| \bmod 2^s$ 与半位阈值 $h = 2^{s-1}$：若 `RNE (0)` 且 $(r > h \lor (r = h \land (q_0 \bmod 2 = 1)))$ 则 $q_1 = q_0 + 1$，若 `RTZ (1)` 则 $q_1 = q_0$；恢复正负号后叠加零点 $q = \pm \text{int64}(q_1) + \text{int64}(\text{zp}[n])$；
-     - **③ 激活截断**：`NONE(0)` 取 $a = q$；`RELU(1)` 取 $a = \max(q, \text{int64}(\text{zp}[n]))$；`CLAMP(2)/RELU6(3)` 取 $a = \min(\max(q, \text{clamp\_min}), \text{clamp\_max})$；
-     - **④ 可选残差融合**：$y_{\text{pre}} = a + (\text{res\_add\_en} \;?\; \text{int64}(\text{Res}[m, n]) : 0)$；
-     - **⑤ 终态 INT8 饱和**：$\text{Out}[m, n] = \text{int8}(\min(\max(y_{\text{pre}}, -128), 127))$，写入 `BG2` 输出行（步长 $\text{out\_l1\_stride} = \lceil (N_{\text{tiles}} \times 16) / 32 \rceil$）。
+> **大白话直觉导读：先懂三件事，再看指令表与公式**
+> 1. **数据怎么切（“大仓库 → 四隔间灶台 → 固定铁锅”两级分块）**：把片外 DDR 当成“大仓库”，片上 `256 KB L1` 当成“带 4 个独立隔间（`BG0..BG3`）的灶台”，`MXU` 是一口每次固定炒 `16×8×16` 一小份菜的“铁锅”（见 **图 1-3** 与 **图 4-1**）。模型矩阵往往高达上千维，既不能一次塞进灶台，也不能让软件按 `16×8×16` 一口口手发指令（那样指令碎成渣）。所以软件只做第 1 级切分——按灶台容量切成宏块 `(M_t, K_t, N_t)`，把左矩阵 `A` 放 `BG0`、把已离线重排成 6D 分形砖的权重 `B` 放 `BG1`；然后每个 K-Chunk 只发 **1 条 `MXU_GEMM`**，硬件自动在内部切出第 2 级 `16×8×16` 微块连续扫完整个宏块！
+> 2. **为什么双缓冲不互相踩（两副案板 + 两张通行证）**：当内积维 $K$ 大到灶台一次装不下（切为 `k_chunks` 段）时，搬菜工（`TMA_LD`）和厨师（`MXU`）共享 Ping/Pong 两副案板，靠两张硬件通行证交接——**`EVT[0] (RAW)`** 表示“菜洗好了，厨师可以下锅”，**`EVT[1] (WAR)`** 表示“这副案板上的菜已下锅，搬菜工可以放下一批菜”。当 `k_chunks = 1`（只用 Ping）或 `k_chunks = 2`（Chunk 0 用 Ping、Chunk 1 用 Pong）时，两副案板根本不会覆写，**0 次 `WAR`、0 条硬件循环**；只有 `k_chunks >= 3`（Chunk 2 要覆写 Ping）时才启动 `LOOP + @AGU` 双缓冲循环，且收尾阶段搬菜工必须把最后一张多余的 `WAR` 通行证撕掉（`WAIT EVT[1]`），绝不留给下一层引发计数器泄漏！
+> 3. **怎么保护非对齐尾块（三道门防线）**：真实张量宽高（如 `M=13, K=67, N=25`）常不是 `16` 或 `8` 的倍数。**进门（`TMA_LD`）** 只按真实有效行数 `m_valid` 与有效字节宽读 DDR，多出来的片上对齐空位硬件自动填激活零点 `act_zp`（而权重打包早已把对应补齐列填成 `0`，乘积恒为 `0` 绝不污染内积）；**循环尾（K-Tail）** 若 $K$ 最后一块不够满宽 `K_t`，直接把它剥离出稳态 `@AGU` 循环单独按精确宽度 `k_last_valid` 搬运，杜绝越界读未分配 DDR；**出门（`TMA_ST`）** 按 `(m_valid, n_valid)` 驱动 AXI 字节掩码 `WSTRB` 像遮蔽胶带一样只写真实字节，绝不踩脏相邻业务内存。
 
 ```mermaid
 flowchart LR
@@ -463,10 +535,21 @@ flowchart LR
 
 **图 4-1：4-BG 无冲突 `L1` 分区与 `MXU → ACC → PPU` 硬件流式融合数据通路**
 
-图 4-1 中片上存储分区与硬件流式执行通路的协同细节如下：
-- **4-BG 物理隔离零冲突供数**：左矩阵激活 `A` 驻留 `BG0`（行主序 `[M_tiles*16, K_tiles*8]`），右矩阵 6D 分形权重 `B` 驻留 `BG1`（共 `K_tiles*N_tiles` 个连续 `128 B` 分形微块），`MXU` 每拍同时从 `BG0` 与 `BG1` 各取 `128 B/cyc`（4 条 32B Line），物理 Bank 集合完全正交、零仲裁停顿。
-- **单指令微块遍历与 `ACC` 累加**：单条 `MXU_GEMM` 按 `CSR_MXU_SHAPE` 自动流式吞吐 $M_{\text{tiles}} \times K_{\text{tiles}} \times N_{\text{tiles}}$ 个 `16×8×16` 原子微块，在 `ACC_BANK0 (0xC000)` 或 `ACC_BANK1 (0xC800)`（单 Bank 上限 `16 KB`）内以 Tile-Major 排布完成 INT32 累加。
-- **`PPU_STORE` 五级算术随路出站**：单条 `PPU_STORE` 从 `ACC` 流式读出 INT32，并发从 `BG3` 读取 `INT32 Bias`、可选逐通道 `Scale/ZP` 与残差 `Res`，在 64-bit 中间位宽下一次性完成 `INT64 Bias 累加 → RNE/RTZ 定点乘缩 + ZP → Act/Clamp → +Res → INT8 饱和钳位`，结果直接落盘 `BG2` 输出/级联区。
+对照 **图 4-1** 与 **图 1-3**，下面展开 `GemmInt8Kernel` 的精确片上排布、`PPU_STORE` 五级算术公式与出厂校验门禁：
+
+- **两级分块软硬协同映射与 `PPU_STORE` 位精确融合数据通路**：  
+  `GemmInt8Kernel` 通过 `CSR_MXU_SHAPE` 将软件 L1 宏块 `(M_t, K_t, N_t)` 无缝桥接至硬件 `16×8×16` 微块流式状态机：
+  1. **片上规范数据排布（4-BG 物理隔离零冲突供数）**：记微块网格数 $M_{\text{tiles}} = \lceil M_t / 16 \rceil$、$K_{\text{tiles}} = \lceil K_t / 8 \rceil$、$N_{\text{tiles}} = \lceil N_t / 16 \rceil$。
+     - **左矩阵激活 `A`（驻 `BG0`）**：保持自然 2D 行主序 `[M_tiles * 16, K_tiles * 8]` INT8，L1 行步长 $\text{a\_l1\_stride} = \lceil (K_{\text{tiles}} \times 8) / 32 \rceil$ Lines；
+     - **右矩阵权重 `B`（驻 `BG1`）**：由 `3.2b` 离线重排为微块分形序 `(k_t, n_t, k0=8, n0=16)` INT8（`0 <= k_t < K_tiles`, `0 <= n_t < N_tiles`）。每个 `8×16` 分形砖占 `128 B = 4` 个连续 32B Line，整个 `(K_t, N_t)` 权重块在 DDR `EXT_BASE_0` 中严格物理连续，单条 `TMA_LOAD_2D` 以 `rows = K_tiles * N_tiles, row_bytes = 128, ext_stride_b = 128, l1_stride_lines = 4` 全速长突发搬入；`MXU` 每拍同时从 `BG0` 与 `BG1` 各取 `128 B/cyc`（4 条 32B Line），物理 Bank 集合正交、零仲裁停顿；
+     - **累加器 `ACC`（`0xC000` 或 `0xC800`）**：Tile-Major 排布，微块 `(m_t, n_t)` 位于 `acc_base + (m_t * N_tiles + n_t) * 32`，块内为 `16×16` 行主序 INT32（`32` Lines = `1,024 B`，单 Bank 上限 `16 KB`）。
+  2. **单指令驱动微块流与跨 SKU 折叠透明性**：微核将 `(M_tiles, K_tiles, N_tiles)` 写入 `CSR_MXU_SHAPE` 后，**每个 K-Chunk 仅发射 1 条 `MXU_GEMM`**（首块 `acc_en=0` 清零覆写，后续块 `acc_en=1` 原地累加）。硬件 `MXU` 状态机自动遍历全部 $M_{\text{tiles}} \times K_{\text{tiles}} \times N_{\text{tiles}}$ 个 `16×8×16` 微块；在 KV260 `PHYS_K0=2` 折叠网表上，硬件自动把每个微块拆为 $8/2 = 4$ 拍时分复用完成，微核指令一字不改。
+  3. **`PPU_STORE` 五级位精确算术流水（锁定 Option A）**：当全部 `k_chunks` 累加完成后，单条 `PPU_STORE` 从 `ACC` 流式读出 INT32，并发从 `BG3` 读取 `INT32 Bias`、可选逐通道（`gran == 1`）`Scale/ZP` 与残差 `Res`，在 64-bit 中间位宽下一次性完成（其中权重 $W$、偏置 $B$ 为**编译期静态常量**，`scale / zp` 为**离线校准统计先验**，而输入激活 $X$ 为**运行期随机动态输入**，由第 ⑤ 级硬件饱和钳位做越界防翻转兜底）：
+     - **① INT64 偏置累加（防 INT32 回绕）**：$v = \text{int64}(\text{ACC}[m, n]) + (\text{bias\_en} \;?\; \text{int64}(\text{Bias}[n]) : 0)$；
+     - **② 定点乘缩与精确舍入**：令 $p = v \cdot \text{uint64}(\text{scale}[n])$，右移位数 $s = \text{shift\_amt} \in [0, 47]$。当 $s > 0$ 时对幅值 $|p|$ 提取商 $q_0 = |p| \gg s$、余数 $r = |p| \bmod 2^s$ 与半位阈值 $h = 2^{s-1}$：若 `RNE (0)`（向最近偶数舍入）且 $(r > h \lor (r = h \land (q_0 \bmod 2 = 1)))$ 则 $q_1 = q_0 + 1$，若 `RTZ (1)`（向零截断）则 $q_1 = q_0$；恢复正负号后叠加零点 $q = \pm \text{int64}(q_1) + \text{int64}(\text{zp}[n])$；
+     - **③ 激活截断**：`NONE(0)` 取 $a = q$；`RELU(1)` 取 $a = \max(q, \text{int64}(\text{zp}[n]))$；`CLAMP(2)/RELU6(3)` 取 $a = \min(\max(q, \text{clamp\_min}), \text{clamp\_max})$；
+     - **④ 可选残差融合**：$y_{\text{pre}} = a + (\text{res\_add\_en} \;?\; \text{int64}(\text{Res}[m, n]) : 0)$；
+     - **⑤ 终态 INT8 饱和**：$\text{Out}[m, n] = \text{int8}(\min(\max(y_{\text{pre}}, -128), 127))$，写入 `BG2` 输出/级联区（步长 $\text{out\_l1\_stride} = \lceil (N_{\text{tiles}} \times 16) / 32 \rceil$）。
 
 **表 4-1：`GemmInt8Kernel._validate_specific` 专属校验门禁与 `l1_bufs` 最小行数规范表**
 
@@ -662,9 +745,13 @@ sequenceDiagram
 
 ## 第五章（专章三 · 算子 2/3/4 完整实现）：独立向量微核（`sw/kernels/vec_p1.py`）逐算子详设与非对齐尾块保护
 
-### 5.1 独立向量微核的三大微架构陷阱与公共基础校验 `_check_vec_common`
+### 5.1 独立向量微核的大白话总览、三大陷阱与公共基础校验 `_check_vec_common`
 
-- **核心工程痛点**：
+> **大白话直觉导读：3 个向量算子为什么比 `gemm_int8` 简单得多，却各有暗坑？**  
+> 1. **数据怎么切 & 为什么不用双缓冲也不互相踩**：和矩阵乘要沿 $K$ 维反复累加不同，偏置加（`bias_add_int8`）、激活（`relu_int8`）与残差加（`residual_add_int8`）都是“逐元素一趟算完就走”的轻量运算——不需要切 $K$ 维、不需要 Ping/Pong 双缓冲，只需把当前分块 `[m_valid, n_valid]` 按每行 `32 B` 对齐放进 L1（输入在 `BG0`、输出在 `BG2`、偏置/残差在 `BG3`），按 **“搬完举 `EVT[5]` → 向量算完举 `EVT[13]` → 写出落盘”** 三步单向接力即可。输入输出分处不同 Bank Group，且在途事件峰值恒 $\le 1$，从物理上彻底免疫读写互相踩踏；若上下游已通过 L1 级联驻留片上，连搬运与事件都一并省掉！
+> 2. **怎么保护非对齐尾块**：只要宽高 `m_valid / n_valid` 不是 `16` 或 `32` 的倍数，片上仍按 `32 B` 行步长对齐满速算，出站由 `TMA_STORE_2D` 用硬件 `WSTRB` 字节遮蔽掩码按精确 `(m_valid, n_valid)` 截断落盘（详见 §5.6 **图 5-4**），绝不踩脏相邻内存。
+
+- **独立向量微核的三大微架构陷阱**：
   1. **一维偏置广播方向陷阱（`row_bcast_en` 语义易混点）**：神经网络全连接层的 1D 偏置 `Bias[N]` 需要按**列对齐、跨 $M$ 行**重复叠加到 `X[M, N]`（即 `[1, N] → [M, N]`）；然而硬件 `CSR_VEC_SHAPE` 中的 `row_bcast_en = 1` 位在 ISA 规范中定义为**“每行从 `SRC1` 取 1 个标量广播至整行 $N$ 列”**（即 `[M, 1] → [M, N]`，专为 `RMSNorm / Softmax` 逐行乘缩放因子设计）！一旦误开 `row_bcast_en = 1` 算 1D Bias，硬件会把 `Bias[m]` 错误加到第 $m$ 行的所有列上，酿成隐蔽的数值灾难。
   2. **非对称量化 ReLU 负零点截断陷阱**：在开启非对称激活量化（`act_symmetric=False, out_zp != 0`）的模型中，浮点 `0.0` 映射到的整数零点 `relu_zp` 可能为负数或正数（如 `relu_zp = -12`），此时量化域 ReLU 绝不是跟 `0` 取最大值，而是 $\max(X[m, n], \text{relu\_zp})$；同时在占多数的对称量化（`relu_zp == 0`）下又不应浪费额外的标量装载指令。
   3. **非 `16/8` 对齐尾块踩脏相邻 DDR 陷阱**：真实业务输入的 Batch 维或序列长 $M$（如 `M = 1, 7, 13`）及通道维 $N$（如 `N = 19, 25, 33`）经常不是 `16` 或 `32 B` Line 的整数倍。片上 L1 运算按 `32 B` Line 步长对齐读写，若写回片外 DDR 时也按对齐后的宽度写出，就会直接覆写踩烂输出张量后面紧邻的其他业务内存或下一行起始列！
@@ -688,6 +775,28 @@ sequenceDiagram
 ---
 
 ### 5.3 算子 2 完整实现详设：`bias_add_int8`（`BiasAddInt8Kernel`，`vec_p1.py` L57–164）
+
+> **大白话直觉导读（怎么切、为什么绝不开 `row_bcast_en`、怎么保护尾块）**：  
+> - **数据怎么切**：把输入矩阵 $X$ 的有效块 `[m_valid, n_valid]` 搬进 `BG0`，而一维偏置向量 `Bias[n_valid]` **只在 `BG3` 存唯一 1 行**，绝不在片上傻傻复制 $M$ 份浪费宝贵 L1 空间。
+> - **为什么绝不开 `row_bcast_en=1` & 怎么不互相踩**：硬件 `row_bcast_en=1` 是**横向广播**（拿 1 个数复制给整行所有列，像给每个样本乘一个缩放系数）；而加偏置需要的是**纵向复用**（把同一条 `[1, N]` 偏置逐行加到第 `0, 1, …, m_valid-1` 行）。因此当 `m_valid == 1` 时直接一条 `VEC_ADD` 搞定；当 `m_valid > 1` 时用零气泡硬件 `LOOP` + 2 个 `@AGU` 指针每次把 `X` 和 `Out` 往下挪 1 行，同时把偏置源地址 `src1` 钉死在 `BG3` 唯一那 1 行。全过程靠 `EVT[5]`（搬完再算）和 `EVT[13]`（算完再写）单向接力，0 覆写冒险。
+> - **非对齐尾块保护**：入站按 `(m_valid, n_valid)` 截断读并补零，片上按 `row_stride = ceil(n_valid/32)` 行对齐满速计算，出站由 `TMA_STORE_2D` 按精确 `(m_valid, n_valid)` 驱动 `WSTRB` 写出，不踩脏隔壁字节。
+
+```mermaid
+flowchart LR
+    LD_X["条件搬入 X [m, n]<br/>a_in_l1=True 则跳过"]
+    LD_B["条件搬入 Bias [1, n]<br/>仅占 1 行 L1 零膨胀"]
+    SYNC1["汇合同步 EVT[5]<br/>双常驻则 0 同步"]
+    BR1["m_valid == 1 直通<br/>单条 VEC_ADD 零循环"]
+    BR2["m_valid > 1 硬件循环<br/>@AGU 步进 X/Out 钉死 Bias"]
+    ST["条件写出 EVT[13]<br/>WSTRB 裁边落盘"]
+
+    LD_X --> SYNC1
+    LD_B --> SYNC1
+    SYNC1 --> BR1 --> ST
+    SYNC1 --> BR2 --> ST
+```
+
+**图 5-1：`bias_add_int8` 单行偏置固定复用与双分支（单行直通 vs `@AGU` 行循环）执行流程**
 
 #### （1）位精确数学公式与 `row_bcast_en = 0` 陷阱剖析
 对任意二维有效激活张量 $X \in \mathbb{Z}_{[-128,127]}^{m_{\text{valid}} \times n_{\text{valid}}}$（运行期动态输入）与一维通道偏置向量 $\text{Bias} \in \mathbb{Z}_{[-128,127]}^{n_{\text{valid}}}$（编译期静态常量，已由 `3.2a` 量化至与 $X$ 相同刻度 $s_X$），算子在硬件 `VEC_ADD(sat_en=1)` 内先升位至有符号 `INT16` 求和再执行饱和钳位（兜底运行期极端激活防回绕）：
@@ -725,6 +834,25 @@ $$\text{Out}[m, n] = \text{clamp}\!\left(\text{int16}(X[m, n]) + \text{int16}(\t
 
 ### 5.4 算子 3 完整实现详设：`relu_int8`（`ReluInt8Kernel`，`vec_p1.py` L167–231）
 
+> **大白话直觉导读（怎么切、为什么不能盲目和 `0` 比、片上级联为何 0 搬运）**：  
+> - **数据怎么切与零搬运级联**：硬件 `VEC_MAX` 自带二维多行扫屏能力——无需 `@AGU` 也不用写循环，一条指令就能直接扫完整个 `[m_valid, n_valid]` 分块！特别当计算图里出现 **Post-Residual ReLU**（例如 `ReLU((H·W2 + B2) + X)`，因为硬件 `PPU` 固化级序是“先激活再加残差”，只好拆出一个紧邻的独立 ReLU）时，上游结果早已留在片上 L1（`a_in_l1=True`），本算子直接跳过全部搬运与 `EVT[5]`，仅凭 `2` 条指令、0 字节 DDR 流量原地算完。
+> - **为什么非对称量化下不是和 `0` 截断**：在浮点世界 ReLU 把负数全砍成 `0.0`，但进入非对称 INT8 量化后，浮点 `0.0` 对应的整数刻度偏移到了 `relu_zp`（比如 `-12`），所以必须跟 `relu_zp` 取最大值！为了不浪费指令，当 `relu_zp == 0`（对称量化）时直接白嫖硬件永久为 0 的只读寄存器 `S0 (0xF000)`，**0 条装载指令**；仅当 `relu_zp != 0` 时发 1 条 `MOVI` 把补码零点装进 `S4`。
+> - **不互相踩与尾块保护**：输入放 `BG0`、输出放 `BG2`，搬运/计算/写回经 `EVT[5]`、`EVT[13]` 单向顺序放行；写回 DDR 时严格按 `(m_valid, n_valid)` 触发 `WSTRB` 字节裁边。
+
+```mermaid
+flowchart LR
+    LD_A["条件搬入 X [m, n]<br/>级联态 a_in_l1 跳过"]
+    ZP0["relu_zp == 0 对称<br/>直连硬连线 S0 零指令"]
+    ZPN["relu_zp != 0 非对称<br/>MOVI S4 装入补码零点"]
+    VMAX["单条多行 VEC_MAX<br/>硬件自动扫全 m_valid 行"]
+    ST["条件写出 EVT[13]<br/>WSTRB 按有效宽高截断"]
+
+    LD_A --> ZP0 --> VMAX --> ST
+    LD_A --> ZPN --> VMAX
+```
+
+**图 5-2：`relu_int8` 对称 `S0` 零开销复用、非对称 `S4` 截断与 L1 级联直通流程**
+
 #### （1）第一性原理数学公式：对称 vs 非对称量化零点截断
 由仿射量化定义 $q = \text{clip}(\text{round}(r / s) + z,\, -128,\, 127)$ 与反量化 $\hat{r} = s(q - z)$（$s > 0$）：浮点域非负截断 $\hat{r} \ge 0 \iff q - z \ge 0 \iff q \ge z$。因此量化域 ReLU 的位精确整数语义恒为：
 $$\text{Out}[m, n] = \max\!\left(X[m, n],\; \text{relu\_zp}\right), \qquad \text{relu\_zp} \in [-128, 127]$$
@@ -756,6 +884,26 @@ $$\text{Out}[m, n] = \max\!\left(X[m, n],\; \text{relu\_zp}\right), \qquad \text
 ---
 
 ### 5.5 算子 4 完整实现详设：`residual_add_int8`（`ResidualAddInt8Kernel`，`vec_p1.py` L234–314）
+
+> **大白话直觉导读（怎么切、为什么两路输入只要 1 张通行证、怎么防溢出与踩尾块）**：  
+> - **数据怎么切**：把主干分支 `A[m_valid, n_valid]` 放进 `BG0`、把残差跳跃分支 `Res[m_valid, n_valid]` 放进 `BG3`，输出落盘 `BG2`。三块互不冲突，一条多行 `VEC_ADD` 扫完整个二维块，无需 `@AGU` 或循环。
+> - **为什么两路输入只要 1 张 `EVT[5]` 通行证且绝不互相踩**：因为 `LD_A` 和 `LD_Res` 是按先后顺序排进**同一条 `Pipe 0 (TMA_LD)` 先进先出队列**的，硬件保证前面那条搬完才会退休后面那条——所以只需要在两条加载后面发**唯一 1 次 `SET_EVENT(EVT[5])`**，就能 100% 确保两路数据同时安全躺好在 L1 里再放行 `VEC` 计算（若两路都早已驻留片上，连这张通行证也一并省去）。
+> - **为什么必须升位 `INT16` 饱和 & 怎么保护尾块**：运行期两路随机激活相加可能超过 `INT8` 上限 `+127`（比如 `100 + 50 = 150`），硬件 `sat_en = 1` 先升位到 `INT16` 求和再饱和钉死在 `[-128, +127]`，彻底杜绝回绕变成负数 `-106`；写出 DDR 时按 `(m_valid, n_valid)` 触发 `WSTRB` 精确落盘，不污染相邻字节。
+
+```mermaid
+flowchart LR
+    LD_A["条件搬入 A [m, n]<br/>入队 Pipe 0 FIFO"]
+    LD_R["条件搬入 Res [m, n]<br/>顺次入队同 Pipe 0"]
+    SYNC1["唯一 1 对 EVT[5]<br/>双常驻则 0 同步"]
+    VADD["单条多行 VEC_ADD<br/>INT16 求和防溢出饱和"]
+    ST["条件写出 EVT[13]<br/>WSTRB 精确落盘"]
+
+    LD_A --> SYNC1
+    LD_R --> SYNC1
+    SYNC1 --> VADD --> ST
+```
+
+**图 5-3：`residual_add_int8` 双源顺序入队、单次 `EVT[5]` 汇合与 `INT16` 饱和加法流程**
 
 #### （1）位精确 INT16 中间饱和加法公式与量化等价类前提
 当两路定点激活 $A[m, n]$ 与 $R[m, n]$ 经 `3.2a` 等价类标尺对齐（$s_A = s_R = s_{\text{out}},\; z_A = z_R = z_{\text{out}} = 0$）后，硬件 `VEC_ADD(sat_en=1)` 在 `16-lane` 向量单元内部先符号扩展至 `INT16` 求和，再饱和钳位回 `INT8`（为运行期随机动态输入叠加越界提供硬钳位兜底，杜绝 `+100 + +50 = +150` 回绕成 `-106`）：
@@ -802,9 +950,9 @@ flowchart LR
     DDR_IN --> TMA_IN --> L1_PAD --> TMA_OUT --> DDR_OUT
 ```
 
-**图 5-1：非 `16/8` 对齐尾块入站补零、片上对齐运算与出站 `WSTRB` 字节级裁边流程**
+**图 5-4：非 `16/8` 对齐尾块入站补零、片上对齐运算与出站 `WSTRB` 字节级裁边流程**
 
-图 5-1 以非对齐矩阵乘输入 `A[M=13, K=67]`、输出 `Out[M=13, N=25]` 为例，展示三段式边界保护闭环：
+图 5-4 以非对齐矩阵乘输入 `A[M=13, K=67]`、输出 `Out[M=13, N=25]` 为例，展示三段式边界保护闭环：
 - **入站精确截断与 `act_zp` 填充**：`TMA_LOAD_2D` 配置 `rows = m_valid (13)`、末块 `row_bytes = k_last_valid`，开启 `zero_pad_en = 1, pad_val = act_zp`，仅从紧凑行主序 DDR（`ext_stride_b = 67 B`）读取真实存在的有效字节，绝不越界读未分配页。
 - **片上对齐满速吞吐与内积零污染**：片上 `L1` 维持对齐宏块 `[16, 72]` 以匹配 `16×8×16` 脉动阵列；由于 `3.2b` 离线打包分形权重 `B` 时已将 $k \ge 67$ 的填充列置 `0`（对称权重 $w=0$），片上补齐区的无效乘积恒为 $a_{\text{pad}} \times 0 = 0$，累加器数值 `0` 偏差。
 - **出站字节级 `WSTRB` 裁边**：`TMA_STORE_2D` 配置 `rows = m_valid (13), row_bytes = n_valid (25), ext_stride_b = 25`，驱动 AXI4 写通道 `WSTRB` 字节掩码仅向外部 DDR 精确落盘 $13 \times 25 = 325\text{ B}$，第 `326` 字节起的 `0xA5` 哨兵区完好无损。
@@ -920,7 +1068,7 @@ flowchart LR
 | **`LIM-31-01`** | **片上驻留边界** | **`a_in_l1` 与 `b_in_l1` 严格限定仅支持 `k_chunks == 1`**：当归约深度 $K$ 超过单 BG 容量被切为 `k_chunks >= 2` 时，整条 $K$ 无法常驻片上，不可开启 `A-stationary` 或 `B-stationary` 复用 | `GemmInt8Kernel._validate_specific` 直接以 **`E_KRN_SHAPE_INVALID`** 硬拦截 | 物理容量决定（非缺陷）；大 $K$ 走块内 `pp_xor` 双缓冲，配合 `3.2b` 放开 $K_t$ 上限尽量维持 `k_chunks == 1` |
 | **`LIM-31-02`** | **迭代非目标** | **`gemv_fold_en`（`M=1` 脉动折叠）在 Iter-1 显式禁用**：Iter-1 P1 RTL 与 `gemm_int8` 仅实现标准 `16×8×16` 映射，`M=1` 场景下存在 `15/16` 行算力闲置 | `GemmInt8Kernel._validate_specific` 遇到 `gemv_fold_en=True` 立刻抛 **`E_KRN_CSR_RANGE_ERR`**（防下发至 P1 RTL 触发 `IRQ_ILLEGAL_INSN`） | **Iter-2B** 落地 `linear_w4a8_gemv_decode` 正式开启 `gemv_fold=1` |
 | **`LIM-31-03`** | **算子与精度范围** | **Iter-1 仅落地 4 个纯 `INT8` 算子模板**（`gemm_int8` / `bias_add_int8` / `relu_int8` / `residual_add_int8`），且 `scale_is_fp16 == 0`、`gran ∈ {0, 1}`、`round_mode ∈ {0, 1}`；视觉卷积、LLM 低比特与非线性算子均属本阶段 Non-Goals | `MicroKernelTemplate.validate` 对非 `"INT8"` 抛 **`E_KRN_DTYPE_UNSUPPORTED`**，未注册算子抛 **`E_KRN_UNSUPPORTED_OP`** | **Iter-2A** 扩展 `conv2d_im2col / dwconv_vec / resize_bilinear`；**Iter-2B** 扩展 `W4A8 / flash_attn / rmsnorm / rope / swiglu`；**Iter-3B** 扩展 `l2_allreduce_tp4` |
-| **`LIM-31-04`** | **跨模块耦合边界** | **`3.1` ↔ `3.2b` 通过 `TileSpec` 存在 9 项耦合开关（见 §1.3 表 1-5）**：因沿用 CUTLASS / Ascend C 宏块模板流派（含块内 `TMA_LD/ST` 与 K 循环），每增一种外层片上复用策略须同步扩展 `TileSpec` 与 `3.1` 分支 | 已在 §1.3 表 1-4 / 1-5 白纸黑字锁定契约，并建档 Pre-Iter-2A 决策项 **`DEC-I2-KRN-SCHED-BOUNDARY`** | **Iter-2A 启动前由人类拍板**：评估维持路径 A（宏块模板）或转向路径 B（MLIR / TVM 纯片上微核） |
+| **`LIM-31-04`** | **跨模块耦合边界** | **Iter-1 当前代码基线在 `3.1 ↔ 3.2b` 之间仍残留 9 项 `TileSpec` 布尔耦合开关（见 §1.3 表 1-8）**：因 Iter-1 初期按单模板模式快速闭环，新增片上复用策略曾需同步扩展 `TileSpec` 与 `3.1` 分支 | 架构决策 **`DEC-I2-KRN-SCHED-BOUNDARY`** 已正式拍板（v1.9，见 §1.3 图 1-2 与表 1-5～1-7），确立类比 `GCC/ld ↔ libc` 的两档策略库与 5 项白盒契约 API | **Iter-2A `Phase 2A-0` 薄封装收口**：将 9 项开关消化至 `OpFamily / TacticPool` 内部（`SingleMacro / A-Stat / B-Stat`），后续新增策略 0 改 `3.2b` |
 | **`LIM-31-05`** | **微优化短板** | **`gemm_int8` Branch A (`k_chunks == 1`) 无条件成对发射 `EVT[0]`**：即使自定义测试同时置 `a_in_l1=True` 且 `b_in_l1=True`（0 次 `TMA_LOAD_2D`），仍会发射成对 `SET/WAIT EVT[0]` 空屏障（多占 `2` 条指令） | `3.2b` 所有合法调度恒加载 `A` 或 `B` 至少其一（不触发空屏障）；即使双 `True` 也保持 `#SET == #WAIT` 净零守恒、0 死锁 | 可选小重构：增加 `if not (cfg.a_in_l1 and cfg.b_in_l1)` 条件守卫（若启用需同步调整 `_validate_specific` 中 `tma_to_mxu` 必填规则） |
 | **`LIM-31-06`** | **同 BG 争用与循环层级** | ① 块内 `k_chunks >= 2` 双缓冲按 `L1Slice.pp_xor` 在同一 BG 内翻转（全流水硬件下 `TMA_LD` 与 `MXU` 同 BG 访问存在 `~8.32%` 单口子 Bank 争用）；② 默认使用 `k_loop_lvl = 0` / `vec_loop_lvl = 0`，未利用 `lvl 1..3` 外层硬件循环压缩多输出块指令体积 | `RTL_CALIBRATED` 串行态争用 `0%`；静态展开外层 `M×N` 块支持跨块奇偶双槽差异化地址与零气泡重叠 | ① 跨 BG 乒乓交由 **`OPT-I2-L1-XBG`** 在 Iter-2A 随全流水 RTL 一并落地；② 大模型多块指令体积压缩在 Iter-2 评估 |
 | **`LIM-31-07`** | **块内局部 CSR 冗余** | 为保证单个 `TileSpec` 独立白盒可测，`3.1` 每次 `emit()` 均完整发射所需 `CFG_SETI`（如 `CSR_TMA_LD_ATTR`、`CSR_MXU_SHAPE`、`CSR_QUANT_*`），刻意不做跨 Tile 冗余消除 | 下游 **`3.2c` `csr_dedup` Pass** 在全图拼接后统一消除冗余 Shadow CSR 写，不增加最终 `.npub` 体积与运行拍数 | 刻意保留的架构分层取舍（确保 `3.1` 单块无隐含前置状态依赖） |
@@ -929,7 +1077,7 @@ flowchart LR
 
 ### 6.4 Iter-2A / Iter-2B / Iter-3B 算子微核演进蓝图
 
-得益于 `TileSpec` 单向契约与 `MicroKernelTemplate` 基类的正交解耦，后续视觉大模型与 3B–10B LLM 新算子无需改动现有契约框架，仅需按第二章标准流程扩展新模板类并注册至 `KERNEL_REGISTRY`：
+得益于已拍板的 **5 项白盒契约 API 与两档算子策略池（Tier-1 任意 Shape 保底含 2-Pass Online 归约 + Tier-2 热点 Shape 极致特化）**，后续视觉大模型与 3B–10B LLM 新算子无需改动 `3.2b` 调度底座一行代码，仅需按 `OpFamily` 契约注册对应策略并附带几何图与独立 0-ULP 盲测即可平滑接入：
 
 ```mermaid
 flowchart LR
