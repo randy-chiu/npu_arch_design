@@ -1,6 +1,6 @@
 # Edge-AI NPU 团队角色工作手册索引（Role Playbooks）
 
-本目录沉淀了本项目 **全部 24 个并发 Agent 席位（1 PM + 22 席研发 + 1 名红队）** 对应的 **18 份岗位级可执行工作手册（Role Playbooks）**。全生命周期跨迭代工程铁律沉淀在 **5 大仓库级 Skill**（`.agents/skills/`：`npu-design-doc`、`npu-hw-rtl-physical`、`npu-arch-ppa-model`、`npu-sw-compiler-runtime`、`npu-verif-redteam-qa`），与本目录角色手册联合生效。注意区分两本账：**岗位手册数（18 份）** vs **实际并发席位数（24 席）**——芯片 `2.1` RTL 手册由 `2.1a/2.1b/2.1c` 并行子组共用，其余岗位 1 席对应 1 份专属手册（含 `0.1 PM` 及拆分后的编译器 `3.2a / 3.2b / 3.2c`）。
+本目录沉淀了本项目 **全部 24 个并发 Agent 席位（1 名 PM + 22 席研发 [含 `2.1` 七模块 7 席按 `2.1a/b/c` 三组并行] + 1 名红队）** 对应的 **18 份岗位级可执行工作手册（Role Playbooks）**。全生命周期跨迭代工程铁律沉淀在 **5 大仓库级 Skill（v2.0）**（`.agents/skills/`：`npu-design-doc`、`npu-hw-rtl-physical`、`npu-arch-ppa-model`、`npu-sw-compiler-runtime`、`npu-verif-redteam-qa`），与本目录角色手册联合生效。注意区分两本账：**岗位手册数（18 份）** vs **总并发席位数（24 席）**——芯片 `2.1` 七模块 7 席（逻辑划分为 `2.1a/b/c` 三个并行交付组）共用 1 份 `2.1` 手册，其余岗位 1 席对应 1 份专属手册（含 `0.1 PM` 及拆分后的编译器 `3.2a / 3.2b / 3.2c`）。
 
 ## 零、 项目管理（1 席 · 1 份手册 · 归属 `docs/project_plan.md`）
 

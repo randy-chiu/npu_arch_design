@@ -110,8 +110,8 @@
   <text x="648.0" y="486.63" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">2W(MOVI/VEC) + 3R 组合读口</text>
   <text x="648.0" y="504.13" fill="#1D4ED8" font-size="9" font-weight="600" text-anchor="middle">S0=0 / S1=ID / S2=N / S3=CYC</text>
   <rect x="536" y="530" width="224" height="86" rx="6" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.3"/>
-  <text x="648.0" y="548.764" fill="#9A3412" font-size="10.2" font-weight="700" text-anchor="middle">6-bit 分组 48b Shadow CSR</text>
-  <text x="648.0" y="567.38" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">G1 量化/后处理 (8×48b)</text>
+  <text x="648.0" y="548.764" fill="#9A3412" font-size="10.2" font-weight="700" text-anchor="middle">6-bit 分组 48b Shadow CSR (19×48b)</text>
+  <text x="648.0" y="567.38" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">G1 量化 (8×48b) · G2 KV (2×48b)</text>
   <text x="648.0" y="586.38" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">G3/G4 TMA LD/ST (6×48b)</text>
   <text x="648.0" y="605.38" fill="#475569" font-size="9" font-weight="400" text-anchor="middle">G5 MXU/PPU + G6 VEC (3×48b)</text>
   <line x1="400" y1="414" x2="400" y2="432" stroke="#6D28D9" stroke-width="1.5" marker-end="url(#arr-p)" marker-start="url(#arr-p)"/>

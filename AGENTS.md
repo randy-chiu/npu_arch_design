@@ -1,6 +1,6 @@
 # Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v2.0）
 
-本文件是进入本仓库所有 AI Agent（PM、4 大团队 24 席、1 名独立红队）的**唯一启动入口**；全员公共细则见 [agents/README.md](agents/README.md)，岗位细则见 `agents/<team>/<seat>.md`，文档总索引见 [docs/README.md](docs/README.md)。
+本文件是进入本仓库所有 AI Agent（1 名 PM、4 大业务团队 22 席 [含 `2.1` 七模块按 `2.1a/b/c` 三组并行]、1 名独立红队，合计 24 席）的**唯一启动入口**；全员公共细则见 [agents/README.md](agents/README.md)，岗位细则见 `agents/<team>/<seat>.md`，文档总索引见 [docs/README.md](docs/README.md)。
 
 **项目最终目标**：打造统一架构的端侧 AI NPU——同一份 RTL 与软件栈平滑覆盖 **AMD KV260 FPGA（100–200 MHz）**、**Gen-1 4T ASIC（1.0 GHz，1–2W，YOLOv8s + ≤3B LLM）** 与 **Gen-2 20T 四核集群 ASIC（1.25 GHz，5–8W，多路视觉 + ≤10B LLM）**。
 

@@ -23,9 +23,9 @@ SEAT_ALLOWLISTS: dict[str, tuple[str, ...]] = {
     "1.3": ("sw/compiler/ir/", "sw/runtime/include/", "docs/architecture_rationale_4t_20t.md", "docs/software_design_master.md"),
     "1.4": ("verif/ca_model/", "ppa/", "docs/architecture_rationale_4t_20t.md"),
     "2.1": ("rtl/", "docs/assets/uarch_"),
-    "2.1a": ("rtl/global_csu/", "rtl/core_frontend/", "rtl/common/", "rtl/docs/2.1a_", "rtl/docs/p1_mas_pinlist.md"),
-    "2.1b": ("rtl/tma/", "rtl/l1_xbar/", "rtl/common/", "rtl/docs/2.1b_", "rtl/docs/p1_mas_pinlist.md"),
-    "2.1c": ("rtl/mxu/", "rtl/ppu/", "rtl/vector/", "rtl/common/", "rtl/docs/2.1c_", "rtl/docs/p1_mas_pinlist.md"),
+    "2.1a": ("rtl/global_csu/", "rtl/core_frontend/", "rtl/common/", "rtl/docs/2.1a_", "rtl/docs/p1_mas_pinlist.md", "docs/assets/uarch_"),
+    "2.1b": ("rtl/tma/", "rtl/l1_xbar/", "rtl/common/", "rtl/docs/2.1b_", "rtl/docs/p1_mas_pinlist.md", "docs/assets/uarch_"),
+    "2.1c": ("rtl/mxu/", "rtl/ppu/", "rtl/vector/", "rtl/common/", "rtl/docs/2.1c_", "rtl/docs/p1_mas_pinlist.md", "docs/assets/uarch_"),
     "2.2": ("rtl/soc_top/", "rtl/common/", "rtl/docs/2.2_", "ppa/"),
     "2.3": ("fpga/", "docs/fpga_bringup.md"),
     "3.1": ("sw/kernels/",),
@@ -228,7 +228,7 @@ def check_master_index_coverage(errors: list[str]) -> None:
 
 
 def check_human_first_lld_quality(targets: set[str], errors: list[str]) -> None:
-    """Enforce v1.3 Anti-Code-Dump, zero condescending wording, and strict (M, K, N) notation on all LLD/MAS docs."""
+    """Enforce npu-design-doc v2.0 Anti-Code-Dump, zero condescending wording, and strict (M, K, N) notation on all LLD/MAS docs."""
     code_fence_langs = {"python", "py", "c", "cpp", "c++", "sv", "systemverilog", "verilog"}
     forbidden_words = ("初学者", "零基础", "小白", "必背")
     bad_mnk_re = re.compile(r"\(\s*M\s*,\s*N\s*,\s*K\s*\)|M\s*[×x]\s*N\s*[×x]\s*K")
@@ -253,7 +253,7 @@ def check_human_first_lld_quality(targets: set[str], errors: list[str]) -> None:
                 )
         if "Core-Local Issue" in full_text or "Core Local Issue" in full_text:
             errors.append(
-                f"Naming Gate (npu-design-doc Skill Rule 12): '{rel}' uses verbose 'Core-Local Issue'; unify to concise 'Core Frontend'."
+                f"Naming Gate (npu-design-doc v2.0): '{rel}' uses verbose 'Core-Local Issue'; unify to concise 'Core Frontend'."
             )
         m_mnk = bad_mnk_re.search(full_text)
         if m_mnk:
@@ -303,8 +303,11 @@ _MERMAID_CAPTION_RE = re.compile(
 )
 
 
+_SVG_IMG_RE = re.compile(r"^!\[[^\]]*\]\([^)]+\.svg\)\s*$")
+
+
 def check_mermaid_visual_gates(targets: set[str], errors: list[str]) -> None:
-    """Enforce npu-design-doc Skill Rules 1 & 2: centered '图 X-Y：...' caption & crisp <=2-line, <=48-char flowchart boxes."""
+    """Enforce npu-design-doc v2.0: centered '图 X-Y：...' captions on Mermaid & SVG figures, Mermaid 11 syntax, & crisp <=2-line/<=48-char flowchart boxes."""
     for rel in sorted(targets):
         p = ROOT / rel
         if not p.is_file() or not is_lld_doc_name(p.name):
@@ -314,6 +317,19 @@ def check_mermaid_visual_gates(targets: set[str], errors: list[str]) -> None:
         i = 0
         while i < n:
             s = lines[i].strip()
+            if _SVG_IMG_RE.match(s):
+                svg_ln = i + 1
+                j = i + 1
+                while j < n and not lines[j].strip():
+                    j += 1
+                nxt = lines[j].strip() if j < n else ""
+                if not _MERMAID_CAPTION_RE.match(nxt):
+                    errors.append(
+                        f"SVG Caption Gate (npu-design-doc v2.0): '{rel}:{svg_ln}' SVG figure is missing "
+                        "a '**图 X-Y：...**' caption immediately below it."
+                    )
+                i += 1
+                continue
             if s == "```mermaid":
                 start_ln = i + 1
                 m_lines: list[str] = []
@@ -324,18 +340,18 @@ def check_mermaid_visual_gates(targets: set[str], errors: list[str]) -> None:
                 end_ln = i + 1
                 if i < n:
                     i += 1
-                # Rule 1: Check centered figure caption immediately below closing fence
+                # Centered figure caption immediately below closing fence
                 j = i
                 while j < n and not lines[j].strip():
                     j += 1
                 nxt = lines[j].strip() if j < n else ""
                 if not _MERMAID_CAPTION_RE.match(nxt):
                     errors.append(
-                        f"Figure Caption Gate (npu-design-doc Skill Rule 1): '{rel}:{end_ln}' Mermaid diagram is missing "
+                        f"Figure Caption Gate (npu-design-doc v2.0): '{rel}:{end_ln}' Mermaid diagram is missing "
                         "a '**图 X-Y：...**' caption immediately below it."
                     )
                 first_stmt = next((ml.strip() for ml in m_lines if ml.strip() and not ml.strip().startswith("%%")), "")
-                # Rule 10: Mermaid 11 syntax guard (bare ';' in sequence/state diagrams & quoted par/and/loop/alt/else)
+                # Mermaid 11 syntax guard (bare ';' in sequence/state diagrams & quoted par/and/loop/alt/else)
                 if first_stmt.startswith(("sequenceDiagram", "stateDiagram")):
                     for off, ml in enumerate(m_lines, start=1):
                         ms = ml.strip()
@@ -343,17 +359,17 @@ def check_mermaid_visual_gates(targets: set[str], errors: list[str]) -> None:
                             continue
                         if ";" in ms:
                             errors.append(
-                                f"Mermaid 11 Syntax Gate (Skill Rule 10): '{rel}:{start_ln + off}' contains bare ';' "
+                                f"Mermaid 11 Syntax Gate (npu-design-doc v2.0): '{rel}:{start_ln + off}' contains bare ';' "
                                 f"inside {first_stmt.split()[0]} ({ms!r}), which triggers Mermaid 11 parse error; replace ';' with ',' or '·'."
                             )
                         if first_stmt.startswith("sequenceDiagram") and re.match(
                             r'^(par|and|loop|alt|else|opt)\s+"', ms
                         ):
                             errors.append(
-                                f"Mermaid 11 Syntax Gate (Skill Rule 10): '{rel}:{start_ln + off}' quotes block header "
+                                f"Mermaid 11 Syntax Gate (npu-design-doc v2.0): '{rel}:{start_ln + off}' quotes block header "
                                 f"({ms!r}); omit quotes around par/and/loop/alt/else/opt titles in Mermaid 11."
                             )
-                # Rule 2: Check crisp flowchart box limits (<= 2 lines, <= 48 chars)
+                # Crisp flowchart box limits (<= 2 lines, <= 48 chars)
                 if first_stmt.startswith(("flowchart", "graph")):
                     for off, ml in enumerate(m_lines, start=1):
                         ms = ml.strip()
@@ -365,7 +381,7 @@ def check_mermaid_visual_gates(targets: set[str], errors: list[str]) -> None:
                                 sg_lbl = sg_m.group(1)
                                 if "\\n" in sg_lbl or "<br" in sg_lbl.lower() or len(sg_lbl) > 48:
                                     errors.append(
-                                        f"Crisp Flowchart Gate (npu-design-doc Skill Rule 2): '{rel}:{start_ln + off}' "
+                                        f"Crisp Flowchart Gate (npu-design-doc v2.0): '{rel}:{start_ln + off}' "
                                         f"subgraph title {sg_lbl!r} is multi-line or >48 chars; keep subgraph titles 1 concise line."
                                     )
                             continue
@@ -380,7 +396,7 @@ def check_mermaid_visual_gates(targets: set[str], errors: list[str]) -> None:
                             char_len = sum(len(pt) for pt in parts)
                             if len(parts) > 2 or char_len > 48:
                                 errors.append(
-                                    f"Crisp Flowchart Gate (npu-design-doc Skill Rule 2): '{rel}:{start_ln + off}' "
+                                    f"Crisp Flowchart Gate (npu-design-doc v2.0): '{rel}:{start_ln + off}' "
                                     f"flowchart box {lbl!r} has {len(parts)} lines / {char_len} chars (max 2 lines & <=48 chars). "
                                     "Keep only core step/artifact inside boxes and move explanations below the caption."
                                 )
@@ -418,7 +434,7 @@ def require(condition: bool, message: str, errors: list[str]) -> None:
 
 def check_anti_patching_gate(modified_files: set[str], errors: list[str]) -> None:
     """Enforce npu-design-doc v2.0: ban bolted-on '物理直觉导读 / 大白话定位' patch callouts in rewritten LLDs."""
-    banned_patch_re = re.compile(r"(?:^>\s*\*\*(?:大白话)?物理直觉导读|^\*\*大白话定位)", re.M)
+    banned_patch_re = re.compile(r"(?:^>\s*(?:\*\*)?(?:大白话)?物理直觉导读|^(?:\*\*)?大白话定位)", re.M)
     for rel in sorted(modified_files):
         p = ROOT / rel
         if not p.is_file() or not is_lld_doc_name(p.name):
@@ -434,7 +450,7 @@ def check_anti_patching_gate(modified_files: set[str], errors: list[str]) -> Non
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Edge-AI NPU workflow, LLD & Worktree boundary gate.")
-    parser.add_argument("--all-llds", action="store_true", help="Run Mermaid & LLD checks across all active LLDs.")
+    parser.add_argument("--all-llds", action="store_true", help="Run Mermaid, SVG & LLD checks across all active LLDs.")
     parser.add_argument("--seat", type=str, default=None, help="Enforce seat directory allowlist (e.g. 2.1, 3.2b, 4.1, 5.1).")
     parser.add_argument("--base", type=str, default=None, help="Git base ref for --seat diff (e.g. main).")
     parser.add_argument("--allow-contract-sync", action="store_true", help="Downgrade CONTRACT_TOUCHED to warning after PM sync approval.")
@@ -444,10 +460,10 @@ def main() -> int:
     check_master_index_coverage(errors)
     check_rendered_html_integrity(errors)
     check_seat_boundary_and_contracts(args.seat, args.base, args.allow_contract_sync, errors)
-    files = changed_files()
+    files = diff_files_against(args.base) if args.base else changed_files()
     check_human_first_lld_quality(set(all_active_lld_docs()) | files, errors)
-    check_anti_patching_gate(diff_files_against(args.base) if args.base else files, errors)
-    # Check Mermaid visual gates on modified LLD docs during isolated worktree edits, and across ALL LLDs once merged/clean (or with --all-llds)
+    check_anti_patching_gate(files, errors)
+    # Check Mermaid & SVG visual gates on modified LLD docs during isolated worktree edits, and across ALL LLDs once merged/clean (or with --all-llds)
     mermaid_targets = set(all_active_lld_docs()) if (not files or args.all_llds) else files
     check_mermaid_visual_gates(mermaid_targets, errors)
 
@@ -458,7 +474,7 @@ def main() -> int:
                 print(f"- {error}")
             print("See AGENTS.md and agents/README.md.")
             return 1
-        print("PASS workflow check: clean worktree (Master Index & v1.4 LLD Gates 100% covered)")
+        print("PASS workflow check: clean worktree (Master Index & v2.0 LLD Gates 100% covered)")
         return 0
 
     arch_doc_changed = has_prefix(
@@ -514,7 +530,8 @@ def main() -> int:
         for p in files
     )
 
-    # Coding-Before-LLD hard gates
+    # Coding-Before-LLD hard gates (in isolated single-seat Worktree mode, exempt cross-seat verif/ update)
+    isolated_dev_seat = bool(args.seat and not args.seat.startswith(("0.", "4.")))
     if rtl_code_changed:
         require(
             has_lld_doc(ROOT / "rtl" / "docs"),
@@ -526,11 +543,12 @@ def main() -> int:
             "RTL changed without an owning chip design / MAS doc update.",
             errors,
         )
-        require(
-            verif_changed,
-            "RTL changed without a verif/ or test_design_master.md update.",
-            errors,
-        )
+        if not isolated_dev_seat:
+            require(
+                verif_changed,
+                "RTL changed without a verif/ or test_design_master.md update.",
+                errors,
+            )
 
     if kernel_code_changed:
         require(
@@ -582,14 +600,15 @@ def main() -> int:
     if sw_code_changed:
         require(
             sw_doc_changed,
-            "Software/compiler/runtime code changed without a software_design_master.md update.",
+            "Software/compiler/runtime code changed without an owning LLD or software_design_master.md update.",
             errors,
         )
-        require(
-            verif_changed,
-            "Software/compiler/runtime code changed without a verification update.",
-            errors,
-        )
+        if not isolated_dev_seat:
+            require(
+                verif_changed,
+                "Software/compiler/runtime code changed without a verification update.",
+                errors,
+            )
 
     if ppa_code_changed:
         require(
