@@ -861,8 +861,12 @@ class TestScheduleOptimalitySuite(unittest.TestCase):
     def test_06_small_residual_mlp_16x64x64_and_13x48x48_l1_cascading_no_regression(self) -> None:
         """Class 6: Small residual MLPs (16x64x64 & 13x48x48) — single-tile L1 Cascading (arena_size==0) zero regression."""
         cases = [
-            ("mlp_16x64x64_res", 16, 64, 64, 64, 616, 1695),
-            ("mlp_13x48x48_tail", 13, 48, 32, 48, 362, 1038),
+            # Updated +3 cyc from pre-v1.6 (616/1695 & 362/1038) to reflect v1.6 mac_pe 3-stage
+            # DSP48E2 pipeline drain depth D_pipe=3 (mxu_pipe_drain_cycles=3 in ca_model/sku_config.py):
+            # Layer 1 MXU_GEMM is on the critical path (+3 cyc), whereas Layer 2 MXU_GEMM's +3 cyc
+            # drain is completely hidden behind the parallel residual TMA_LOAD_2D (slack >= 3 cyc).
+            ("mlp_16x64x64_res", 16, 64, 64, 64, 619, 1698),
+            ("mlp_13x48x48_tail", 13, 48, 32, 48, 365, 1041),
         ]
         for label, m, di, dh, do, max_ca_v, max_ca_rtl in cases:
             with self.subTest(workload=label):
