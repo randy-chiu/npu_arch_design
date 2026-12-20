@@ -2,7 +2,7 @@
 
 [TOC]
 
-- **文档编号**：`CA-LLD-P1-v1.6`（对应工作包 **`WP-04`** / **`WP-18`** · MXU 3 级 DSP48E2/ASIC `mac_pe` 流水重构 `D_pipe=3` 联动同步 + 实机 24 点重标定版）
+- **文档编号**：`CA-LLD-P1-v1.7`（对应工作包 **`WP-04`** / **`WP-18`** · Rule 16 第一性原理直觉导读 + MXU 3 级 `mac_pe` 流水 `D_pipe=3` 24 点实机重标定版）
 - **责任席位**：`1.4 PPA 量化守护者`（PPA Quantitative Guardian）
 - **对应源码**：[`verif/ca_model/sku_config.py`](sku_config.py) · [`decoder.py`](decoder.py) · [`l1_model.py`](l1_model.py) · [`axi_model.py`](axi_model.py) · [`engine.py`](engine.py) · [`calibration.py`](calibration.py) · [`npu_ca_model.py`](npu_ca_model.py) · [`cli.py`](cli.py) · [`test_ca_model.py`](test_ca_model.py)
 - **上游冻结真源（SSOT）**：[`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) · [`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc) · [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) · [`docs/architecture_rationale_4t_20t.md`](../../docs/architecture_rationale_4t_20t.md)（第四章）· [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md) · [`rtl/docs/2.1c_mxu_ppu_vec_lld.md`](../../rtl/docs/2.1c_mxu_ppu_vec_lld.md)
@@ -215,6 +215,27 @@ python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --preset rtl_cal --ef
 
 ### 3.1 子问题目标、约束与精确 I/O
 
+> **大白话物理直觉导读（为什么不用逐拍模拟器，也不用静态 Roofline，而选“事件驱动分段跳跃引擎”？）**：
+> 评估一条持续 `2,000` 拍的矩阵乘与一条持续 `1,665` 拍的 DMA 搬运并发运行需要多久，如果用传统逐拍模拟器（`clk++`），就像拿高速摄像机每秒拍 1,000 帧去记录一条畅通无阻的高速公路——中间 `1,664` 帧画面一模一样，纯属白白空转 Python 循环，跑一遍大模型得等上 4 个小时！反过来，如果只拿静态 Roofline 公式粗算 `总计算量 / 峰值算力`，又像只看高速限速牌却完全忽略收费站排队（`WAIT_EVENT` 同步气泡、深度-8 FIFO 满反压、16-Bank 撞车），误差动辄飙到 `30%–65%`。我方的**事件驱动离散时间轴**像精准盯住“每次车辆进出匝道的瞬间”：只要在相邻两个事件点之间，5 条管道谁在干活、谁占哪几个 Bank 都不变，就可以直接用闭式速率一步跳完上千拍，既保住动态并发精度（实测均值误差 **`3.08%`**），又把速度拉高 **`100×–1000×`**（单次 MLP 仅 `< 3 ms`）。
+
+```mermaid
+flowchart LR
+    subgraph SLOW["逐拍仿真 O(总周期数)"]
+        S1["clk++ 空转数千次\n每拍重扫 5 管 + 16 Bank"] --> S2["大模型耗时数小时\n易沦为第二套 Python RTL"]
+    end
+
+    subgraph FAST["我方事件驱动跳跃 O(指令数)"]
+        F1["捕获活跃集变化瞬间\n发射 / 退休 / 事件唤醒"] --> F2["分段常速率一步积分\n直接跳至 t_next = min"]
+        F2 --> F3["毫秒级出账 (< 3 ms)\n零离散化误差 + 满动态精度"]
+    end
+```
+
+**图 3-1：传统逐拍仿真 $O(C_{\text{total}})$ vs. 我方事件驱动分段常速率跳跃引擎 $O(N_{\text{dyn\_insn}})$ 对比图**
+
+上图直观点出两种仿真范式在复杂度与建模保真度上的差异：
+- **`逐拍仿真`（`SLOW`）**：在无控制流变化的稳态区间重复做完全相同的按拍递减，速度随 `PHYS_K0` 折叠和模型深度线性恶化；
+- **`我方事件驱动跳跃`（`FAST`）**：只在管道状态或并发资源集合发生变化的离散时刻触发计算，区间内以解析速率 $\rho_p$ 一次性积分跳跃，令 `KV260 (K0=2)` 与 `GEN1_4T (K0=8)` 耗时完全一致且不丢失任何动态停顿效应。
+
 - **子问题目标**：选定 `CA Model` 的底层仿真引擎范式与参数化架构，使其在 **纯 Python 3 标准库（0 C++ 编译依赖、0 第三方包）** 约束下，既能对单算子与整网 `.npub` 实现 **`< 15%`（实测均值 `3.08%`）** 的跨 SKU 周期精度，又能保持 **毫秒级（Iter-1 MLP `< 5 ms`，千万拍视觉整网 `~1 s`）** 的极速吞吐。
 - **精确 I/O**：输入硬件规格 `SkuHardwareConfig`、时序配置 `MicroarchTimingProfile` 与解码指令序列 `List[DecodedInsn]`；输出全局结束周期及逐管道忙碌/停顿细目账本。
 
@@ -260,6 +281,9 @@ python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --preset rtl_cal --ef
 ## 第四章（专章二）：前端单发射、4 级硬件循环/`@AGU` 与 `16×4-bit` 计数事件门控的离散时间推进状态机
 
 ### 4.1 子问题目标与精确 I/O
+
+> **大白话物理直觉导读（为什么 `CA Model` 宁可自己维护一套轻量控制状态机，也绝不直接调用 `PV Model` 录一份指令 Trace？）**：
+> 要算清一条 `.npub` 指令流在芯片里跑多少拍，其实**根本不需要知道矩阵里每个数算出来是 `37` 还是 `-12`**——真正决定时间轴的，只有控制流怎么跳（4 级循环与 `@AGU` 乒乓地址）、各管道私有深度-8 FIFO 什么时候塞满反压，以及 `16` 个事件令牌什么时候放行 `WAIT_EVENT`。如果图省事让 `PV Model` 先跑完整个神经网络再录一份离线指令流喂给 `CA Model`，一方面每次测性能都得白做几千万次无用的矩阵乘加，另一方面离线平坦轨迹彻底抹掉了“前端被 `WAIT_EVENT(PIPE_ISSUE)` 动态卡住”与“FIFO 满反压”的真实时序耦合，更违背了架构模型与功能模型物理隔离的防同源共错红线。
 
 - **子问题目标**：在不依赖 `PV Model` 的前提下，完整复刻 `Core Frontend` 的按序单发射（1 insn/cycle）、Doorbell 硬件状态清零、64 槽 48-bit Shadow CSR 按值快照、4 级零气泡硬件循环、8 槽 `@AGU0..7` 自动步进与 `pp_xor` 乒乓异或、5 管道深度-8 FIFO 满停顿以及 `16×4-bit` 计数事件记分牌的跨管道唤醒与死锁拦截。
 - **精确 I/O**：输入 `List[DecodedInsn]` 与初始 `WorkloadMeta`（含 `ext_base_addrs[0..7]` 与 `initial_sregs`）；在离散时间推进中实时驱动 5 条管道 `fifo[0..4]`、`active[0..4]` 与 `evt_cnt[0..15]` 的状态演化。
@@ -356,6 +380,28 @@ while True:
 ## 第五章（专章三）：4-BG×4-Bank L1 周期级冲突仲裁、AXI4 4KB 拆包/Outstanding 模型与 `MXU / PPU / VEC` 执行周期方程
 
 ### 5.1 子问题目标与精确 I/O
+
+> **大白话物理直觉导读（L1 冲突、AXI 拆包与小 K 块 `ACC` 卡口各自的物理真相是什么？）**：
+> 1. **为什么 L1 冲突不能粗暴加个固定 `+5%` 经验惩罚？** 片上 256 KB L1 物理上是 4 组共 16 块单端口 SRAM（每块每拍只能进出 1 个人）。如果编译器把激活、权重、输出和偏置乖乖分开放进 `BG0..BG3` 四个独立院子，各管道互不打架，真实冲突就是 **`0.00%`**；反之若两个管道挤进同一块 Bank，速率就会当场腰斩成 `50%`。只有按真实 `block_bg` 地址建直方图，才能真正在仿真期帮编译器揪出地址撞车；
+> 2. **为什么 AXI4 拆包必须扣除起始地址对齐偏移 `addr % beat_bytes`？** AXI 总线每笔突发最多 `16 beats` 且不能跨越 `4 KB` 物理页线。如果起始地址卡在半拍中间（如 32B 总线落在 `0x0010`），第一拍只能装一半有效数据，不扣偏移硬按 `16 × 32 = 512 B` 切块就会溢出成违法的 `17 beats`；
+> 3. **为什么小 $K_t$ 宏块会撞上 `ACC_BANK` 墙导致算力骤降？** 脉动阵列算完一个 `16×16` 输出微块后，需要通过 512-bit 单端口把 1 KB 累加结果刷回 `ACC_BANK`（耗时固定 `16` 拍；若需累加旧值 `acc_en=1`，还需等 3 级 `mac_pe` 排空 `3` 拍刷完后再预载下一块 `16` 拍，单口总占 `35` 拍）。如果内积深度 $K_t$ 太浅，阵列几拍就算完了，只能干等单端口慢慢刷写和预载，所以必须写进闭式 `max(T_comp, 16/35)` 方程里才能算准小 K 块真实耗时。
+
+```mermaid
+flowchart LR
+    CMD["发射态管道命令\n快照 CSR + 有效地址"] --> L1["l1_model.py\n4-BGx4-Bank 速率 rho"]
+    CMD --> AXI["axi_model.py\n4KB 拆包 + Outst 堆"]
+    CMD --> EQ["计算闭式方程\nMXU D_pipe=3 / PPU / VEC"]
+    L1 --> ENG["engine.py 离散推进\n积分步进与停顿归因"]
+    AXI --> ENG
+    EQ --> ENG
+```
+
+**图 5-1：三大物理子模型（L1 仲裁 / AXI 滑动窗口 / 算术核闭式方程）耦合驱动离散引擎数据流图**
+
+上图展示了每条进入执行态的管道命令如何经过三路物理定量解析并汇入引擎推进：
+- **`l1_model.py`（片上存储争用）**：按真实 `block_bg` 地址生成 16-Bank 访问直方图，输出并发集合下的 Round-Robin 有效速率 `rho[0..4]`；
+- **`axi_model.py`（片外访存边界）**：执行 4KB 页拆包与防 17-beat 偏移扣减，用最小堆滑动窗口算出该命令的 AXI 最早完成下界 `axi_min_end_cycle`；
+- **`计算闭式方程`（算术微架构时序）**：结合 `PHYS_K0` 折叠因子、3 级 `mac_pe` 排空深度 $D_{\text{pipe}}=3$ 与单口 `ACC` `16/35` 拍下限给出标称工作量 `rem_work`，最终由 `engine.py` 统一积分并精确拆分 `busy / l1_conflict / axi_stall` 账本。
 
 - **子问题目标**：对进入执行态的每条硬件管道命令，建立与 RTL 100% 同源的三大微架构定量模型：① **片上 `256/512 KB` 4-BG×4-Bank L1 周期级冲突仲裁模型**；② **双 256-bit / 单 128-bit AXI4 4KB 物理边界拆包与 Outstanding 滑动窗口带宽延迟模型**；③ **两级分块下的 `MXU`（含 `PHYS_K0` 折叠、3 级 `mac_pe` 排空深度 $D_{\text{pipe}}=3$ 与双 Bank `ACC` `16/35` 拍读写下限）、`PPU`、`VEC` 闭式执行周期方程**。
 - **精确 I/O**：输入单条执行命令的快照 CSR、操作数地址、当前 `SkuHardwareConfig` 与 `MicroarchTimingProfile`；输出该命令的标称工作量 `rem_work = D_base`、16-Bank 访问速率向量 `bank_rate[0..15]`、AXI 完成下界 `axi_min_end_cycle` 及并发仲裁速率 `rho[0..4]`。
@@ -462,6 +508,9 @@ for addr, rem in spans:
 ## 第六章（专章四）：反过拟合 RTL 标定方法学、24/24 点 `< 15%` 误差预算拆解与端到端走查实例
 
 ### 6.1 子问题目标与精确 I/O
+
+> **大白话物理直觉导读（为什么 `CA Model` 宁可保留 `3%` 实测误差，也绝不允许查表或加经验系数凑 `0%`？）**：
+> 性能模型最大的忌讳不是“差了 3%”，而是**为了报表好看在代码里塞经验修补系数（Fudge Factor）或查表硬凑 `0%`**！打个比方：如果一台体重秤为了讨好用户，对张三自动减 2 斤、对李四自动加 3 斤，测完这俩人误差看似 `0%`，但换个没见过的王五站上去立马彻底失准，更可怕的是它掩盖了硬件真正的健康问题。我们坚持**两阶段盲测标定纪律**：先只用单管道隔离微基准对照 RTL 源码状态机锁死每一个物理参数（每个数字都能指到 `.sv` 代码的某一行状态机），随后**冻结全部参数一字不改**，去盲测从未见过的真实 `.onnx` 编译整网和 `K0=8 / K0=2` 双 SKU——残留的 `3.08%` 均值误差每一分都有确切物理来源（流式取指短暂抢道、跨管道同步打拍），既保证了跨新模型、新 SKU 的泛化预测力，更通过对比 `rtl_cal` 与 `verilator` 满血预设直接照出了当前 Iter-1 RTL `2.91×–3.85×` 的真实提速矿脉（驱动 `OPT-I2-01..06` 优化闭环）。
 
 - **子问题目标**：建立一套防作弊、可证伪的 `CA vs. RTL` 科学标定流程，验证 `CA Model` 在未见过的真实 `.onnx → .npub` 编译产出的多尺寸网络及跨 SKU 双配置（`PHYS_K0=8` 与 `PHYS_K0=2`）上总周期误差全部 **`< 15%`**，并利用“实测 RTL vs 满血目标”的差值驱动下一代硬件与编译器 PPA 优化。
 - **精确 I/O**：输入 `CaSimResult` 与 Verilator `SimBackend`（或 KV260 `LinuxUioBackend`）采集的 `RtlPerfSnapshot`；输出 `CalibrationReport`（含 `< 15%` 准出结论、5 管道误差分解与优化工单）。
