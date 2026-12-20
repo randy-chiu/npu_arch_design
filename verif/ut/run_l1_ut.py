@@ -10,6 +10,7 @@ from typing import Optional
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 NPU_TOP_SV = REPO_ROOT / "rtl" / "soc_top" / "npu_top.sv"
+NPU_KV260_TOP_SV = REPO_ROOT / "rtl" / "soc_top" / "npu_kv260_top.sv"
 BRIDGE_HDR = REPO_ROOT / "sw" / "runtime" / "hal" / "npu_sim_bridge.h"
 
 RTL_SV_FILES = [
@@ -72,7 +73,7 @@ def build_l1_verilator(
     if async_axi_cdc:
         cmd.append("-GASYNC_AXI_CDC=1")
     if coverage:
-        cmd.extend(["--coverage-line", "--coverage-toggle"])
+        cmd.extend(["--coverage-line", "--coverage-branch", "--coverage-toggle"])
     cmd.extend(
         [
             "--x-initial",
@@ -127,6 +128,52 @@ def build_and_run_l1_verilator(
         cov_out_path.parent.mkdir(parents=True, exist_ok=True)
         cfg += f",cov={cov_out_path}"
     subprocess.run([str(exe), cfg], check=True, env=_env_with_homebrew())
+
+
+def build_kv260_top_smoke(*, coverage: bool = False) -> pathlib.Path:
+    tag = "kv260_top_cov" if coverage else "kv260_top"
+    build_dir = REPO_ROOT / "build" / f"verif_ut_{tag}"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    sv_list = [*RTL_SV_FILES, "rtl/soc_top/npu_kv260_top.sv"]
+    sv_paths = [str(REPO_ROOT / p) for p in sv_list if (REPO_ROOT / p).exists()]
+    cmd = [
+        "verilator",
+        "--cc",
+        "--exe",
+        "--build",
+        "-j",
+        "0",
+        "--top-module",
+        "npu_kv260_top",
+    ]
+    if coverage:
+        cmd.extend(["--coverage-line", "--coverage-branch", "--coverage-toggle"])
+    cmd.extend(
+        [
+            "--x-initial",
+            "unique",
+            "--x-assign",
+            "unique",
+            "-Wno-DECLFILENAME",
+            "-Wno-WIDTHEXPAND",
+            "-Wno-WIDTHTRUNC",
+            "-Wno-UNUSEDSIGNAL",
+            f"-I{REPO_ROOT / 'rtl' / 'include'}",
+            f"-I{REPO_ROOT / 'rtl' / 'common'}",
+            "--Mdir",
+            str(build_dir),
+            "-CFLAGS",
+            (
+                f"-std=c++17 -O2 "
+                f"-I{REPO_ROOT / 'sw' / 'runtime' / 'include'} "
+                f"-I{REPO_ROOT / 'verif' / 'ut' / 'common'}"
+            ),
+            str(REPO_ROOT / "verif" / "ut" / "kv260_top_smoke.cpp"),
+            *sv_paths,
+        ]
+    )
+    subprocess.run(cmd, check=True, env=_env_with_homebrew())
+    return build_dir / "Vnpu_kv260_top"
 
 
 class TestL1VerilatorUT(unittest.TestCase):
@@ -227,6 +274,15 @@ class TestL1VerilatorUT(unittest.TestCase):
                 f"cdc_stress=1,core_freq={core_f},axi_freq={axi_f},rand_reset=2,rand_seed={core_f * 997 + axi_f}"
             )
             subprocess.run([str(exe), cfg], check=True, env=_env_with_homebrew())
+
+    @unittest.skipUnless(
+        NPU_KV260_TOP_SV.exists() and NPU_TOP_SV.exists(),
+        "Requires rtl/soc_top/npu_kv260_top.sv and npu_top.sv",
+    )
+    def test_kv260_top_wrapper_smoke(self) -> None:
+        """End-to-end Verilator smoke on rtl/soc_top/npu_kv260_top.sv (ap_rst_n, 32b s_axil, 128b m_axi 48b addr, GEMM+PPU+TMA_ST, irq_out)."""
+        exe = build_kv260_top_smoke(coverage=False)
+        subprocess.run([str(exe)], check=True, env=_env_with_homebrew())
 
 
 if __name__ == "__main__":

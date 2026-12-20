@@ -85,6 +85,7 @@ def build_l2_runner(
     if exe.exists() and not force_rebuild:
         # Rebuild if C++ harness or RTL sources are newer than exe
         mtime_candidates = [
+            pathlib.Path(__file__).stat().st_mtime,
             (REPO_ROOT / "verif" / "ut" / "common" / "npu_sim_bridge.cpp").stat().st_mtime,
             (REPO_ROOT / "verif" / "core_isg" / "l2_runner.cpp").stat().st_mtime,
             *(
@@ -112,7 +113,7 @@ def build_l2_runner(
     if wdt_timeout_cyc is not None:
         cmd.append(f"-GWDT_TIMEOUT_CYC={wdt_timeout_cyc}")
     if coverage:
-        cmd.extend(["--coverage-line", "--coverage-toggle"])
+        cmd.extend(["--coverage-line", "--coverage-branch", "--coverage-toggle"])
     cmd.extend(
         [
             "--x-initial",

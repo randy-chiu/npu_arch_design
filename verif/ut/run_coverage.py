@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Verilator RTL Code Coverage Collector & Verification Sufficiency Scorecard.
 
-Compiles coverage-instrumented Verilator binaries (--coverage-line --coverage-toggle),
+Compiles coverage-instrumented Verilator binaries (--coverage-line --coverage-branch --coverage-toggle),
 runs:
-  1. L1 7-Module Boundary UT Suite (PHYS_K0=8, PHYS_K0=2, WDT_TIMEOUT_CYC=512)
+  1. L1 7-Module Boundary UT Suite (PHYS_K0=8, PHYS_K0=4, PHYS_K0=2, WDT_TIMEOUT_CYC=512, ASYNC_AXI_CDC)
   2. L2 Multi-Template ISG (Templates A/B/C/D, default 60 RTL seeds + 20 K0=2 seeds)
   3. 6/6 Hardware Fault Injection + P3 BARRIER + Post-Fault Soft-Reset Recovery (PV & RTL)
 
 Merges all .dat files via `verilator_coverage`, generates annotated SV sources via
 `verilator_coverage --annotate`, and prints the full Verification Sufficiency Scorecard:
-  - Per-.sv module Line Coverage % and Toggle Coverage % + Total
+  - Per-.sv module Line %, Branch %, and Toggle % + Total
   - 19/19 Iter-1 active ISA instruction RTL hit table
   - 6/6 Hardware Fault + Soft-Reset RTL hit table
 """
@@ -46,8 +46,8 @@ def _env() -> dict[str, str]:
 
 
 def parse_verilator_dat(dat_path: pathlib.Path) -> Dict[str, Dict[str, Tuple[int, int]]]:
-    """Parse Verilator merged.dat into per-file {line: (hit, total), toggle: (hit, total)}."""
-    # Map relative repo path -> {'line': [hit, total], 'toggle': [hit, total]}
+    """Parse Verilator merged.dat into per-file {line: (hit, total), branch: (hit, total), toggle: (hit, total)}."""
+    # Map relative repo path -> {'line': [hit, total], 'branch': [hit, total], 'toggle': [hit, total]}
     stats: Dict[str, Dict[str, List[int]]] = {}
     repo_str = str(REPO_ROOT.resolve())
 
@@ -75,6 +75,8 @@ def parse_verilator_dat(dat_path: pathlib.Path) -> Dict[str, Dict[str, Tuple[int
             cov_type = kv.get("t", "")
             if cov_type in ("line", "block"):
                 bucket = "line"
+            elif cov_type == "branch":
+                bucket = "branch"
             elif cov_type == "toggle":
                 bucket = "toggle"
             else:
@@ -98,7 +100,7 @@ def parse_verilator_dat(dat_path: pathlib.Path) -> Dict[str, Dict[str, Tuple[int
             if not rel.startswith("rtl/") or not rel.endswith(".sv"):
                 continue
 
-            rec = stats.setdefault(rel, {"line": [0, 0], "toggle": [0, 0]})
+            rec = stats.setdefault(rel, {"line": [0, 0], "branch": [0, 0], "toggle": [0, 0]})
             rec[bucket][1] += 1
             if count > 0:
                 rec[bucket][0] += 1
@@ -107,6 +109,7 @@ def parse_verilator_dat(dat_path: pathlib.Path) -> Dict[str, Dict[str, Tuple[int
     for rel, d in stats.items():
         out[rel] = {
             "line": (d["line"][0], d["line"][1]),
+            "branch": (d["branch"][0], d["branch"][1]),
             "toggle": (d["toggle"][0], d["toggle"][1]),
         }
     return out
@@ -245,32 +248,40 @@ def main() -> int:
     # -------------------------------------------------------------------------
     lines: List[str] = []
     lines.append("")
-    lines.append("=" * 88)
-    lines.append("  EDGE-AI NPU VERIFICATION SUFFICIENCY SCORECARD (Verilator --coverage-line --coverage-toggle)")
-    lines.append("=" * 88)
+    lines.append("=" * 116)
+    lines.append("  EDGE-AI NPU VERIFICATION SUFFICIENCY SCORECARD (Verilator --coverage-line --coverage-branch --coverage-toggle)")
+    lines.append("=" * 116)
     lines.append("")
-    lines.append("### 1. Per-Module Verilator RTL Code Coverage (Line & Toggle)")
-    lines.append(f"{'RTL Module (.sv)':<42} | {'Line Hit/Tot':>13} | {'Line %':>7} | {'Toggle Hit/Tot':>15} | {'Toggle %':>8}")
-    lines.append("-" * 88)
+    lines.append("### 1. Per-Module Verilator RTL Code Coverage (Line, Branch & Toggle)")
+    lines.append(
+        f"{'RTL Module (.sv)':<42} | {'Line Hit/Tot':>13} | {'Line %':>7} | "
+        f"{'Branch Hit/Tot':>14} | {'Branch %':>8} | {'Toggle Hit/Tot':>15} | {'Toggle %':>8}"
+    )
+    lines.append("-" * 116)
 
-    tot_l_hit = tot_l_all = tot_t_hit = tot_t_all = 0
+    tot_l_hit = tot_l_all = tot_b_hit = tot_b_all = tot_t_hit = tot_t_all = 0
     ordered_sv = [p for p in RTL_SV_FILES if p in cov_by_file] + [
         p for p in sorted(cov_by_file.keys()) if p not in RTL_SV_FILES
     ]
     for sv in ordered_sv:
         lh, lt = cov_by_file[sv]["line"]
+        bh, bt = cov_by_file[sv]["branch"]
         th, tt = cov_by_file[sv]["toggle"]
         tot_l_hit += lh
         tot_l_all += lt
+        tot_b_hit += bh
+        tot_b_all += bt
         tot_t_hit += th
         tot_t_all += tt
         lines.append(
-            f"{sv:<42} | {lh:>6}/{lt:<6} | {_pct(lh, lt):>7} | {th:>7}/{tt:<7} | {_pct(th, tt):>8}"
+            f"{sv:<42} | {lh:>6}/{lt:<6} | {_pct(lh, lt):>7} | "
+            f"{bh:>6}/{bt:<7} | {_pct(bh, bt):>8} | {th:>7}/{tt:<7} | {_pct(th, tt):>8}"
         )
-    lines.append("-" * 88)
+    lines.append("-" * 116)
     lines.append(
         f"{'TOTAL (All Compiled RTL Modules)':<42} | {tot_l_hit:>6}/{tot_l_all:<6} | "
-        f"{_pct(tot_l_hit, tot_l_all):>7} | {tot_t_hit:>7}/{tot_t_all:<7} | {_pct(tot_t_hit, tot_t_all):>8}"
+        f"{_pct(tot_l_hit, tot_l_all):>7} | {tot_b_hit:>6}/{tot_b_all:<7} | "
+        f"{_pct(tot_b_hit, tot_b_all):>8} | {tot_t_hit:>7}/{tot_t_all:<7} | {_pct(tot_t_hit, tot_t_all):>8}"
     )
 
     lines.append("")
@@ -337,13 +348,26 @@ def main() -> int:
         json.dumps(
             {
                 "coverage_by_file": {
-                    k: {"line_hit": v["line"][0], "line_total": v["line"][1], "toggle_hit": v["toggle"][0], "toggle_total": v["toggle"][1]}
+                    k: {
+                        "line_hit": v["line"][0],
+                        "line_total": v["line"][1],
+                        "line_pct": round(100.0 * v["line"][0] / v["line"][1], 2) if v["line"][1] else 0.0,
+                        "branch_hit": v["branch"][0],
+                        "branch_total": v["branch"][1],
+                        "branch_pct": round(100.0 * v["branch"][0] / v["branch"][1], 2) if v["branch"][1] else 0.0,
+                        "toggle_hit": v["toggle"][0],
+                        "toggle_total": v["toggle"][1],
+                        "toggle_pct": round(100.0 * v["toggle"][0] / v["toggle"][1], 2) if v["toggle"][1] else 0.0,
+                    }
                     for k, v in cov_by_file.items()
                 },
                 "totals": {
                     "line_hit": tot_l_hit,
                     "line_total": tot_l_all,
                     "line_pct": round(100.0 * tot_l_hit / tot_l_all, 2) if tot_l_all else 0.0,
+                    "branch_hit": tot_b_hit,
+                    "branch_total": tot_b_all,
+                    "branch_pct": round(100.0 * tot_b_hit / tot_b_all, 2) if tot_b_all else 0.0,
                     "toggle_hit": tot_t_hit,
                     "toggle_total": tot_t_all,
                     "toggle_pct": round(100.0 * tot_t_hit / tot_t_all, 2) if tot_t_all else 0.0,
