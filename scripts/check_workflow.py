@@ -416,6 +416,22 @@ def require(condition: bool, message: str, errors: list[str]) -> None:
         errors.append(message)
 
 
+def check_anti_patching_gate(modified_files: set[str], errors: list[str]) -> None:
+    """Enforce npu-design-doc v2.0: ban bolted-on '物理直觉导读 / 大白话定位' patch callouts in rewritten LLDs."""
+    banned_patch_re = re.compile(r"(?:^>\s*\*\*(?:大白话)?物理直觉导读|^\*\*大白话定位)", re.M)
+    for rel in sorted(modified_files):
+        p = ROOT / rel
+        if not p.is_file() or not is_lld_doc_name(p.name):
+            continue
+        txt = p.read_text(encoding="utf-8")
+        m = banned_patch_re.search(txt)
+        if m:
+            errors.append(
+                f"Anti-Patching Gate (npu-design-doc v2.0): '{rel}' contains bolted-on patch header {m.group(0)!r}. "
+                "Rewrite the chapter structure top-down from first principles instead of pasting a callout box on top of old prose."
+            )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Edge-AI NPU workflow, LLD & Worktree boundary gate.")
     parser.add_argument("--all-llds", action="store_true", help="Run Mermaid & LLD checks across all active LLDs.")
@@ -430,6 +446,7 @@ def main() -> int:
     check_seat_boundary_and_contracts(args.seat, args.base, args.allow_contract_sync, errors)
     files = changed_files()
     check_human_first_lld_quality(set(all_active_lld_docs()) | files, errors)
+    check_anti_patching_gate(diff_files_against(args.base) if args.base else files, errors)
     # Check Mermaid visual gates on modified LLD docs during isolated worktree edits, and across ALL LLDs once merged/clean (or with --all-llds)
     mermaid_targets = set(all_active_lld_docs()) if (not files or args.all_llds) else files
     check_mermaid_visual_gates(mermaid_targets, errors)

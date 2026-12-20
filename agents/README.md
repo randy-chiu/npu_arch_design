@@ -50,34 +50,13 @@
 | :---: | :--- | :--- | :--- |
 | **5.1** | 独立对抗审查 Agent（Red-Team） | [5.1_adversarial_reviewer.md](red_team/5.1_adversarial_reviewer.md) | 关键设计冻结、协议变更与迭代准出前的无偏见红队压力审查报告（`PASS / REVISE / BLOCK`） |
 
-## 六、 全员通用设计铁律与复盘驱动迭代机制
+## 六、 全员通用协作纪律（细则统一收敛至 5 大 v2.0 Skill）
 
-1. **人类可监控与可理解铁律**：全项目所有开发与验证活动必须处于人类工程师可监控、可理解、可审查的范围内。严禁写无文档黑盒脚本、严禁用绕过真实链路的临时捷径冒充完整实现，严禁在 `docs/project_plan.md` 未登记的情况下私自拆分执行阶段。
-2. **Human-First 先详设后编码铁律（人类工程师读完即能开发 · 严禁代码倾倒）**：
-   - 顶层总设计文档（`docs/*_master.md`）仅用于对齐宏观架构与模块边界（HLD），**绝不足以直接指导编码**；
-   - **独立席位独立文档（禁止大杂烩合班）**：凡职责分工中已明确拆分为多个席位或子系统的模块（例如编译器必须拆分为 **`3.2a` 前端与量化 / `3.2b` 调度与 L1 规划 / `3.2c` 代码生成与打包** 3 份独立详设，测试拆分为 `4.1–4.4` 独立详设，芯片按核心子模块清晰分层），**严禁把多个大子系统硬塞进同一份堆满函数签名的合并文档**。
-   - **强制三段式工程叙事结构**（每一份模块详设必须按此逻辑层层递进，先讲透道理再给蓝图）：
-     1. **① 目的、输入与输出边界**：本模块要解决什么核心工程问题？上游精确输入是什么（形态/不变量/约束）？向下游交付什么输出？明确哪些事不属于本模块（边界防越位）。
-     2. **② 业界实践与友商方案拆解**：业界一流同类系统（如 TVM Relay/TIR、MLIR/IREE、Arm Ethos-U Vela、TensorRT、昇腾 CANN、Gemmini/NVDLA、Linux DRM/accel 等）如何解决同类问题？有哪几种主流技术流派？各自在硬件适配、性能、复杂度、可维护性上的真实优缺点与适用前提是什么？（严禁只拿内部“要不要用 JSON 捷径”之类的稻草人充当方案对比！）
-     3. **③ 我方深度分析、设计结论与工程蓝图**：结合本项目 4T/20T 约束，给出“为什么选 A 而不是 B”的量化结论（Why before How），并配齐人类开发必需的 4 项工程视图：
-        - **架构图 / 数据流图 / 状态机流程图**（Mermaid 或 SVG，直观呈现控制流与数据流）；
-   - **设计文档“内容完备与图表表达”17 条硬标准（唯一细则真源见 [`.agents/skills/npu-design-doc/SKILL.md`](../.agents/skills/npu-design-doc/SKILL.md) v1.9，严禁在下游手册重复抄写造成漂移）**：摘要锚点——① 全目标先行 + 分阶段标注（Rule 0）；② 图下居中 `**图 X-Y：...**` + 表上 `**表 X-Y：...**`（Rule 1）；③ 流程图框内 ≤2 行 / ≤48 字（Rule 2）；④ 第一性原理数学 + 数值边界表（Rule 3）；⑤ 周期零黑盒溯源 + 片上复用审计（Rule 4）；⑥ 6 大对客模块客户指南（Rule 5）；⑦ 子问题同章闭环（Rule 6）；⑧ 具象内存实例（Rule 7）；⑨ 统一 `(M, K, N)`（Rule 8）；⑩ 反代码倾倒（单块 ≤25 行、整篇 ≤15%、零头文件样板、禁说教词，Rule 9）；⑪ HTML/Mermaid 11 零报错 + PPA 物理口径（Rule 10）；⑫ 方案可审查完备性 + 显式边界（Rule 11）；⑬ 硬件白盒 SVG + `###` 级对照 SVG 具体 ISA 逐站走查 + 物理流水/复位标注（Rule 12）；⑭ 软件逐算子/Pass 专章（Rule 13）；⑮ 纯净工程语态、测试日志归 `project_plan.md`（Rule 14）；⑯ 讲逻辑/流程/走查章节“先图后文”（Rule 15）；⑰ **自顶向下第一性原理递归拆解四步法（问题→竞分与环境异同→我方图解方案→递归拆分子问题，禁源码直译）+ 受众分层 + 张量/存储几何 SVG 图解**（Rule 16）。
-3. **各域头部总设文档即时归档铁律**：
-   - 每轮任意 Agent 的模块详设文档完成后，PM **必须第一时间**按归属域将其链接整理进对应的顶层总设文档（`1.x → docs/architecture_rationale_4t_20t.md`、`2.1/2.2 → docs/chip_design_master.md`、`2.3 → docs/fpga_bringup.md`、`3.x → docs/software_design_master.md`、`4.x → docs/test_design_master.md`），并确保 `scripts/render_docs_html.py` 将其纳入离线 HTML 渲染，让人类从原有顶栏几大头部入口进入即可直达各自模块的全部详设（`scripts/check_workflow.py` 按域强校验，漏登直接报 FAIL）。
-4. **分级决策升级链（团队 Agent → PM → 人类，绝不擅自作主）**：
-   - **团队 Agent → PM**：任何团队 Agent 在做**概要方向性设计（HLD）或编码级详细设计（LLD）**时，凡遇到方向、边界或取舍拿不准的地方，**应停下来摆清备选方案与卡点，主动咨询 PM**；
-   - **PM → 人类（用户）**：PM 能依据已冻结基线与 SSOT 明确裁决的，当场回复并登记台账；**若 PM 也拿不准（涉及方向性策略、跨团队边界或架构/范围取舍），必须停下来请人类（用户）拍板**，严禁任何人擅自拍脑袋定调。
-5. **绝对禁止 PM 一人包办与多 Agent Worktree 物理隔离**：
-   - **PM（0.1）只做调度、咨询对齐、门禁验收、分支合入与复盘**，绝对禁止越位代写任何业务模块 LLD/MAS 或代码（`arch/`、`rtl/`、`fpga/`、`sw/`、`verif/`），也绝对禁止同一上下文自写自审冒充 `5.1 独立红队`；
-   - 业务团队须在 **Google Antigravity（New Worktree Mode）** 下独立会话、独立分支并行作业并严守目录边界（`verif/` 盲写防同源共错、`red-team` 只读审查）；若遇环境权限限制无法派独立 Agent，PM 必须立刻停下汇报用户。
-6. **量化复盘、分模块 LOC 统计与手册进化闭环**：
-   - 每轮迭代结束由 PM 主持复盘，强制交付 `python3 scripts/count_loc.py --arch --svg` 三层代码/文档行数统计与架构分布图、投入还原图、问题剖析与团队对比，并把暴露短板的席位直接修订进对应 `agents/<team>/<role>.md` 在下轮开头核销。
-7. **验证充分度量化门禁铁律（反“冒烟全绿即充分”与反“只测 PV 漏测 RTL” · P0 红线）**：
-   - **为什么立此铁律（Iter-1 根因复盘）**：Iter-1 首轮收口虽跑绿 `103/103` 用例，但复查暴露四大验证失察——① L2 ISG 仅用单一模板且 RTL 只跑 20 seeds，对 `VEC_*`、`TMA_COPY_L1`、2–4 级嵌套循环、L1 `pp_xor` 乒乓与多管道真正并发重叠覆盖为 0%；② 4 类硬件异常注入仅测了 `PVModel` 未打到 RTL；③ L1 UT 只是顶层 5 段冒烟而非 7 模块独立边界单测；④ 未开启 Verilator 覆盖率采集导致 Line/Toggle 覆盖率处于黑盒状态。**根因在于门禁只验“通过率 = 100%”，未验“用例覆盖面是否穷尽当轮硬件/软件特性”。**
-   - **强制四项充分度签核门禁（由 `4.1–4.4` 自产、`5.1 红队` 审计、`0.1 PM` 卡口，缺一直接 `BLOCK`）**：
-     1. **RTL 代码覆盖率必须实测上墙**：每次芯片 DV 回归必须跑 Verilator `--coverage-line --coverage-toggle` + `verilator_coverage --annotate`，产出可读覆盖率报告（Iter-1/2A 基线实测上墙并持续拉升，G3 流片门禁强制 Line ≥ 95% / Toggle ≥ 90% / FSM 100%）；
-     2. **当轮活性 ISA 与微架构特性 RTL 命中率 = 100%**：L2 ISG 必须采用多模板生成器，实测证明当轮实现的所有 ISA 指令、嵌套循环（含 `reset_on_exit` / `cnt==0`）、L1 `pp_xor` 乒乓、多管道并发重叠、非对齐尾块均真实在 **Verilator RTL** 上命中并由 SCB 逐字节比对；
-     3. **硬件异常/负面注入严禁“PV-Only”**：所有硬件异常码（`ILLEGAL_INSN / L1_OOB / EVENT_OVF / LOOP_STACK_ERR / AXI_BUS_ERR / WDT_TIMEOUT`）与软复位恢复必须同时在 **PV 与 Verilator RTL** 实测命中且双端一致，仅测 PV 一律判 `P0 / BLOCK`；
-     4. **各团队权责清晰**：Dev 团队（`2.x / 3.x`）负责模块级自测与断言，QA 团队（`4.1–4.4`）负责独立盲写系统/随机/负面/覆盖率回归，严禁拿顶层 Happy-Path 冒烟冒充全模块边界单测。
-8. **Worktree 自动化边界与冻结契约漂移门禁（G1/G2）**：
-   - 任何业务 Worktree 合入 `main` 前，必须通过 `python3 scripts/check_workflow.py --seat <seat> --base main` 自动校验零目录越界；凡触碰跨团队冻结契约文件（`arch/configs/*.jsonc`、`rtl/common/npu_p1_pkg.sv`、`sw/runtime/include/npu_hal.h`、`sw/runtime/hal/npu_sim_bridge.h`、`sw/compiler/ir/{schedule_ir,npub_format}.py`），脚本强制报 `CONTRACT_TOUCHED` 预警并要求按 `docs/project_plan.md` 表 2-1 完成四方联动后方可放行。
+1. **人类可监控与可理解铁律**：全项目所有开发、设计与验证活动必须处于人类工程师可监控、可审查的范围内，严禁黑盒脚本、绕路捷径或私自拆分未登记阶段。
+2. **先详设、后编码（唯一细则见 [`.agents/skills/npu-design-doc/SKILL.md`](../.agents/skills/npu-design-doc/SKILL.md) v2.0）**：
+   - 顶层总设（`docs/*_master.md`）仅对齐宏观边界，绝不足以指导编码；凡拆分多席位的子系统（`2.1a/b/c`、`3.2a/b/c`、`4.1–4.4`）必须独立落盘详设；
+   - 所有详设强制执行 **自顶向下第一性原理递归四步法（Level 0 → Level 1 → Level 2）**、先图后文、Coding-Ready 完备性与反代码倾倒；**严禁保留旧代码流水账骨架并在段首贴“物理直觉导读”膏药修补**。
+3. **各域头部总设即时归档**：每轮模块详设完成后，PM 第一时间将其链接归档进所属顶层总设入口表并纳入离线 HTML 渲染（`scripts/check_workflow.py` 强制校验）。
+4. **分级决策升级链（Agent → PM → 人类）**：凡涉及算法选型、用户可配置开关、架构边界或关键取舍拿不准的，Agent 必先问 PM，PM 无冻结基线必整理备选方案请人类拍板，严禁擅自写死。
+5. **角色物理隔离与 Worktree 并行**：PM（`0.1`）仅做治理、调度、门禁与复盘，绝不代写业务代码/LLD 或自扮红队；业务团队在独立 Worktree 并行并严守目录白名单；红队（`5.1`）严格只读。
+6. **盲测验证充分度与 Worktree 契约门禁**：验证充分度计分卡、反“冒烟全绿 / PV-Only”及红队八维否决唯一细则见 [`.agents/skills/npu-verif-redteam-qa/SKILL.md`](../.agents/skills/npu-verif-redteam-qa/SKILL.md) v2.0；任何分支合入前必过 `scripts/check_workflow.py --seat <seat> --base main`（含目录越界与冻结契约表 2-1/2-2 联动检查）；每轮迭代结束由 PM 运行 `scripts/count_loc.py --arch --svg` 完成复盘并迭代手册。

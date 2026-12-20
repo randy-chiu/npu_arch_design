@@ -1,6 +1,6 @@
-# Edge-AI NPU 设计文档总索引（全仓唯一总入口 · v1.9）
+# Edge-AI NPU 设计文档总索引（全仓唯一总入口 · v2.0）
 
-本目录是人类工程师与全部 AI Agent 浏览项目文档的**唯一总入口**（早期 Phase-0 / v0 原型文档已只读归档至 [`../archive/v0_legacy/docs/`](../archive/v0_legacy/docs/)）。按 `AGENTS.md` v1.6 与仓库级 Skill [`.agents/skills/npu-design-doc/SKILL.md`](../.agents/skills/npu-design-doc/SKILL.md)（v1.9 · 17 条硬规则）铁律，**全仓所有席位的模块级详细设计文档（LLD / MAS / 校准报告）均按独立席位分篇落盘、100% 遵循自顶向下第一性原理四步法（Rule 16）与图解先行（Rule 15）工业级标准**，并同步归档至所属域总设入口与 `scripts/render_docs_html.py` 离线 HTML 站点。
+本目录是人类工程师与全部 AI Agent 浏览项目文档的**唯一总入口**（早期 Phase-0 / v0 原型文档已只读归档至 [`../archive/v0_legacy/docs/`](../archive/v0_legacy/docs/)）。按 `AGENTS.md` v2.0 与仓库级 Skill [`.agents/skills/npu-design-doc/SKILL.md`](../.agents/skills/npu-design-doc/SKILL.md)（v2.0 · 自顶向下第一性原理递归四步法）铁律，全仓模块详设分批向 v2.0 架构推倒重构，并同步归档至所属域总设入口与 `scripts/render_docs_html.py` 离线 HTML 站点。
 
 ## 一、 顶层主干设计文档（按因果阅读顺序）
 
@@ -48,6 +48,6 @@
 - [芯片参数化规格指南](chip_parameterized_spec.md)（Little's Law 队列深度与 4T/20T/KV260 参数化公式）
 - [硬件 SSOT 配置说明](../arch/configs/README.md)（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc` 单一真源）
 - [附录：专业术语表](glossary.md)（全站 HTML 自动悬停释义与跳转锚点）
-- [仓库级 AI Agent 总纪律（AGENTS.md v1.6）](../AGENTS.md)
-- **5 大全生命周期领域 Skill**：[设计文档 v1.9](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件与编译器](../.agents/skills/npu-sw-compiler-runtime/SKILL.md) · [独立盲测与红队](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
+- [仓库级 AI Agent 总纪律（AGENTS.md v2.0）](../AGENTS.md)
+- **5 大全生命周期领域 Skill（v2.0 统一去重版）**：[设计文档 v2.0](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.0](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v2.0](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件与编译器 v2.0](../.agents/skills/npu-sw-compiler-runtime/SKILL.md) · [独立盲测与红队 v2.0](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
 - [团队角色工作手册索引（agents/README.md）](../agents/README.md)（18 份岗位级 Playbook）
