@@ -27,10 +27,9 @@
 4. **单一真源（SSOT）**：39 条 ISA、CSR、SKU 参数与 `.npub` Schema 仅维护在 `arch/configs/` 与冻结契约目录并自动派生，严禁各层硬编码魔数。
 5. **Dev / QA 盲测并行与双轨不插队**：`4.1–4.4` 仅凭冻结契约在 `verif/` 盲测并交付四维充分度计分卡（严禁以“冒烟全绿”替代充分度）；Dev 团队在各自目录自测并修复缺陷；架构雷达提案仅在 `Iter Gate` 统一评审。
 6. **顶层总设即时归档**：每轮任意模块详设落盘后，PM 第一时间将其链接归档进所属顶层总设入口表（`architecture_rationale_4t_20t.md` / `chip_design_master.md` / `fpga_bringup.md` / `software_design_master.md` / `test_design_master.md`）并纳入离线 HTML 渲染。
-7. **完结必过四门禁**：
+7. **完结必过一键全仓回归与四门禁（严禁未实跑即更新 `project_plan.md` 全绿台账）**：
    ```bash
-   python3 scripts/audit_svgs.py
-   python3 scripts/render_docs_html.py
-   python3 scripts/check_workflow.py --all-llds   # 业务分支合入前另跑 --seat <seat> --base main
-   python3 scripts/audit_rtl_depth.py             # 凡改动 rtl/ 必跑 Yosys ltp 与 0 Replacing memory
+   python3 scripts/run_all_tests.py               # 唯一一键全仓回归入口（产出 build/regression_summary.txt 签核证据，0 FAIL / 0 SKIP）
+   python3 scripts/check_workflow.py --seat <seat> --base main   # 业务分支合入前另跑目录越界与契约检查
    ```
+   - 任何席位（含 PM）**严禁**仅凭局部单测全绿即更新 `docs/project_plan.md` 全栈验收台账；`5.1` 独立红队签核代码或门禁变更前必须亲自实跑 `python3 scripts/run_all_tests.py` 并核验 `rc=0`。

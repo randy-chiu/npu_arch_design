@@ -303,30 +303,79 @@ _MERMAID_CAPTION_RE = re.compile(
 )
 
 
-_SVG_IMG_RE = re.compile(r"^!\[[^\]]*\]\([^)]+\.svg\)\s*$")
+_SVG_IMG_RE = re.compile(r"^!\[([^\]]*)\]\([^)]+\.svg\)\s*$")
+_TABLE_CAPTION_RE = re.compile(
+    r"^(?:<p[^>]*>\s*)?(?:<strong>|\*\*|\*)?表\s*[0-9A-Za-z]+[-–—.][0-9A-Za-z]+\s*[：:.\s]"
+)
+_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*\|")
+
+
+def is_master_doc_path(rel: str) -> bool:
+    """Return True for top-level design docs under docs/*.md (excluding pure index/glossary files)."""
+    p = Path(rel)
+    return (
+        len(p.parts) == 2
+        and p.parts[0] == "docs"
+        and p.suffix == ".md"
+        and p.name not in {"README.md", "glossary.md"}
+    )
+
+
+def check_table_caption_gate(modified_files: set[str], errors: list[str]) -> None:
+    """Enforce npu-design-doc v2.1: every Markdown pipe table in changed LLD & docs/*.md files must have a '**表 X-Y：...**' caption directly above."""
+    for rel in sorted(modified_files):
+        p = ROOT / rel
+        if not p.is_file():
+            continue
+        if not (is_lld_doc_name(p.name) or is_master_doc_path(rel)):
+            continue
+        lines = p.read_text(encoding="utf-8").splitlines()
+        in_code = False
+        for i, ln in enumerate(lines):
+            if ln.strip().startswith("```"):
+                in_code = not in_code
+                continue
+            if in_code:
+                continue
+            if _TABLE_SEP_RE.match(ln) and i > 0 and "|" in lines[i - 1]:
+                # Avoid false match on horizontal rules or non-table lines
+                header_ln = lines[i - 1].strip()
+                if not header_ln or header_ln.startswith(">"):
+                    continue
+                j = i - 2
+                while j >= 0 and not lines[j].strip():
+                    j -= 1
+                prev = lines[j].strip() if j >= 0 else ""
+                if not _TABLE_CAPTION_RE.match(prev):
+                    errors.append(
+                        f"Table Caption Gate (npu-design-doc v2.1): '{rel}:{i}' Markdown table is missing "
+                        "a '**表 X-Y：...**' caption immediately above it."
+                    )
 
 
 def check_mermaid_visual_gates(targets: set[str], errors: list[str]) -> None:
-    """Enforce npu-design-doc v2.0: centered '图 X-Y：...' captions on Mermaid & SVG figures, Mermaid 11 syntax, & crisp <=2-line/<=48-char flowchart boxes."""
+    """Enforce npu-design-doc v2.1: centered '图 X-Y：...' captions on Mermaid & SVG figures, Mermaid 11 syntax, & crisp <=2-line/<=48-char flowchart boxes."""
     for rel in sorted(targets):
         p = ROOT / rel
-        if not p.is_file() or not is_lld_doc_name(p.name):
+        if not p.is_file() or not (is_lld_doc_name(p.name) or is_master_doc_path(rel)):
             continue
         lines = p.read_text(encoding="utf-8").splitlines()
         n = len(lines)
         i = 0
         while i < n:
             s = lines[i].strip()
-            if _SVG_IMG_RE.match(s):
+            m_svg = _SVG_IMG_RE.match(s)
+            if m_svg:
                 svg_ln = i + 1
+                alt_txt = m_svg.group(1).strip()
                 j = i + 1
                 while j < n and not lines[j].strip():
                     j += 1
                 nxt = lines[j].strip() if j < n else ""
-                if not _MERMAID_CAPTION_RE.match(nxt):
+                if not (_MERMAID_CAPTION_RE.match(alt_txt) or _MERMAID_CAPTION_RE.match(nxt)):
                     errors.append(
-                        f"SVG Caption Gate (npu-design-doc v2.0): '{rel}:{svg_ln}' SVG figure is missing "
-                        "a '**图 X-Y：...**' caption immediately below it."
+                        f"SVG Caption Gate (npu-design-doc v2.1): '{rel}:{svg_ln}' SVG figure is missing "
+                        "a '图 X-Y：...' caption (either in alt text or '**图 X-Y：...**' immediately below)."
                     )
                 i += 1
                 continue
@@ -463,8 +512,9 @@ def main() -> int:
     files = diff_files_against(args.base) if args.base else changed_files()
     check_human_first_lld_quality(set(all_active_lld_docs()) | files, errors)
     check_anti_patching_gate(files, errors)
-    # Check Mermaid & SVG visual gates on modified LLD docs during isolated worktree edits, and across ALL LLDs once merged/clean (or with --all-llds)
-    mermaid_targets = set(all_active_lld_docs()) if (not files or args.all_llds) else files
+    check_table_caption_gate(files, errors)
+    # Check Mermaid & SVG visual gates on modified LLD & docs/*.md files, and across ALL LLDs once merged/clean (or with --all-llds)
+    mermaid_targets = (set(all_active_lld_docs()) | files) if (not files or args.all_llds) else files
     check_mermaid_visual_gates(mermaid_targets, errors)
 
     if not files:

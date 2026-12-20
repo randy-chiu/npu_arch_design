@@ -52,4 +52,4 @@ description: >-
 ## 三、工作方式与完结门禁（Workflow & Done Gate）
 
 1. **QA 交付**：提交测试源码 + 量化计分卡（覆盖率/ISA 命中/故障双端/边界单测）+ 同步更新归属 `verif/docs/4.x_*.md`，通过 `scripts/check_workflow.py --seat <4.x> --base main`。
-2. **红队交付**：逐行直读改动文件与门禁实跑输出，输出按 `P0 / P1 / P2` 分级且带精确文件路径与行号的审查结论，不修改任何文件。
+2. **红队交付**：逐行直读改动文件，凡涉及代码、测试或门禁变更**必须亲自实跑唯一一键全仓回归 `python3 scripts/run_all_tests.py`** 并核验 `rc=0`、0 FAIL / 0 SKIP 及 `build/regression_summary.txt` 与 `docs/project_plan.md` 台账一致（严禁仅凭局部单测或下游口头汇报放行），输出按 `P0 / P1 / P2` 分级且带精确文件路径与行号的审查结论，不修改任何文件。
