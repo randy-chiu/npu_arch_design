@@ -7,18 +7,20 @@ description: >-
   or sw/runtime/.
 ---
 
-# Edge-AI NPU 全生命周期算子库、编译器与 Host Runtime 工程规范（v1.1）
+# Edge-AI NPU 全生命周期算子库、编译器与 Host Runtime 工程规范（v1.2）
 
 本 Skill 面向 `3.1 / 3.2a / 3.2b / 3.2c / 3.3` 软件全栈团队，锚定项目**最终目标**：支持视觉 CNN（YOLOv8s）/ ViT 与 3B–10B 端侧 LLM（Qwen2.5-3B/10B）的一键编译、高 MFU 调度、Gen-2 20T 多核切分、安全多进程 Runtime 与 `llama.cpp` / ONNX Runtime EP / vLLM / Linux `drivers/accel/` 商用演进。
 
 ---
 
-## 一、 全栈分层解耦、强类型契约与防量化崩塌红线
+## 一、 类比 `GCC/ld ↔ libc` 的全栈解耦、5 项白盒算子契约与两档策略池
 
-1. **严格单向依赖与强类型 `TileSpec` 演进**：
-   - 单向流：`3.2a（前端/量化）→ GraphIR → 3.2b（调度/L1）→ ScheduleIR / TileSpec → 3.1（微核模板）→ 3.2c（同步/CSR/SSOT 编码/.npub）→ 3.3（Host Runtime/HAL）`；
-   - **禁止无类型逃生舱耦合**：新增复杂算子族（Conv2D Im2Col / DWConv / FlashAttention / RoPE / RMSNorm / SwiGLU / W4A8）时，禁止塞入无类型 `TileSpec.extra`，必须冻结版本化强类型子结构并纳入 `TileSpec.validate()`；
-   - **全片片上资源分区契约**：除 L1 与双 Bank `ACC` 外，显式锁死 `SCALAR_RF (S0..S255)` 分区（Runtime Control Slot / 编译器循环槽 / Kernel 暂存槽隔离）与 8-Bank `LUT_SRAM` 归属（`3.2b` 分配、`3.2c` 校验 `TMA_LOAD_2D` 写后事件同步再 `VEC_SFU` 读）。
+1. **终局职责边界（`DEC-I2-KRN-SCHED-BOUNDARY` 已拍板定型）**：
+   - **`3.2a` 前端（通用规范化/量化 + 30% 可插拔 Macro-Pattern）**：通用硬件 `PPU` 尾融合（吃硬件能力表）与数学重写级宏融合插件库（`FlashAttn / RMSNorm / RoPE / SwiGLU`）严格分家，保证业界新架构增量挂载不污染底座；
+   - **`3.2b` 全局规划器（70% 固定通用算法底座 · 6 维全局优化）**：统筹 ① 片上 L1/L2 驻留与跨层条带级联（基于片上 SRAM vs DDR >16× 带宽 / >20× 能耗剪刀差）；② 上下游 Layout 协同消转置；③ 跨算子流水重叠与 Gen-2 TP4/DP4 多核切分；④ 全片非 L1 稀缺资源（`ACC / LUT_SRAM / SCALAR_RF / 4-BG`）统筹；⑤ 片外 DDR Workspace 生命周期复用；⑥ 全局 DP 策略择优（未命中特化策略自动降级 Tier-1 保底）；
+   - **`3.1` 两档算子策略库（5 项白盒契约 API · 严禁往 `TileSpec` 无限堆布尔开关）**：每个算子/宏算子自包含注册为 `OpFamily`，对外暴露 **5 项白盒契约**（① 几何依赖与 `Online Reduction` 1-Pass/2-Pass 属性；② 支持 Layout/Dtype 与权重打包回调；③ `ACC/LUT/AGU/SRF` 非 L1 资源清单；④ `query_tactics(env)` 含 L1/DDR/5 管道细分耗时报价；⑤ PPU 吸附与多核切分声明），内部提供 **Tier-1 通用任意 Shape 保底策略**（100% 算对、归约算子内置 2-Pass Online 永不 OOM、天然兜底动态 Shape）+ **Tier-2 热点 Shape 极致特化策略池**（性能优先不强求代码复用，含 `FlashAttention-2` 等专家超级核，每策略必配几何图与独立盲测）；
+   - **`3.2c` 后端静态链接器（100% 固定通用底座 · 类比 `ld`）**：接收各算子吐出的符号指令段（`KernelSegment`），统一完成物理地址重定位、跨算子事件缝合（`EVT[6..14]` 与块内 `EVT[0..5]` 正交）、跨层 Shadow CSR 优化、形式化 0 死锁/0 溢出证明与 `.npub` 打包；
+   - **硬件→软件耦合与爆炸半径治理**：凡依赖硬件微架构假设（`PPU` 级序、4-BG、6D 分形、Event/Loop 槽数）的软件逻辑，必须对照 `docs/project_plan.md` 表 2-2（HW→SW Blast Radius Matrix）明确标注 L0/L1/L2 耦合等级，优先通过 `arch/configs/` SSOT 隔离为 L0。
 2. **全目标混合精度、量化防崩塌与无环 CPU Fallback**：
    - `GraphIR` 全目标承载 `INT8 / UINT8 / W4A8 / FP16 / BF16 / FP32` 混合精度与域边界量化/反量化；
    - 量化粒度、对称性、校准算法（`minmax / percentile / mse`）与 QAT 均通过 `npuc` CLI 开放可配，**严禁未经 PM/人类拍板写死单一算法**；

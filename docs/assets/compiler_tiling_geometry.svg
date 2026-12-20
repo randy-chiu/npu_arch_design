@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 680" width="1240" height="680">
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#475569"/>
+  </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#2563EB"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#DC2626"/>
+  </marker>
+</defs>
+<rect x="0" y="0" width="1240" height="680" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+<rect x="20" y="16" width="1200" height="56" rx="10" fill="#0F172A" stroke="#0F172A" stroke-width="1.6"/>
+<text x="620" y="42" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="18" font-weight="bold" fill="#FFFFFF" text-anchor="middle">矩阵乘张量切分几何（切 M / N / K 物理代价对比）与四级片上存储搬运阶梯</text>
+<text x="620" y="62" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="normal" fill="#CBD5E1" text-anchor="middle">A[M, K] × B[K, N] = C[M, N]  ·  物理第一性原理：片上 L1 (512 B/cyc, ~1 pJ/B) vs 片外 DDR (32 B/cyc, ~20 pJ/B)</text>
+<rect x="24" y="88" width="384" height="286" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.6"/>
+<rect x="24" y="88" width="384" height="34" rx="10" fill="#DBEAFE" stroke="#93C5FD" stroke-width="1.6"/>
+<text x="216" y="110" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="14" font-weight="bold" fill="#1E40AF" text-anchor="middle">① 沿 N 维切列（A-Stationary · 左矩阵常驻）</text>
+<rect x="46" y="152" width="84" height="56" rx="4" fill="#BFDBFE" stroke="#2563EB" stroke-width="2.0"/>
+<text x="88" y="178" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#1E3A8A" text-anchor="middle">A [Mt, K]</text>
+<text x="88" y="196" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1D4ED8" text-anchor="middle">常驻 BG0!</text>
+<text x="144" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="bold" fill="#334155" text-anchor="middle">×</text>
+<rect x="160" y="138" width="25" height="84" rx="3" fill="#FDE68A" stroke="#D97706" stroke-width="1.4"/>
+<text x="172.5" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#92400E" text-anchor="middle">B0</text>
+<rect x="188" y="138" width="25" height="84" rx="3" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.4"/>
+<text x="200.5" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#92400E" text-anchor="middle">B1</text>
+<rect x="216" y="138" width="25" height="84" rx="3" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.4"/>
+<text x="228.5" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#92400E" text-anchor="middle">B2</text>
+<rect x="244" y="138" width="25" height="84" rx="3" fill="#FEF3C7" stroke="#F59E0B" stroke-width="1.4"/>
+<text x="256.5" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#92400E" text-anchor="middle">B3</text>
+<text x="216" y="238" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#92400E" text-anchor="middle">B [K, Nt] 依次换入 BG1</text>
+<text x="285" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="bold" fill="#334155" text-anchor="middle">=</text>
+<rect x="300" y="152" width="20" height="56" rx="3" fill="#BBF7D0" stroke="#16A34A" stroke-width="1.3"/>
+<text x="310" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#166534" text-anchor="middle">C0</text>
+<rect x="323" y="152" width="20" height="56" rx="3" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.3"/>
+<text x="333" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#166534" text-anchor="middle">C1</text>
+<rect x="346" y="152" width="20" height="56" rx="3" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.3"/>
+<text x="356" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#166534" text-anchor="middle">C2</text>
+<rect x="369" y="152" width="20" height="56" rx="3" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.3"/>
+<text x="379" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#166534" text-anchor="middle">C3</text>
+<text x="346" y="224" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#166534" text-anchor="middle">C 独立直写 ACC</text>
+<rect x="40" y="260" width="352" height="98" rx="8" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="54" y="282" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#1E3A8A" text-anchor="start">• 适用场景：激活小、权重宽（M 小 N 大）</text>
+<text x="54" y="304" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="normal" fill="#1E293B" text-anchor="start">• 核心红利：A 搬 1 次常驻 L1，后续 n_idx 免重搬</text>
+<text x="54" y="326" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#15803D" text-anchor="start">• 硬件代价：无 ACC 读改写（acc_en = 0 直写）</text>
+<text x="54" y="346" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#64748B" text-anchor="start">• 切太细风险：每块多交 16 拍 AXI 突发起步费</text>
+<rect x="428" y="88" width="384" height="286" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.6"/>
+<rect x="428" y="88" width="384" height="34" rx="10" fill="#FEF3C7" stroke="#FCD34D" stroke-width="1.6"/>
+<text x="620" y="110" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="14" font-weight="bold" fill="#92400E" text-anchor="middle">② 沿 M 维切行（B-Stationary · 权重常驻）</text>
+<rect x="448" y="136" width="82" height="19" rx="3" fill="#BFDBFE" stroke="#2563EB" stroke-width="1.3"/>
+<text x="489" y="149" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#1E3A8A" text-anchor="middle">A0 [Mt, K]</text>
+<rect x="448" y="158" width="82" height="19" rx="3" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.3"/>
+<text x="489" y="171" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E3A8A" text-anchor="middle">A1 [Mt, K]</text>
+<rect x="448" y="180" width="82" height="19" rx="3" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.3"/>
+<text x="489" y="193" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E3A8A" text-anchor="middle">A2 [Mt, K]</text>
+<rect x="448" y="202" width="82" height="19" rx="3" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.3"/>
+<text x="489" y="215" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E3A8A" text-anchor="middle">A3 [Mt, K]</text>
+<text x="489" y="240" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#1D4ED8" text-anchor="middle">A 依次换入 BG0</text>
+<text x="544" y="182" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="bold" fill="#334155" text-anchor="middle">×</text>
+<rect x="560" y="140" width="86" height="82" rx="4" fill="#FDE68A" stroke="#D97706" stroke-width="2.0"/>
+<text x="603" y="174" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#92400E" text-anchor="middle">B [K, Nt]</text>
+<text x="603" y="194" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#B45309" text-anchor="middle">常驻 BG1!</text>
+<text x="603" y="212" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#92400E" text-anchor="middle">+Bias/Scale常驻</text>
+<text x="662" y="182" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="bold" fill="#334155" text-anchor="middle">=</text>
+<rect x="680" y="136" width="86" height="19" rx="3" fill="#BBF7D0" stroke="#16A34A" stroke-width="1.3"/>
+<text x="723" y="149" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#166534" text-anchor="middle">C0 [Mt, Nt]</text>
+<rect x="680" y="158" width="86" height="19" rx="3" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.3"/>
+<text x="723" y="171" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#166534" text-anchor="middle">C1 [Mt, Nt]</text>
+<rect x="680" y="180" width="86" height="19" rx="3" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.3"/>
+<text x="723" y="193" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#166534" text-anchor="middle">C2 [Mt, Nt]</text>
+<rect x="680" y="202" width="86" height="19" rx="3" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.3"/>
+<text x="723" y="215" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#166534" text-anchor="middle">C3 [Mt, Nt]</text>
+<text x="723" y="240" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#166534" text-anchor="middle">C 独立直写 ACC</text>
+<rect x="444" y="260" width="352" height="98" rx="8" fill="#FFFBEB" stroke="#FCD34D" stroke-width="1.2"/>
+<text x="458" y="282" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#92400E" text-anchor="start">• 适用场景：大 Batch / 高分辨率特征（M 大 N 小）</text>
+<text x="458" y="304" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="normal" fill="#1E293B" text-anchor="start">• 核心红利：大权重 B 与 Bias/Scale 搬 1 次常驻 L1</text>
+<text x="458" y="326" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#B45309" text-anchor="start">• 实测收益：256×512×256 DDR 读流量直降 -62.4%</text>
+<text x="458" y="346" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#15803D" text-anchor="start">• 硬件代价：同样无 ACC 读改写（acc_en = 0 直写）</text>
+<rect x="832" y="88" width="384" height="286" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.6"/>
+<rect x="832" y="88" width="384" height="34" rx="10" fill="#FEE2E2" stroke="#FCA5A5" stroke-width="1.6"/>
+<text x="1024" y="110" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="14" font-weight="bold" fill="#991B1B" text-anchor="middle">③ 沿 K 维切内积（半成品累加 · 需双缓冲）</text>
+<rect x="852" y="152" width="40" height="56" rx="3" fill="#FCA5A5" stroke="#DC2626" stroke-width="1.4"/>
+<text x="872" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#7F1D1D" text-anchor="middle">Ak0</text>
+<rect x="896" y="152" width="40" height="56" rx="3" fill="#FECACA" stroke="#DC2626" stroke-width="1.4"/>
+<text x="916" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#7F1D1D" text-anchor="middle">Ak1</text>
+<text x="894" y="224" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#991B1B" text-anchor="middle">A 按 K 切 Ping/Pong</text>
+<text x="952" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="bold" fill="#334155" text-anchor="middle">×</text>
+<rect x="968" y="140" width="76" height="38" rx="3" fill="#FCA5A5" stroke="#DC2626" stroke-width="1.4"/>
+<text x="1006" y="163" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#7F1D1D" text-anchor="middle">Bk0</text>
+<rect x="968" y="182" width="76" height="38" rx="3" fill="#FECACA" stroke="#DC2626" stroke-width="1.4"/>
+<text x="1006" y="205" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#7F1D1D" text-anchor="middle">Bk1</text>
+<text x="1006" y="238" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#991B1B" text-anchor="middle">B 按 K 切 Ping/Pong</text>
+<text x="1062" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="bold" fill="#334155" text-anchor="middle">=</text>
+<rect x="1080" y="152" width="112" height="56" rx="4" fill="#FEF2F2" stroke="#DC2626" stroke-width="2.0"/>
+<text x="1136" y="175" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#991B1B" text-anchor="middle">C += Ak1 × Bk1</text>
+<text x="1136" y="195" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#DC2626" text-anchor="middle">ACC 读旧+累加+写回</text>
+<rect x="848" y="260" width="352" height="98" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
+<text x="862" y="282" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#991B1B" text-anchor="start">• 适用场景：整条 K 维装不下 L1（大 K 矩阵）</text>
+<text x="862" y="304" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="normal" fill="#1E293B" text-anchor="start">• 双缓冲掩盖：算 Ak0×Bk0 时 TMA 后台预搬 Ak1/Bk1</text>
+<text x="862" y="326" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#DC2626" text-anchor="start">• 硬件惩罚：次块 acc_en=1 触发 35 拍单口 ACC 读改写</text>
+<text x="862" y="346" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#64748B" text-anchor="start">• 结论：能不切 K 就不切 K；必须切 K 时尽量放大 Kt</text>
+<rect x="24" y="392" width="1192" height="268" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.6"/>
+<rect x="24" y="392" width="1192" height="34" rx="10" fill="#E2E8F0" stroke="#94A3B8" stroke-width="1.6"/>
+<text x="620" y="414" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="14" font-weight="bold" fill="#0F172A" text-anchor="middle">四级存储搬运阶梯与“两级分块”咬合关系（软件管 L1 宏块 → 硬件 FSM 管 16×8×16 原子微块）</text>
+<rect x="44" y="446" width="220" height="194" rx="8" fill="#F1F5F9" stroke="#64748B" stroke-width="1.8"/>
+<rect x="44" y="446" width="220" height="30" rx="8" fill="#64748B" stroke="#64748B" stroke-width="1.6"/>
+<text x="154" y="466" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Level 1 · 片外 LPDDR5</text>
+<text x="154" y="498" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="normal" fill="#1E293B" text-anchor="middle">容量：GB 级（存放整网）</text>
+<text x="154" y="522" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#DC2626" text-anchor="middle">带宽：32 B/cyc (32 GB/s)</text>
+<text x="154" y="546" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="normal" fill="#DC2626" text-anchor="middle">能耗：~20 pJ/Byte（最贵）</text>
+<rect x="58" y="566" width="192" height="60" rx="6" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="154" y="588" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#334155" text-anchor="middle">整层张量 X / W(6D分形) / Y</text>
+<text x="154" y="610" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#475569" text-anchor="middle">编译器目标：尽量少进出此处</text>
+<line x1="264" y1="542" x2="336" y2="542" stroke="#2563EB" stroke-width="2.4" marker-end="url(#arr-blue)"/>
+<text x="300" y="526" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1D4ED8" text-anchor="middle">TMA_LD</text>
+<text x="300" y="562" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">+16拍起步</text>
+<rect x="338" y="446" width="310" height="194" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.8"/>
+<rect x="338" y="446" width="310" height="30" rx="8" fill="#2563EB" stroke="#2563EB" stroke-width="1.6"/>
+<text x="493" y="466" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Level 2 · 片上 L1 (256 KB · 4×64 KB)</text>
+<text x="493" y="494" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E3A8A" text-anchor="middle">软件第 1 级分块：宏块 (Mt, Kt, Nt) 驻留区 · 512 B/cyc</text>
+<rect x="352" y="508" width="66" height="66" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.3"/>
+<text x="385" y="532" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#0F172A" text-anchor="middle">BG0</text>
+<text x="385" y="550" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">64 KB</text>
+<text x="385" y="566" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="middle">左矩阵 A</text>
+<rect x="424" y="508" width="66" height="66" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.3"/>
+<text x="457" y="532" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#0F172A" text-anchor="middle">BG1</text>
+<text x="457" y="550" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">64 KB</text>
+<text x="457" y="566" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="middle">分形权重 B</text>
+<rect x="496" y="508" width="66" height="66" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.3"/>
+<text x="529" y="532" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#0F172A" text-anchor="middle">BG2</text>
+<text x="529" y="550" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">64 KB</text>
+<text x="529" y="566" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="middle">输出/级联</text>
+<rect x="568" y="508" width="66" height="66" rx="5" fill="#F3E8FF" stroke="#9333EA" stroke-width="1.3"/>
+<text x="601" y="532" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#0F172A" text-anchor="middle">BG3</text>
+<text x="601" y="550" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">64 KB</text>
+<text x="601" y="566" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="middle">Bias/Res</text>
+<rect x="352" y="584" width="282" height="44" rx="6" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="493" y="603" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#15803D" text-anchor="middle">跨层 L1 级联：BG2 输出原地变下层输入（0 DDR）</text>
+<text x="493" y="621" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#475569" text-anchor="middle">双缓冲 pp_xor：按 BG 隔离实现 0% 读/写 Bank 冲突</text>
+<line x1="648" y1="542" x2="718" y2="542" stroke="#2563EB" stroke-width="2.4" marker-end="url(#arr-blue)"/>
+<text x="683" y="526" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1D4ED8" text-anchor="middle">硬件自动</text>
+<text x="683" y="562" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">256 B/cyc</text>
+<rect x="720" y="446" width="236" height="194" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.8"/>
+<rect x="720" y="446" width="236" height="30" rx="8" fill="#D97706" stroke="#D97706" stroke-width="1.6"/>
+<text x="838" y="466" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Level 3 · MXU 原子阵列</text>
+<text x="838" y="494" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#92400E" text-anchor="middle">硬件第 2 级分块：16×8×16 微块</text>
+<rect x="734" y="506" width="208" height="42" rx="5" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.2"/>
+<text x="838" y="524" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#78350F" text-anchor="middle">L0 IBUF_A (2KB) + IBUF_B (2×128B)</text>
+<text x="838" y="540" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">1 条 MXU_GEMM 自动循环全宏块</text>
+<rect x="734" y="558" width="208" height="68" rx="5" fill="#FFFBEB" stroke="#B45309" stroke-width="1.4"/>
+<text x="838" y="578" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#92400E" text-anchor="middle">256 × mac_pe (3 级 DSP/ASIC 流水)</text>
+<text x="838" y="597" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#1E293B" text-anchor="middle">AREG/BREG → MREG → 归约+PREG</text>
+<text x="838" y="616" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">PHYS_K0=8/4/2 时分折叠 .npub 通用</text>
+<line x1="956" y1="542" x2="1004" y2="542" stroke="#16A34A" stroke-width="2.4" marker-end="url(#arr)"/>
+<text x="980" y="526" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#15803D" text-anchor="middle">512b</text>
+<text x="980" y="562" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">16拍刷</text>
+<rect x="1006" y="446" width="192" height="194" rx="8" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.8"/>
+<rect x="1006" y="446" width="192" height="30" rx="8" fill="#16A34A" stroke="#16A34A" stroke-width="1.6"/>
+<text x="1102" y="466" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Level 4 · 双 Bank ACC</text>
+<rect x="1020" y="490" width="164" height="48" rx="5" fill="#FFFFFF" stroke="#4ADE80" stroke-width="1.2"/>
+<text x="1102" y="511" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#166534" text-anchor="middle">ACC_BANK0 (16 KB)</text>
+<text x="1102" y="529" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">上限 mt×nt ≤ 16 微块</text>
+<rect x="1020" y="546" width="164" height="42" rx="5" fill="#FFFFFF" stroke="#4ADE80" stroke-width="1.2"/>
+<text x="1102" y="565" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#166534" text-anchor="middle">ACC_BANK1 (16 KB)</text>
+<text x="1102" y="581" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">与 Bank0 乒乓并发 PPU</text>
+<text x="1102" y="612" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#15803D" text-anchor="middle">PPU_STORE 融合量化/Act</text>
+<text x="1102" y="629" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">回写 L1 BG2 或 DDR</text>
+</svg>

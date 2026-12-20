@@ -22,8 +22,9 @@ description: >-
    - 在进入 `Iter-2A/2B` 混合精度前，必须在 `arch/configs/` 与 `npu_isa_v1.md` 唯一锁定：① **FP16/BF16** Subnormal（FTZ/DAZ vs IEEE-754）、NaN 规范化、Inf 传播与归约树结合律次序；② **W4A8** Per-Group（`g=32/64/128`）解包位序、Scale 格式及未来 MXFP8 块指数；③ **SFU** 8 固定函数最大 ULP 容差与模型端到端掉点红线（YOLOv8s mAP50-95、Qwen2.5-3B/10B PPL 与 4K 长上下文漂移）。
 3. **跨代二进制兼容性与三轴语义化版本**：
    - 禁止仅凭精确 `isa_sha256` 强绑导致 `G1.5 ECO` 或 `Gen-2` 让客户存量 `.npub` 作废！确立 **`isa_major.minor` + `req_cap_mask` 位图包含协商**、`.npub` `schema_ver` 与 C ABI `struct_size/abi_ver` 扩展槽，硬保 **Gen-1 `.npub` 在 Gen-2 硬件与新版 Runtime 上原生前向兼容**；明确能力不匹配时的确定性裁决（拒载报错或 CPU Fallback）。
-4. **微架构流水拍数变更四方联动 & Stage 1 架构师前置会签**：
+4. **微架构流水拍数变更四方联动、HW→SW 爆炸半径量化评估 & Stage 1 架构师前置会签**：
    - 任何引擎流水级数/排空拍数调整必须按 `docs/project_plan.md` 表 2-1 第 10 项触发 **`2.1` → `1.4 CA` → `3.2b cost_model` → `4.1 DV`** 四方同步；
+   - **HW→SW 爆炸半径必附门禁**：任何基于 PPA 发起的硬件微架构变更提案（`G1.5 ECO` 或 `OPT-*`），必须对照 `docs/project_plan.md` 表 2-2 显式标注耦合等级（`L0 SSOT 自动吸收 / L1 局部单组件 / L2 跨全栈高爆炸半径`）及受影响的软件模块与人日代价，避免硬件微小省面积引发全栈软件大返工；
    - 每轮 Stage 1 详设评审必须由 `1.1/1.2/1.3/1.4` 前置会签（含 `1.4` 对着白盒 Pipeline 图签核拍数与面积预算），严禁迭代末尾事后返工。
 
 ## 二、 终局负载全谱覆盖、Gen-2 多核一致性与系统信任域契约
