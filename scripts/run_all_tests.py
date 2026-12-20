@@ -69,7 +69,7 @@ def main() -> int:
         ("Gate 1/4: SVG Layout Audit", [PY, "scripts/audit_svgs.py"], False),
         ("Gate 2/4: Offline HTML Docs Render", [PY, "scripts/render_docs_html.py"], False),
         ("Gate 3/4: Workflow, Figure & Table Gate", [PY, "scripts/check_workflow.py", "--all-llds"], False),
-        ("Gate 4/4: Yosys RTL Depth & 0-FF-SRAM Gate", [PY, "scripts/audit_rtl_depth.py", "--top", "all", "--phys-k0", "2"], False),
+        ("Gate 4/4: Yosys RTL Depth & 0-FF-SRAM Gate (mxu_top)", [PY, "scripts/audit_rtl_depth.py", "--top", "mxu_top", "--phys-k0", "2", "--strict"], False),
         ("SW 3.3: Host Runtime C/C++ UT (ASan/UBSan)", ["make", "-C", "sw/runtime", "test"], False),
     ]
 

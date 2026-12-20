@@ -305,7 +305,7 @@ _MERMAID_CAPTION_RE = re.compile(
 
 _SVG_IMG_RE = re.compile(r"^!\[([^\]]*)\]\([^)]+\.svg\)\s*$")
 _TABLE_CAPTION_RE = re.compile(
-    r"^(?:<p[^>]*>\s*)?(?:<strong>|\*\*|\*)?表\s*[0-9A-Za-z]+[-–—.][0-9A-Za-z]+\s*[：:.\s]"
+    r"^(?:<p[^>]*>\s*)?(?:<strong>|\*\*|\*)?表\s*[0-9A-Za-z]+[-–—.][0-9A-Za-z]+(?:\s*[（(][^）)]+[）)])?\s*[：:.\s]"
 )
 _TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*\|")
 

@@ -209,12 +209,14 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 | 迭代节点 | `4.1` 芯片验证（HW DV）<br>`PV / L1-L2 覆盖率 / xsim` | `4.2` 算子测试（Kernel QA）<br>`ULP / 极值 / FP64 / MFU` | `4.3` 编译器测试（Compiler QA）<br>`量化掉点 / 负面拦截 / 往返` | `4.4` 系统测试（Sys & E2E QA）<br>`L3 三端 Bit-Exact / 异常恢复` |
 | :--- | :---: | :---: | :---: | :---: |
-| **`Iter-1`（MLP + `G2-Sim` 仿真闭环）** | **`PASS`**：PV `12/12`；L1 全 7 模块隔离 UT `5/5`；L2 200+50 Seeds + 6/6 异常+软复位 RTL `15/15`；**19/19 活性 ISA RTL 100%**；Verilator Line **`85.31%`** / Toggle **`66.42%`**（抓获 `BUG-RTL-01/02`） | **`PASS`**：`12/12`（`K0=8/2` 双配置 **56 组 RTL 0-ULP** + `FP64/Fraction` 交叉校验 + 64B `0xDE` 哨兵） | **`PASS`**：`24/24`（**`23/23 (100%)` `CompilerError` 负面注入拦截** + 可配置 PTQ/QAT CLI + 三角双射往返，抓获 `BUG-COMP-01..04`） | **`PASS (G2-Sim)`**：`WP-15b` C++ E2E `3/3` + **`WP-17a` 磁盘 `.onnx` → `npuc` → 板级 Host C Runtime (`npu_mlp_smoke` / `libnpu_runtime`) → `PV == Sim(K0=8/2)` `12/12` 0-ULP**；`WP-17b` KV260 实板待购板后 `G2-Board` 签核 |
+| **`Iter-1`（MLP + `G2-Sim` 仿真闭环）** | **`PASS`**：PV `8/8`；L1 全 7 模块 + **`npu_kv260_top` 顶层壳冒烟 `8/8`**；L2 `60+20` Seeds + 6/6 异常+软复位 RTL `3/3`；**19/19 活性 ISA RTL 100%**；Verilator **Line `92.87%` / Branch `91.19%` / Toggle `69.31%`**（`core_frontend 97.59%`、`tma_top 90.14%`、`mac_pe` 三项 100%） | **`PASS`**：`8/8`（`K0=8/2` 双配置 **56 组 RTL 0-ULP** + `FP64/Fraction` 交叉校验 + 64B `0xDE` 哨兵） | **`PASS`**：`30/30`（**`23/23 (100%)` `CompilerError` 负面注入拦截** + 6 类调度最优性门禁同步 `D_pipe=3` + 三角双射往返） | **`PASS (G2-Sim)`**：`WP-15b` C++ E2E `1/1` + **`WP-17a` 磁盘 `.onnx` → `npuc` → 板级 Host C Runtime → `PV == Sim(K0=8/2)` `12/12` 0-ULP**（全仓 `scripts/run_all_tests.py` `183/183 PASS, 0 FAIL / 0 SKIP`）；`WP-17b` KV260 实板待购板后 `G2-Board` 签核 |
 | **`Iter-2A`（视觉 YOLOv8s 闭环）** | `待 4.1 填充` | `待 4.2 填充` | `待 4.3 填充` | `待 4.4 填充` |
 | **`Iter-2B`（Qwen2.5-3B + 4T PPA）** | `待 4.1 填充` | `待 4.2 填充` | `待 4.3 填充` | `待 4.4 填充` |
 | **`Iter-3A/3B`（KV260 终验 + 20T）** | `待 4.1 填充` | `待 4.2 填充` | `待 4.3 填充` | `待 4.4 填充` |
 
 ### 5.3 附录：竞品与开源验证组件原始资料来源
+
+**表 5-2：竞品与开源验证组件官方资料来源对照表**
 
 | 开源组件 / 业界标杆 | 本文档对应角色与取舍结论 | 官方一手仓库 / 文档链接 |
 | :--- | :--- | :--- |
