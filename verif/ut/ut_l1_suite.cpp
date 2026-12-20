@@ -630,7 +630,7 @@ int test_mod2_core_frontend(void *sim, SparseDdr &ddr) {
     CHECK_TRUE(got_a == ten_a, "FE-03 Load/Store A snapshot intact");
     CHECK_TRUE(got_b == ten_b, "FE-03 Load/Store B snapshot intact");
 
-    // 2.4 Frontend negative traps: G0 write, shift>47, MOVI to RO S0..S3, LOOP_STACK_ERR, EVENT_OVF
+    // 2.4 Frontend negative traps: full ISA v1.0 illegal decode matrix, PC OOB, LOOP_STACK_ERR, EVENT_OVF
     struct TrapCase {
         const char *name;
         std::vector<uint64_t> prog;
@@ -639,7 +639,36 @@ int test_mod2_core_frontend(void *sim, SparseDdr &ddr) {
     std::vector<TrapCase> traps = {
         {"FE-04 G0 CSR write", {enc_cfg(CSR_EXT_BASE_0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 shift>47", {enc_cfg(CSR_QUANT_0, 48ULL << 32), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 POSTOP act>=4", {enc_cfg(CSR_POSTOP_0, 4ULL << 32), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 EXT_AXI_ATTR rsvd", {enc_cfg(CSR_EXT_AXI_ATTR, 1ULL << 24), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 WGT_DEQUANT rsvd", {enc_cfg(CSR_WGT_DEQUANT, 1ULL << 41), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 TMA_LD_ATTR rsvd", {enc_cfg(CSR_TMA_LD_ATTR, 1ULL << 4), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 TMA_ST_ATTR rsvd", {enc_cfg(CSR_TMA_ST_ATTR, 1ULL << 4), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 MXU_SHAPE rsvd", {enc_cfg(CSR_MXU_SHAPE, 1ULL << 47), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 PPU_ATTR rsvd", {enc_cfg(CSR_PPU_ATTR, 1ULL << 4), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 MOVI RO S0", {enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF000, 0, 1), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 CFG bad op", {enc(NPU_CLASS_CFG, NPU_OP_CFG_SET, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 NOP non-zero", {enc(NPU_CLASS_SYS, NPU_OP_NOP, 0, 1, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 SET_EVENT bad pipe", {enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, 5, 1, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 WAIT_EVENT bad pipe", {enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, 5, 1, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 HALT rsvd flags", {enc(NPU_CLASS_SYS, NPU_OP_HALT, 2, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 SYS bad op", {enc(NPU_CLASS_SYS, 0x10, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 LOOP_BEGIN src1!=0", {enc(NPU_CLASS_LOOP, NPU_OP_LOOP_BEGIN, 0, 2, 1, 1), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 LOOP_BEGIN dyn non-scalar", {enc(NPU_CLASS_LOOP, NPU_OP_LOOP_BEGIN, (1u << 2), 0x0100, 1, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 LOOP_END src0!=0", {enc(NPU_CLASS_LOOP, NPU_OP_LOOP_END, 0, 0, 1, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 AGU_INIT rsvd", {enc(NPU_CLASS_LOOP, NPU_OP_AGU_INIT, (1u << 5), 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 AGU_STEP src1!=0", {enc(NPU_CLASS_LOOP, NPU_OP_AGU_STEP, 0, 0, 0, 1), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 LOOP bad op", {enc(NPU_CLASS_LOOP, 0x10, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 TMA_LD bad op", {enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_IM2COL, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 TMA_LD bcast=1", {enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, (1u << 4) | 4, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 TMA_ST rsvd flags", {enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, (1u << 5) | 5, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 COPY_L1 rsvd flags", {enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_COPY_L1, (1u << 1), 0, 0, 1), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 TMA_ST bad op", {enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_KV_APPEND, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 MXU FP16 trap", {enc(NPU_CLASS_MXU, NPU_OP_MXU_GEMM, (1u << 5) | NPU_DTYPE_FP16, NPU_ADDR_ACC_BANK0_BASE, 0, 0x0800), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 PPU FP16 trap", {enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, NPU_DTYPE_FP16, 0x1000, NPU_ADDR_ACC_BANK0_BASE, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 VEC bad op", {enc(NPU_CLASS_VEC, NPU_OP_VEC_FMA, NPU_DTYPE_INT8, 0x0100, 0x0000, 0x0010), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 invalid class 0xF", {enc(0xF, 0, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 PC OOB (no HALT)", {enc(NPU_CLASS_SYS, NPU_OP_NOP, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_NOP, 0, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 LOOP_END underflow", {enc(NPU_CLASS_LOOP, NPU_OP_LOOP_END, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_LOOP_STACK_ERR},
         {"FE-04 LOOP_BEGIN dup lvl",
          {enc(NPU_CLASS_LOOP, NPU_OP_LOOP_BEGIN, 0, 2, 3, 0),
@@ -660,7 +689,139 @@ int test_mod2_core_frontend(void *sim, SparseDdr &ddr) {
         taddr += 0x100ULL;
     }
 
-    std::printf("  [PASS] Module 2 (Core Frontend): 4-lvl nested loops, reset_on_exit, cnt==0 skip, pp_xor, Shadow CSR, traps\n");
+    // 2.5 FE-05: >512-insn cross-window InstBuf refill (forward + backward loop refill),
+    //     all 8 EXT_BASE_0..7 switching, CSR_EXT_AXI_ATTR / CSR_WGT_DEQUANT / CSR_TMA_LD_ATTR /
+    //     CSR_TMA_ST_ATTR toggling, all 8 L1 AGU slots (0xEF00..0xEF07), WAIT_EVENT(consume=0),
+    //     and FIFO-full backpressure stalls on TMA_COPY_L1 & PPU_STORE.
+    uint64_t bases_all[8] = {
+        0x001100000000ULL, 0x002210000000ULL, 0x003320000000ULL, 0x004430000000ULL,
+        0x005540000000ULL, 0x006650000000ULL, 0x007760000000ULL, 0x008870000000ULL,
+    };
+    std::vector<uint8_t> base_pats[8];
+    for (int k = 0; k < 8; ++k) {
+        base_pats[k].resize(32);
+        for (int b = 0; b < 32; ++b) base_pats[k][b] = static_cast<uint8_t>(((k + 1) * 29 + b * 3) & 0xFF);
+        ddr.write(bases_all[k] + 0x4000ULL, base_pats[k].data(), 32);
+    }
+    // 1x1x1 MXU A & B inputs in bases_all[1] + 0x5000 / bases_all[2] + 0x5000 for PPU FIFO-full burst
+    std::vector<int8_t> fe_a(16 * 8, 1), fe_b(8 * 16, 2);
+    auto fe_bf = pack_fractal_b(fe_b, 1, 1);
+    ddr.write(bases_all[1] + 0x5000ULL, reinterpret_cast<const uint8_t *>(fe_a.data()), fe_a.size());
+    ddr.write(bases_all[2] + 0x5000ULL, fe_bf.data(), fe_bf.size());
+
+    std::vector<uint64_t> prog_win;
+    // Toggle CSR_EXT_AXI_ATTR, CSR_WGT_DEQUANT, CSR_TMA_LD_ATTR, CSR_TMA_ST_ATTR across valid bit ranges
+    prog_win.push_back(enc_cfg(CSR_EXT_AXI_ATTR, 0x00AA55AAULL));
+    prog_win.push_back(enc_cfg(CSR_EXT_AXI_ATTR, 0x0055AA55ULL));
+    prog_win.push_back(enc_cfg(CSR_EXT_AXI_ATTR, 0x00000000ULL));
+    prog_win.push_back(enc_cfg(CSR_WGT_DEQUANT, 0x0155AA55AA55ULL));
+    prog_win.push_back(enc_cfg(CSR_WGT_DEQUANT, 0x00AA55AA55AAULL));
+    prog_win.push_back(enc_cfg(CSR_WGT_DEQUANT, 0x000000000000ULL));
+    prog_win.push_back(enc_cfg(CSR_TMA_LD_ATTR, 0x0000000FULL));
+    prog_win.push_back(enc_cfg(CSR_TMA_LD_ATTR, 0x00000000ULL));
+    prog_win.push_back(enc_cfg(CSR_TMA_ST_ATTR, 0x0000000FULL));
+    prog_win.push_back(enc_cfg(CSR_TMA_ST_ATTR, 0x00000000ULL));
+
+    // Init all 8 AGU slots (0..7) in L1 mode to L1 lines 0x0100..0x0107 and load via EXT_BASE_0..7
+    prog_win.push_back(enc_cfg(CSR_TMA_LD_SHAPE, (1ULL << 32) | (32ULL << 16)));
+    prog_win.push_back(enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL));
+    for (uint8_t s = 0; s < 8; ++s) {
+        prog_win.push_back(enc(NPU_CLASS_LOOP, NPU_OP_AGU_INIT, (1u << 3) | s, 0, static_cast<uint16_t>(0x0100 + s), 0));
+        prog_win.push_back(enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, s, static_cast<uint16_t>(0xEF00 + s), 0, 0x4000));
+    }
+    // Load MXU A (bases_all[1]) & B (bases_all[2]) into L1 0x0200 / 0x0800
+    prog_win.push_back(enc_cfg(CSR_TMA_LD_SHAPE, (16ULL << 32) | (8ULL << 16)));
+    prog_win.push_back(enc_cfg(CSR_TMA_LD_STRIDE, (8ULL << 16) | 1ULL));
+    prog_win.push_back(enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 1, 0x0200, 0, 0x5000));
+    prog_win.push_back(enc_cfg(CSR_TMA_LD_SHAPE, (1ULL << 32) | (128ULL << 16)));
+    prog_win.push_back(enc_cfg(CSR_TMA_LD_STRIDE, (128ULL << 16) | 4ULL));
+    prog_win.push_back(enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 2, 0x0800, 0, 0x5000));
+    prog_win.push_back(enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, (1u << 0) | (1u << 1), 0, 0));
+
+    // Non-consuming WAIT_EVENT (consume=0) followed by consuming WAIT_EVENT (consume=1) on TMA_ST
+    prog_win.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, NPU_PIPE_TMA_ST, 1u << 0, 0, 0));
+    prog_win.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, 1u << 0, 0, 0));
+
+    // Queue 10 back-to-back TMA_COPY_L1 (depth-8 FIFO -> triggers fifo_full[TMA_ST] stall on COPY_L1!)
+    for (uint16_t c = 0; c < 10; ++c) {
+        prog_win.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_COPY_L1, 0, static_cast<uint16_t>(0x0120 + c), 0x0100, 1));
+    }
+
+    // Run 1x1x1 MXU GEMM -> queue 10 back-to-back PPU_STORE (depth-8 FIFO -> triggers fifo_full[PPU] stall!)
+    prog_win.push_back(enc_cfg(CSR_MXU_SHAPE, (1ULL << 28) | (1ULL << 14) | 1ULL));
+    prog_win.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_MXU, 1u << 1, 0, 0));
+    prog_win.push_back(enc(NPU_CLASS_MXU, NPU_OP_MXU_GEMM, (1u << 5) | NPU_DTYPE_INT8, NPU_ADDR_ACC_BANK0_BASE, 0x0200, 0x0800));
+    prog_win.push_back(enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_MXU, 1u << 2, 0, 0));
+    prog_win.push_back(enc_cfg(CSR_QUANT_0, (1ULL << 16)));
+    prog_win.push_back(enc_cfg(CSR_POSTOP_0, (127ULL << 16) | 0xFF80ULL));
+    prog_win.push_back(enc_cfg(CSR_PPU_ATTR, (1ULL << 16)));
+    prog_win.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_PPU, 1u << 2, 0, 0));
+    for (uint16_t p = 0; p < 10; ++p) {
+        prog_win.push_back(enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, NPU_DTYPE_INT8, 0x1000, NPU_ADDR_ACC_BANK0_BASE, 0));
+    }
+    prog_win.push_back(enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_PPU, 1u << 3, 0, 0));
+
+    // Loop spanning PC < 512 across the 512-instruction 4KB InstBuf window boundary to PC > 550!
+    // Iter 1: forward refill at PC=512; LOOP_END at PC>550 -> backward refill to loop_start_pc (<512);
+    // Iter 2: forward refill again -> exits loop past PC>550!
+    prog_win.push_back(enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF00A, 0, 0));  // S10 = 0
+    prog_win.push_back(enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF00B, 0, 1));  // S11 = 1
+    prog_win.push_back(enc_cfg(CSR_VEC_SHAPE, (1ULL << 32) | (1ULL << 16) | 1ULL));
+    const size_t loop_begin_idx = prog_win.size();
+    prog_win.push_back(enc(NPU_CLASS_LOOP, NPU_OP_LOOP_BEGIN, 0, 2, 0, 0));
+    // Increment S10 in first window (PC < 512)
+    prog_win.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_ADD, NPU_DTYPE_INT32, 0xF00A, 0xF00A, 0xF00B));
+    // Real MOVI scalar toggles spanning past PC=512 (total ~560 insns > 512!)
+    for (int i = 0; i < 480; ++i) {
+        uint16_t sreg = static_cast<uint16_t>(0xF010 + (i & 0xF));
+        uint16_t hi16 = static_cast<uint16_t>((i & 1) ? 0xA5A5u : 0x5A5Au);
+        uint16_t lo16 = static_cast<uint16_t>(i * 17 + 3);
+        prog_win.push_back(enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, sreg, hi16, lo16));
+    }
+    // Increment S10 again in SECOND window (PC > 512) -> proves both windows executed on every iter!
+    prog_win.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_ADD, NPU_DTYPE_INT32, 0xF00A, 0xF00A, 0xF00B));
+    prog_win.push_back(enc(NPU_CLASS_LOOP, NPU_OP_LOOP_END, 0, 0, 0, 0));
+    // Patch end_pc_off cleanly (non-zero cnt, valid metadata)
+    const uint16_t span_off = static_cast<uint16_t>(prog_win.size() - 1 - loop_begin_idx);
+    prog_win[loop_begin_idx] = enc(NPU_CLASS_LOOP, NPU_OP_LOOP_BEGIN, 0, 2, span_off, 0);
+
+    // Store all 8 AGU-loaded lines back via EXT_BASE_0..7 at +0x4200, plus S10 and PPU output
+    prog_win.push_back(enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_VEC, 1u << 4, 0, 0));
+    prog_win.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_ISSUE, 1u << 4, 0, 0));
+    prog_win.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_ADD, (1u << 4) | NPU_DTYPE_INT32, 0x0140, 0xF00A, 0xF000));
+    prog_win.push_back(enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_VEC, 1u << 5, 0, 0));
+    prog_win.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, (1u << 3) | (1u << 5), 0, 0));
+    prog_win.push_back(enc_cfg(CSR_TMA_ST_SHAPE, (1ULL << 32) | (32ULL << 16)));
+    prog_win.push_back(enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL));
+    for (uint8_t s = 0; s < 8; ++s) {
+        prog_win.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, s, 0, 0x4200, static_cast<uint16_t>(0xEF00 + s)));
+    }
+    prog_win.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 7, 0, 0x4300, 0x0140));  // S10 -> bases_all[7]+0x4300
+    prog_win.push_back(enc_cfg(CSR_TMA_ST_SHAPE, (16ULL << 32) | (16ULL << 16)));
+    prog_win.push_back(enc_cfg(CSR_TMA_ST_STRIDE, (16ULL << 16) | 1ULL));
+    prog_win.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 6, 0, 0x4400, 0x1000));  // PPU -> bases_all[6]+0x4400
+    prog_win.push_back(enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x2005, 0, 0));
+
+    CHECK_TRUE(prog_win.size() > 540u, "FE-05 program exceeds 512-insn 4KB InstBuf window");
+    ok = run_prog(sim, ddr, 0x000180016000ULL, prog_win, bases_all, &irq, &comp, &cyc, 600000);
+    CHECK_TRUE(ok, "FE-05 >512-insn cross-window refill completed");
+    CHECK_EQ(irq, NPU_IRQ_BIT_ALL_DONE, "FE-05 ALL_DONE");
+    CHECK_EQ(comp, 0x2005u, "FE-05 COMP_CODE");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "FE-05 0 AXI viol");
+
+    for (int k = 0; k < 8; ++k) {
+        std::vector<uint8_t> got_k(32, 0);
+        ddr.read(bases_all[k] + 0x4200ULL, got_k.data(), 32);
+        CHECK_TRUE(got_k == base_pats[k], "FE-05 EXT_BASE[0..7] + AGU[0..7] roundtrip exact");
+    }
+    uint32_t s10_got = 0;
+    ddr.read(bases_all[7] + 0x4300ULL, reinterpret_cast<uint8_t *>(&s10_got), 4);
+    CHECK_EQ(s10_got, 4u, "FE-05 cross-window loop executed 2 iters x 2 VEC_ADD == 4");
+    std::vector<uint8_t> ppu_got(256, 0);
+    ddr.read(bases_all[6] + 0x4400ULL, ppu_got.data(), 256);
+    for (int i = 0; i < 256; ++i) CHECK_EQ(static_cast<int8_t>(ppu_got[i]), static_cast<int8_t>(16), "FE-05 PPU FIFO-full exact");
+
+    std::printf("  [PASS] Module 2 (Core Frontend): 4-lvl loops, >512-insn InstBuf refill, 8x EXT_BASE/AGU, all CSRs, full trap matrix\n");
     return 0;
 }
 
@@ -1014,7 +1175,180 @@ int test_mod4_tma(void *sim, SparseDdr &ddr, uint32_t seed, uint32_t max_stall) 
     }
     CHECK_TRUE(soft_reset(sim, 0x80000000u), "TMA-04b soft_reset after page SLVERR");
 
-    std::printf("  [PASS] Module 4 (TMA_LD/TMA_ST): 4KB split, zero_pad, COPY_L1 1D/2D tail clip, Read/Write+Page SLVERR drain+recovery\n");
+    // 4.6 TMA-05: Exact 32B-aligned 4KB-split Load (ld_stage_cnt==32 && ld_burst_rem==0 -> LD_AR),
+    //     0-row TMA_STORE_2D & 0-row 2D TMA_COPY_L1 no-ops, plus same-BG0 contention on TMA_COPY_L1.
+    std::vector<uint8_t> aligned_4k(128), bg0_cp_src(16 * 32), bg0_ld_src(16 * 32);
+    for (size_t i = 0; i < aligned_4k.size(); ++i) aligned_4k[i] = static_cast<uint8_t>((i * 13 + 7) & 0xFF);
+    for (size_t i = 0; i < bg0_cp_src.size(); ++i) bg0_cp_src[i] = static_cast<uint8_t>((i * 7 + 3) & 0xFF);
+    for (size_t i = 0; i < bg0_ld_src.size(); ++i) bg0_ld_src[i] = static_cast<uint8_t>((i * 11 + 5) & 0xFF);
+    ddr.write(bases[4] + 0x9FE0ULL, aligned_4k.data(), aligned_4k.size());  // exact 32B before 0xA000!
+    ddr.write(bases[4] + 0xA400ULL, bg0_cp_src.data(), bg0_cp_src.size());
+    ddr.write(bases[4] + 0xA800ULL, bg0_ld_src.data(), bg0_ld_src.size());
+
+    ok = run_prog(sim, ddr, 0x000180032800ULL,
+                  {
+                      // Exact 32B-aligned 128B load crossing 4KB at 0xA000 (burst0=32B -> ld_stage_cnt=32, burst_rem=0 -> LD_AR)
+                      enc_cfg(CSR_TMA_LD_SHAPE, (1ULL << 32) | (128ULL << 16)),
+                      enc_cfg(CSR_TMA_LD_STRIDE, (128ULL << 16) | 4ULL),
+                      enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0000, 0, 0x9FE0),
+                      // Preload BG0 0x0040 (16 lines) for COPY_L1
+                      enc_cfg(CSR_TMA_LD_SHAPE, (16ULL << 32) | (32ULL << 16)),
+                      enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+                      enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0040, 0, 0xA400),
+                      enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 0, 0, 0),
+                      // Concurrent TMA_LD + VEC_ADD + TMA_COPY_L1 contending on BG0
+                      enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0080, 0, 0xA800),
+                      enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 1, 0, 0),
+                      enc_cfg(CSR_VEC_SHAPE, (16ULL << 32) | (32ULL << 16) | 1ULL),
+                      enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_VEC, 1u << 0, 0, 0),
+                      enc(NPU_CLASS_VEC, NPU_OP_VEC_ADD, (1u << 5) | NPU_DTYPE_INT8, 0x0100, 0x0040, 0x0040),
+                      enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, NPU_PIPE_TMA_ST, 1u << 0, 0, 0),
+                      enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_COPY_L1, 0, 0x00C0, 0x0040, 16),
+                      // 0-row TMA_STORE_2D & 0-row 2D TMA_COPY_L1 no-ops
+                      enc_cfg(CSR_TMA_ST_SHAPE, 0ULL),
+                      enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x9FE0, 0x0000),
+                      enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_COPY_L1, 1, 0x00C0, 0x0040, 1),
+                      // Store aligned_4k & copied BG0 lines out for verification
+                      enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, 1u << 1, 0, 0),
+                      enc_cfg(CSR_TMA_ST_SHAPE, (1ULL << 32) | (128ULL << 16)),
+                      enc_cfg(CSR_TMA_ST_STRIDE, (128ULL << 16) | 4ULL),
+                      enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x9FE0, 0x0000),
+                      enc_cfg(CSR_TMA_ST_SHAPE, (16ULL << 32) | (32ULL << 16)),
+                      enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL),
+                      enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0xA400, 0x00C0),
+                      enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x4005, 0, 0),
+                  },
+                  bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok, "TMA-05 aligned 4KB-split + 0-row ST/COPY_L1 + BG0 contention");
+    CHECK_EQ(irq, NPU_IRQ_BIT_ALL_DONE, "TMA-05 ALL_DONE");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TMA-05 0 AXI viol");
+    std::vector<uint8_t> got_a4k(128, 0), got_bg0_cp(16 * 32, 0);
+    ddr.read(bases[5] + 0x9FE0ULL, got_a4k.data(), 128);
+    ddr.read(bases[5] + 0xA400ULL, got_bg0_cp.data(), 16 * 32);
+    CHECK_TRUE(got_a4k == aligned_4k, "TMA-05 exact 32B-aligned 4KB split bit-exact");
+    CHECK_TRUE(got_bg0_cp == bg0_cp_src, "TMA-05 BG0 contention COPY_L1 bit-exact");
+
+    // 4.7 TMA-06: TMA_STORE_2D L1_OOB & TMA_COPY_L1 L1_OOB + Soft-Reset recovery
+    ok = run_prog(sim, ddr, 0x000180032A00ULL,
+                  {
+                      enc_cfg(CSR_TMA_ST_SHAPE, (1ULL << 32) | (32ULL << 16)),
+                      enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0000, 0x2000),
+                      enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0),
+                  },
+                  bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok, "TMA-06 TMA_STORE_2D L1_OOB irq");
+    CHECK_EQ(irq, NPU_IRQ_BIT_L1_OOB, "TMA-06 TMA_STORE_2D L1_OOB");
+    CHECK_TRUE(soft_reset(sim, 0x80000000u), "TMA-06 soft_reset after ST OOB");
+
+    ok = run_prog(sim, ddr, 0x000180032B00ULL,
+                  {
+                      enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_COPY_L1, 0, 0x2000, 0x0000, 1),
+                      enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0),
+                  },
+                  bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok, "TMA-06 TMA_COPY_L1 L1_OOB irq");
+    CHECK_EQ(irq, NPU_IRQ_BIT_L1_OOB, "TMA-06 TMA_COPY_L1 L1_OOB");
+    CHECK_TRUE(soft_reset(sim, 0x80000000u), "TMA-06 soft_reset after COPY_L1 OOB");
+
+    // 4.8 TMA-07: IFETCH Single-Beat & Multi-Beat AXI_SLVERR + Multi-Burst Write SLVERR
+    //     + Mid-Flight CSU_SOFT_RESET Drain on IFETCH / TMA_LOAD_2D / TMA_STORE_2D / TMA_COPY_L1
+    // (a) Single-beat IFETCH SLVERR (16B program, rlast==1 on beat 0)
+    const uint64_t if_err_1b = 0x000180033000ULL;
+    npu_sim_set_axi_profile(sim, seed, max_stall, if_err_1b);
+    ok = run_prog(sim, ddr, if_err_1b,
+                  {enc(NPU_CLASS_SYS, NPU_OP_NOP, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)},
+                  bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok, "TMA-07a single-beat IFETCH SLVERR");
+    CHECK_EQ(irq, NPU_IRQ_BIT_AXI_BUS_ERR, "TMA-07a IFETCH AXI_BUS_ERR");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TMA-07a 0 AXI viol");
+    npu_sim_set_axi_profile(sim, seed, max_stall, 0);
+    CHECK_TRUE(soft_reset(sim, 0x80000000u), "TMA-07a soft_reset");
+
+    // (b) Multi-beat IFETCH SLVERR (128B = 16 insns, SLVERR on beat 0 while rlast==0 -> drains beats 1..N in IF_R!)
+    const uint64_t if_err_mb = 0x000180033200ULL;
+    std::vector<uint64_t> prog_16(15, enc(NPU_CLASS_SYS, NPU_OP_NOP, 0, 0, 0, 0));
+    prog_16.push_back(enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0));
+    npu_sim_set_axi_profile(sim, seed, max_stall, if_err_mb);
+    ok = run_prog(sim, ddr, if_err_mb, prog_16, bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok, "TMA-07b multi-beat IFETCH SLVERR");
+    CHECK_EQ(irq, NPU_IRQ_BIT_AXI_BUS_ERR, "TMA-07b IFETCH AXI_BUS_ERR");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TMA-07b 0 AXI viol");
+    npu_sim_set_axi_profile(sim, seed, max_stall, 0);
+    CHECK_TRUE(soft_reset(sim, 0x80000000u), "TMA-07b soft_reset");
+
+    // (c) Multi-row / Multi-burst Write SLVERR (4 rows x 1024B, SLVERR on burst 0 while later bursts are in ST_W_BEAT/ST_AW_ISSUE/ST_ROW_CHK!)
+    npu_sim_set_axi_profile(sim, seed, /*max_stall=*/1, bases[5] + 0xB040ULL);
+    ok = run_prog(sim, ddr, 0x000180033400ULL,
+                  {
+                      enc_cfg(CSR_TMA_ST_SHAPE, (4ULL << 32) | (1024ULL << 16)),
+                      enc_cfg(CSR_TMA_ST_STRIDE, (1024ULL << 16) | 32ULL),
+                      enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0xB000, 0x0000),
+                      enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0),
+                  },
+                  bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok, "TMA-07c multi-burst Write SLVERR");
+    CHECK_EQ(irq, NPU_IRQ_BIT_AXI_BUS_ERR, "TMA-07c Write AXI_BUS_ERR");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TMA-07c 0 AXI viol");
+    npu_sim_set_axi_profile(sim, seed, max_stall, 0);
+    CHECK_TRUE(soft_reset(sim, 0x80000000u), "TMA-07c soft_reset");
+
+    // (d) Mid-flight CSU_SOFT_RESET drain across IFETCH, TMA_LOAD_2D, TMA_STORE_2D, and TMA_COPY_L1
+    std::vector<uint64_t> prog_big_if(256, enc(NPU_CLASS_SYS, NPU_OP_NOP, 0, 0, 0, 0));
+    prog_big_if.push_back(enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0));
+    for (int d : {2, 6, 14, 24}) {
+        write_prog_and_ring(sim, ddr, 0x000180034000ULL, prog_big_if, bases, 0x7Fu);
+        npu_sim_step_cycles(sim, static_cast<uint64_t>(d));
+        CHECK_TRUE(soft_reset(sim, 0x80000000u), "TMA-07d mid-IFETCH soft_reset drain");
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TMA-07d mid-IFETCH 0 AXI viol");
+    }
+
+    std::vector<uint64_t> prog_drain_ld = {
+        enc_cfg(CSR_TMA_LD_SHAPE, (16ULL << 32) | (512ULL << 16)),
+        enc_cfg(CSR_TMA_LD_STRIDE, (512ULL << 16) | 16ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0000, 0, 0x0000),
+        enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0),
+    };
+    for (int d : {12, 22, 35, 50}) {
+        write_prog_and_ring(sim, ddr, 0x000180034800ULL, prog_drain_ld, bases, 0x7Fu);
+        npu_sim_step_cycles(sim, static_cast<uint64_t>(d));
+        CHECK_TRUE(soft_reset(sim, 0x80000000u), "TMA-07d mid-TMA_LD soft_reset drain");
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TMA-07d mid-TMA_LD 0 AXI viol");
+    }
+
+    std::vector<uint64_t> prog_drain_st = {
+        enc_cfg(CSR_TMA_ST_SHAPE, (16ULL << 32) | (512ULL << 16)),
+        enc_cfg(CSR_TMA_ST_STRIDE, (512ULL << 16) | 16ULL),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0xC000, 0x0000),
+        enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0),
+    };
+    for (int d : {12, 24, 42, 65}) {
+        write_prog_and_ring(sim, ddr, 0x000180034A00ULL, prog_drain_st, bases, 0x7Fu);
+        npu_sim_step_cycles(sim, static_cast<uint64_t>(d));
+        CHECK_TRUE(soft_reset(sim, 0x80000000u), "TMA-07d mid-TMA_ST soft_reset drain");
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TMA-07d mid-TMA_ST 0 AXI viol");
+    }
+
+    std::vector<uint64_t> prog_drain_cp = {
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_COPY_L1, 0, 0x0800, 0x0000, 256),
+        enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0),
+    };
+    for (int d : {10, 20, 36}) {
+        write_prog_and_ring(sim, ddr, 0x000180034C00ULL, prog_drain_cp, bases, 0x7Fu);
+        npu_sim_step_cycles(sim, static_cast<uint64_t>(d));
+        CHECK_TRUE(soft_reset(sim, 0x80000000u), "TMA-07d mid-COPY_L1 soft_reset drain");
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TMA-07d mid-COPY_L1 0 AXI viol");
+    }
+
+    // Final clean post-drain recovery check
+    ok = run_prog(sim, ddr, 0x000180034E00ULL,
+                  {enc(NPU_CLASS_SYS, NPU_OP_NOP, 0, 0, 0, 0),
+                   enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x4007, 0, 0)},
+                  bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok, "TMA-07 post-drain recovery job");
+    CHECK_EQ(irq, NPU_IRQ_BIT_ALL_DONE, "TMA-07 recovery ALL_DONE");
+    CHECK_EQ(comp, 0x4007u, "TMA-07 recovery COMP_CODE");
+
+    std::printf("  [PASS] Module 4 (TMA_LD/TMA_ST): 4KB split, zero_pad, COPY_L1 1D/2D/OOB, IFETCH+RD/WR/Page SLVERR & mid-flight drains\n");
     return 0;
 }
 
