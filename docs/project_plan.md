@@ -212,7 +212,7 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 
 | 子代 / 阶段 | WP 编号 | 负责 Agent | 核心交付物与依赖 | 准出指标 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 2A-0** | **`WP-20`** | 用户 + PM + `1.3 / 3.1 / 3.2b` | 结合 `Conv2D / FlashAttention` 样例完成 **`DEC-I2-KRN-SCHED-BOUNDARY`** 边界拍板（路径 A CUTLASS/Ascend C vs 路径 B MLIR/TVM）；冻结 Stage 1 视觉+流水化详设 | 架构边界签字锁定；Stage 1 白盒 Pipeline 经 `1.4` 对拍 + 红队 `PASS` |
+| **Phase 2A-0** | **`WP-20`** | 用户 + PM + `1.3 / 3.1 / 3.2b` | **`DEC-I2-KRN-SCHED-BOUNDARY` 已拍板（类比 `GCC/ld ↔ libc` 两档策略池 + 5 项白盒 API + 6 维全局规划）**，本阶段执行代码薄封装落地，并冻结 Stage 1 视觉+流水化详设 | `OpContract / TacticPool` 薄封装就绪；Stage 1 白盒 Pipeline 经 `1.4` 对拍 + 红队 `PASS` |
 | **Phase 2A-1** *(底座流水化)* | **`WP-21-PIPE`** | `2.1b/c` + `2.2` + `1.4` + `4.1` | 联合攻克 **`OPT-I2-01..05`**：`TMA_LD/ST` 16-Outstanding 突发流水、`PPU` 3 级 `1 cyc/row` 真流水、`MXU IBUF_A` 2×1KB 双缓冲同步 SRAM 宏（消 `K_t>128` 悬崖并省 `~90 kGE`）、`VEC` 2 级流水；同步评估接入 `OpenSTA` 测真实主频/功耗 | `mlp_64x192x192` 实机 RTL 从 `21,032` 拍降至 **`< 6,500` 拍**；AXI 有效带宽 `≥ 20 GB/s`；0 回归 0 Latch；Yosys 面积净降 `~90 kGE` |
 | **Phase 2A-2** *(视觉叠加)* | **`WP-21a`** | `2.1a/b/c` 三并行 RTL | 在全流水底座上补齐 `IM2COL`、`RESIZE`、`COPY_L1`、`VEC_FMA`、`PPU INT32→FP16` 出站与 Per-Ch 非对称 ZP（累计 ~22 条） | P2 视觉指令集 RTL 冻结，Line 覆盖率 `≥90%` |
 | **Phase 2A-2** | **`WP-21b`** | `3.1` + `3.2a/b/c` | 补齐 Conv2D/DWConv/Resize 融合、`OPT-I2-L1-XBG` 跨 BG 乒乓消除 `BG1` 争用、视觉 INT8 PTQ/QAT 量化（可先接 `PVBackend` 并行推进） | YOLOv8s `.npub` 生成 + 静态门禁与最优性 QA 全绿 |
@@ -462,7 +462,7 @@ xychart-beta
 | **`DES-01`** | Iter-1 v1.2 | **执行席位擅自拍板算法策略**：编译器前端未经 PM/人类确认自行写死 `per-tensor` 对称量化，未暴露可配置开关 | 落地 `--wgt-quant / --act-quant / --calib-method` + QAT QDQ，并将“拿不准必逐级升级人类拍板”固化进 `AGENTS.md` 铁律 3 | **已闭环** |
 | **`DES-02`** | Iter-1 v1.4 | **把 Iter-1 INT8 子集误写为永久架构定义**：`3.2b` 等详设将 `GraphIR` 误称“纯净定点整数计算图”，掩盖了 FP16/BF16/W4A8 全目标 | 沉淀 `SKILL.md` **Rule 0**（全目标架构定义先行、分阶段实施显式标注），全仓 17 篇 LLD 审计清零 | **已闭环** |
 | **`DES-03`** | Iter-1 v1.5 | **详设深度不足导致“读代码才挖出方案短板”**：`3.2b` 旧详设未写透 `K_t<=256` 人为上限、仅 `MN` 无 `NM`、无跨块乒乓；硬件缺白盒内部图/Pipeline 图，`3.1` 缺逐算子指令专章 | 沉淀 `SKILL.md` **Rule 11–13**；升级 `3.2b` 三大性能算法 + 第 7 章显式边界表；补齐 `2.1a/b/c/2.2` 白盒详图与 `3.1` 4 算子逐指令专章 | **已闭环** |
-| **`DES-04`** | Iter-1 v1.5 | **`3.1` 算子库与 `3.2b` 调度器存在 `TileSpec` 耦合张力**：新增 `B-Stationary` 时需跨席位修改 `sw/kernels` 增补 `b_in_l1` 开关 | 已在 `3.1 / 3.2 / 3.2b` 白纸黑字列出 9 项耦合开关，并建档 **`DEC-I2-KRN-SCHED-BOUNDARY`** 于 `Phase 2A-0` 正式拍板 | **待 Phase 2A-0 拍板** |
+| **`DES-04`** | Iter-1 v1.5 | **`3.1` 算子库与 `3.2b` 调度器存在 `TileSpec` 耦合张力**：新增 `B-Stationary` 时需跨席位修改 `sw/kernels` 增补 `b_in_l1` 开关 | 已拍板 **`DEC-I2-KRN-SCHED-BOUNDARY`**（类比 `GCC/ld ↔ libc` 5 项白盒契约 + 两档策略池 + 6 维全局规划），`Phase 2A-0` 执行薄封装落地 | **已拍板（Phase 2A-0 落地）** |
 
 **表 5-7b：硬件微架构与 PPA 瓶颈台账（`UARCH-*`）**
 

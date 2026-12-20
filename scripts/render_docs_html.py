@@ -383,12 +383,23 @@ def markdown_to_html(md_text: str, src_rel: Path) -> tuple[str, str, list[tuple[
         if img_match:
             alt_raw = img_match.group(1).strip()
             src_raw = img_match.group(2).strip()
-            alt_esc = html.escape(alt_raw, quote=True)
+            # Consume an immediately following **图 X-Y：...** caption paragraph so HTML never renders duplicate captions
+            next_i = i + 1
+            k = next_i
+            while k < n and not lines[k].strip():
+                k += 1
+            cap_text = alt_raw
+            if k < n:
+                fig_cap_m = _FIG_CAPTION_RE.match(lines[k].strip())
+                if fig_cap_m:
+                    cap_text = fig_cap_m.group(1).strip()
+                    next_i = k + 1
+            alt_esc = html.escape(alt_raw or cap_text, quote=True)
             src_esc = html.escape(src_raw, quote=True)
             cap_html = (
-                f'<figcaption>{html.escape(alt_raw)} · '
+                f'<figcaption class="fig-caption">{render_inline(cap_text, src_rel)} · '
                 f'<a href="{src_esc}" target="_blank">在新标签页查看高清原图 ↗</a></figcaption>'
-                if alt_raw
+                if cap_text
                 else ""
             )
             out.append(
@@ -396,7 +407,7 @@ def markdown_to_html(md_text: str, src_rel: Path) -> tuple[str, str, list[tuple[
                 f'<a href="{src_esc}" target="_blank"><img src="{src_esc}" alt="{alt_esc}"/></a>'
                 f"{cap_html}</figure>"
             )
-            i += 1
+            i = next_i
             continue
 
         tbl_cap_m = _TBL_CAPTION_RE.match(stripped)
