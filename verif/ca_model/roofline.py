@@ -1,5 +1,9 @@
 """Theoretical Roofline ceiling calculator for Edge-AI NPU SKUs.
 
+Design-Doc: verif/ca_model/p1_ca_model_lld.md, docs/architecture_rationale_4t_20t.md
+Sections: §1.3, §5.4, §6.3, §4.1
+Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
+
 Given a target SKU and an operator/shape, computes ideal Compute-Bound cycles,
 Memory-Bound cycles, Roofline lower-bound cycles, bottleneck classification,
 and `% of Roofline` for any measured cycle count.
@@ -18,16 +22,28 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from sw.common.hw_cost_primitives import VEC_LANE_WIDTH
 from sw.compiler.ir.npu_sku_params import SKUS
 
 _DTYPE_BYTES: Dict[str, float] = {
     "INT8": 1.0,
     "UINT8": 1.0,
-    "W4A8": 0.5,
+    "INT4": 0.5,
+    "UINT4": 0.5,
+    "W4A8": 1.0,
     "FP16": 2.0,
     "BF16": 2.0,
     "INT32": 4.0,
     "FP32": 4.0,
+}
+
+# Off-chip effective DDR bandwidth ceiling (GB/s) per SKU, aligned with
+# docs/architecture_rationale_4t_20t.md §4.1 and sku_config.py presets.
+_SKU_EFF_DDR_BW_GBPS: Dict[str, float] = {
+    "GEN1_4T": 32.0,         # 64-bit LPDDR5-5500 effective 32 GB/s -> 32 B/cyc @ 1.0 GHz (Ridge 128 Ops/B)
+    "GEN2_20T": 100.0,       # 128-bit LPDDR5X-8533 effective 100 GB/s -> 80 B/cyc @ 1.25 GHz (Ridge ~205 Ops/B)
+    "KV260_ITER1_K2": 10.0,  # ZynqMP HP0 DDR4 (capped by 1x128b AXI = 16 B/cyc @ 100 MHz)
+    "KV260_ITER3A_K4": 10.0, # ZynqMP HP0+HP1 DDR4 (capped by 2x128b AXI = 32 B/cyc @ 200 MHz)
 }
 
 
@@ -63,13 +79,27 @@ def compute_roofline(
     if sku_name not in SKUS:
         raise KeyError(f"Unknown SKU {sku_name!r}; available: {sorted(SKUS.keys())}")
     sku = SKUS[sku_name]
-    macs_per_cyc = int(sku["macs_per_core"]) * int(sku.get("cores", 1))
-    ops_per_cyc = 2 * macs_per_cyc
-    axi_bytes_per_cyc = int(sku["axi_data_bits"]) // 8
-    vec_lanes = 16 * int(sku.get("cores", 1))
+    num_cores = int(sku.get("num_cores", 1))
+    macs_per_cyc = int(sku["macs_per_core"]) * num_cores
+    freq_mhz = int(sku.get("freq_mhz", 1000))
+    axi_port_bytes_per_cyc = (int(sku["axi_data_bits"]) // 8) * int(sku.get("axi_num_ports", 1))
+    ddr_bw_gbps = _SKU_EFF_DDR_BW_GBPS.get(sku_name, 0.0)
+    if ddr_bw_gbps > 0.0:
+        eff_bytes_per_cyc = min(float(axi_port_bytes_per_cyc), (ddr_bw_gbps * 1000.0) / float(freq_mhz))
+    else:
+        eff_bytes_per_cyc = float(axi_port_bytes_per_cyc)
+    vec_lanes = int(sku.get("vec_lanes", VEC_LANE_WIDTH)) * num_cores
 
-    act_b = _DTYPE_BYTES.get(dtype.upper(), 1.0)
-    wgt_b = _DTYPE_BYTES.get((wgt_dtype or dtype).upper(), act_b)
+    dt_upper = dtype.upper()
+    act_b = _DTYPE_BYTES.get(dt_upper, 1.0)
+    if wgt_dtype is not None:
+        wgt_b = _DTYPE_BYTES.get(wgt_dtype.upper(), act_b)
+    elif dt_upper == "W4A8":
+        wgt_b = 0.5
+    else:
+        wgt_b = act_b
+    d_type = 1 if act_b <= 1.0 else 2
+    ops_per_cyc = (2 * macs_per_cyc) / float(d_type)
     op = op_kind.lower()
 
     if op in ("gemm", "gemm_int8", "linear", "matmul"):
@@ -91,7 +121,7 @@ def compute_roofline(
     else:
         raise ValueError(f"Unsupported op_kind for Roofline calculator: {op_kind!r}")
 
-    memory_cycles = total_bytes / float(axi_bytes_per_cyc)
+    memory_cycles = total_bytes / eff_bytes_per_cyc
     roofline_cycles = max(compute_cycles, memory_cycles)
     bound_type = "COMPUTE_BOUND" if compute_cycles >= memory_cycles else "MEMORY_BOUND"
     ai = total_ops / float(max(1, total_bytes))

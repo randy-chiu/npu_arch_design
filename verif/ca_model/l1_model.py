@@ -1,5 +1,9 @@
 """L1 16-Bank / 4-Bank-Group Address Mapping & Piecewise-Constant Contention Arbiter.
 
+Design-Doc: verif/ca_model/p1_ca_model_lld.md
+Sections: §1.3, §5.1, §5.3, §5.4
+Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
+
 Aligned with @sw-compiler (#12), @chip-rtl (#14), PM ruling (#15), and Red-Team P2-3 (#23):
 - block_bg mapping: BG = line_addr[L1_ADDR_W-1 : L1_ADDR_W-2], bank_in_bg = line_addr[1:0],
   bank_id = (BG << 2) | bank_in_bg.

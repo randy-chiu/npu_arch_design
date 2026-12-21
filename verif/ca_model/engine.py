@@ -1,6 +1,10 @@
 """Discrete-Event 5-Pipe Timing Simulation Engine with Piecewise-Constant L1/AXI Arbitration.
 
-Implements verif/ca_model/p1_ca_model_lld.md §4 verbatim (aligned with #12, #14, #15, #23, #24, #30).
+Design-Doc: verif/ca_model/p1_ca_model_lld.md
+Sections: §3.3, §3.4, §4.3, §4.4, §5.4
+Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
+
+Implements verif/ca_model/p1_ca_model_lld.md §3.3–§5.4 verbatim (aligned with #12, #14, #15, #23, #24, #30).
 Zero dependency on verif/pv_model/ or third-party packages.
 """
 from __future__ import annotations

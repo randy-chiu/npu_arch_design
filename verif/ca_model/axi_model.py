@@ -1,5 +1,9 @@
 """AXI4 Burst Splitter (4KB + Max-Beats) & Outstanding Sliding-Window Latency Model.
 
+Design-Doc: verif/ca_model/p1_ca_model_lld.md
+Sections: §1.3, §5.1, §5.3, §5.4
+Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
+
 Implements Red-Team P1-6(c) fix:
     max_burst_bytes = max_beats * beat_bytes - (addr % beat_bytes)
 guaranteeing strictly 1 <= beats <= max_beats for every burst regardless of alignment.

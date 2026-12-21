@@ -1,5 +1,9 @@
 """CLI entrypoint for Edge-AI NPU Cycle-Accurate Model (CA Model).
 
+Design-Doc: verif/ca_model/p1_ca_model_lld.md
+Sections: §2.1, §2.2, §2.3, §2.4
+Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
+
 Usage:
     python3 -m verif.ca_model.cli --npub model.npub --sku GEN1_4T --preset verilator
     python3 -m verif.ca_model.cli --npub model.npub --dual-config

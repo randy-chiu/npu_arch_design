@@ -2,10 +2,10 @@
 
 [TOC]
 
-- **文档编号**：`CA-LLD-P1-v1.7`（对应工作包 **`WP-04`** / **`WP-18`** · MXU 3 级 `mac_pe` 流水 `D_pipe=3` 24 点实机重标定版）
+- **文档编号**：`CA-LLD-P1-v1.8`（对应工作包 **`WP-04`** / **`WP-18`** · MXU 3 级 `mac_pe` 流水 `D_pipe=3` + Roofline 与原语库单源对齐版）
 - **责任席位**：`1.4 PPA 量化守护者`（PPA Quantitative Guardian）
-- **对应源码**：[`verif/ca_model/sku_config.py`](sku_config.py) · [`decoder.py`](decoder.py) · [`l1_model.py`](l1_model.py) · [`axi_model.py`](axi_model.py) · [`engine.py`](engine.py) · [`calibration.py`](calibration.py) · [`npu_ca_model.py`](npu_ca_model.py) · [`cli.py`](cli.py) · [`test_ca_model.py`](test_ca_model.py)
-- **上游冻结真源（SSOT）**：[`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) · [`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc) · [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) · [`docs/architecture_rationale_4t_20t.md`](../../docs/architecture_rationale_4t_20t.md)（第四章）· [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md) · [`rtl/docs/2.1c_mxu_ppu_vec_lld.md`](../../rtl/docs/2.1c_mxu_ppu_vec_lld.md)
+- **对应源码**：[`verif/ca_model/__init__.py`](__init__.py) · [`sku_config.py`](sku_config.py) · [`decoder.py`](decoder.py) · [`l1_model.py`](l1_model.py) · [`axi_model.py`](axi_model.py) · [`engine.py`](engine.py) · [`roofline.py`](roofline.py) · [`calibration.py`](calibration.py) · [`npu_ca_model.py`](npu_ca_model.py) · [`cli.py`](cli.py) · [`test_ca_model.py`](test_ca_model.py)
+- **上游冻结真源（SSOT）**：[`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) · [`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc) · [`sw/common/hw_cost_primitives.py`](../../sw/common/hw_cost_primitives.py) · [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) · [`docs/architecture_rationale_4t_20t.md`](../../docs/architecture_rationale_4t_20t.md)（第四章）· [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md) · [`rtl/docs/2.1c_mxu_ppu_vec_lld.md`](../../rtl/docs/2.1c_mxu_ppu_vec_lld.md)
 - **关联实测校准报告**：[`verif/ca_model/iter1_ca_calibration_report.md`](iter1_ca_calibration_report.md)（24/24 点 `< 15%` 实测全部通过，均值 `3.08%`、最大 `9.08%`；已按 `main @ 4c31fb1` 合入 3 级 `mac_pe` 流水重构后的实机 Verilator 重新标定）
 - **矩阵维度记法统一声明**：全篇矩阵乘维度顺序严格统一为 **`(M, K, N)`**（对齐硬件原子分形阵列 **`M0×K0×N0 = 16×8×16`**：$A[M, K] \times B[K, N] = C[M, N]$，其中 $M$ 为输出行数、$K$ 为内积归约深度、$N$ 为输出列数；软件 L1 驻留宏块记为 `(M_t, K_t, N_t)`，单宏块内微块网格记为 `(m_t, k_t, n_t) = (M_t/16, K_t/8, N_t/16)`）。
 
@@ -99,20 +99,21 @@ flowchart LR
 
 ### 1.3 源码结构与核心数据结构
 
-`verif/ca_model/` 下全部 9 个 Python 模块职责正交、单向依赖：
+`verif/ca_model/` 下全部 11 个 Python 模块（10 个实现/门面模块 + 1 个纯标准库单元测试集）职责正交、单向依赖：
 
 **表 1-2：`verif/ca_model/` 模块职责与核心数据结构语义总表**
 
 | 源码文件 | 核心类 / 数据结构 | 关键字段与物理语义 | 核心不变量 |
 | :--- | :--- | :--- | :--- |
 | `sku_config.py` | `SkuHardwareConfig` | `sku_name, m0(16), k0(8), n0(16), phys_k0, freq_mhz, macs_per_core, l1_kb, vec_lanes, axi_data_bits, axi_num_ports, axi_outstanding` | `k0 % phys_k0 == 0`；派生属性 `k_fold_factor = k0 // phys_k0`、`l1_max_lines = l1_kb*1024//32`、`axi_beat_bytes = axi_data_bits//8` |
-| `sku_config.py` | `MicroarchTimingProfile` | 前端（`pipe_fifo_depth=8`, `ifetch_cold_start_cycles`）、`MXU`（`mxu_fill/drain/pipe_drain(3)/acc_flush/acc_preload`, `mxu_serial_acc_preload`）、`PPU`、`VEC`、`TMA/AXI`、`L1` 仲裁模式 | 冻结不可变 `dataclass(frozen=True)`；内置 `verilator` / `rtl_cal` / `asic` / `kv260` 四套确定性预设 |
-| `decoder.py` | `DecodedInsn` | `pc, raw_u64, mnemonic, class_id, opcode, pipe, flags, dst, src0, src1, imm48` | 译码表直接反向索引 `npu_isa_v1.INSTRUCTIONS`；非零 `rsvd(0)` 或越权写 `G0` 当拍抛 `CaIllegalInsnError` |
+| `sku_config.py` | `MicroarchTimingProfile` | 前端（`pipe_fifo_depth=8`, `ifetch_cold_start_cycles`）、`MXU`（`mxu_fill/drain/pipe_drain(3)/acc_flush/acc_preload`, `mxu_serial_acc_preload`）、`PPU`、`VEC`、`TMA/AXI`、`L1` 仲裁模式 | 冻结不可变 `dataclass(frozen=True)`；`mxu_pipe_drain_cycles` 与 `ppu_pipe_stages` 默认值直接引用 `sw/common/hw_cost_primitives.py`；内置四套确定性预设 |
+| `decoder.py` | `DecodedInsn` | `pc, raw_u64, mnemonic, class_id, opcode, pipe_name, flags, dst, src0, src1, imm48` | 译码表直接反向索引 `npu_isa_v1.INSTRUCTIONS`；非零 `rsvd(0)` 或越权写 `G0` 当拍抛 `CaIllegalInsnError` |
 | `l1_model.py` | `L1AccessProfile` / `L1Metrics` | 单指令 `read_lines, write_lines, bank_hits[16], bank_rate[16]`；全局 `bank_access_counts[16], bg_access_counts[4], conflict_rate` | `len(bank_hits) == 16`；当管道仅在等待 AXI `BRESP`（`rem_work <= 1e-9`）时立即退出 L1 争用集合 |
 | `axi_model.py` | `AxiBurst` / `AxiMetrics` | 单笔突发 `(addr, nbytes, beats)`；全局 `read/write/ifetch_bytes, boundary_4kb_splits, peak_rd/wr_outstanding, achieved_total_bw_gbps` | 每笔突发严格满足 `1 <= beats <= 16` 且 `(addr >> 12) == ((addr + nbytes - 1) >> 12)`（零跨 4KB 越界） |
 | `engine.py` | `PipeMetrics` / `CaSimResult` | 每管道 `busy_cycles, wait_event_stall_cycles, l1_conflict_stall_cycles, axi_stall_cycles`；全局 `total_cycles, pipe_busy[5], mfu_hw_peak, mfu_effective, bottleneck_class` | `pipe_busy[p]` 严格对齐 RTL `CSU_PERF_PIPE_BUSY[p]`（含 L1/AXI 停顿，不含队头 `WAIT_EVENT` 阻塞拍） |
+| `roofline.py` | `RooflineResult` / `compute_roofline()` | `sku_name, op_kind, shape, dtype, total_ops, total_bytes, arithmetic_intensity, compute_bound_cycles, memory_bound_cycles, roofline_cycles, bound_type` | 对齐 `docs/architecture_rationale_4t_20t.md` §4.1 有效片外带宽（4T `32 GB/s` 拐点 `128 Ops/B`、20T `100 GB/s` 拐点 `~205 Ops/B`），输出 `pct_of_roofline()` 标尺 |
 | `calibration.py` | `RtlPerfSnapshot` / `CalibrationReport` | `ca_total_cycles, rtl_total_cycles, total_cycle_rel_error, passed_15pct_gate, pipe_norm_errors[5], diagnosis_notes` | `passed_15pct_gate == (total_cycle_rel_error < 0.15 and ca.phys_k0 == rtl.phys_k0)` |
-| `npu_ca_model.py` & `cli.py` | `CaModel` & CLI 入口 | `from_sku()`, `simulate_npub()`, `simulate_cmd_bytes()`, `compare_dual_config()`, `calibrate_against_rtl()`, `export_chrome_trace()` | `compare_dual_config` 自动核验 `K0=8` 与 `K0=2` 间的 8 项二进制守恒与单调缩放不变量 |
+| `__init__.py` / `npu_ca_model.py` / `cli.py` | `CaModel` 门面与 CLI 入口 | `from_sku()`, `simulate_npub()`, `simulate_cmd_bytes()`, `compare_dual_config()`, `calibrate_against_rtl()`, `export_chrome_trace()` | `compare_dual_config` 自动核验 `K0=8` 与 `K0=2` 间的 8 项二进制守恒与单调缩放不变量 |
 
 **表 1-3：四大标准硬件 SKU（Layer-1 SSOT）与四套微架构时序预设（Layer-2）组合矩阵**
 
@@ -169,6 +170,7 @@ python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --sku GEN1_4T --prese
 python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --sku KV260_ITER1_K2  --preset kv260     --effective-macs 131072
 python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --sku KV260_ITER3A_K4 --preset verilator --effective-macs 131072
 python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --preset rtl_cal --effective-macs 131072 --dual-config
+python3 -m verif.ca_model.roofline --sku GEN1_4T --op gemm_int8 --shape 64,192,192 --dtype INT8 --measured-cycles 2534
 ```
 
 标准输出返回顶层键为 `"simulation"`（附加 `--rtl-json` 时含 `"calibration"`，`--dual-config` 时含 `"GEN1_4T"`、`"KV260_ITER1_K2"` 与 `"checks"`）的结构化 JSON。下表汇总上述命令在三档硬件 SKU 上实测输出的真实 JSON 字段值：
@@ -476,7 +478,7 @@ for addr, rem in spans:
 - **`MXU_GEMM`（`Pipe 2`，含 `PHYS_K0` 折叠、3 级 `mac_pe` 流水排空 $D_{\text{pipe}}=3$ 与 512b `ACC_BANK` 端口下限）**：
   1 条 `MXU_GEMM` 指令对应 1 个软件 L1 宏块 `(M_t, K_t, N_t)`，硬件内部自动拆解为 `(m_t, k_t, n_t) = (M_t/16, K_t/8, N_t/16)` 个 `16×8×16` 原子微块（由 `CSR_MXU_SHAPE` 寄存器位段 `[41:28]=m_t`、`[13:0]=k_t`、`[27:14]=n_t` 承载）。输出微块总数 $N_{\text{out}} = m_t \cdot n_t$（`gemv_fold=1` 时 $N_{\text{out}} = n_t, k_{\text{eff}} = \lceil k_t / 16 \rceil$，标准 GEMM 下 $k_{\text{eff}} = k_t$）。
   定义物理 $K$ 维时分折叠因子 $F_K = K_0 / \text{PHYS\_K0} = 8 / \text{PHYS\_K0}$（`GEN1_4T` 为 `1`、`KV260_ITER3A_K4` 为 `2`、`KV260_ITER1_K2` 为 `4`），全目标混合精度数据类型倍率 $D_{\text{type}}$（`INT8/UINT8/W4A8` 为 `1`，`FP16/BF16` 为 `2`；`Iter-1` 先实测闭环 `INT8` 路径，`Iter-2A` 增开 `UINT8`，`Iter-2B` 补齐 `W4A8` 与 `FP16/BF16`）。3 级标准 DSP48E2/ASIC `mac_pe`（`Stage 1 AREG/BREG → Stage 2 MREG → Stage 3 PREG`）保持 **稳态吞吐 `1 step/cycle`**，单个 `16×16` 输出微块的阵列乘加耗时仍为 $T_{\text{comp}} = k_{\text{eff}} \cdot \max(F_K \cdot D_{\text{type}},\, C_{\text{l1\_feed}})$，但从末拍发射至 `PREG → aux_reg` 快照完毕启动 `ACC` 刷回新增精确排空深度 **$D_{\text{pipe}} = 3$ 拍**（`Stage 2 MREG` 1 拍 + `Stage 3 PREG` 1 拍 + `s3_done_q → aux_reg` 1 拍，对应 `MicroarchTimingProfile.mxu_pipe_drain_cycles = 3`）。
-  阵列内部由 `16×16` `mac_pe` `PREG`（1 KB）与 `aux_reg`（1 KB）乒乓衔接单端口 `512-bit (64 B/cyc)` 的 `ACC_BANK` SRAM（刷写 `1,024 B` 固定 $T_{\text{flush}} = 16$ 拍，预载 $T_{\text{preload}} = 16$ 拍）：
+  阵列内部由 **`2×1 KB` 累加暂存双级缓冲**——即 `16×16` `mac_pe` `PREG`（`1 KB`）与独立 `aux_reg`（`1 KB`）——乒乓衔接单端口 **`512-bit (64 B/cyc)`** 的 `ACC_BANK` SRAM（刷写 `1,024 B` 固定 $T_{\text{flush}} = 1,024 / 64 = 16$ 拍，预载 $T_{\text{preload}} = 16$ 拍），上述流水排空常数 `MXU_PIPE_DRAIN_CYC = 3`、`PPU_PIPE_DRAIN_CYC = 3` 与 `VEC_LANE_WIDTH = 16` 均与 [`sw/common/hw_cost_primitives.py`](../../sw/common/hw_cost_primitives.py) 保持唯一真源同步：
   - **当 `acc_en = 0`**：借助 `last_k_can_fire` 在 `flush_row_q >= 12` 提前 `3` 拍放行下一微块末拍，**全部中间微块交接严格维持 `16` 拍（零额外每块气泡）**，全命令仅在最末尾增加 **$+D_{\text{pipe}} = +3$ 拍**；
   - **当 `acc_en = 1`**：单口 `ACC_BANK` 须等待 `D_pipe (3) + 16 = 19` 拍排空刷回完毕方可执行下一微块 `16` 拍预载，故后台单口下限由 `32` 拍升至 **`32 + D_pipe = 35` 拍**：
   $$T_{\text{acc\_rw}} = \begin{cases} 32 + D_{\text{pipe}} = 35, & \text{acc\_en} = 1 \\ 16, & \text{acc\_en} = 0 \end{cases},\qquad T_{\text{start}} = \max\!\big(L_{\text{fill}}(4) + L_{\text{w4}},\, (\text{acc\_en} ? 16 : 0)\big)$$
@@ -504,6 +506,12 @@ for addr, rem in spans:
 | `VEC_ADD/SUB/MUL/MAX` | $W_{\text{vec}} = 16$ (INT8/FP16) 或 $8$ (INT32) | $2 + \text{rows} \cdot \lceil \text{vec\_len} / W_{\text{vec}} \rceil$ | 同左（16-lane 不随 `PHYS_K0` 折叠） | 读 `SRC0` + 读 `SRC1`（非标量时）+ 写 `DST` |
 | `VEC_FMA` / `VEC_CAST` | 3 级乘加 / 跨位宽取较宽类型节拍 | `FMA`: $3 + \text{rows}\cdot B_{\text{row}}$；`CAST`: $2 + \text{rows}\cdot B_{\text{row}}(\max\text{dt})$ | 同左（16-lane 完整配置） | `FMA` 含 `DST` 读改写（单拍行同 Bank 自动计入 R/W 争用） |
 | `VEC_REDUCE` / `VEC_SFU` | 归约树 2 级 / SFU 8-lane PWL 插值 | `REDUCE`: $3 + \text{rows}\cdot B_{\text{row}} + \text{acc\_to\_dst}$；`SFU`: $3 + \text{rows}\lceil \text{len}/8 \rceil$ | 同左（8-lane SFU 完整配置） | `REDUCE` 写 `S4..S255` 时强制校验 `rows == 1`；`SFU` 查 `LUT_SRAM` 零占 L1 |
+
+#### 4. 理论 Roofline 物理上限计算器（`roofline.py`）
+
+为给 `3.2b` 编译器调度、`3.1` Tier-2 算子寻优与 `scripts/eval_kernel.py` 提供统一的物理极限标尺，`verif/ca_model/roofline.py` 直接读取 `arch/configs/npu_sku_params.jsonc` 中的 `num_cores`、`macs_per_core`、`vec_lanes`、`axi_data_bits`、`axi_num_ports` 与 `freq_mhz`，并结合 `docs/architecture_rationale_4t_20t.md` §4.1 的有效片外 DDR 带宽封顶（`GEN1_4T`: `32 GB/s → 32 B/cyc`，拐点 **`128 Ops/B`**；`GEN2_20T`: `100 GB/s → 80 B/cyc`，拐点 **`~205 Ops/B`**；`KV260_ITER1_K2`: `16 B/cyc`，拐点 `64 Ops/B`；`KV260_ITER3A_K4`: `32 B/cyc`，拐点 `64 Ops/B`）计算任意算子/形状的理论下界：
+$$T_{\text{comp}} = \frac{\text{TotalOps}}{2 \cdot N_{\text{core}} \cdot \text{MAC}_{\text{core}} / D_{\text{type}}},\qquad T_{\text{mem}} = \frac{\text{TotalBytes}}{\min(B_{\text{axi\_ports}},\, B_{\text{ddr/cyc}})},\qquad T_{\text{roofline}} = \max(T_{\text{comp}},\, T_{\text{mem}})$$
+并输出实测达成率 `pct_of_roofline = min(100%, T_roofline / T_measured × 100%)`（`W4A8` 严格按激活 `1 B` + 权重 `0.5 B` 计量字节，`FP16/BF16` 按 $D_{\text{type}}=2$ 折半矩阵吞吐）。
 
 ---
 
@@ -602,7 +610,7 @@ flowchart LR
    - `SkuHardwareConfig(sku_name="GEN1_4T", m0=16, k0=8, n0=16, phys_k0=8, k_fold_factor=1, freq_mhz=1000, macs_per_core=2048, l1_kb=256, l1_max_lines=8192, axi_data_bits=256, axi_beat_bytes=32, axi_outstanding=16)`；
    - 对比 `KV260_ITER1_K2`：`phys_k0=2, k_fold_factor=4, freq_mhz=100, macs_per_core=512, axi_data_bits=128, axi_beat_bytes=16, axi_outstanding=8`。
 2. **指令译码态（`decoder.py` · 以 Layer 2 级联 `MXU_GEMM` 为例）**：
-   - `DecodedInsn(pc=47, raw_u64=0x6020_C800_1000_0800, mnemonic="MXU_GEMM", class_id=6, opcode=0, pipe=PipeId.MXU, flags=0x20, dst=0xC800, src0=0x1000, src1=0x0800, imm48=0)`（其中 `dst=0xC800` 指向 `ACC_BANK1`，与 Layer 1 `ACC_BANK0=0xC000` 解耦；`src0=0x1000` 直指 `BG2` 片上级联激活 `H`）。
+   - `DecodedInsn(pc=47, raw_u64=0x6020_C800_1000_0800, mnemonic="MXU_GEMM", class_id=6, opcode=0, pipe_name="MXU", flags=0x20, dst=0xC800, src0=0x1000, src1=0x0800, imm48=0)`（其中 `dst=0xC800` 指向 `ACC_BANK1`，与 Layer 1 `ACC_BANK0=0xC000` 解耦；`src0=0x1000` 直指 `BG2` 片上级联激活 `H`）。
 3. **L1 16-Bank 直方图与仲裁态（`l1_model.py` · 该条 `(16, 64, 64)` `MXU_GEMM`）**：
    - 微块网格 `(m_t, k_t, n_t) = (1, 8, 4)`（$N_{\text{out}} = 4$ 个输出微块）：读取 `H@0x1000 (BG2)` 共 `16 rows × 2 lines × 4 复用 = 128 lines`（均匀落入 `Banks 8..11` 各 `32` 次），读取分形权重 `W2@0x0800 (BG1)` 共 `8 × 4 × 4 = 128 lines`（均匀落入 `Banks 4..7` 各 `32` 次）；
    - 产出实例：`L1AccessProfile(read_lines=256, write_lines=0, bank_hits=(0,0,0,0, 32,32,32,32, 32,32,32,32, 0,0,0,0))`；即使此时 `TMA_LD` 或 `PPU` 并发访问 `BG0/BG3`，任意 Bank $R_b \le 1.0 \implies \rho_{\text{MXU}} = 1.0$（**`0.00%` 冲突**）。
@@ -617,16 +625,16 @@ flowchart LR
 
 ### 6.5 单元测试与回归门禁
 
-每次修改 `verif/ca_model/` 或上游 SSOT 后，必须执行 `python3 -m unittest verif/ca_model/test_ca_model.py -v` 确保全部 **16 项白盒单测 + 8 项性能标定门禁** 100% 通过：
+每次修改 `verif/ca_model/` 或上游 SSOT 后，必须执行 `python3 -m unittest discover -s verif/ca_model -p "test_*.py" -v` 确保全部 **19 项单测（解耦门禁 + `TC-CA-UT-01..17` + Wave 2B 24 点校准门禁）** 100% 通过：
 
-**表 6-3：`verif/ca_model/test_ca_model.py` 全量验证矩阵（`TC-CA-UT-01..16`）**
+**表 6-3：`verif/ca_model/test_ca_model.py` 全量验证矩阵（`TC-CA-UT-01..17`）**
 
 | 用例组 | 覆盖维度 | 核心激励与边界 / 负面注入点 | 硬断言通过标准 |
 | :--- | :--- | :--- | :--- |
 | **`TC-CA-UT-01..02`** | SSOT 派生、64-bit 译码与 Doorbell 复位 | 校验 4 款 SKU 与 SHA-256；注入非零 `rsvd(0)`、写 `G0`、写 `S0..S3`、`iter1_19` 未开放 CSR 位；跨两轮仿真验 `CSR_POSTOP=0x0000_007F_FF80` | 合法指令 100% 译出；全部非法变体 100% 抛 `CaIllegalInsnError`；零跨任务状态残留 |
 | **`TC-CA-UT-03..04`** | 4 级硬件循环、`@AGU pp_xor` 与 16×4b 事件 | `cnt=0` 零次跳过、2 级循环 `@AGU` 正负步长与 `reset_on_exit`、深度 `>4` 越界；连续 16 次 `SET_EVENT` 溢出与交叉 `WAIT_EVENT` 死锁 | `cnt=0` 零执行跳过；越界抛 `CaLoopStackError`；16 次 SET 抛 `CaEventOverflowError`；死锁秒级抛 `CaDeadlockError` |
 | **`TC-CA-UT-05..09`** | 5 管道单算子闭式周期与边界负测 | `MXU` 3 级 `mac_pe`（$D_{\text{pipe}}=3$）6 组完整配置锚点（`26/29, 33/57, 150/174, 273/537, 570/594, 537/2073`）+ `rtl_cal` 串行预载锚点（`39/63, 188/284, 716/1100`）、`PPU` Per-Channel、`TMA` 跨 4KB/防 17-beat、`TMA_COPY_L1` 自冲突、8 条 `VEC` | 周期逐拍匹配第五章闭式方程；全部突发 `1 <= beats <= 16`；同 Bank 拷贝精确触发 `~2×` 冲突拉长 |
-| **`TC-CA-UT-10..16`** | 5 管道双缓冲并发、FIFO 反压、`.npub` 与双配置门禁 | 跨 BG 零冲突 vs 同 BG 碰撞、深度-8 FIFO 满停顿、`rows=0` 零尺寸、`0x2000/0xD000` `CaL1OobError`、篡改 `.npub` CRC32、`compare_dual_config` 8 项不变量与 `<15%` 校准门禁 | 双缓冲重叠率 `>30%` 且导出合法 Chrome Trace；8 项跨 SKU 守恒 100% 成立；单次 MLP 仿真耗时 `< 50 ms` |
+| **`TC-CA-UT-10..17`** | 5 管道双缓冲并发、FIFO 反压、`.npub`、双配置门禁与原语/Roofline 对齐 | 跨 BG 零冲突 vs 同 BG 碰撞、深度-8 FIFO 满停顿、`rows=0` 零尺寸、`0x2000/0xD000` `CaL1OobError`、篡改 `.npub` CRC32、`compare_dual_config` 8 项不变量、`<15%` 校准门禁、多 SKU `roofline.py` 与 `hw_cost_primitives.py` 常量/方程一致性 | 双缓冲重叠率 `>30%` 且导出合法 Chrome Trace；8 项跨 SKU 守恒 100% 成立；单次 MLP 仿真耗时 `< 50 ms`；`T_mxu` 与 `hw_cost_primitives` 0 拍偏差 |
 
 ---
 
@@ -642,3 +650,11 @@ flowchart LR
 | **`KV260_K2` 非 32B 对齐 `TMA_ST` 尾拍** | `tma_st_serial_per_line` 按整 32B L1 Line 折算，导致 `n_tile = 48 B`（128b 仅 3 beats）偏保守约 `+15%` `TMA_ST` 拍数（被 `COMPUTE_BOUND` 掩盖后整网仅差 `-1.88%`） | `OPT-I2-03` 落地 16-beat 长突发流式写出后该串行分支自然退役 |
 | **单核切片优先于 4 核 `L2/NoC` 争用** | 当前 `GEN2_20T` 配置已支持 `512 KB L1`、`32-lane VEC` 与 `1250 MHz` 单核切片评估，尚未模拟 4 核共享 `2 MB L2` 命中率、权重广播 NoC 与 `BARRIER` 慢核长尾 | `Gen-2` 多核设计冻结后，在 `engine.py` 外层扩展 4 核并发调度器与 `Shared L2 / LPDDR5X` 仲裁器 |
 | **一阶能耗模型尚未内嵌 CLI** | 当前 CLI 聚焦周期、带宽、L1 冲突与 `MFU`；系统功耗（`pJ/MAC + pJ/B_L1 + pJ/B_DDR + 静态泄漏`）目前在 `docs/architecture_rationale_4t_20t.md` 宏观核算 | `Iter-2A` 接入 28nm/KV260 实测功耗标定系数后，于 `CaSimResult` 扩展 `energy_uj / avg_power_w` 字段 |
+
+**表 6-5：`HW→SW` 耦合等级与 `CA Model` 联动速查表（对齐 `docs/project_plan.md` 表 2-2）**
+
+| 硬件微架构变更类别 | 耦合等级 | `verif/ca_model/` 与共享原语库联动范围 | 必跑回归门禁 |
+| :--- | :---: | :--- | :--- |
+| SKU 参数调整（`phys_k0`、`freq_mhz`、`l1_kb`、`axi_data_bits`、`num_cores`） | **`L0`** | `sku_config.py` 与 `roofline.py` 自动从 `npu_sku_params.jsonc` 派生，0 行引擎逻辑改动 | `test_ca_model.py` + `roofline` 拐点断言 |
+| 执行单元流水排空或访存 FSM 变更（如 `D_pipe`、`PPU` 流水、`TMA` 突发、`IBUF_A` 门限） | **`L1`** | 同步更新 `sw/common/hw_cost_primitives.py`、`sku_config.py` 预设与 `engine.py` 方程，触发 `3.1` 标定缓存失效与 `4.3` 周期门限核验 | 24 点 RTL 重标定（全局 `≤10%`、热点 `≤5%`）+ `run_all_tests.py` |
+| 新增 ISA 指令、CSR 位域或异常中断位（如 `W4A8`、`2:4` 稀疏、`Gen-2` `BARRIER`） | **`L2`** | 扩展 `decoder.py` 译码/门控、`engine.py` 周期方程、`p1_ca_model_lld.md` 与 `test_ca_model.py` | 全仓回归 `run_all_tests.py` + 第二层四向跨边界审计 |

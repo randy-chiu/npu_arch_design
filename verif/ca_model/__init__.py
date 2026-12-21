@@ -1,4 +1,9 @@
-"""Edge-AI NPU Cycle-Accurate Performance Model (CA Model) package."""
+"""Edge-AI NPU Cycle-Accurate Performance Model (CA Model) package.
+
+Design-Doc: verif/ca_model/p1_ca_model_lld.md
+Sections: §1.2, §1.3
+Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
+"""
 from .npu_ca_model import (
     AxiBurst,
     AxiMetrics,
