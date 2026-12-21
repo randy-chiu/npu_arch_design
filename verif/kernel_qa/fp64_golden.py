@@ -1,5 +1,9 @@
 """Strictly independent pure-Python IEEE-754 FP64 & Fraction golden mathematical references.
 
+Design-Doc: verif/docs/4.2_kernel_qa_lld.md
+Sections: §1.1, §2.1, §2.3, §2.4
+Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc
+
 BLIND-TEST INVARIANT (4.2 Kernel QA):
     ZERO imports from verif/pv_model/ or sw/kernels/ or sw/compiler/!
     Uses Python IEEE-754 binary64 float (53-bit exact integer mantissa) and
