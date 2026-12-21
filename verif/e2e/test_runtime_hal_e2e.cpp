@@ -1,5 +1,9 @@
 /* WP-15b Live Cross-Stack C/C++ Runtime Integration Harness
  *
+ * Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
+ * Sections: §1.4, §2.1, §3.4, §6.3, §6.4
+ * Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
+ *
  * Links REAL sw/runtime (npu_runtime.c + csu_mmio_helper.c + pv_backend.c + sim_backend.cpp)
  * against:
  *   1) REAL verif/pv_model/pv_worker.py (live subprocess + POSIX mmap IPC)

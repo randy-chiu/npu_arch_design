@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""4.4 Sys & E2E QA: Driver & Runtime Robustness (TC-CPUSW-DRV-* & TC-CPUSW-RT-*) on PV & SimBackend."""
+"""4.4 Sys & E2E QA: Driver & Runtime Robustness (TC-CPUSW-DRV-* & TC-CPUSW-RT-*) on PV & SimBackend.
+
+Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
+Sections: §2.1, §5.1, §5.3, §5.4, §6.3
+Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
+"""
 from __future__ import annotations
 
 import os

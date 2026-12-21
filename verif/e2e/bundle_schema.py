@@ -1,5 +1,9 @@
 """Unified Self-Contained Test Bundle Format (manifest.json + .npub + raw .bin + SHA-256).
 
+Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
+Sections: §1.4, §2.1, §4.3, §4.4
+Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
+
 Consumed identically by:
   1) Python PVModel
   2) C PVBackend

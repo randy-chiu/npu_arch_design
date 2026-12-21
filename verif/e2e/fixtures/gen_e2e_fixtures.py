@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Deterministic generator & integrity checker for standard on-disk E2E `.onnx` + `calib.json` fixtures.
 
+Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
+Sections: §1.4, §2.1, §4.3, §4.4
+Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
+
 Produces git-tracked, human-inspectable binary `.onnx` models and multi-sample calibration JSON files
 under `verif/e2e/fixtures/` for genuine CLI -> `.npub` -> Host C Runtime -> Verilator RTL / KV260 testing:
   1) mlp2_16x64x64_res.onnx       + mlp2_16x64x64_res_calib.json   (aligned 2-Layer MLP: (M,K,N)=(16,64,64)->(16,64,64)+Res)

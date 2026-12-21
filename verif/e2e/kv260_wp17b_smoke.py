@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """WP-17b KV260 Real-Board Smoke & Host C Runtime Acceptance Script (LinuxUioBackend == PVBackend).
 
+Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
+Sections: §2.1, §2.3, §4.4, §6.1, §6.3
+Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
+
 Hardware Contract (PM Ruling #15 / #23 P0-6 / fpga/kv260/dts/npu_kv260.dtsi):
   - Global CSU MMIO: /dev/uio0 -> M_AXI_HPM0_FPD 0xA000_0000 (64 KB)
   - IRQ:             GIC SPI 89 level-high (interrupts = <0 89 4>)

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 """WP-15b Live Cross-Stack Runtime Integration Test:
+Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
+Sections: §1.2, §2.1, §3.3, §3.4, §6.3
+Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
+
 Compiles & links REAL sw/runtime (npu_runtime.c + pv_backend.c + sim_backend.cpp + csu_mmio_helper.c)
 against REAL verif/pv_model/pv_worker.py and REAL Verilator Vnpu_top (PHYS_K0=8 & PHYS_K0=2),
 executing real sw/compiler-compiled 2-Layer INT8 MLP `.npub` binaries end-to-end!

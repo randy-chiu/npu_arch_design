@@ -1,12 +1,17 @@
 /* 4.4 Sys & E2E QA: Live C/C++ Runtime & SimBackend Robustness Harness
  *
+ * Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
+ * Sections: §2.1, §5.3, §5.4, §6.3
+ * Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
+ *
  * Links REAL sw/runtime (libnpu_runtime_mac.a: npu_runtime.c + csu_mmio_helper.c + pv_backend.c + sim_backend.cpp)
  * against REAL verif/pv_model/pv_worker.py and REAL Verilator Vnpu_top (PHYS_K0=8 or PHYS_K0=2).
  *
  * Subcommands:
  *   1) fault-recover <model.npub> <in.bin> <exp.bin> <fault_cmd.bin> <expected_irq_bit> <pv_worker.py> <phys_k0> <fault_name>
- *   2) multi-model <pv_worker.py> <phys_k0> <m0.npub> <in0.bin> <exp0.bin> <m1.npub> <in1.bin> <exp1.bin> <m2.npub> <in2.bin> <exp2.bin>
- *   3) strict-cache-neg <model.npub> <in.bin> <exp.bin> <cmd.bin> <wgt.bin> <arena_size> <const.bin_or_dash> <phys_k0>
+ *   2) axi-fault-recover <model.npub> <in.bin> <exp.bin> <phys_k0>
+ *   3) multi-model <pv_worker.py> <phys_k0> <m0.npub> <in0.bin> <exp0.bin> <m1.npub> <in1.bin> <exp1.bin> <m2.npub> <in2.bin> <exp2.bin>
+ *   4) strict-cache-neg <model.npub> <in.bin> <exp.bin> <cmd.bin> <wgt.bin> <arena_size> <const.bin_or_dash> <phys_k0>
  */
 #include "npu_hal.h"
 #include "npu_hal_internal.h"
