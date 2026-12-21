@@ -1,5 +1,9 @@
 """Cycle-Accurate Performance Model (CA Model) Public Facade — Edge-AI NPU Iter-1 (WP-18).
 
+Design-Doc: verif/ca_model/p1_ca_model_lld.md
+Sections: §1.1, §1.2, §1.3, §3.3
+Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
+
 Completely independent from verif/pv_model/ (zero imports, zero tensor arithmetic).
 Pure Python 3.14 stdlib only. Supports GEN1_4T (PHYS_K0=8), KV260_ITER1_K2 (PHYS_K0=2),
 KV260_ITER3A_K4 (PHYS_K0=4), and GEN2_20T single-core slices via frozen SSOT configs.
@@ -54,7 +58,7 @@ from .sku_config import (
 
 
 class CaModel:
-    """Top-level Cycle-Accurate Performance Model API (per p1_ca_model_lld.md §3.4)."""
+    """Top-level Cycle-Accurate Performance Model API (per p1_ca_model_lld.md §1.3)."""
 
     def __init__(
         self,

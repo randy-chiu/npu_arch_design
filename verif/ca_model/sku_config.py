@@ -1,5 +1,9 @@
 """Layer-1 SSOT hardware config & Layer-2 microarchitecture timing profiles for CA Model.
 
+Design-Doc: verif/ca_model/p1_ca_model_lld.md
+Sections: §1.2, §1.3, §3.3, §5.4
+Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
+
 Zero dependency on verif/pv_model/ or third-party libraries (pure Python stdlib).
 """
 from __future__ import annotations
@@ -8,6 +12,10 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Dict, Literal, Optional, Tuple
 
+from sw.common.hw_cost_primitives import (
+    MXU_PIPE_DRAIN_CYC,
+    PPU_PIPE_DRAIN_CYC,
+)
 from sw.compiler.ir.npu_isa_v1 import PipeId
 from sw.compiler.ir.npu_sku_params import (
     COMMON_PARAMS,
@@ -241,10 +249,10 @@ class MicroarchTimingProfile:
     halt_drain_overhead: int = 1
     model_ifetch_axi: bool = True
     ifetch_cold_start_cycles: int = 0          # Additional CSU->IFETCH->InstFIFO->Decode startup latency (Iter-1 RTL: 9 cyc)
-    # MXU (3-stage pipelined mac_pe AREG/MREG/PREG + 1KB aux_reg + 512b ACC SRAM)
+    # MXU (3-stage pipelined mac_pe AREG/MREG/PREG + 2x1KB PREG/aux_reg + 64 B/cyc 512b ACC SRAM)
     mxu_fill_cycles: int = 4
     mxu_drain_cycles: int = 2
-    mxu_pipe_drain_cycles: int = 3             # 3-stage mac_pe drain depth D_pipe (Stage2 MREG + Stage3 PREG + s3_done->aux_reg)
+    mxu_pipe_drain_cycles: int = MXU_PIPE_DRAIN_CYC  # 3-stage mac_pe drain depth D_pipe=3 (Stage2 MREG + Stage3 PREG + s3_done->aux_reg)
     mxu_acc_flush_cycles: int = 16
     mxu_acc_preload_cycles: int = 16
     mxu_l1_rd_lines_per_cyc: int = 8
@@ -256,7 +264,7 @@ class MicroarchTimingProfile:
     mxu_serial_acc_preload: bool = False       # False: overlapped target max(T_comp, 32+D_pipe); True: Iter-1 serial MXU_PRELOAD_ACC FSM
     # PPU (16 elems/cyc, 3-stage pipe, bias preload = 2*N_tiles)
     ppu_elems_per_cyc: int = 16
-    ppu_pipe_stages: int = 3
+    ppu_pipe_stages: int = PPU_PIPE_DRAIN_CYC
     ppu_bias_lines_per_cyc: int = 1
     ppu_wr_lines_per_cyc: int = 1
     ppu_overlap_res_read: bool = True

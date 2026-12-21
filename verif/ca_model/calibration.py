@@ -1,4 +1,9 @@
-"""RTL Calibration Interface (CSU_PERF_*), Dual-Config Invariant Checker & Chrome Trace Export."""
+"""RTL Calibration Interface (CSU_PERF_*), Dual-Config Invariant Checker & Chrome Trace Export.
+
+Design-Doc: verif/ca_model/p1_ca_model_lld.md
+Sections: §1.3, §6.1, §6.3, §6.4
+Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
+"""
 from __future__ import annotations
 
 import json
@@ -90,7 +95,7 @@ def calibrate_against_rtl(
 
 
 def verify_dual_config_invariants(res_k8: CaSimResult, res_k2: CaSimResult) -> Dict[str, object]:
-    """Verify §5.2 binary-compatibility and scaling invariants between GEN1_4T (K8) and KV260_ITER1_K2 (K2)."""
+    """Verify §1.3 / §6.3 binary-compatibility and scaling invariants between GEN1_4T (K8) and KV260_ITER1_K2 (K2)."""
     checks: Dict[str, bool] = {
         "dynamic_insn_equal": res_k8.dynamic_insn_count == res_k2.dynamic_insn_count,
         "l1_read_lines_equal": res_k8.l1.total_read_lines == res_k2.l1.total_read_lines,

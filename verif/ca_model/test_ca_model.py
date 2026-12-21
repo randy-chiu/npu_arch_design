@@ -1,4 +1,8 @@
-"""Comprehensive Pure-Stdlib Unit Test Suite for CA Model (TC-CA-UT-01 .. TC-CA-UT-16).
+"""Comprehensive Pure-Stdlib Unit Test Suite for CA Model (TC-CA-UT-01 .. TC-CA-UT-17).
+
+Design-Doc: verif/ca_model/p1_ca_model_lld.md
+Sections: §6.3, §6.5
+Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
 Runs natively under Python 3.14.6 stdlib unittest (zero numpy/pytest dependency):
     python3 -m unittest verif/ca_model/test_ca_model.py -v
@@ -783,6 +787,62 @@ class TestCaModelP1(unittest.TestCase):
             self.assertTrue(rep2.passed_15pct_gate, f"{name} K2 failed <15%: err={rep2.total_cycle_rel_error:.3f}")
             self.assertEqual(ca8.l1.total_conflict_stall_cycles, 0)
             self.assertEqual(ca2.l1.total_conflict_stall_cycles, 0)
+
+    def test_tc_ca_ut_17_roofline_and_hw_cost_primitives_parity(self) -> None:
+        """TC-CA-UT-17: Verify roofline.py multi-SKU ceilings & hw_cost_primitives.py SSOT parity."""
+        from sw.common.hw_cost_primitives import (
+            MXU_PIPE_DRAIN_CYC,
+            PPU_PIPE_DRAIN_CYC,
+            VEC_LANE_WIDTH,
+            estimate_t_mxu,
+        )
+        from verif.ca_model.roofline import compute_roofline
+
+        # 1. Single-source constant parity between hw_cost_primitives.py and MicroarchTimingProfile
+        prof = MicroarchTimingProfile()
+        self.assertEqual(prof.mxu_pipe_drain_cycles, MXU_PIPE_DRAIN_CYC)
+        self.assertEqual(prof.ppu_pipe_stages, PPU_PIPE_DRAIN_CYC)
+        self.assertEqual(SkuHardwareConfig.from_sku("GEN1_4T").vec_lanes, VEC_LANE_WIDTH)
+
+        # 2. Closed-form T_mxu exact parity between hw_cost_primitives.estimate_t_mxu and CaModel
+        acc0 = ONCHIP_ADDR_MAP["ACC_BANK0_BASE"]
+        for sku_name, phys_k0 in (("GEN1_4T", 8), ("KV260_ITER1_K2", 2)):
+            model = CaModel.from_sku(sku_name, profile=PRESET_ITER1_VERILATOR)
+            for m_t, n_t, k_t, acc_en in ((1, 1, 8, 0), (4, 4, 8, 0), (4, 4, 8, 1), (4, 4, 32, 0)):
+                insns = [
+                    _cfg(CsrId.CSR_MXU_SHAPE, _mxu_shape(m_t, n_t, k_t)),
+                    _enc("MXU_GEMM", flags=(1 << 5) | (acc_en << 4), dst=acc0, src0=0x0000, src1=0x0800),
+                    _enc("HALT", flags=1, dst=0),
+                ]
+                res = model.simulate_insns(insns)
+                self.assertEqual(
+                    res.pipe_busy[2],
+                    estimate_t_mxu(m_t, n_t, k_t, phys_k0, acc_en),
+                    f"T_mxu mismatch for {sku_name} ({m_t},{k_t},{n_t}) acc_en={acc_en}",
+                )
+
+        # 3. Theoretical Roofline multi-SKU ceilings (GEN1_4T 128 Ops/B, GEN2_20T ~205 Ops/B, W4A8, FP16)
+        rf_4t_mem = compute_roofline("GEN1_4T", "gemm_int8", (64, 192, 192), dtype="INT8")
+        self.assertEqual(rf_4t_mem.bound_type, "MEMORY_BOUND")
+        self.assertAlmostEqual(rf_4t_mem.arithmetic_intensity, 76.8, places=1)
+        self.assertAlmostEqual(rf_4t_mem.memory_bound_cycles, 1920.0, places=1)
+
+        rf_4t_comp = compute_roofline("GEN1_4T", "gemm_int8", (256, 512, 256), dtype="INT8")
+        self.assertEqual(rf_4t_comp.bound_type, "COMPUTE_BOUND")
+
+        rf_20t = compute_roofline("GEN2_20T", "gemm_int8", (512, 512, 512), dtype="INT8")
+        # GEN2_20T: 4 cores * 2048 MAC * 2 = 16384 Ops/cyc; 100 GB/s @ 1.25 GHz = 80 B/cyc -> Ridge 204.8 Ops/B
+        self.assertEqual(rf_20t.bound_type, "COMPUTE_BOUND")
+        self.assertAlmostEqual(rf_20t.compute_bound_cycles, (2 * 512 * 512 * 512) / 16384.0, places=1)
+
+        rf_w4a8 = compute_roofline("GEN1_4T", "gemm", (1, 4096, 4096), dtype="W4A8")
+        # W4A8: act=1B (4096+4096), wgt=0.5B (8,388,608) -> total_bytes = 8,396,800
+        self.assertEqual(rf_w4a8.total_bytes, 4096 + 8388608 + 4096)
+        self.assertEqual(rf_w4a8.bound_type, "MEMORY_BOUND")
+
+        rf_fp16 = compute_roofline("GEN1_4T", "gemm", (256, 512, 256), dtype="FP16")
+        # FP16 halves MAC throughput (D_type=2) -> 2x compute_bound_cycles of INT8
+        self.assertAlmostEqual(rf_fp16.compute_bound_cycles, 2.0 * rf_4t_comp.compute_bound_cycles, places=1)
 
 
 if __name__ == "__main__":
