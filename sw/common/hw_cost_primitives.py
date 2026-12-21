@@ -1,5 +1,9 @@
 """Single-source hardware primitive latency library (shared by 3.1, 3.2b, and 1.4 CA Model).
 
+Design-Doc: sw/kernels/docs/p1_kernels_lld.md
+Sections: §1.3, §4.4, §5.3, §5.4, §5.5
+Contracts: arch/configs/npu_sku_params.jsonc
+
 Eliminates three-way drift between compiler cost_model, kernel query_tactics(), and ca_model
 by centralizing per-primitive cycle equations derived from `arch/configs/npu_sku_params.jsonc`.
 """
@@ -22,6 +26,16 @@ VEC_LANE_WIDTH: int = 16           # 16-lane Vector ALU width
 
 def ceil_div(a: int, b: int) -> int:
     return (a + b - 1) // b
+
+
+def next_pow2(n: int) -> int:
+    if n <= 1:
+        return 1
+    return 1 << (n - 1).bit_length()
+
+
+def pp_span(lines: int) -> int:
+    return 2 * next_pow2(lines)
 
 
 def estimate_t_mxu(m_tiles: int, n_tiles: int, k_tiles: int, phys_k0: int, acc_en: int) -> int:

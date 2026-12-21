@@ -1,17 +1,35 @@
-"""Unit & Negative-Injection Test Suite for 3.1 P1 Micro-Kernel Templates (UT-KRN-01..07 & NEG-01..06)."""
+"""Unit & Negative-Injection Test Suite for 3.1 P1 Micro-Kernel Templates & 5-Item White-Box Contracts.
+
+Design-Doc: sw/kernels/docs/p1_kernels_lld.md
+Sections: §1.3, §3.4, §3.5, §4.1, §5.1, §6.2
+Contracts: sw/compiler/ir/schedule_ir.py
+"""
 from __future__ import annotations
 
 import unittest
 
 from sw.compiler.backend.codegen import assemble_ops, disassemble_u64
 from sw.compiler.backend.pipe_scheduler import verify_static_gates
+from sw.compiler.backend.weight_packer import pack_fractal_weight_int8 as compiler_pack_fractal
 from sw.compiler.ir.npu_isa_v1 import ENUMS
-from sw.compiler.ir.schedule_ir import L1Slice, TileSpec
+from sw.compiler.ir.npu_sku_params import SKUS
+from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec
 from sw.compiler.isa_spec import IsaSpec
 from sw.kernels import (
+    TACTIC_POOL,
+    CalibratedTacticCost,
+    KernelExtraConfig,
     KernelValidationError,
+    PipeCycleBreakdown,
+    TacticCostCache,
+    TacticEnv,
+    TacticProposal,
     emit_kernel,
+    emit_kernel_ops,
+    get_op_family,
     list_supported_kernels,
+    query_op_tactics,
+    register_tactic,
 )
 from sw.kernels.base import halt_op
 
@@ -364,6 +382,230 @@ class TestP1Kernels(unittest.TestCase):
         with self.assertRaises(KernelValidationError) as ctx4:
             emit_kernel(bad_no_b)
         self.assertEqual(ctx4.exception.code, "E_KRN_EXT_BASE_INVALID")
+
+    # ── 5-Item White-Box Contracts, TensorBinding & TacticPool Tests (UT-KRN-08..12) ──
+
+    def test_ut_krn_08_five_whitebox_contracts_all_four_ops(self) -> None:
+        sku = SKUS["GEN1_4T"]
+        for op_kind in ("gemm_int8", "bias_add_int8", "relu_int8", "residual_add_int8"):
+            fam = get_op_family(op_kind)
+            trait = fam.get_trait()
+            self.assertEqual(trait.op_kind, op_kind)
+            self.assertEqual(trait.uses_acc, op_kind == "gemm_int8")
+
+            ld = fam.layout_dtype()
+            self.assertEqual(ld.output_layout, "ND")
+            self.assertIn(("INT8", "INT8", "INT8"), ld.supported_dtypes)
+            self.assertEqual(ld.has_weight_packer, op_kind == "gemm_int8")
+
+            fs = fam.fusion_sharding()
+            self.assertIn("NONE", fs.supported_sharding_modes)
+            if op_kind == "gemm_int8":
+                self.assertIn("BiasAdd", fs.ppu_fusable_epilogues)
+                self.assertIn("Relu", fs.ppu_fusable_epilogues)
+            else:
+                self.assertEqual(fs.ppu_fusable_epilogues, ())
+
+            res = fam.resources(16, 64 if op_kind == "gemm_int8" else 1, 64, bias_en=(op_kind == "gemm_int8"))
+            self.assertEqual(res.uses_acc, op_kind == "gemm_int8")
+            if op_kind == "gemm_int8":
+                self.assertEqual(res.acc_bytes, 4096)
+            else:
+                self.assertEqual(res.acc_bytes, 0)
+
+            env = TacticEnv(
+                sku_name="GEN1_4T",
+                sku_params=sku,
+                m_total=64,
+                k_total=64 if op_kind == "gemm_int8" else 1,
+                n_total=64,
+                bias_en=(op_kind == "gemm_int8"),
+            )
+            props = query_op_tactics(op_kind, env)
+            self.assertGreaterEqual(len(props), 1)
+            self.assertEqual(props[0].op_kind, op_kind)
+            self.assertGreater(props[0].pipe_cycles.total_cycles, 0)
+            self.assertEqual(props[0].pipe_cycles.cost_source, "analytical")
+            self.assertGreaterEqual(len(props[0].expected_bindings), 2)
+
+        # Verify gemm_int8 weight packing callback matches compiler_pack_fractal byte-for-byte
+        gemm_fam = get_op_family("gemm_int8")
+        w_raw = [(i * 7 - 53) % 127 for i in range(13 * 25)]
+        packed_krn = gemm_fam.pack_weights(
+            w_raw, k_total=13, n_total=25, k_tile=16, n_tile=32, k_chunks=1, n_chunks=1
+        )
+        packed_ref = compiler_pack_fractal(w_raw, 13, 25, 16, 32, 1, 1)
+        self.assertEqual(packed_krn, packed_ref)
+
+        # VEC ops reject pack_weights()
+        with self.assertRaises(KernelValidationError) as ctx_vec:
+            get_op_family("relu_int8").pack_weights(
+                [], k_total=1, n_total=16, k_tile=1, n_tile=16, k_chunks=1, n_chunks=1
+            )
+        self.assertEqual(ctx_vec.exception.code, "E_KRN_UNSUPPORTED_OP")
+
+    def test_ut_krn_09_tensor_binding_driven_emission_zero_bool_switches(self) -> None:
+        # Build GEMM TileSpec with ZERO *_in_l1 / out_to_ddr keys in extra — driven purely by tensor_bindings
+        base_spec = _make_gemm_spec(k_chunks=1, bias_en=True, res_add_en=False, gran=1)
+        clean_extra = {
+            k: v
+            for k, v in base_spec.extra.items()
+            if k not in ("a_in_l1", "b_in_l1", "bias_in_l1", "res_in_l1", "quant_l1_loaded", "out_to_ddr")
+        }
+        bindings = (
+            TensorBinding(name="a", loc="L1", addr=0x0000, already_loaded=True, keep_in_l1=False, bank_group=0),
+            TensorBinding(name="b", loc="DDR", addr=0, already_loaded=False, keep_in_l1=False, bank_group=1),
+            TensorBinding(name="bias", loc="L1", addr=0x1800, already_loaded=True, keep_in_l1=False, bank_group=3),
+            TensorBinding(name="scale", loc="L1", addr=0x1802, already_loaded=True, keep_in_l1=False, bank_group=3),
+            TensorBinding(name="zp", loc="L1", addr=0x1803, already_loaded=True, keep_in_l1=False, bank_group=3),
+            TensorBinding(name="out", loc="L1", addr=0x1000, already_loaded=False, keep_in_l1=True, bank_group=2),
+        )
+        tb_spec = TileSpec(
+            **{
+                **base_spec.__dict__,
+                "ext_base_ids": {"b": 0},
+                "extra": clean_extra,
+                "tensor_bindings": bindings,
+            }
+        )
+        cfg = KernelExtraConfig.from_tile_spec(tb_spec)
+        self.assertTrue(cfg.a_in_l1)
+        self.assertFalse(cfg.b_in_l1)
+        self.assertTrue(cfg.bias_in_l1)
+        self.assertTrue(cfg.quant_l1_loaded)
+        self.assertFalse(cfg.out_to_ddr)
+
+        ops = emit_kernel_ops(tb_spec) + [halt_op()]
+        self.assertEqual(sum(1 for o in ops if o.mnemonic == "TMA_LOAD_2D"), 1)  # only B loaded
+        self.assertEqual(sum(1 for o in ops if o.mnemonic == "TMA_STORE_2D"), 0)  # out kept in L1
+        self.assertTrue(verify_static_gates(ops, self.isa).passed)
+
+        # Also test VEC relu_int8 driven purely by TensorBinding (zero DDR traffic cascaded ReLU)
+        vec_spec = TileSpec(
+            op_kind="relu_int8",
+            m_tile=16,
+            n_tile=64,
+            k_tile=1,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0x0000, 32, bank_group=0), "out": L1Slice(0x1000, 32, bank_group=2)},
+            acc_bank_id=0,
+            ext_base_ids={},
+            extra={"m_valid": 16, "n_valid": 64},
+            tensor_bindings=(
+                TensorBinding(name="a", loc="L1", addr=0x0000, already_loaded=True, keep_in_l1=False, bank_group=0),
+                TensorBinding(name="out", loc="L1", addr=0x1000, already_loaded=False, keep_in_l1=True, bank_group=2),
+            ),
+        )
+        vec_ops = emit_kernel_ops(vec_spec) + [halt_op()]
+        self.assertEqual(sum(1 for o in vec_ops if o.mnemonic == "TMA_LOAD_2D"), 0)
+        self.assertEqual(sum(1 for o in vec_ops if o.mnemonic == "TMA_STORE_2D"), 0)
+        self.assertTrue(verify_static_gates(vec_ops, self.isa).passed)
+
+    def test_ut_krn_10_tactic_pool_zero_intrusion_decorator(self) -> None:
+        tactic_id = "tier2_ut_custom_fast"
+
+        @register_tactic("relu_int8", tactic_id, tier=2)
+        def _custom_relu_tactic(env: TacticEnv, cost_cache: TacticCostCache | None):
+            fam = get_op_family("relu_int8")
+            res = fam.resources(env.m_total, 1, env.n_total)
+            return [
+                TacticProposal(
+                    op_kind="relu_int8",
+                    tactic_id=tactic_id,
+                    tier=2,
+                    m_tile=env.m_total,
+                    k_tile=1,
+                    n_tile=env.n_total,
+                    m_chunks=1,
+                    k_chunks=1,
+                    n_chunks=1,
+                    loop_order="MN",
+                    inter_tile_pp=False,
+                    resources=res,
+                    expected_bindings=(
+                        TensorBinding(name="a", loc="L1", already_loaded=True, bank_group=0),
+                        TensorBinding(name="out", loc="L1", keep_in_l1=True, bank_group=2),
+                    ),
+                    pipe_cycles=PipeCycleBreakdown(0, 0, 0, 7, 0, total_cycles=7, cost_source="analytical"),
+                    ddr_read_bytes=0,
+                    est_mfu=0.0,
+                    notes="Synthetic UT custom tactic",
+                )
+            ]
+
+        try:
+            self.assertIn(tactic_id, TACTIC_POOL.list_tactics("relu_int8"))
+            env = TacticEnv(sku_name="GEN1_4T", sku_params=SKUS["GEN1_4T"], m_total=16, k_total=1, n_total=64)
+            props = query_op_tactics("relu_int8", env)
+            self.assertEqual(props[0].tactic_id, tactic_id)
+            self.assertEqual(props[0].pipe_cycles.total_cycles, 7)
+        finally:
+            TACTIC_POOL.unregister("relu_int8", tactic_id)
+        self.assertNotIn(tactic_id, TACTIC_POOL.list_tactics("relu_int8"))
+
+    def test_ut_krn_11_tactic_cost_cache_overrides_analytical(self) -> None:
+        env = TacticEnv(
+            sku_name="GEN1_4T",
+            sku_params=SKUS["GEN1_4T"],
+            m_total=64,
+            k_total=192,
+            n_total=192,
+            bias_en=True,
+        )
+        baseline = query_op_tactics("gemm_int8", env)
+        self.assertGreaterEqual(len(baseline), 2)
+        target_tactic = baseline[-1].tactic_id
+        self.assertEqual(baseline[-1].pipe_cycles.cost_source, "analytical")
+
+        cache = TacticCostCache()
+        cache.put(
+            CalibratedTacticCost(
+                sku_name="GEN1_4T",
+                op_kind="gemm_int8",
+                tactic_id=target_tactic,
+                shape_key=env.shape_key,
+                ca_cycles=123,
+                est_mfu=0.91,
+            )
+        )
+        calibrated = query_op_tactics("gemm_int8", env, cost_cache=cache)
+        self.assertEqual(calibrated[0].tactic_id, target_tactic)
+        self.assertEqual(calibrated[0].pipe_cycles.total_cycles, 123)
+        self.assertEqual(calibrated[0].pipe_cycles.cost_source, "ca_cache")
+        self.assertAlmostEqual(calibrated[0].est_mfu, 0.91)
+
+    def test_ut_krn_12_large_dim_non_acc_vec_no_acc_16kb_error(self) -> None:
+        # 16x1024 would exceed 16 KB ACC if mistakenly checked (16*1024*4 = 64 KB > 16 KB)
+        fam = get_op_family("relu_int8")
+        res = fam.resources(16, 1, 1024)
+        self.assertFalse(res.uses_acc)
+        self.assertEqual(res.acc_bytes, 0)
+        self.assertEqual(res.l1_buffers["a"].lines, 16 * 32)
+
+        env = TacticEnv(sku_name="GEN1_4T", sku_params=SKUS["GEN1_4T"], m_total=16, k_total=1, n_total=1024)
+        props = query_op_tactics("relu_int8", env)
+        self.assertEqual(props[0].n_tile, 1024)
+        self.assertEqual(props[0].n_chunks, 1)
+
+        spec = TileSpec(
+            op_kind="relu_int8",
+            m_tile=16,
+            n_tile=1024,
+            k_tile=1,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0x0000, 512, bank_group=0), "out": L1Slice(0x1000, 512, bank_group=2)},
+            acc_bank_id=0,
+            ext_base_ids={"a": 4, "out": 5},
+            extra={"m_valid": 16, "n_valid": 1024},
+        )
+        ops = emit_kernel_ops(spec) + [halt_op()]
+        self.assertTrue(verify_static_gates(ops, self.isa).passed)
 
 
 if __name__ == "__main__":

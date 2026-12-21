@@ -1,10 +1,25 @@
-"""GemmInt8Kernel (op_kind='gemm_int8') — P1 INT8 GEMM + fused PPU_STORE Bias/Requant/Act/ResAdd."""
+"""GemmInt8Kernel (op_kind='gemm_int8') — P1 INT8 GEMM + fused PPU_STORE + 5-item OpFamily contracts.
+
+Design-Doc: sw/kernels/docs/p1_kernels_lld.md
+Sections: §1.3, §3.4, §4.1, §4.3, §4.4
+Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+"""
 from __future__ import annotations
 
-from typing import List
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from sw.common.hw_cost_primitives import (
+    AXI_STARTUP_CYC,
+    TILE_CTRL_OVERHEAD_CYC,
+    estimate_t_mxu,
+    estimate_t_ppu,
+    estimate_t_tma_ld,
+    estimate_t_tma_st,
+    pp_span,
+)
 from sw.compiler.ir.npu_isa_v1 import CsrId, DType, PipeId
-from sw.compiler.ir.schedule_ir import TileSpec
+from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
+from sw.compiler.ir.schedule_ir import ACC_BANK_BYTES, TensorBinding, TileSpec
 
 from .base import (
     ACC_BANK0_BASE,
@@ -13,18 +28,28 @@ from .base import (
     L1_LINE_BYTES,
     M0,
     N0,
+    BufferDemand,
+    FusionShardingSpec,
     KernelExtraConfig,
     KernelOp,
     KernelValidationError,
+    LayoutDtypeSpec,
     MicroKernelTemplate,
+    OpTrait,
+    PipeCycleBreakdown,
+    ResourceDemand,
+    TacticEnv,
+    TacticProposal,
     agu_alias,
     agu_init_ext,
     agu_init_l1,
     agu_step,
+    align_up,
     ceil_div,
     cfg_seti,
     loop_begin,
     loop_end,
+    make_resource_demand,
     mxu_gemm,
     pack_csr_mxu_shape,
     pack_csr_postop,
@@ -35,16 +60,163 @@ from .base import (
     pack_csr_tma_st_attr,
     pack_csr_tma_stride,
     ppu_store,
+    register_tactic,
     set_event,
     tma_load_2d_agu,
     tma_load_2d_lit,
     tma_store_2d_lit,
     wait_event,
 )
+from .tactic_cost_cache import TacticCostCache
+
+
+def pack_fractal_weight_int8(
+    w_q: Sequence[int],
+    k_total: int,
+    n_total: int,
+    k_tile: int,
+    n_tile: int,
+    k_chunks: int,
+    n_chunks: int,
+) -> bytes:
+    """Pack row-major [K, N] INT8 weights into canonical 6D fractal (n_mac, k_mac, k_sub, n_sub, K0=8, N0=16)."""
+    k_pad = k_chunks * k_tile
+    n_pad = n_chunks * n_tile
+    if k_pad < k_total or n_pad < n_total or k_tile % K0 != 0 or n_tile % N0 != 0:
+        raise KernelValidationError(
+            "E_KRN_SHAPE_INVALID",
+            f"Invalid fractal pack dims: ({k_total},{n_total}) with tile=({k_tile},{n_tile}), chunks=({k_chunks},{n_chunks})",
+        )
+    k_sub_cnt = k_tile // K0
+    n_sub_cnt = n_tile // N0
+    out = bytearray(n_chunks * k_chunks * k_sub_cnt * n_sub_cnt * K0 * N0)
+    pos = 0
+    for n_mac in range(n_chunks):
+        n_base = n_mac * n_tile
+        for k_mac in range(k_chunks):
+            k_base = k_mac * k_tile
+            for k_sub in range(k_sub_cnt):
+                k_off = k_base + k_sub * K0
+                for n_sub in range(n_sub_cnt):
+                    n_off = n_base + n_sub * N0
+                    for k0 in range(K0):
+                        kr = k_off + k0
+                        if kr < k_total:
+                            row_base = kr * n_total
+                            for n0 in range(N0):
+                                nc = n_off + n0
+                                out[pos] = (w_q[row_base + nc] & 0xFF) if nc < n_total else 0
+                                pos += 1
+                        else:
+                            pos += N0
+    return bytes(out)
 
 
 class GemmInt8Kernel(MicroKernelTemplate):
     op_kind = "gemm_int8"
+
+    def get_trait(self, op_attrs: Optional[Dict[str, Any]] = None) -> OpTrait:
+        return OpTrait(
+            op_kind=self.op_kind,
+            axis_dependencies={"M": "elementwise", "K": "reduction", "N": "elementwise"},
+            splittable_axes=("M", "K", "N"),
+            reduction_axes=("K",),
+            online_reduction_mode="none",
+            uses_acc=True,
+            supported_ranks=(2,),
+            cascadable_in=True,
+            cascadable_out=True,
+        )
+
+    def layout_dtype(self) -> LayoutDtypeSpec:
+        return LayoutDtypeSpec(
+            input_layouts={"a": "ND", "b": "FRACTAL_6D", "bias": "1D", "res": "ND"},
+            output_layout="ND",
+            supported_dtypes=(("INT8", "INT8", "INT8"),),
+            weight_pack_format="FRACTAL_6D_K0_8_N0_16",
+            has_weight_packer=True,
+        )
+
+    def pack_weights(
+        self,
+        w_q: Sequence[int],
+        *,
+        k_total: int,
+        n_total: int,
+        k_tile: int,
+        n_tile: int,
+        k_chunks: int,
+        n_chunks: int,
+    ) -> bytes:
+        return pack_fractal_weight_int8(
+            w_q,
+            k_total=k_total,
+            n_total=n_total,
+            k_tile=k_tile,
+            n_tile=n_tile,
+            k_chunks=k_chunks,
+            n_chunks=n_chunks,
+        )
+
+    def resources(
+        self,
+        m_tile: int,
+        k_tile: int,
+        n_tile: int,
+        *,
+        k_chunks: int = 1,
+        bias_en: bool = False,
+        res_add_en: bool = False,
+        per_channel: bool = False,
+        double_buf: bool = False,
+        m_valid: Optional[int] = None,
+        n_valid: Optional[int] = None,
+        relu_zp: int = 0,
+    ) -> ResourceDemand:
+        mt = ceil_div(m_tile, M0)
+        kt = ceil_div(k_tile, K0)
+        nt = ceil_div(n_tile, N0)
+        db = bool(double_buf or k_chunks >= 2)
+        a_lines = mt * M0 * ceil_div(kt * K0, L1_LINE_BYTES)
+        b_lines = kt * nt * 4
+        out_lines = mt * M0 * ceil_div(nt * N0, L1_LINE_BYTES)
+        bufs: Dict[str, BufferDemand] = {
+            "a": BufferDemand(lines=a_lines, bank_group=0, double_buffered=db),
+            "b": BufferDemand(lines=b_lines, bank_group=1, double_buffered=db),
+            "out": BufferDemand(lines=out_lines, bank_group=2, double_buffered=False),
+        }
+        if bias_en:
+            bufs["bias"] = BufferDemand(lines=2 * nt, bank_group=3)
+        if per_channel:
+            bufs["scale"] = BufferDemand(lines=nt, bank_group=3)
+            bufs["zp"] = BufferDemand(lines=nt, bank_group=3)
+        if res_add_en:
+            bufs["res"] = BufferDemand(lines=out_lines, bank_group=3)
+        acc_bytes = mt * nt * M0 * N0 * 4
+        evts: List[int] = [0, 2, 3]
+        if k_chunks >= 3:
+            evts.append(1)
+        if bias_en or per_channel or res_add_en:
+            evts.append(4)
+        return make_resource_demand(
+            bufs,
+            uses_acc=True,
+            acc_banks=1,
+            acc_bytes=acc_bytes,
+            lut_bytes=0,
+            agu_slots=6 if k_chunks >= 3 else 0,
+            srf_regs=0,
+            event_slots=tuple(sorted(evts)),
+            hw_loop_levels=1 if k_chunks >= 3 else 0,
+        )
+
+    def fusion_sharding(self) -> FusionShardingSpec:
+        return FusionShardingSpec(
+            ppu_fusable_epilogues=("BiasAdd", "Requant", "Relu", "Clamp", "ResidualAdd"),
+            ppu_epilogue_order=("Bias", "Requant", "Act", "ResAdd"),
+            supported_sharding_modes=("NONE", "TP_N", "DP_M"),
+            requires_cross_core_reduce=False,
+        )
 
     def _validate_specific(self, spec: TileSpec, cfg: KernelExtraConfig) -> None:
         if cfg.a_in_l1 and spec.k_chunks != 1:
@@ -507,3 +679,395 @@ class GemmInt8Kernel(MicroKernelTemplate):
             )
 
         return ops
+
+
+# ── Built-in Tier-1 & Tier-2 TacticPool Registrations for gemm_int8 ──
+
+_GEMM_KERNEL_FOR_TACTICS = GemmInt8Kernel()
+
+
+def _build_gemm_proposal(
+    env: TacticEnv,
+    *,
+    tactic_id: str,
+    tier: int,
+    m_t: int,
+    k_t: int,
+    n_t: int,
+    loop_order: str,
+    inter_tile_pp: bool,
+    cost_cache: Optional[TacticCostCache],
+    notes: str = "",
+) -> Optional[TacticProposal]:
+    m_chunks = ceil_div(env.m_total, m_t)
+    k_chunks = ceil_div(env.k_total, k_t)
+    n_chunks = ceil_div(env.n_total, n_t)
+
+    l1_max_lines = (int(env.sku_params["l1_kb"]) * 1024) // L1_LINE_BYTES
+    bg_lines = l1_max_lines // COMMON_PARAMS["L1_BANK_GROUPS"]
+    demand = _GEMM_KERNEL_FOR_TACTICS.resources(
+        m_t,
+        k_t,
+        n_t,
+        k_chunks=k_chunks,
+        bias_en=env.bias_en,
+        res_add_en=env.res_add_en,
+        per_channel=env.per_channel,
+        double_buf=(k_chunks >= 2),
+    )
+    if demand.acc_bytes > ACC_BANK_BYTES:
+        return None
+    if any(bg > bg_lines for bg in demand.l1_bg_lines) or demand.l1_total_lines > l1_max_lines:
+        return None
+
+    mt = ceil_div(m_t, M0)
+    kt = ceil_div(k_t, K0)
+    nt = ceil_div(n_t, N0)
+    phys_k0 = int(env.sku_params["phys_k0"])
+    axi_bpc = int(env.sku_params["axi_data_bits"]) // 8
+    macs = int(env.sku_params["macs_per_core"])
+
+    a_bytes = mt * M0 * kt * K0
+    b_bytes = kt * nt * 128
+    aux_fixed_bytes = (nt * 64 if env.bias_en else 0) + (nt * 64 if env.per_channel else 0)
+    res_bytes = mt * M0 * nt * N0 if env.res_add_en else 0
+    out_bytes = mt * M0 * nt * N0
+
+    t_mxu_first = estimate_t_mxu(mt, nt, kt, phys_k0, acc_en=0)
+    t_mxu_acc = estimate_t_mxu(mt, nt, kt, phys_k0, acc_en=1)
+    a_ld_bytes = 0 if (env.cascade_in_l1 and k_chunks == 1) else a_bytes
+    t_tma_ld = estimate_t_tma_ld(a_ld_bytes + b_bytes, axi_bpc)
+    t_tma_ld_b_only = estimate_t_tma_ld(b_bytes, axi_bpc)
+    t_tma_ld_a_only = estimate_t_tma_ld(a_ld_bytes, axi_bpc)
+    t_ppu = estimate_t_ppu(mt, nt, bias_en=env.bias_en)
+    t_tma_st = 0 if env.cascade_out_l1 else estimate_t_tma_st(out_bytes, axi_bpc)
+
+    eff_order = loop_order if (k_chunks == 1 and loop_order in ("MN", "NM")) else "MN"
+    eff_pp = bool(inter_tile_pp and (m_chunks * n_chunks >= 2))
+
+    if k_chunks == 1:
+        if eff_order == "NM":
+            ddr_read_bytes = (
+                n_chunks * b_bytes
+                + m_chunks * n_chunks * a_ld_bytes
+                + n_chunks * aux_fixed_bytes
+                + m_chunks * n_chunks * res_bytes
+            )
+        else:
+            ddr_read_bytes = (
+                m_chunks * a_ld_bytes
+                + m_chunks * n_chunks * b_bytes
+                + m_chunks * n_chunks * (aux_fixed_bytes + res_bytes)
+            )
+    else:
+        ddr_read_bytes = m_chunks * n_chunks * (k_chunks * (a_bytes + b_bytes) + aux_fixed_bytes + res_bytes)
+
+    a_lines = demand.l1_buffers["a"].lines
+    b_lines = demand.l1_buffers["b"].lines
+    out_lines = demand.l1_buffers["out"].lines
+    fixed_aux_lines = (2 * nt if env.bias_en else 0) + (2 * nt if env.per_channel else 0)
+    aux_lines = fixed_aux_lines + (out_lines if env.res_add_en else 0)
+    out_pp = eff_pp and (2 * out_lines <= bg_lines)
+
+    if not eff_pp:
+        if k_chunks == 1:
+            t_first = t_tma_ld + t_mxu_first + t_ppu + t_tma_st
+            if eff_order == "NM":
+                t_reuse = t_tma_ld_a_only + t_mxu_first + t_ppu + t_tma_st
+                total_cycles = n_chunks * (t_first + (m_chunks - 1) * t_reuse)
+            else:
+                t_reuse = t_tma_ld_b_only + t_mxu_first + t_ppu + t_tma_st
+                total_cycles = m_chunks * (t_first + (n_chunks - 1) * t_reuse)
+        else:
+            t_tile = (
+                t_tma_ld
+                + max(t_tma_ld, t_mxu_first)
+                + (k_chunks - 2) * max(t_tma_ld, t_mxu_acc)
+                + t_mxu_acc
+                + t_ppu
+                + t_tma_st
+            )
+            total_cycles = m_chunks * n_chunks * t_tile
+    else:
+        if k_chunks == 1:
+            if eff_order == "NM":
+                outer_chunks, inner_chunks = n_chunks, m_chunks
+                stream_pp = 2 * a_lines <= bg_lines
+                t_ld_stream = t_tma_ld_a_only
+                t_aux_step = (ceil_div(res_bytes, axi_bpc) + AXI_STARTUP_CYC) if env.res_add_en else 0
+                res_pp = env.res_add_en and (fixed_aux_lines + 2 * out_lines <= bg_lines)
+                aux_pp = (not env.res_add_en) or res_pp
+            else:
+                outer_chunks, inner_chunks = m_chunks, n_chunks
+                stream_pp = 2 * b_lines <= bg_lines
+                t_ld_stream = t_tma_ld_b_only
+                n_aux_cmds = (1 if env.bias_en else 0) + (2 if env.per_channel else 0) + (1 if env.res_add_en else 0)
+                t_aux_step = (
+                    ceil_div(aux_fixed_bytes + res_bytes, axi_bpc) + AXI_STARTUP_CYC * n_aux_cmds
+                    if n_aux_cmds > 0
+                    else 0
+                )
+                aux_pp = (aux_lines == 0) or (2 * aux_lines <= bg_lines)
+            t_ld_step = t_ld_stream + t_aux_step
+            ii_ld_mxu = max(t_ld_step, t_mxu_first) if stream_pp else (t_ld_step + t_mxu_first)
+            ii_ppu_st = max(t_ppu, t_tma_st) if out_pp else (t_ppu + t_tma_st)
+            ii_aux = t_ppu if aux_pp else (t_ppu + t_aux_step)
+            ii_inner = max(ii_ld_mxu, ii_ppu_st, ii_aux) + TILE_CTRL_OVERHEAD_CYC
+            t_outer_body = t_tma_ld + t_mxu_first + TILE_CTRL_OVERHEAD_CYC + (inner_chunks - 1) * ii_inner
+            t_drain = t_ppu + t_tma_st
+            total_cycles = (outer_chunks * t_outer_body + t_drain) if out_pp else outer_chunks * (t_outer_body + t_drain)
+        else:
+            n_aux_cmds = (1 if env.bias_en else 0) + (2 if env.per_channel else 0) + (1 if env.res_add_en else 0)
+            t_aux_step = (
+                ceil_div(aux_fixed_bytes + res_bytes, axi_bpc) + AXI_STARTUP_CYC * n_aux_cmds
+                if n_aux_cmds > 0
+                else 0
+            )
+            t_kloop = (
+                t_tma_ld
+                + max(t_tma_ld, t_mxu_first)
+                + (k_chunks - 2) * max(t_tma_ld, t_mxu_acc)
+                + t_mxu_acc
+            )
+            ii_ppu_st = max(t_ppu, t_tma_st) if out_pp else (t_ppu + t_tma_st)
+            aux_pp = (aux_lines == 0) or (2 * aux_lines <= bg_lines)
+            ii_aux = t_ppu if aux_pp else (t_ppu + t_aux_step)
+            ii_k = max(t_kloop, ii_ppu_st, ii_aux) + TILE_CTRL_OVERHEAD_CYC
+            total_cycles = m_chunks * n_chunks * ii_k + t_ppu + t_tma_st
+
+    cost_source = "analytical"
+    est_mfu = min(1.0, (env.m_total * env.k_total * env.n_total) / max(1, total_cycles * macs))
+    if cost_cache is not None:
+        resolved_cyc, cost_source = cost_cache.resolve_cycles(
+            env.sku_name, "gemm_int8", tactic_id, env.shape_key, total_cycles
+        )
+        if cost_source == "ca_cache":
+            total_cycles = resolved_cyc
+            hit = cost_cache.get(env.sku_name, "gemm_int8", tactic_id, env.shape_key)
+            if hit is not None and hit.est_mfu > 0.0:
+                est_mfu = hit.est_mfu
+
+    bindings: List[TensorBinding] = [
+        TensorBinding(
+            name="a",
+            loc="L1" if (env.cascade_in_l1 and k_chunks == 1) else "DDR",
+            already_loaded=bool(env.cascade_in_l1 and k_chunks == 1),
+            keep_in_l1=bool(k_chunks == 1 and eff_order == "MN" and n_chunks > 1),
+            bank_group=0,
+        ),
+        TensorBinding(
+            name="b",
+            loc="DDR",
+            already_loaded=False,
+            keep_in_l1=bool(k_chunks == 1 and eff_order == "NM" and m_chunks > 1),
+            bank_group=1,
+        ),
+        TensorBinding(
+            name="out",
+            loc="L1" if env.cascade_out_l1 else "DDR",
+            already_loaded=False,
+            keep_in_l1=bool(env.cascade_out_l1),
+            bank_group=2,
+        ),
+    ]
+    if env.bias_en:
+        bindings.append(
+            TensorBinding(
+                name="bias",
+                loc="DDR",
+                already_loaded=False,
+                keep_in_l1=bool(k_chunks == 1 and eff_order == "NM" and m_chunks > 1),
+                bank_group=3,
+            )
+        )
+    if env.per_channel:
+        keep_q = bool(k_chunks == 1 and eff_order == "NM" and m_chunks > 1)
+        bindings.append(TensorBinding(name="scale", loc="DDR", already_loaded=False, keep_in_l1=keep_q, bank_group=3))
+        bindings.append(TensorBinding(name="zp", loc="DDR", already_loaded=False, keep_in_l1=keep_q, bank_group=3))
+    if env.res_add_en:
+        bindings.append(TensorBinding(name="res", loc="DDR", already_loaded=False, keep_in_l1=False, bank_group=3))
+
+    return TacticProposal(
+        op_kind="gemm_int8",
+        tactic_id=tactic_id,
+        tier=tier,
+        m_tile=m_t,
+        k_tile=k_t,
+        n_tile=n_t,
+        m_chunks=m_chunks,
+        k_chunks=k_chunks,
+        n_chunks=n_chunks,
+        loop_order=eff_order,
+        inter_tile_pp=eff_pp,
+        resources=demand,
+        expected_bindings=tuple(bindings),
+        pipe_cycles=PipeCycleBreakdown(
+            t_tma_ld=t_tma_ld,
+            t_mxu=t_mxu_first if k_chunks == 1 else t_mxu_acc,
+            t_ppu=t_ppu,
+            t_vec=0,
+            t_tma_st=t_tma_st,
+            total_cycles=total_cycles,
+            cost_source=cost_source,
+        ),
+        ddr_read_bytes=ddr_read_bytes,
+        est_mfu=est_mfu,
+        notes=notes,
+    )
+
+
+def _gemm_candidate_dims(env: TacticEnv) -> Tuple[List[int], List[int], List[int]]:
+    m_cap = align_up(env.m_total, M0)
+    k_cap = align_up(env.k_total, K0)
+    n_cap = align_up(env.n_total, N0)
+    m_cands = sorted({min(c, m_cap) for c in (16, 32, 48, 64, 96, 128, 192, 256) if min(c, m_cap) >= M0})
+    n_cands = sorted({min(c, n_cap) for c in (16, 32, 48, 64, 96, 128, 192, 256) if min(c, n_cap) >= N0})
+    k_cands = sorted(
+        {min(c, k_cap) for c in (8, 16, 32, 64, 128, 192, 256, 384, 512, 768, 1024, 2048) if min(c, k_cap) >= K0}
+    )
+    return m_cands, k_cands, n_cands
+
+
+@register_tactic("gemm_int8", "tier1_fallback", tier=1)
+def _tactic_gemm_tier1_fallback(env: TacticEnv, cost_cache: Optional[TacticCostCache]) -> List[TacticProposal]:
+    """Tier-1 universal fallback covering 100% of legal (M, K, N) shapes."""
+    m_cap = align_up(env.m_total, M0)
+    k_cap = align_up(env.k_total, K0)
+    n_cap = align_up(env.n_total, N0)
+    for m_t in (min(64, m_cap), min(32, m_cap), M0):
+        for n_t in (min(64, n_cap), min(32, n_cap), N0):
+            for k_t in (min(64, k_cap), min(32, k_cap), min(16, k_cap), K0):
+                prop = _build_gemm_proposal(
+                    env,
+                    tactic_id="tier1_fallback",
+                    tier=1,
+                    m_t=m_t,
+                    k_t=k_t,
+                    n_t=n_t,
+                    loop_order="MN",
+                    inter_tile_pp=False,
+                    cost_cache=cost_cache,
+                    notes="Tier-1 universal fallback",
+                )
+                if prop is not None:
+                    return [prop]
+    return []
+
+
+@register_tactic("gemm_int8", "tier2_single_macro", tier=2)
+def _tactic_gemm_tier2_single_macro(env: TacticEnv, cost_cache: Optional[TacticCostCache]) -> List[TacticProposal]:
+    """Tier-2 single-macro tile preserving 1x1x1 for zero-DDR L1 Cascading."""
+    m_cap = align_up(env.m_total, M0)
+    k_cap = align_up(env.k_total, K0)
+    n_cap = align_up(env.n_total, N0)
+    prop = _build_gemm_proposal(
+        env,
+        tactic_id="tier2_single_macro",
+        tier=2,
+        m_t=m_cap,
+        k_t=k_cap,
+        n_t=n_cap,
+        loop_order="MN",
+        inter_tile_pp=False,
+        cost_cache=cost_cache,
+        notes="Tier-2 1x1x1 single macro-tile (L1 Cascading friendly)",
+    )
+    return [prop] if prop is not None else []
+
+
+@register_tactic("gemm_int8", "tier2_a_stationary_mn", tier=2)
+def _tactic_gemm_tier2_a_stationary(env: TacticEnv, cost_cache: Optional[TacticCostCache]) -> List[TacticProposal]:
+    """Tier-2 A-Stationary MN loop order with inter-tile ping-pong (k_chunks == 1)."""
+    m_cands, _k_cands, n_cands = _gemm_candidate_dims(env)
+    k_cap = align_up(env.k_total, K0)
+    best: Optional[TacticProposal] = None
+    for m_t in m_cands:
+        for n_t in n_cands:
+            m_chunks = ceil_div(env.m_total, m_t)
+            n_chunks = ceil_div(env.n_total, n_t)
+            if m_chunks * n_chunks < 2:
+                continue
+            prop = _build_gemm_proposal(
+                env,
+                tactic_id="tier2_a_stationary_mn",
+                tier=2,
+                m_t=m_t,
+                k_t=k_cap,
+                n_t=n_t,
+                loop_order="MN",
+                inter_tile_pp=True,
+                cost_cache=cost_cache,
+                notes="Tier-2 A-Stationary MN + inter-tile PP",
+            )
+            if prop is None:
+                continue
+            if best is None or (prop.pipe_cycles.total_cycles, prop.ddr_read_bytes) < (
+                best.pipe_cycles.total_cycles,
+                best.ddr_read_bytes,
+            ):
+                best = prop
+    return [best] if best is not None else []
+
+
+@register_tactic("gemm_int8", "tier2_b_stationary_nm", tier=2)
+def _tactic_gemm_tier2_b_stationary(env: TacticEnv, cost_cache: Optional[TacticCostCache]) -> List[TacticProposal]:
+    """Tier-2 B-Stationary NM loop order reusing weights/bias/scale in BG1/BG3 (k_chunks == 1)."""
+    m_cands, _k_cands, n_cands = _gemm_candidate_dims(env)
+    k_cap = align_up(env.k_total, K0)
+    best: Optional[TacticProposal] = None
+    for m_t in m_cands:
+        if ceil_div(env.m_total, m_t) <= 1:
+            continue
+        for n_t in n_cands:
+            prop = _build_gemm_proposal(
+                env,
+                tactic_id="tier2_b_stationary_nm",
+                tier=2,
+                m_t=m_t,
+                k_t=k_cap,
+                n_t=n_t,
+                loop_order="NM",
+                inter_tile_pp=True,
+                cost_cache=cost_cache,
+                notes="Tier-2 B-Stationary NM + inter-tile PP",
+            )
+            if prop is None:
+                continue
+            if best is None or (prop.pipe_cycles.total_cycles, prop.ddr_read_bytes) < (
+                best.pipe_cycles.total_cycles,
+                best.ddr_read_bytes,
+            ):
+                best = prop
+    return [best] if best is not None else []
+
+
+@register_tactic("gemm_int8", "tier2_ksplit_doublebuf", tier=2)
+def _tactic_gemm_tier2_ksplit(env: TacticEnv, cost_cache: Optional[TacticCostCache]) -> List[TacticProposal]:
+    """Tier-2 K-split Ping/Pong double-buffered tactic for large-K layers (k_chunks >= 2)."""
+    m_cands, k_cands, n_cands = _gemm_candidate_dims(env)
+    best: Optional[TacticProposal] = None
+    for m_t in m_cands:
+        for n_t in n_cands:
+            for k_t in k_cands:
+                if ceil_div(env.k_total, k_t) < 2:
+                    continue
+                prop = _build_gemm_proposal(
+                    env,
+                    tactic_id="tier2_ksplit_doublebuf",
+                    tier=2,
+                    m_t=m_t,
+                    k_t=k_t,
+                    n_t=n_t,
+                    loop_order="MN",
+                    inter_tile_pp=(ceil_div(env.m_total, m_t) * ceil_div(env.n_total, n_t) >= 2),
+                    cost_cache=cost_cache,
+                    notes="Tier-2 K-split Ping/Pong double-buffered",
+                )
+                if prop is None:
+                    continue
+                if best is None or (prop.pipe_cycles.total_cycles, prop.ddr_read_bytes) < (
+                    best.pipe_cycles.total_cycles,
+                    best.ddr_read_bytes,
+                ):
+                    best = prop
+    return [best] if best is not None else []

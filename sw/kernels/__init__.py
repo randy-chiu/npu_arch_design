@@ -1,11 +1,27 @@
-"""3.1 NPU Micro-Kernel Templates (Iter-1 P1) — strictly consumes frozen TileSpec."""
+"""3.1 NPU Micro-Kernel Templates & 5-Item White-Box OpFamily Contracts (Iter-1 P1).
+
+Design-Doc: sw/kernels/docs/p1_kernels_lld.md
+Sections: §1.2, §1.3, §3.4
+Contracts: sw/compiler/ir/schedule_ir.py
+"""
 from .base import (
+    TACTIC_POOL,
+    BufferDemand,
+    FusionShardingSpec,
     KernelExtraConfig,
     KernelOp,
     KernelValidationError,
+    LayoutDtypeSpec,
     MicroKernelTemplate,
+    OpFamily,
+    OpTrait,
+    PipeCycleBreakdown,
     PostOpCsrParams,
     QuantCsrParams,
+    ResourceDemand,
+    TacticEnv,
+    TacticPool,
+    TacticProposal,
     pack_csr_mxu_shape,
     pack_csr_postop,
     pack_csr_ppu_attr,
@@ -15,9 +31,19 @@ from .base import (
     pack_csr_tma_st_attr,
     pack_csr_tma_stride,
     pack_csr_vec_shape,
+    register_tactic,
 )
-from .gemm_int8 import GemmInt8Kernel
-from .registry import KERNEL_REGISTRY, emit_kernel, get_kernel, list_supported_kernels
+from .gemm_int8 import GemmInt8Kernel, pack_fractal_weight_int8
+from .registry import (
+    KERNEL_REGISTRY,
+    emit_kernel,
+    emit_kernel_ops,
+    get_kernel,
+    get_op_family,
+    list_supported_kernels,
+    query_op_tactics,
+)
+from .tactic_cost_cache import CalibratedTacticCost, TacticCostCache
 from .vec_p1 import BiasAddInt8Kernel, ReluInt8Kernel, ResidualAddInt8Kernel
 
 __all__ = [
@@ -26,14 +52,32 @@ __all__ = [
     "QuantCsrParams",
     "PostOpCsrParams",
     "KernelExtraConfig",
+    "OpTrait",
+    "LayoutDtypeSpec",
+    "BufferDemand",
+    "ResourceDemand",
+    "TacticEnv",
+    "PipeCycleBreakdown",
+    "TacticProposal",
+    "FusionShardingSpec",
+    "TacticPool",
+    "TACTIC_POOL",
+    "register_tactic",
+    "OpFamily",
     "MicroKernelTemplate",
     "GemmInt8Kernel",
+    "pack_fractal_weight_int8",
     "BiasAddInt8Kernel",
     "ReluInt8Kernel",
     "ResidualAddInt8Kernel",
+    "CalibratedTacticCost",
+    "TacticCostCache",
     "KERNEL_REGISTRY",
     "get_kernel",
+    "get_op_family",
+    "query_op_tactics",
     "emit_kernel",
+    "emit_kernel_ops",
     "list_supported_kernels",
     "pack_csr_quant",
     "pack_csr_postop",
