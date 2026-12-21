@@ -1,3 +1,6 @@
+# Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
+# Sections: §1.1, §3.1, §3.3, §3.4, §7.3
+# Contracts: sw/compiler/ir/graph_ir.py, arch/configs/npu_sku_params.jsonc
 """3.2a Acyclic Heterogeneous Partitioner (CapabilityTable + Union-Find with CPU-path guard)."""
 from __future__ import annotations
 

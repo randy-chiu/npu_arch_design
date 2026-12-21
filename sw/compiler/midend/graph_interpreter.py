@@ -1,3 +1,6 @@
+# Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
+# Sections: §5.1, §5.4, §6.3, §7.3
+# Contracts: sw/compiler/ir/graph_ir.py, arch/configs/npu_isa_v1.jsonc
 """Pure-Python FP64 & Bit-Exact INT8 GraphIR Reference Interpreter (aligned with #15 Option A)."""
 from __future__ import annotations
 

@@ -1,3 +1,6 @@
+# Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
+# Sections: §1.1, §1.3, §2.1, §2.3, §2.4, §7.2, §7.3
+# Contracts: sw/compiler/ir/graph_ir.py, sw/compiler/isa_spec.py
 """3.2a ONNX Importer: real .onnx (FP32 & QAT QDQ) -> normalized static GraphIR + TensorDataStore."""
 from __future__ import annotations
 

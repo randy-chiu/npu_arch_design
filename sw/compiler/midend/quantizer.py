@@ -1,3 +1,6 @@
+# Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
+# Sections: §1.2, §1.3, §5.1, §5.3, §5.4, §5.5, §7.2, §7.3
+# Contracts: sw/compiler/ir/graph_ir.py, arch/configs/npu_isa_v1.jsonc
 """3.2a Static INT8 PTQ/QAT Quantizer (Configurable Granularity/Symmetry/Calib, Residual z_C=0, Fixed-Point Solver)."""
 from __future__ import annotations
 
