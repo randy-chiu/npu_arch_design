@@ -43,7 +43,7 @@
 | **`AXI_DATA_W`** | `skus.<sku>.axi_data_bits` | **`256`**（`32 B/beat`） | **`128`**（`16 B/beat`，接 `HP0`） | **`128`**（`16 B/beat`） | 透明（`TMA` 64B 移位缓冲自动适配拍宽） |
 | **`AXI_ADDR_W`** | `common.EXT_ADDR_BITS` | **`48`** | **`48`** | **`48`** | 全链路 48-bit 物理寻址（支持 `> 4 GB` 高位 DDR） |
 | **`AXI_ID_W`** | 固定位宽 | **`4`**（`ID[3]=0:IFETCH, 1:TMA_LD`） | **`4`** | **`4`** | 透明 |
-| **`AXI_OUTSTANDING`** | `skus.<sku>.axi_outstanding` | **`16`** | **`8`** | **`8`** | 透明 |
+| **`AXI_OUTSTANDING`** | `skus.<sku>.axi_outstanding` | **`16`** | **`8`** | **`16`** | 透明 |
 | **`VEC_LANES`** | `skus.<sku>.vec_lanes` | **`16`** | **`16`** | **`16`** | 透明 |
 | **`ASYNC_AXI_CDC`** | 顶层集成开关 | **`1'b0`**（同频直通）或 **`1'b1`** | **`1'b0`**（100 MHz 同频） | **`1'b1`**（核与总线异频隔离） | 置 `1'b1` 时自动例化 10 通道格雷码异步 FIFO |
 | **`WDT_TIMEOUT_CYC`** | 看门狗超时阈值 | **`268,435,456`**（$2^{28}$ 拍） | **`268,435,456`** | **`268,435,456`** | 单测可缩至 `512~1024` 拍快速实测 `WDT_TIMEOUT` |
@@ -71,7 +71,7 @@
 | **席位 5：`PPU`** | `rtl/ppu/ppu_top.sv` | 408 | 16-Lane 3 级融合流水线（`INT64 Bias → 49b 缩放 → RNE/RTZ → Act → ResAdd → INT8 Sat`） | [`2.1c`](./2.1c_mxu_ppu_vec_lld.md) |
 | **席位 6：`Vector ALU`** | `rtl/vector/vector_top.sv` | 328 | 16-Lane INT8 / 8-Lane INT32 SIMD 与 `0xF000..0xF0FF` 1-Lane 标量自动退化、行广播、尾块掩码 | [`2.1c`](./2.1c_mxu_ppu_vec_lld.md) |
 | **席位 7：`L1 Crossbar`** | `rtl/l1_xbar/{l1_xbar,sp_sram_512x256}.sv` | 345 | 9 主端口 × 16 单口 SRAM Bank（`4-BG × 4-Bank`）、组读原子授权、每 Bank 独立 RR 仲裁、`L1_OOB` 硬阻断 | [`2.1b`](./2.1b_tma_l1xbar_lld.md) |
-| **`2.2` SoC 顶层封装** | `rtl/soc_top/{npu_top,npu_kv260_top,async_fifo_gray}.sv` | 865 | 7 模块单核集成、双路复位同步器、10 通道格雷码异步 CDC 桥、KV260 Block Design Verilog-2001 封装壳 | [`2.2`](./2.2_soc_integration_ppa_lld.md) |
+| **`2.2` SoC 顶层封装** | `rtl/soc_top/{npu_top,npu_kv260_top,async_fifo_gray}.sv` | 865 | 7 模块单核集成、双路复位同步器、10 通道格雷码异步 CDC 桥、KV260 参数化顶层封装壳 | [`2.2`](./2.2_soc_integration_ppa_lld.md) |
 
 ---
 

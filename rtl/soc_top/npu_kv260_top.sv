@@ -1,3 +1,6 @@
+// Design-Doc: rtl/docs/2.2_soc_integration_ppa_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §0.1, §2.3, §3.4
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // 2.3 KV260 FPGA Iter-1 Wrapper (KV260_ITER1_K2: PHYS_K0=2 @ 100 MHz, L1=256KB, AXI4=128b)
 // Directly instantiates the 100% same npu_top.sv RTL source with KV260_ITER1_K2 parameters.
 `include "npu_p1_pkg.sv"

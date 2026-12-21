@@ -1,3 +1,6 @@
+// Design-Doc: rtl/docs/p1_mas_pinlist.md
+// Sections: §2.2, §3.1, §3.2
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // Edge-AI NPU Iter-1 P1 Common Definitions & Packed Command Structs (Verilator + Yosys + Vivado compatible)
 // Strictly derives all SSOT constants from frozen rtl/include/npu_isa_v1.svh & npu_sku_params.svh
 `ifndef NPU_P1_DEFS_SVH

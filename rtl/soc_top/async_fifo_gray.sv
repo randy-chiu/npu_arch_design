@@ -1,3 +1,6 @@
+// Design-Doc: rtl/docs/2.2_soc_integration_ppa_lld.md
+// Sections: §3.1, §3.3, §3.4
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // Standard 2-Clock Gray-Code Asynchronous FIFO (depth = 2^ADDR_W, default 8 entries)
 // Used by npu_top when ASYNC_AXI_CDC = 1'b1 to isolate clk_core <-> clk_axi boundaries
 module async_fifo_gray #(

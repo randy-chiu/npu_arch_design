@@ -1,3 +1,6 @@
+// Design-Doc: rtl/docs/2.2_soc_integration_ppa_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §1.1, §1.2, §1.3, §1.4, §2.4, §3.4, §3.8
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // 2.2 SoC Top Integration: Single-Core Edge-AI NPU (Gen-1 4T PHYS_K0=8 & KV260 PHYS_K0=2/4)
 // Integrates all 7 P1 hardware modules + 2-FF async-assert sync-deassert reset + optional CDC bridge.
 // 100% Pure Synthesizable SystemVerilog (Zero RTL DPI-C) — identical source for Verilator, Yosys, Vivado!
