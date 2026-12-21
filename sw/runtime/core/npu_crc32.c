@@ -1,4 +1,8 @@
-/* sw/runtime/core/npu_crc32.c — IEEE 802.3 CRC-32 (0xEDB88320, matches Python zlib.crc32) */
+/* sw/runtime/core/npu_crc32.c — IEEE 802.3 CRC-32 (0xEDB88320, matches Python zlib.crc32)
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
+ * Sections: §1.1, §3.4, §6.3
+ * Contracts: sw/compiler/ir/npub_format.py
+ */
 #include "npu_crc32.h"
 
 #include <pthread.h>

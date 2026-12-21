@@ -1,4 +1,7 @@
 /* sw/runtime/tests/test_runtime_unit.cpp — Comprehensive 3.3 White-Box Unit & Parity Self-Tests
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
+ * Sections: §1.5, §2.4, §3.4, §4.3, §4.4, §5.3, §6.3
+ * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/hal/npu_sim_bridge.h, sw/runtime/hal/npu_pv_ipc.h
  *
  * Covers:
  *   UT-RT-01: IEEE CRC-32 & Python-packed .npub fixture cross-check
@@ -532,6 +535,7 @@ static void ut_rt_03_48bit_ext_base_split_and_mmio_bounds() {
     EXPECT_EQ(spy.cmd_len, 64u);
     EXPECT_TRUE(spy.arm_before_db);
     EXPECT_TRUE(spy.barrier_before_db);
+    EXPECT_TRUE(spy.barrier_cnt >= 2u); /* pre-doorbell barrier + post-RW1C barrier (KV260 #2) */
     EXPECT_EQ(spy.rw1c_last_val, NPU_IRQ_BIT_ALL_DONE);
     EXPECT_EQ(spy.irq_status, 0u);
     EXPECT_EQ(res.total_cycles, 0x0000000200000033ULL);
@@ -879,6 +883,11 @@ static void ut_rt_06_session_run_kv_bind_and_seq_pos_latency() {
     double avg_us = std::chrono::duration<double, std::micro>(t1 - t0).count() / 100.0;
     std::printf("  [perf] npu_session_run avg host seq_pos path = %.2f us (< 5.00 us gate)\n", avg_us);
     EXPECT_TRUE(avg_us < 5.0);
+    EXPECT_EQ(st.calls, 100u);
+
+    /* Guard bound KV-Cache seq_pos >= max_seq_len (p1_runtime_hal_lld.md §5.3) */
+    npu_job_result_t oob_seq_res;
+    EXPECT_EQ(npu_session_run(model, &in_buf, &out_buf, 2048u, &oob_seq_res), NPU_ERR_INVALID_ARG);
     EXPECT_EQ(st.calls, 100u);
 
     npu_model_unload(model);

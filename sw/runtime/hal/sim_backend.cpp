@@ -1,4 +1,7 @@
 /* sw/runtime/hal/sim_backend.cpp — Polymorphic SimBackend (Verilator C ABI Bridge + 48b DDR)
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
+ * Sections: §2.3, §2.4, §4.3, §5.3
+ * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/hal/npu_sim_bridge.h
  * Implements frozen npu_hal_ops_t (sw/runtime/include/npu_hal.h) over canonical npu_sim_bridge.h.
  */
 #include "npu_hal_internal.h"

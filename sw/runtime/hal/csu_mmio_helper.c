@@ -1,4 +1,7 @@
 /* sw/runtime/hal/csu_mmio_helper.c — Shared Global CSU MMIO, IRQ RW1C & Soft-Reset Engine
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md, arch/specs/npu_isa_v1.md
+ * Sections: §2.3, §3.4, §4.4, §5.3, §5.4, §5.5
+ * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/include/npu_isa_v1.h
  * Shared by SimBackend (Mac Verilator) and LinuxUioBackend (KV260 ARM64).
  */
 #include "npu_hal_internal.h"
@@ -207,9 +210,10 @@ npu_status_t csu_helper_submit_and_wait(const csu_mmio_ops_t *ops, void *priv,
     out_res->comp_code  = comp & 0xFFFFu;
     out_res->fault_pc   = core_st & CSU_CORE_CUR_PC_MASK;
 
-    /* 8. Single-owner RW1C clear (write back ONLY the exact latched bits read above) */
+    /* 8. Single-owner RW1C clear (write back ONLY the exact latched bits read above) + barrier */
     if (irq_st != 0u) {
         (void)ops->mmio_write32(priv, CSU_IRQ_STATUS, irq_st);
+        ops->write_barrier(priv);
     }
 
     /* 9. Status classification & automatic recovery on timeout or hardware fault */

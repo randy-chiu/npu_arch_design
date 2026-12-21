@@ -1,4 +1,7 @@
 /* sw/runtime/hal/npu_sim_bridge.h — Single Canonical C ABI (3.3 sw-runtime & 4.1 verif-qa)
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
+ * Sections: §2.4
+ * Contracts: sw/runtime/include/npu_hal.h
  * Locked by Iter-1 Stage 1 Red-Team P0-2 (#23 / #26). Included by verif/ via -Isw/runtime/hal.
  */
 #ifndef NPU_SIM_BRIDGE_H

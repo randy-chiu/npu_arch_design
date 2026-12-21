@@ -1,4 +1,7 @@
 /* sw/runtime/hal/linux_uio_backend.c — KV260 ARM64 UIO + CMA/udmabuf + Cache Maintenance Backend
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
+ * Sections: §2.3, §2.4, §2.5, §4.3, §4.4, §5.3
+ * Contracts: sw/runtime/include/npu_hal.h, fpga/kv260/dts/npu_kv260.dtsi
  * Canonical DTS reference: fpga/kv260/dts/npu_kv260.dtsi (edge-npu@a0000000 64KB, SPI 89, udmabuf0).
  * Portable CMA pool sub-allocator is compiled on all hosts for unit testing on macOS.
  */

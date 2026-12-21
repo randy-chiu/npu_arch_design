@@ -1,4 +1,8 @@
-/* sw/runtime/core/npub_loader.h — Frozen 128B .npub Container Parser & Verifier */
+/* sw/runtime/core/npub_loader.h — Frozen 128B .npub Container Parser & Verifier
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
+ * Sections: §3.1, §3.3, §3.4
+ * Contracts: sw/compiler/ir/npub_format.py, sw/runtime/include/npu_hal.h
+ */
 #ifndef NPUB_LOADER_H
 #define NPUB_LOADER_H
 
