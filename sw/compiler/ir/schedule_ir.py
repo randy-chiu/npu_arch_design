@@ -1,4 +1,9 @@
-"""ScheduleIR & TileSpec Contract (Pass 3-4 Output, Owned by 1.3 / Unidirectional 3.2b -> 3.1)."""
+"""ScheduleIR & TileSpec Contract (Pass 3-4 Output, Owned by 1.3 / Unidirectional 3.2b -> 3.1).
+
+Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md
+Sections: §1.3, §2.3, §3.2, §3.3, §4.4
+Contracts: arch/configs/npu_sku_params.jsonc
+"""
 from __future__ import annotations
 
 import math

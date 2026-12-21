@@ -1,4 +1,9 @@
-"""White-box unit tests for 3.2c Codegen, Pipe Scheduler, CSR Optimizer, 39-ISA Encode/Disasm & .npub Layout."""
+"""White-box unit tests for 3.2c Codegen, Pipe Scheduler, CSR Optimizer, 39-ISA Encode/Disasm & .npub Layout.
+
+Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
+Sections: §2.3, §2.4, §3.4, §4.4, §5.4, §6.1, §6.2
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/compiler/ir/npub_format.py
+"""
 from __future__ import annotations
 
 import struct

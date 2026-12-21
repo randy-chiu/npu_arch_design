@@ -1,4 +1,9 @@
-"""CLI entrypoint (`npuc`) for Edge-AI NPU Compiler: `compile`, `disasm`, and `inspect`."""
+"""CLI entrypoint (`npuc`) for Edge-AI NPU Compiler: `compile`, `disasm`, and `inspect`.
+
+Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md, sw/compiler/docs/3.2_compiler_overview_lld.md
+Sections: §1.3, §2.1, §2.2, §2.3, §5.4
+Contracts: sw/compiler/ir/npub_format.py, arch/configs/npu_isa_v1.jsonc
+"""
 from __future__ import annotations
 
 import argparse

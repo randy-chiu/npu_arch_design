@@ -1,4 +1,9 @@
-"""3.2c Two-Pass Shadow CSR Optimizer (LICM + Kill-Set Redundant Elimination + G0 Write Guard)."""
+"""3.2c Two-Pass Shadow CSR Optimizer (LICM + Kill-Set Redundant Elimination + G0 Write Guard).
+
+Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
+Sections: §3.1, §3.3, §3.4
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/specs/npu_isa_v1.md
+"""
 from __future__ import annotations
 
 from typing import Dict, List, Optional, Set, Tuple

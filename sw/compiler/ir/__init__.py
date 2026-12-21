@@ -1,4 +1,9 @@
-"""Edge-AI NPU Compiler IR & Binary Format Contracts (Frozen G1 SSOT)."""
+"""Edge-AI NPU Compiler IR & Binary Format Contracts (Frozen G1 SSOT).
+
+Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md, sw/compiler/docs/3.2c_codegen_npub_lld.md
+Sections: §1.4, §2.3, §3.2
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+"""
 from .npu_isa_v1 import (
     CSU_CAP_BITS,
     CSU_IRQ_BITS,
