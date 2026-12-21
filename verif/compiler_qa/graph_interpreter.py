@@ -1,3 +1,6 @@
+# Design-Doc: verif/docs/4.3_compiler_qa_lld.md
+# Sections: §1.1, §1.3, §2.2, §2.3
+# Contracts: sw/compiler/ir/graph_ir.py, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/npub_format.py
 """Independent pure-Python FP64 GraphIR interpreter for 4.3 Compiler QA fusion equivalence checks."""
 from __future__ import annotations
 

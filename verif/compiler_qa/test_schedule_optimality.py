@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Design-Doc: verif/docs/4.3_compiler_qa_lld.md
+# Sections: §1.3, §6.1, §6.3, §6.4
+# Contracts: sw/compiler/ir/graph_ir.py, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/npub_format.py
 """4.3 Compiler QA: Schedule Optimality, DDR Traffic, L1 Efficiency & Verilator RTL 0-ULP Suite.
 
 Independently audits the 3.2b Scheme-1 scheduler upgrades (K_t > 256 uncapping, A/B-stationary MN/NM
