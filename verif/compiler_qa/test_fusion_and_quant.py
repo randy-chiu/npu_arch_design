@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Design-Doc: verif/docs/4.3_compiler_qa_lld.md
+# Sections: §1.3, §2.1, §2.3, §4.1, §4.3, §5.4
+# Contracts: sw/compiler/ir/graph_ir.py, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/npub_format.py
 """4.3 Compiler QA: Graph Fusion, INT8 Quant, Non-Aligned Tail, Multi-Tile Arena & Partitioner Anti-Cycle."""
 from __future__ import annotations
 

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# Design-Doc: verif/docs/4.3_compiler_qa_lld.md
+# Sections: §1.2, §1.3, §3.1, §3.3
+# Contracts: sw/compiler/ir/graph_ir.py, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/npub_format.py
 """4.3 Compiler QA: Full Negative-Injection Static Gate Matrix (12 IR/PV + 23/23 CompilerError Codes)."""
 from __future__ import annotations
 
