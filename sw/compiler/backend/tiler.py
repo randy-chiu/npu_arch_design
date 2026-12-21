@@ -1,18 +1,52 @@
-"""3.2b Deterministic Tiler & L1 Cascading Planner (with P1-6b 3-axis clamping, MN/NM & Inter-Tile PP)."""
+"""3.2b Contract-Driven Deterministic Tiler & L1 Cascading Planner (3.1 OpFamily + TacticPool + TacticCostCache).
+
+Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
+Sections: §1.3, §3.3, §3.4, §4.3, §4.4
+Contracts: sw/kernels/registry.py, sw/kernels/base.py, sw/kernels/tactic_cost_cache.py, sw/compiler/ir/graph_ir.py
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from sw.compiler.ir.graph_ir import OpNode, Subgraph, TensorDesc
-from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
+from sw.compiler.ir.npu_sku_params import COMMON_PARAMS, SKUS
+from sw.compiler.ir.schedule_ir import ACC_BANK_BYTES
 from sw.compiler.isa_spec import CompilerError
+from sw.kernels.base import TacticEnv, TacticProposal
+from sw.kernels.registry import get_op_family
+from sw.kernels.tactic_cost_cache import TacticCostCache
 
-from .cost_model import K0, L1_LINE_BYTES, M0, N0, ceil_div, estimate_gemm_tile_cost, pp_span
+from .cost_model import K0, L1_LINE_BYTES, M0, N0, ceil_div, evaluate_op_tactics
+
+# GraphIR op_type -> 3.1 OpFamily op_kind mapping (zero per-op hardcoded scheduling branches)
+OP_TYPE_TO_KIND: Dict[str, str] = {
+    "Linear": "gemm_int8",
+    "BiasAdd": "bias_add_int8",
+    "Relu": "relu_int8",
+    "ResidualAdd": "residual_add_int8",
+}
 
 
 def align_up(a: int, m: int) -> int:
     return ((a + m - 1) // m) * m
+
+
+def resolve_op_kind(op_type: str) -> str:
+    """Resolve GraphIR OpNode.op_type to its registered 3.1 OpFamily op_kind."""
+    op_kind = OP_TYPE_TO_KIND.get(op_type)
+    if op_kind is None:
+        raise CompilerError("E_FE_UNSUPPORTED_OP", "scheduler", f"Unsupported op_type={op_type!r}")
+    return op_kind
+
+
+def _infer_sku_name(sku: Dict[str, Any], sku_name: Optional[str] = None) -> str:
+    if sku_name:
+        return sku_name
+    for name, params in SKUS.items():
+        if params == sku:
+            return name
+    return str(sku.get("name", "CUSTOM"))
 
 
 @dataclass(frozen=True)
@@ -31,6 +65,8 @@ class TilePlan:
     cascade_in_l1: bool = False
     cascade_out_l1: bool = False
     loop_order: str = "MN"
+    tactic_id: str = ""
+    cost_source: str = "analytical"
 
 
 def _can_fit_single_gemm_tile(
@@ -43,175 +79,169 @@ def _can_fit_single_gemm_tile(
     res_en: bool,
     per_ch: bool,
 ) -> bool:
-    """Return True if the entire padded GEMM fits in one 16KB ACC bank and 4-BG L1 without splitting."""
-    mt = m_cap // M0
-    nt = n_cap // N0
-    kt = k_cap // K0
-    if mt * nt > 16:
+    """Query 3.1 OpFamily.resources() to check if a single 1x1x1 macro-tile fits in ACC & 4-BG L1."""
+    demand = get_op_family("gemm_int8").resources(
+        m_cap,
+        k_cap,
+        n_cap,
+        k_chunks=1,
+        bias_en=bias_en,
+        res_add_en=res_en,
+        per_channel=per_ch,
+        double_buf=False,
+    )
+    if demand.acc_bytes > ACC_BANK_BYTES:
         return False
-    a_lines = m_cap * ceil_div(k_cap, L1_LINE_BYTES)
-    b_lines = kt * nt * 4
-    out_lines = m_cap * ceil_div(n_cap, L1_LINE_BYTES)
-    aux_lines = (2 * nt if bias_en else 0) + (2 * nt if per_ch else 0) + (out_lines if res_en else 0)
-    if a_lines > bg_lines or b_lines > bg_lines or out_lines > bg_lines or aux_lines > bg_lines:
+    if any(bg > bg_lines for bg in demand.l1_bg_lines):
         return False
-    return (a_lines + b_lines + out_lines + aux_lines) <= l1_max_lines
+    return demand.l1_total_lines <= l1_max_lines
 
 
-def _choose_gemm_tile(node: OpNode, m: int, n: int, k: int, sku: Dict[str, Any]) -> TilePlan:
-    l1_kb = int(sku["l1_kb"])
-    l1_max_lines = (l1_kb * 1024) // L1_LINE_BYTES
-    bg_lines = l1_max_lines // COMMON_PARAMS["L1_BANK_GROUPS"]
-    bias_en = bool(node.attrs.get("bias_en", False))
-    res_en = bool(node.attrs.get("res_add_en", False))
-    per_ch = int(node.attrs.get("quant_gran", 0)) == 1
+def _build_tactic_env(
+    node: OpNode,
+    op_kind: str,
+    tensors: Dict[str, TensorDesc],
+    sku: Dict[str, Any],
+    sku_name: str,
+) -> TacticEnv:
+    family = get_op_family(op_kind)
+    trait = family.get_trait(node.attrs)
+    if "K" in trait.reduction_axes:
+        m_total, k_total = tensors[node.inputs[0]].shape
+        _, n_total = tensors[node.inputs[1]].shape
+    else:
+        m_total, n_total = tensors[node.inputs[0]].shape
+        k_total = 1
 
-    m_cap = align_up(m, M0)
-    n_cap = align_up(n, N0)
-    k_cap = align_up(k, K0)
-
-    # Candidate multiples of M0/N0/K0, clamped to padded tensor dimensions (P1-6b + uncapped physical K_t)
-    m_cands = sorted({min(c, m_cap) for c in (16, 32, 48, 64, 96, 128, 192, 256) if min(c, m_cap) >= M0})
-    n_cands = sorted({min(c, n_cap) for c in (16, 32, 48, 64, 96, 128, 192, 256) if min(c, n_cap) >= N0})
-    k_cands = sorted(
-        {min(c, k_cap) for c in (8, 16, 32, 64, 128, 192, 256, 384, 512, 768, 1024, 2048) if min(c, k_cap) >= K0}
+    out_td = tensors[node.outputs[0]]
+    relu_zp = out_td.quant.zero_point[0] if out_td.quant is not None else 0
+    return TacticEnv(
+        sku_name=sku_name,
+        sku_params=sku,
+        m_total=m_total,
+        k_total=k_total,
+        n_total=n_total,
+        act_dtype=tensors[node.inputs[0]].dtype,
+        wgt_dtype=tensors[node.inputs[1]].dtype if len(node.inputs) > 1 and "K" in trait.reduction_axes else "INT8",
+        out_dtype=out_td.dtype,
+        bias_en=bool(node.attrs.get("bias_en", False)),
+        res_add_en=bool(node.attrs.get("res_add_en", False)),
+        per_channel=int(node.attrs.get("quant_gran", 0)) == 1,
+        relu_zp=relu_zp,
     )
 
-    # Small-layer anti-fragmentation: if the full op fits in 1 macro-tile, preserve 1x1x1 for L1 Cascading
-    fits_single = _can_fit_single_gemm_tile(m_cap, n_cap, k_cap, bg_lines, l1_max_lines, bias_en, res_en, per_ch)
 
-    best_key = None
-    best_tuple = None
-
-    for m_t in m_cands:
-        mt = m_t // M0
-        m_chunks = ceil_div(m, m_t)
-        for n_t in n_cands:
-            nt = n_t // N0
-            if mt * nt > 16:  # ACC single-bank 16 KB hard limit
-                continue
-            n_chunks = ceil_div(n, n_t)
-            out_lines = m_t * ceil_div(n_t, L1_LINE_BYTES)
-            aux_lines = (2 * nt if bias_en else 0) + (2 * nt if per_ch else 0) + (out_lines if res_en else 0)
-            if out_lines > bg_lines or aux_lines > bg_lines:
-                continue
-            for k_t in k_cands:
-                kt = k_t // K0
-                k_chunks = ceil_div(k, k_t)
-                a_lines = m_t * ceil_div(k_t, L1_LINE_BYTES)
-                b_lines = kt * nt * 4
-                need_a = pp_span(a_lines) if k_chunks >= 2 else a_lines
-                need_b = pp_span(b_lines) if k_chunks >= 2 else b_lines
-                if need_a > bg_lines or need_b > bg_lines:
-                    continue
-                if need_a + need_b + out_lines + aux_lines > l1_max_lines:
-                    continue
-
-                use_pp = (not fits_single) and (m_chunks * n_chunks >= 2)
-                orders = ("MN", "NM") if (k_chunks == 1 and m_chunks > 1) else ("MN",)
-                for order in orders:
-                    cost = estimate_gemm_tile_cost(
-                        m,
-                        n,
-                        k,
-                        m_t,
-                        n_t,
-                        k_t,
-                        sku,
-                        bias_en=bias_en,
-                        res_add_en=res_en,
-                        per_channel=per_ch,
-                        loop_order=order,
-                        inter_tile_pp=use_pp,
-                    )
-                    # Deterministic tie-breaking: min total_cycles, min ddr_read_bytes, max m_t*n_t, max k_t, MN before NM
-                    key = (
-                        cost.total_cycles,
-                        cost.ddr_read_bytes,
-                        -(m_t * n_t),
-                        -k_t,
-                        0 if order == "MN" else 1,
-                        m_t,
-                        n_t,
-                    )
-                    if best_key is None or key < best_key:
-                        best_key = key
-                        best_tuple = (m_t, n_t, k_t, order)
-
-    if best_tuple is None:
+def _select_best_proposal(
+    node_name: str,
+    op_kind: str,
+    env: TacticEnv,
+    cost_cache: Optional[TacticCostCache] = None,
+) -> TacticProposal:
+    proposals = evaluate_op_tactics(op_kind, env, cost_cache=cost_cache)
+    if not proposals:
+        l1_kb = int(env.sku_params.get("l1_kb", 0))
         raise CompilerError(
             "E_SCH_L1_OOM",
             "scheduler",
-            f"No feasible tile for {node.name!r} ({m}x{k}x{n}) within L1={l1_kb}KB & ACC=16KB",
+            f"No feasible tactic for {node_name!r} ({op_kind}, {env.shape_key}) within L1={l1_kb}KB",
         )
 
-    m_t, n_t, k_t, order = best_tuple
-    return TilePlan(
-        node_name=node.name,
-        op_kind="gemm_int8",
-        m_total=m,
-        n_total=n,
-        k_total=k,
-        m_tile=m_t,
-        n_tile=n_t,
-        k_tile=k_t,
-        m_chunks=ceil_div(m, m_t),
-        n_chunks=ceil_div(n, n_t),
-        k_chunks=ceil_div(k, k_t),
-        loop_order=order,
+    # 3.2b graph-level small-layer anti-fragmentation guard: if a 1x1x1 single-macro proposal exists,
+    # avoid fragmenting it via analytical inter-tile PP so cross-layer L1 Cascading stays eligible
+    # (unless an explicit CA-measured cache entry overrides analytical cost).
+    has_single_macro = any(
+        p.m_chunks == 1 and p.n_chunks == 1 and p.k_chunks == 1 for p in proposals
     )
+    if has_single_macro:
+        eligible = [
+            p
+            for p in proposals
+            if not (p.inter_tile_pp and p.pipe_cycles.cost_source != "ca_cache")
+        ]
+        if eligible:
+            return eligible[0]
+    return proposals[0]
 
 
-def _choose_vec_tile(node: OpNode, op_kind: str, m: int, n: int, sku: Dict[str, Any]) -> TilePlan:
-    l1_kb = int(sku["l1_kb"])
-    l1_max_lines = (l1_kb * 1024) // L1_LINE_BYTES
-    bg_lines = l1_max_lines // COMMON_PARAMS["L1_BANK_GROUPS"]
-    # ACC 16 KB check is scoped to ACC-consuming ops in TileSpec.validate(), so non-ACC VEC ops
-    # (e.g. RMSNorm/Softmax/Relu/BiasAdd) tile directly up to single-Bank-Group L1 capacity.
-    n_aligned = align_up(n, N0)
-    max_n_by_bg = (bg_lines // M0) * L1_LINE_BYTES
-    n_t = min(n_aligned, max(N0, (max_n_by_bg // N0) * N0))
-    lines_per_row = ceil_div(n_t, L1_LINE_BYTES)
-    max_m_by_bg = (bg_lines // max(1, lines_per_row) // M0) * M0
-    m_t = min(align_up(m, M0), max(M0, max_m_by_bg))
-    if m_t * lines_per_row > bg_lines:
-        raise CompilerError("E_SCH_L1_OOM", "scheduler", f"VEC op {node.name!r} tile {m_t}x{n_t} exceeds one Bank Group")
+def _choose_op_tile(
+    node: OpNode,
+    op_kind: str,
+    env: TacticEnv,
+    *,
+    cost_cache: Optional[TacticCostCache] = None,
+) -> TilePlan:
+    best = _select_best_proposal(node.name, op_kind, env, cost_cache=cost_cache)
     return TilePlan(
         node_name=node.name,
         op_kind=op_kind,
-        m_total=m,
-        n_total=n,
-        k_total=1,
-        m_tile=m_t,
-        n_tile=n_t,
-        k_tile=1,
-        m_chunks=ceil_div(m, m_t),
-        n_chunks=ceil_div(n, n_t),
-        k_chunks=1,
+        m_total=env.m_total,
+        n_total=env.n_total,
+        k_total=env.k_total,
+        m_tile=best.m_tile,
+        n_tile=best.n_tile,
+        k_tile=best.k_tile,
+        m_chunks=best.m_chunks,
+        n_chunks=best.n_chunks,
+        k_chunks=best.k_chunks,
+        loop_order=best.loop_order,
+        tactic_id=best.tactic_id,
+        cost_source=best.pipe_cycles.cost_source,
     )
 
 
-def plan_tiling(subgraph: Subgraph, tensors: Dict[str, TensorDesc], sku: Dict[str, Any]) -> List[TilePlan]:
-    """Solve deterministic TilePlan per node and mark eligible L1-cascaded producer->consumer pairs."""
+def _choose_vec_tile(
+    node: OpNode,
+    op_kind: str,
+    m: int,
+    n: int,
+    sku: Dict[str, Any],
+    *,
+    sku_name: Optional[str] = None,
+    cost_cache: Optional[TacticCostCache] = None,
+) -> TilePlan:
+    """Contract-driven entry point for non-ACC VEC ops (delegates to 3.1 OpFamily.query_tactics)."""
+    resolved_sku = _infer_sku_name(sku, sku_name)
+    env = TacticEnv(sku_name=resolved_sku, sku_params=sku, m_total=m, k_total=1, n_total=n)
+    return _choose_op_tile(node, op_kind, env, cost_cache=cost_cache)
+
+
+def _l1_row_stride_lines(plan: TilePlan, node: OpNode, role: str) -> int:
+    """Query 3.1 OpFamily.resources() to obtain the exact L1 row stride (lines/row) for `role`."""
+    family = get_op_family(plan.op_kind)
+    trait = family.get_trait(node.attrs)
+    demand = family.resources(
+        plan.m_tile,
+        plan.k_tile,
+        plan.n_tile,
+        k_chunks=plan.k_chunks,
+        bias_en=bool(node.attrs.get("bias_en", False)),
+        res_add_en=bool(node.attrs.get("res_add_en", False)),
+        per_channel=int(node.attrs.get("quant_gran", 0)) == 1,
+        double_buf=(plan.k_chunks >= 2),
+        m_valid=plan.m_total,
+        n_valid=plan.n_total,
+    )
+    rows = align_up(plan.m_tile, M0) if trait.uses_acc else plan.m_total
+    return demand.l1_buffers[role].lines // max(1, rows)
+
+
+def plan_tiling(
+    subgraph: Subgraph,
+    tensors: Dict[str, TensorDesc],
+    sku: Dict[str, Any],
+    *,
+    sku_name: Optional[str] = None,
+    cost_cache: Optional[TacticCostCache] = None,
+) -> List[TilePlan]:
+    """Solve deterministic TilePlan per node via 3.1 OpFamily contracts and mark L1-cascaded pairs."""
+    resolved_sku = _infer_sku_name(sku, sku_name)
     plans: List[TilePlan] = []
     for node in subgraph.nodes:
-        if node.op_type == "Linear":
-            m, k = tensors[node.inputs[0]].shape
-            _, n = tensors[node.inputs[1]].shape
-            plans.append(_choose_gemm_tile(node, m, n, k, sku))
-        elif node.op_type == "BiasAdd":
-            m, n = tensors[node.inputs[0]].shape
-            plans.append(_choose_vec_tile(node, "bias_add_int8", m, n, sku))
-        elif node.op_type == "Relu":
-            m, n = tensors[node.inputs[0]].shape
-            plans.append(_choose_vec_tile(node, "relu_int8", m, n, sku))
-        elif node.op_type == "ResidualAdd":
-            m, n = tensors[node.inputs[0]].shape
-            plans.append(_choose_vec_tile(node, "residual_add_int8", m, n, sku))
-        else:
-            raise CompilerError("E_FE_UNSUPPORTED_OP", "scheduler", f"Unsupported op_type={node.op_type!r}")
+        op_kind = resolve_op_kind(node.op_type)
+        env = _build_tactic_env(node, op_kind, tensors, sku, resolved_sku)
+        plans.append(_choose_op_tile(node, op_kind, env, cost_cache=cost_cache))
 
-    # Determine L1 cascading opportunities (single-tile producer -> single-tile consumer, matching line stride)
+    # Determine L1 cascading opportunities using OpFamily.get_trait() + resources() row-stride match
     consumer_cnt: Dict[str, int] = {}
     for node in subgraph.nodes:
         for inp in node.inputs:
@@ -225,8 +255,13 @@ def plan_tiling(subgraph: Subgraph, tensors: Dict[str, TensorDesc], sku: Dict[st
         p_cur = mutable[i]
         p_nxt = mutable[i + 1]
         out_t = n_cur.outputs[0]
+
+        cur_trait = get_op_family(p_cur.op_kind).get_trait(n_cur.attrs)
+        nxt_trait = get_op_family(p_nxt.op_kind).get_trait(n_nxt.attrs)
         if (
-            out_t not in sg_outs
+            cur_trait.cascadable_out
+            and nxt_trait.cascadable_in
+            and out_t not in sg_outs
             and consumer_cnt.get(out_t, 0) == 1
             and n_nxt.inputs[0] == out_t
             and p_cur.m_chunks == 1
@@ -235,17 +270,8 @@ def plan_tiling(subgraph: Subgraph, tensors: Dict[str, TensorDesc], sku: Dict[st
             and p_nxt.n_chunks == 1
             and p_nxt.k_chunks == 1
         ):
-            # Check exact L1 row-stride compatibility
-            cur_stride = (
-                ceil_div(align_up(p_cur.n_tile, N0), L1_LINE_BYTES)
-                if p_cur.op_kind == "gemm_int8"
-                else ceil_div(p_cur.n_total, L1_LINE_BYTES)
-            )
-            nxt_stride = (
-                ceil_div(align_up(p_nxt.k_tile, K0), L1_LINE_BYTES)
-                if p_nxt.op_kind == "gemm_int8"
-                else ceil_div(p_nxt.n_total, L1_LINE_BYTES)
-            )
+            cur_stride = _l1_row_stride_lines(p_cur, n_cur, "out")
+            nxt_stride = _l1_row_stride_lines(p_nxt, n_nxt, "a")
             if cur_stride == nxt_stride:
                 mutable[i] = TilePlan(**{**p_cur.__dict__, "cascade_out_l1": True})
                 mutable[i + 1] = TilePlan(**{**p_nxt.__dict__, "cascade_in_l1": True})

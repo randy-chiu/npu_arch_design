@@ -1,13 +1,19 @@
-"""3.2b Fractal Weight Packer: (n_mac, k_mac, k_sub, n_sub, k0=8, n0=16) + Bias + Per-Ch Scale/ZP."""
+"""3.2b Contract-Driven Weight Packer: delegates fractal packing to 3.1 OpFamily.pack_weights() + 64B alignment.
+
+Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
+Sections: §1.3, §5.3, §5.4
+Contracts: sw/kernels/registry.py, sw/kernels/base.py, arch/configs/npu_sku_params.jsonc
+"""
 from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
-from typing import Dict, List
+from typing import Dict, List, Sequence
 
 from sw.compiler.frontend.onnx_importer import TensorDataStore
 from sw.compiler.ir.graph_ir import Subgraph, TensorDesc
 from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
+from sw.kernels.registry import get_op_family
 
 from .tiler import TilePlan
 
@@ -32,7 +38,7 @@ class PackedWeightLayout:
 
 
 def pack_fractal_weight_int8(
-    w_q: List[int],
+    w_q: Sequence[int],
     k_total: int,
     n_total: int,
     k_tile: int,
@@ -40,35 +46,16 @@ def pack_fractal_weight_int8(
     k_chunks: int,
     n_chunks: int,
 ) -> bytes:
-    """Pack [K, N] INT8 into canonical 6D fractal (n_mac, k_mac, k_sub, n_sub, K0=8, N0=16)."""
-    k_pad = k_chunks * k_tile
-    n_pad = n_chunks * n_tile
-    assert k_pad >= k_total and n_pad >= n_total
-    assert k_tile % K0 == 0 and n_tile % N0 == 0
-
-    k_sub_cnt = k_tile // K0
-    n_sub_cnt = n_tile // N0
-    out = bytearray(n_chunks * k_chunks * k_sub_cnt * n_sub_cnt * K0 * N0)
-    pos = 0
-    for n_mac in range(n_chunks):
-        n_base = n_mac * n_tile
-        for k_mac in range(k_chunks):
-            k_base = k_mac * k_tile
-            for k_sub in range(k_sub_cnt):
-                k_off = k_base + k_sub * K0
-                for n_sub in range(n_sub_cnt):
-                    n_off = n_base + n_sub * N0
-                    for k0 in range(K0):
-                        kr = k_off + k0
-                        if kr < k_total:
-                            row_base = kr * n_total
-                            for n0 in range(N0):
-                                nc = n_off + n0
-                                out[pos] = (w_q[row_base + nc] & 0xFF) if nc < n_total else 0
-                                pos += 1
-                        else:
-                            pos += N0
-    return bytes(out)
+    """Delegate 6D fractal weight packing to 3.1 OpFamily.pack_weights() single source of truth."""
+    return get_op_family("gemm_int8").pack_weights(
+        w_q,
+        k_total=k_total,
+        n_total=n_total,
+        k_tile=k_tile,
+        n_tile=n_tile,
+        k_chunks=k_chunks,
+        n_chunks=n_chunks,
+    )
 
 
 def pack_weights_for_subgraph(
@@ -77,29 +64,32 @@ def pack_weights_for_subgraph(
     tensors: Dict[str, TensorDesc],
     data: TensorDataStore,
 ) -> PackedWeightLayout:
-    """Pack all weights, biases, and per-channel scales/zps into a single 64B-aligned `wgt_bytes`."""
+    """Pack weights, biases, and per-channel scales/zps via 3.1 OpFamily callbacks into 64B-aligned `wgt_bytes`."""
     wgt_buf = bytearray()
     offsets: Dict[str, int] = {}
     k_step_bytes: Dict[str, int] = {}
     n_macro_step_bytes: Dict[str, int] = {}
 
     for node, plan in zip(subgraph.nodes, plans):
-        if node.op_type == "Linear":
+        family = get_op_family(plan.op_kind)
+        layout_spec = family.layout_dtype()
+
+        if layout_spec.has_weight_packer:
             w_name = node.inputs[1]
             if w_name not in offsets:
                 off = _align64(wgt_buf)
-                packed_w = pack_fractal_weight_int8(
+                packed_w = family.pack_weights(
                     data.int_tensors[w_name],
-                    plan.k_total,
-                    plan.n_total,
-                    plan.k_tile,
-                    plan.n_tile,
-                    plan.k_chunks,
-                    plan.n_chunks,
+                    k_total=plan.k_total,
+                    n_total=plan.n_total,
+                    k_tile=plan.k_tile,
+                    n_tile=plan.n_tile,
+                    k_chunks=plan.k_chunks,
+                    n_chunks=plan.n_chunks,
                 )
                 wgt_buf.extend(packed_w)
                 offsets[w_name] = off
-                ks = (plan.k_tile // K0) * (plan.n_tile // N0) * 128
+                ks = len(packed_w) // max(1, plan.n_chunks * plan.k_chunks)
                 k_step_bytes[w_name] = ks
                 n_macro_step_bytes[w_name] = plan.k_chunks * ks
 
@@ -130,9 +120,9 @@ def pack_weights_for_subgraph(
                     wgt_buf.extend(struct.pack(f"<{n_pad}h", *zp_vals))
                     offsets[zp_name] = off
 
-        elif node.op_type == "BiasAdd":
+        elif "bias" in layout_spec.input_layouts and len(node.inputs) >= 2:
             b_name = node.inputs[1]
-            if b_name not in offsets:
+            if b_name not in offsets and b_name in data.int_tensors:
                 off = _align64(wgt_buf)
                 b_vals = list(data.int_tensors[b_name])
                 wgt_buf.extend(struct.pack(f"<{len(b_vals)}b", *b_vals))

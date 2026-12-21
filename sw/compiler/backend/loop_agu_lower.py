@@ -1,4 +1,9 @@
-"""3.2b Loop/AGU Lowerer: lowers quantized GraphIR subgraph -> frozen ScheduleIR + PackedWeightLayout."""
+"""3.2b Loop/AGU Lowerer: lowers GraphIR -> ScheduleIR via 3.1 OpFamily contracts & unified TensorBinding.
+
+Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
+Sections: §1.3, §4.3, §6.4, §7.3, §7.4
+Contracts: sw/kernels/registry.py, sw/kernels/base.py, sw/compiler/ir/schedule_ir.py
+"""
 from __future__ import annotations
 
 from typing import Dict, List, Optional, Tuple
@@ -7,10 +12,20 @@ from sw.compiler.frontend.onnx_importer import TensorDataStore
 from sw.compiler.ir.graph_ir import Subgraph, TensorDesc
 from sw.compiler.ir.npu_isa_v1 import ENUMS
 from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
-from sw.compiler.ir.schedule_ir import AguSpec, BufferAlloc, L1Slice, LoopSpec, ScheduleIR, TileSpec
+from sw.compiler.ir.schedule_ir import (
+    AguSpec,
+    BufferAlloc,
+    L1Slice,
+    LoopSpec,
+    ScheduleIR,
+    TensorBinding,
+    TileSpec,
+)
 from sw.compiler.isa_spec import CompilerError, IsaSpec
+from sw.kernels.registry import get_op_family
+from sw.kernels.tactic_cost_cache import TacticCostCache
 
-from .cost_model import K0, L1_LINE_BYTES, M0, N0, ceil_div
+from .cost_model import L1_LINE_BYTES
 from .l1_allocator import L1ArenaAllocator, allocate_ddr_arena
 from .tiler import TilePlan, plan_tiling
 from .weight_packer import PackedWeightLayout, pack_weights_for_subgraph
@@ -37,20 +52,41 @@ def _alloc_pair(alloc: L1ArenaAllocator, line_count: int, preferred_bg: int, dou
     return [s0, s0]
 
 
+def _make_binding(
+    name: str,
+    l1_slice: L1Slice,
+    *,
+    already_loaded: bool,
+    keep_in_l1: bool,
+    ext_offsets: Dict[str, int],
+) -> TensorBinding:
+    in_l1_only = already_loaded or (name == "out" and keep_in_l1)
+    return TensorBinding(
+        name=name,
+        loc="L1" if in_l1_only else "DDR",
+        addr=l1_slice.base_line if in_l1_only else ext_offsets.get(name, 0),
+        already_loaded=already_loaded,
+        keep_in_l1=keep_in_l1,
+        bank_group=l1_slice.bank_group,
+    )
+
+
 def lower_to_schedule_ir(
     subgraph: Subgraph,
     tensors: Dict[str, TensorDesc],
     data: TensorDataStore,
     sku_name: str = "GEN1_4T",
     isa: IsaSpec | None = None,
+    *,
+    cost_cache: Optional[TacticCostCache] = None,
 ) -> Tuple[ScheduleIR, PackedWeightLayout, int]:
-    """Run Pass 3-4 (Tiler -> WeightPacker -> L1/DDR Arena -> ScheduleIR)."""
+    """Run Pass 3-4 (OpFamily Tiler -> WeightPacker -> ResourceDemand L1/DDR Arena -> ScheduleIR + TensorBinding)."""
     isa = isa or IsaSpec.load_default()
     sku = isa.get_sku(sku_name)
     l1_kb = int(sku["l1_kb"])
     l1_max_lines = (l1_kb * 1024) // L1_LINE_BYTES
 
-    plans = plan_tiling(subgraph, tensors, sku)
+    plans = plan_tiling(subgraph, tensors, sku, sku_name=sku_name, cost_cache=cost_cache)
     wgt_layout = pack_weights_for_subgraph(subgraph, plans, tensors, data)
     ddr_allocs, arena_size = allocate_ddr_arena(subgraph, tensors, plans)
     ddr_map: Dict[str, BufferAlloc] = {ba.tensor_name: ba for ba in ddr_allocs}
@@ -64,10 +100,13 @@ def lower_to_schedule_ir(
 
     for node_idx, (node, plan) in enumerate(zip(subgraph.nodes, plans)):
         l1_alloc.reset_unpinned()
+        family = get_op_family(plan.op_kind)
+        trait = family.get_trait(node.attrs)
+        layout_spec = family.layout_dtype()
         x_name = node.inputs[0]
         out_name = node.outputs[0]
 
-        if node.op_type == "Linear":
+        if trait.uses_acc:
             w_name = node.inputs[1]
             bias_en = bool(node.attrs.get("bias_en", False))
             res_en = bool(node.attrs.get("res_add_en", False))
@@ -75,91 +114,60 @@ def lower_to_schedule_ir(
             b_name = node.inputs[2] if bias_en else None
             res_name = node.inputs[3 if bias_en else 2] if res_en else None
 
-            mt = ceil_div(plan.m_tile, M0)
-            nt = ceil_div(plan.n_tile, N0)
-            kt = ceil_div(plan.k_tile, K0)
-            a_l1_stride = ceil_div(kt * K0, L1_LINE_BYTES)
-            out_l1_stride = ceil_div(nt * N0, L1_LINE_BYTES)
-            a_lines = mt * M0 * a_l1_stride
-            b_lines = kt * nt * 4
-            out_lines = mt * M0 * out_l1_stride
-            fixed_aux_lines = (2 * nt if bias_en else 0) + (2 * nt if gran == 1 else 0)
-            total_aux_lines = fixed_aux_lines + (out_lines if res_en else 0)
+            demand = family.resources(
+                plan.m_tile,
+                plan.k_tile,
+                plan.n_tile,
+                k_chunks=plan.k_chunks,
+                bias_en=bias_en,
+                res_add_en=res_en,
+                per_channel=(gran == 1),
+                double_buf=(plan.k_chunks >= 2),
+            )
+            a_lines = demand.l1_buffers["a"].lines
+            b_lines = demand.l1_buffers["b"].lines
+            out_lines = demand.l1_buffers["out"].lines
+            fixed_aux_lines = sum(
+                demand.l1_buffers[r].lines for r in ("bias", "scale", "zp") if r in demand.l1_buffers
+            )
+            res_lines = demand.l1_buffers["res"].lines if "res" in demand.l1_buffers else 0
+            total_aux_lines = fixed_aux_lines + res_lines
 
             is_multi_out = (plan.m_chunks * plan.n_chunks) >= 2
             eff_order = plan.loop_order if (plan.k_chunks == 1 and plan.loop_order in ("MN", "NM")) else "MN"
 
-            # Allocate L1 slices: preserve single-slot cascading for 1x1x1 layers;
-            # enable Bank-Group-isolated double-slot inter-tile ping-pong for multi-output-tile layers.
-            bias_slots: Optional[List[L1Slice]] = None
-            scale_slots: Optional[List[L1Slice]] = None
-            zp_slots: Optional[List[L1Slice]] = None
-            res_slots: Optional[List[L1Slice]] = None
-
+            pinned_roles: Dict[str, L1Slice] = {}
+            double_slot_roles: List[str] = []
             if not is_multi_out:
                 if plan.cascade_in_l1 and l1_alloc.is_pinned(x_name):
-                    s_a = l1_alloc.get_pinned(x_name)
-                    out_pref_bg = 0 if s_a.bank_group == 2 else 2
-                else:
-                    s_a = l1_alloc.alloc_slice(a_lines, preferred_bg=0, is_ping_pong=(plan.k_chunks >= 2))
-                    out_pref_bg = 2
-                s_b = l1_alloc.alloc_slice(b_lines, preferred_bg=1, is_ping_pong=(plan.k_chunks >= 2))
-                s_out = l1_alloc.alloc_slice(out_lines, preferred_bg=out_pref_bg, is_ping_pong=False)
-                a_slots = [s_a, s_a]
-                b_slots = [s_b, s_b]
-                out_slots = [s_out, s_out]
-                if bias_en:
-                    s_bi = l1_alloc.alloc_slice(2 * nt, preferred_bg=3, is_ping_pong=False)
-                    bias_slots = [s_bi, s_bi]
-                if gran == 1:
-                    s_sc = l1_alloc.alloc_slice(nt, preferred_bg=3, is_ping_pong=False)
-                    s_zp = l1_alloc.alloc_slice(nt, preferred_bg=3, is_ping_pong=False)
-                    scale_slots = [s_sc, s_sc]
-                    zp_slots = [s_zp, s_zp]
-                if res_en:
-                    s_rs = l1_alloc.alloc_slice(out_lines, preferred_bg=3, is_ping_pong=False)
-                    res_slots = [s_rs, s_rs]
-                if plan.cascade_out_l1:
-                    l1_alloc.pin_slice(out_name, s_out)
+                    pinned_roles["a"] = l1_alloc.get_pinned(x_name)
             else:
-                # Multi-output-tile layer: BG0(A), BG1(B), BG2(Out), BG3(Aux) double-slot inter-tile ping-pong
-                if plan.k_chunks >= 2:
-                    s_a = l1_alloc.alloc_slice(a_lines, preferred_bg=0, is_ping_pong=True)
-                    s_b = l1_alloc.alloc_slice(b_lines, preferred_bg=1, is_ping_pong=True)
-                    a_slots = [s_a, s_a]
-                    b_slots = [s_b, s_b]
-                elif eff_order == "NM":
-                    # B stationary in BG1; streaming A double-slotted in BG0 if 2*a_lines <= bg_lines
-                    a_slots = _alloc_pair(l1_alloc, a_lines, preferred_bg=0, double_slot=(2 * a_lines <= bg_lines))
-                    s_b = l1_alloc.alloc_slice(b_lines, preferred_bg=1, is_ping_pong=False)
-                    b_slots = [s_b, s_b]
-                else:
-                    # A stationary in BG0; streaming B double-slotted in BG1 if 2*b_lines <= bg_lines
-                    s_a = l1_alloc.alloc_slice(a_lines, preferred_bg=0, is_ping_pong=False)
-                    a_slots = [s_a, s_a]
-                    b_slots = _alloc_pair(l1_alloc, b_lines, preferred_bg=1, double_slot=(2 * b_lines <= bg_lines))
-
-                out_slots = _alloc_pair(l1_alloc, out_lines, preferred_bg=2, double_slot=(2 * out_lines <= bg_lines))
-
+                if plan.k_chunks == 1:
+                    if eff_order == "NM":
+                        if 2 * a_lines <= bg_lines:
+                            double_slot_roles.append("a")
+                    else:
+                        if 2 * b_lines <= bg_lines:
+                            double_slot_roles.append("b")
+                if 2 * out_lines <= bg_lines:
+                    double_slot_roles.append("out")
                 if plan.k_chunks == 1 and eff_order == "NM":
-                    # In NM mode, bias/scale/zp stay stationary per n_idx in fixed BG3 slots; only res double-slots
-                    if bias_en:
-                        bias_slots = _alloc_pair(l1_alloc, 2 * nt, preferred_bg=3, double_slot=False)
-                    if gran == 1:
-                        scale_slots = _alloc_pair(l1_alloc, nt, preferred_bg=3, double_slot=False)
-                        zp_slots = _alloc_pair(l1_alloc, nt, preferred_bg=3, double_slot=False)
-                    if res_en:
-                        res_pp = (fixed_aux_lines + 2 * out_lines) <= bg_lines
-                        res_slots = _alloc_pair(l1_alloc, out_lines, preferred_bg=3, double_slot=res_pp)
+                    if res_en and (fixed_aux_lines + 2 * res_lines <= bg_lines):
+                        double_slot_roles.append("res")
                 else:
-                    aux_pp = total_aux_lines > 0 and (2 * total_aux_lines <= bg_lines)
-                    if bias_en:
-                        bias_slots = _alloc_pair(l1_alloc, 2 * nt, preferred_bg=3, double_slot=aux_pp)
-                    if gran == 1:
-                        scale_slots = _alloc_pair(l1_alloc, nt, preferred_bg=3, double_slot=aux_pp)
-                        zp_slots = _alloc_pair(l1_alloc, nt, preferred_bg=3, double_slot=aux_pp)
-                    if res_en:
-                        res_slots = _alloc_pair(l1_alloc, out_lines, preferred_bg=3, double_slot=aux_pp)
+                    if total_aux_lines > 0 and (2 * total_aux_lines <= bg_lines):
+                        for aux_r in ("bias", "scale", "zp", "res"):
+                            if aux_r in demand.l1_buffers:
+                                double_slot_roles.append(aux_r)
+
+            role_slots = l1_alloc.alloc_for_resource_demand(
+                demand,
+                pinned_roles=pinned_roles,
+                double_slot_roles=double_slot_roles,
+                pair_allocator=_alloc_pair,
+            )
+            if not is_multi_out and plan.cascade_out_l1:
+                l1_alloc.pin_slice(out_name, role_slots["out"][0])
 
             x_td = tensors[x_name]
             act_zp = x_td.quant.zero_point[0] if x_td.quant is not None else 0
@@ -189,6 +197,10 @@ def lower_to_schedule_ir(
             else:
                 tile_coords = [(m_idx, n_idx) for m_idx in range(plan.m_chunks) for n_idx in range(plan.n_chunks)]
 
+            agu_slots = tuple(range(demand.agu_slots))
+            keep_a = bool(plan.k_chunks == 1 and eff_order == "MN" and plan.n_chunks > 1)
+            keep_b_aux = bool(plan.k_chunks == 1 and eff_order == "NM" and plan.m_chunks > 1)
+
             for local_tile_idx, (m_idx, n_idx) in enumerate(tile_coords):
                 tile_slot = local_tile_idx & 1
                 m_off = m_idx * plan.m_tile
@@ -198,17 +210,8 @@ def lower_to_schedule_ir(
                 k_last_valid = plan.k_total - (plan.k_chunks - 1) * plan.k_tile
 
                 tile_l1_bufs: Dict[str, L1Slice] = {
-                    "a": a_slots[tile_slot],
-                    "b": b_slots[tile_slot],
-                    "out": out_slots[tile_slot],
+                    role: pair[tile_slot] for role, pair in role_slots.items()
                 }
-                if bias_slots is not None:
-                    tile_l1_bufs["bias"] = bias_slots[tile_slot]
-                if scale_slots is not None and zp_slots is not None:
-                    tile_l1_bufs["scale"] = scale_slots[tile_slot]
-                    tile_l1_bufs["zp"] = zp_slots[tile_slot]
-                if res_slots is not None:
-                    tile_l1_bufs["res"] = res_slots[tile_slot]
 
                 if gran == 0:
                     quant_cfg = {
@@ -270,9 +273,31 @@ def lower_to_schedule_ir(
                     ext_offsets["res"] = ro + m_off * plan.n_total + n_off
                     ext_strides_b["res"] = plan.n_total
 
-                agu_slots = (0, 1, 2, 3, 4, 5) if plan.k_chunks >= 3 else ()
+                # Unified TensorBinding contract driving 3.1 emit_ops() without per-op boolean proliferation
+                bindings: List[TensorBinding] = [
+                    _make_binding("a", tile_l1_bufs["a"], already_loaded=reuse_a_in_l1, keep_in_l1=keep_a, ext_offsets=ext_offsets),
+                    _make_binding("b", tile_l1_bufs["b"], already_loaded=reuse_b_in_l1, keep_in_l1=keep_b_aux, ext_offsets=ext_offsets),
+                    _make_binding("out", tile_l1_bufs["out"], already_loaded=False, keep_in_l1=plan.cascade_out_l1, ext_offsets=ext_offsets),
+                ]
+                if "bias" in tile_l1_bufs:
+                    bindings.append(
+                        _make_binding("bias", tile_l1_bufs["bias"], already_loaded=reuse_bias_in_l1, keep_in_l1=keep_b_aux, ext_offsets=ext_offsets)
+                    )
+                if "scale" in tile_l1_bufs:
+                    bindings.append(
+                        _make_binding("scale", tile_l1_bufs["scale"], already_loaded=reuse_quant_in_l1, keep_in_l1=keep_b_aux, ext_offsets=ext_offsets)
+                    )
+                if "zp" in tile_l1_bufs:
+                    bindings.append(
+                        _make_binding("zp", tile_l1_bufs["zp"], already_loaded=reuse_quant_in_l1, keep_in_l1=keep_b_aux, ext_offsets=ext_offsets)
+                    )
+                if "res" in tile_l1_bufs:
+                    bindings.append(
+                        _make_binding("res", tile_l1_bufs["res"], already_loaded=False, keep_in_l1=False, ext_offsets=ext_offsets)
+                    )
+
                 spec = TileSpec(
-                    op_kind="gemm_int8",
+                    op_kind=plan.op_kind,
                     m_tile=plan.m_tile,
                     n_tile=plan.n_tile,
                     k_tile=plan.k_tile,
@@ -294,6 +319,9 @@ def lower_to_schedule_ir(
                         "node_name": node.name,
                         "out_tensor": out_name,
                         "in_tensors": list(node.inputs),
+                        "uses_acc": trait.uses_acc,
+                        "tactic_id": plan.tactic_id,
+                        "cost_source": plan.cost_source,
                         "sku_l1_kb": l1_kb,
                         "m_valid": m_valid,
                         "n_valid": n_valid,
@@ -320,10 +348,11 @@ def lower_to_schedule_ir(
                             "tma_to_ppu": 4,
                         },
                     },
+                    tensor_bindings=tuple(bindings),
                 )
                 spec.validate(l1_max_lines=l1_max_lines)
                 tiles.append(spec)
-                if plan.k_chunks >= 3:
+                if demand.hw_loop_levels > 0:
                     loops.append(LoopSpec(level=0, count=plan.k_chunks - 2))
                     agus.append(
                         AguSpec(
@@ -339,29 +368,24 @@ def lower_to_schedule_ir(
                 l1_alloc.unpin_slice(x_name)
 
         else:
-            # Standalone VEC ops: bias_add_int8, relu_int8, residual_add_int8
-            row_stride = ceil_div(plan.n_tile, L1_LINE_BYTES)
-            buf_lines = plan.m_tile * row_stride
-            l1_bufs: Dict[str, L1Slice] = {}
-            if plan.cascade_in_l1 and l1_alloc.is_pinned(x_name):
-                l1_bufs["a"] = l1_alloc.get_pinned(x_name)
-                out_pref_bg = 0 if l1_bufs["a"].bank_group == 2 else 2
-            else:
-                l1_bufs["a"] = l1_alloc.alloc_slice(buf_lines, preferred_bg=0)
-                out_pref_bg = 2
-            l1_bufs["out"] = l1_alloc.alloc_slice(buf_lines, preferred_bg=out_pref_bg)
-            if plan.op_kind == "bias_add_int8":
-                l1_bufs["bias"] = l1_alloc.alloc_slice(row_stride, preferred_bg=3)
-            elif plan.op_kind == "residual_add_int8":
-                l1_bufs["res"] = l1_alloc.alloc_slice(buf_lines, preferred_bg=3)
-
+            # Non-ACC VEC ops: query OpFamily.resources() & layout_dtype() generically
+            out_td = tensors[out_name]
+            relu_zp = out_td.quant.zero_point[0] if out_td.quant is not None else 0
+            demand = family.resources(plan.m_tile, 1, plan.n_tile, relu_zp=relu_zp)
+            pinned_roles = {"a": l1_alloc.get_pinned(x_name)} if (plan.cascade_in_l1 and l1_alloc.is_pinned(x_name)) else {}
+            role_slots = l1_alloc.alloc_for_resource_demand(
+                demand,
+                pinned_roles=pinned_roles,
+                pair_allocator=_alloc_pair,
+            )
+            l1_bufs: Dict[str, L1Slice] = {role: pair[0] for role, pair in role_slots.items()}
             if plan.cascade_out_l1:
                 l1_alloc.pin_slice(out_name, l1_bufs["out"])
 
             base_a, off_a_root = (0, 0) if plan.cascade_in_l1 else _resolve_ext_location(x_name, ddr_map, wgt_layout)
             base_out, off_out_root = (0, 0) if plan.cascade_out_l1 else _resolve_ext_location(out_name, ddr_map, wgt_layout)
-            out_td = tensors[out_name]
-            relu_zp = out_td.quant.zero_point[0] if out_td.quant is not None else 0
+            has_bias_in = "bias" in layout_spec.input_layouts
+            has_res_in = "res" in layout_spec.input_layouts
 
             for m_idx in range(plan.m_chunks):
                 m_off = m_idx * plan.m_tile
@@ -369,9 +393,9 @@ def lower_to_schedule_ir(
                 for n_idx in range(plan.n_chunks):
                     n_off = n_idx * plan.n_tile
                     n_valid = min(plan.n_tile, plan.n_total - n_off)
-                    ext_base_ids = {}
-                    ext_offsets = {}
-                    ext_strides_b = {}
+                    ext_base_ids: Dict[str, int] = {}
+                    ext_offsets: Dict[str, int] = {}
+                    ext_strides_b: Dict[str, int] = {}
                     if not plan.cascade_in_l1:
                         ext_base_ids["a"] = base_a
                         ext_offsets["a"] = off_a_root + m_off * plan.n_total + n_off
@@ -380,17 +404,39 @@ def lower_to_schedule_ir(
                         ext_base_ids["out"] = base_out
                         ext_offsets["out"] = off_out_root + m_off * plan.n_total + n_off
                         ext_strides_b["out"] = plan.n_total
-                    if plan.op_kind == "bias_add_int8":
+                    if has_bias_in:
                         bb, bo = _resolve_ext_location(node.inputs[1], ddr_map, wgt_layout)
                         ext_base_ids["bias"] = bb
                         ext_offsets["bias"] = bo + n_off
-                    elif plan.op_kind == "residual_add_int8":
+                    if has_res_in:
                         rb, ro = _resolve_ext_location(node.inputs[1], ddr_map, wgt_layout)
                         ext_base_ids["res"] = rb
                         ext_offsets["res"] = ro + m_off * plan.n_total + n_off
                         ext_strides_b["res"] = plan.n_total
 
-                    agu_slots = (0, 1) if (plan.op_kind == "bias_add_int8" and m_valid > 1) else ()
+                    tile_demand = family.resources(
+                        plan.m_tile,
+                        1,
+                        plan.n_tile,
+                        m_valid=m_valid,
+                        n_valid=n_valid,
+                        relu_zp=relu_zp,
+                    )
+                    agu_slots = tuple(range(tile_demand.agu_slots))
+
+                    bindings = [
+                        _make_binding("a", l1_bufs["a"], already_loaded=plan.cascade_in_l1, keep_in_l1=False, ext_offsets=ext_offsets),
+                        _make_binding("out", l1_bufs["out"], already_loaded=False, keep_in_l1=plan.cascade_out_l1, ext_offsets=ext_offsets),
+                    ]
+                    if "bias" in l1_bufs:
+                        bindings.append(
+                            _make_binding("bias", l1_bufs["bias"], already_loaded=False, keep_in_l1=False, ext_offsets=ext_offsets)
+                        )
+                    if "res" in l1_bufs:
+                        bindings.append(
+                            _make_binding("res", l1_bufs["res"], already_loaded=False, keep_in_l1=False, ext_offsets=ext_offsets)
+                        )
+
                     spec = TileSpec(
                         op_kind=plan.op_kind,
                         m_tile=plan.m_tile,
@@ -409,6 +455,9 @@ def lower_to_schedule_ir(
                             "node_name": node.name,
                             "out_tensor": out_name,
                             "in_tensors": list(node.inputs),
+                            "uses_acc": trait.uses_acc,
+                            "tactic_id": plan.tactic_id,
+                            "cost_source": plan.cost_source,
                             "sku_l1_kb": l1_kb,
                             "m_valid": m_valid,
                             "n_valid": n_valid,
@@ -420,6 +469,7 @@ def lower_to_schedule_ir(
                             "relu_zp": relu_zp,
                             "events": {"tma_to_vec": 5, "vec_to_st": 13},
                         },
+                        tensor_bindings=tuple(bindings),
                     )
                     spec.validate(l1_max_lines=l1_max_lines)
                     tiles.append(spec)
