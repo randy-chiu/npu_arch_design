@@ -1,5 +1,8 @@
+// Design-Doc: rtl/docs/2.1c_mxu_ppu_vec_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §1.3, §1.3.1, §3.1, §3.3, §3.4
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // Dual-Bank 32 KB Accumulator SRAM Macro (2 Banks x 16 KB = 2 x 256 x 512-bit)
-// Bank 0: 0xC000..0xC1FF, Bank 1: 0xC800..0xC9FF (64B = 16 x INT32 per row)
+// Bank 0: 0xC000..0xC1FF, Bank 1: 0xC800..0xC9FF (64B/cyc = 16 x INT32 per row)
 // Concurrent zero-stall access when MXU and PPU access opposite banks (ping-pong)
 module acc_dual_bank_32kb (
     input  logic         clk,

@@ -1,7 +1,9 @@
+// Design-Doc: rtl/docs/2.1c_mxu_ppu_vec_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §1.3, §1.3.1, §2.3, §2.4, §2.5, §3.3, §3.4
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // Seat 4: MXU (3-Stage Pipelined 16 x PHYS_K0 x 16 Signed INT8 mac_pe Array + 2KB IBUF_A +
 //         2x128B Ping-Pong IBUF_B + 1KB PREG/1KB Aux Flush/Preload + Dual-Bank 32KB ACC SRAM)
 // Supports compile-time PHYS_K0 in {8, 4, 2} with 100% Bit-Exact Identical ACC Output!
-// Strictly aligned with rtl/docs/p1_mas_pinlist.md §3.4 & npu-hw-rtl-physical Skill v1.1
 `include "npu_p1_pkg.sv"
 `ifdef VERILATOR
 `include "../mxu/mac_pe.sv"

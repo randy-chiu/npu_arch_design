@@ -1,3 +1,6 @@
+// Design-Doc: rtl/docs/2.1c_mxu_ppu_vec_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §1.3.1, §2.3, §2.4, §3.4
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // Leaf Arithmetic Kernel: 3-Stage Pipelined Signed INT8 MAC PE (DSP48E2 + ASIC 1.0-1.25 GHz)
 // Stage 1 (AREG/BREG): Latch PHYS_K0 signed INT8 operand pairs (a_vec_i, b_vec_i)
 // Stage 2 (MREG):      Signed INT8 x INT8 -> INT16 product registers (* use_dsp = "yes" *)
