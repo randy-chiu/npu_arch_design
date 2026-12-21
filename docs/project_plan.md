@@ -447,7 +447,7 @@ xychart-beta
 
 #### （6）当前阶段（Iter-1 `G2-Sim` v1.6）实测 PPA 与全栈工程健康度总览看板
 
-> **看板同步说明**：以下实测数据同时已回填至顶层 [1. 架构设计表 4-3](architecture_rationale_4t_20t.md#44-下一步工作计划与跨迭代-ppa-差距复盘台账14-ppa-量化守护者) 与 [2. 芯片设计表 2-1](chip_design_master.md#23-核心结论4t-单核集成基线20t-集群骨架与-asic-ppa-综合台账)，完整分项原始数据见 [`iter1_ca_calibration_report.md`](../verif/ca_model/iter1_ca_calibration_report.md)、[`2.2_soc_integration_ppa_lld.md`](../rtl/docs/2.2_soc_integration_ppa_lld.md) 与 [`gen1_4t_yosys_ppa_ltp_report.md`](../ppa/gen1_4t_yosys_ppa_ltp_report.md)。
+> **看板同步说明**：以下实测数据同时已回填至顶层 [1. 架构设计表 5-6](architecture_rationale_4t_20t.md#54-冻结交付四roofline-屋顶模型模块级-kge-预算与跨迭代-ppa-闭环) 与 [2. 芯片设计表 5-1](chip_design_master.md#52-4t-满血版-yosys-071-asic-ppa-与逻辑深度闭环实测)，完整分项原始数据见 [`iter1_ca_calibration_report.md`](../verif/ca_model/iter1_ca_calibration_report.md)、[`2.2_soc_integration_ppa_lld.md`](../rtl/docs/2.2_soc_integration_ppa_lld.md) 与 [`gen1_4t_yosys_ppa_ltp_report.md`](../ppa/gen1_4t_yosys_ppa_ltp_report.md)。
 
 **表 5-6b：`Iter-1`（v1.6）实测 PPA（Performance / Area / SRAM / Logic-Depth / Power-STA）与质量总览看板**
 

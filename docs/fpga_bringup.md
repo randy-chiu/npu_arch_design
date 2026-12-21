@@ -16,6 +16,8 @@ Companion Masters: [0. 项目管理](project_plan.md) · [2. 芯片与硬件总�
 
 ### 五阶段开发与验证节奏 / Five-Phase Development Roadmap
 
+**表 1-1：端侧 NPU 五阶段仿真与 FPGA 上板开发验证节奏**
+
 | 阶段 / Phase | 核心目标 / Objective | 关键交付物 / Deliverables | 运行环境 | 放行门禁 / Exit Gate |
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 1: ISA 冻结与并行开发** | 冻结 64-bit `ISA v1.0` 契约，解耦硬件与编译器/模拟器并行开发 | `npu_isa_v1.md` → `npu_isa_v1.jsonc`、Golden Simulator、模块级 RTL 设计文档 | macOS (本地) | ISA 位域、同步事件与软硬件边界签字冻结 |
@@ -42,21 +44,38 @@ Companion Masters: [0. 项目管理](project_plan.md) · [2. 芯片与硬件总�
    - **参数化 `PHYS_K0` 折叠（零源码分叉）**：KV260 上保持 **L1（256–512 KB）与 `M0×N0 = 16×16` 100% 满血**，仅通过顶层参数 `parameter PHYS_K0 = 2`（Iter-1 冒烟）或 `4`（Iter-3A 终验）将阵列静态折叠为 `16×2×16` / `16×4×16`（MXU 硬件状态机自动时分复用），确保与仿真版共用同一份 RTL 源码和 `.npub` 二进制。
    - **RTL 可综合纪律**：消除未复位 `X` 态（开启 Verilator `--x-initial unique`）；大型片上 Buffer 按同步读写 BRAM/URAM 模板编写，严禁把几十 KB 数组误综合成触发器（FF）。
 
-### 2.2 FPGA 开发板容量对比与爆容风险评估 / Board Comparison & Scaling Risk
+### 2.2 AMD Kria KV260 板级硬件架构与 PS–PL 地址空间边界
 
-| 开发板 / Board | 器件 / Device | 逻辑单元 (LUT) | DSP Slice | 片上 BRAM / URAM | 板载 DDR | 参考价格 | 扩 16×16 阵列与端侧 LLM 评估 |
+为了直观厘清「芯片里哪些是出厂固化的 ASIC 硬核、哪些是 Vivado 综合烧录进来的自研 NPU 逻辑门、Ubuntu 驱动如何与 NPU 通信」，下图给出 KV260 从离线构建到板上运行的完整硬件边界：
+
+![图 2-1：AMD Kria KV260 板级硬件架构：固化 ASIC (PS) + 可编程 FPGA (PL) + Vivado 部署全链路](assets/kv260_board_soc_arch.svg)
+
+关于 **PS–PL 地址空间边界**，核心结论有三条：
+1. **控制面（MMIO 寄存器）必须落在 PS 预留的 PL 地址窗内**：XCK26 芯片出厂时，PS 侧 AXI 总线桥（`M_AXI_HPM0_FPD`）在 32 位低地址区默认预留了 `0xA000_0000 – 0xAFFF_FFFF`（**256 MB**），`M_AXI_HPM1_FPD` 另外预留了 `0xB000_0000 – 0xBFFF_FFFF`（**256 MB**），且 40 位高地址空间还提供数 GB 的扩展窗。本设计的 `Global CSU` 寄存器实际不足 **1 KB**，在 Vivado Address Editor 中按 64 KB 对齐分配 `0xA000_0000 – 0xA000_FFFF`，仅占单个 256 MB 窗口的 **0.025%**。
+2. **数据面（DDR 访存）完全不受 256 MB 窗口限制**：NPU 的 `TMA` 作为 AXI4 Master 反向接入 PS 侧 `S_AXI_HP0_FPD` 从口，按 `CSU_EXT_BASE_0..7` 里由软件写入的 CMA 物理地址直接读写板载全部 **4 GB DDR4**（模型权重、激活张量与 `.npub` 指令流均走此高速通路）。
+3. **动态加载与驱动认领闭环**：Vivado 离线产出的 `.bit.bin`（电路配置）与 `.dtbo`（设备树覆盖层，写明基址 `0xA000_0000`、大小 `64 KB`、`compatible = "generic-uio"` 及中断号）拷贝到 KV260 后，由 Ubuntu 上执行 `sudo xmutil loadapp` 一次性完成 PL 烧录与 `/dev/uio0` 设备节点挂载。
+
+### 2.3 FPGA 开发板容量对比与爆容风险评估 / Board Comparison & Scaling Risk
+
+**表 2-1：主流 FPGA 开发板片上资源与 16×16 阵列 / 端侧 LLM 适配对比**
+
+| 开发板 / Board | 器件 / Device | 逻辑单元 (LUT) | DSP Slice | 片上 BRAM / URAM（有效字节 / 原厂 Mb） | 板载 DDR | 参考价格 | 扩 16×16 阵列与端侧 LLM 评估 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **[ZYNQ-7020 / PYNQ-Z2](https://www.amd.com/en/corporate/university-program/aup-boards/pynq-z2.html)** | XC7Z020 | 85K LC (53.2K LUT) | **220** | 4.9 Mb BRAM / **0 URAM** | 512 MB DDR3 | $129–$185 (¥500–1200) | **高风险（不推荐）**：16×16 阵列（256 MAC）直接爆 DSP；无 URAM 且 512 MB DDR3 难装端侧 LLM 权重 |
-| **[AMD Kria KV260](https://www.amd.com/en/products/system-on-modules/kria/k26/kv260-vision-starter-kit.html)** | Zynq US+ XCK26 | 256K LC (~117K LUT) | **1,248** | 144 BRAM + **64 URAM (~23 Mb)** | **4 GB 64-bit DDR4** | **$249 MSRP** (约 ¥1,800–2,200) | **默认首选（性价比最高）**：1,248 DSP 与 64 块 URAM 轻松装下 16×16 + 双缓冲；官方 Ubuntu + PYNQ 对软件背景极友好（需自配 12V/3A 电源） |
-| **[ALINX AXU5EV-E](https://www.alinx.com/public/upload/file/AXU5EV-E_User_Manual.pdf)** | Zynq US+ XCZU5EV | 256.2K LC (117.1K LUT) | **1,248** | 5.1 Mb BRAM + 64 URAM | PS 4 GB + **PL 1 GB DDR4** | 国内约 ¥3,500–4,500 | **高带宽硬件备选**：多出 1 GB PL 独立 DDR4，适合独占总线带宽压测 |
-| **[Digilent Genesys 2](https://digilent.com/shop/genesys-2-amd-kintex-7-fpga-development-board/)** | Kintex-7 XC7K325T | ~203.8K 6-LUT | 840 | ~16 Mb BRAM / 0 URAM | 1 GB DDR3 (PL) | $1,183 | **纯软核 SoC 备选（无硬核 ARM）**：需自配 MIG 与软核引导，对软件背景联调成本高 |
-| **[AMD ZCU104](https://www.amd.com/en/products/adaptive-socs-and-fpgas/evaluation-boards/zcu104.html)** | Zynq US+ XCZU7EV | 504K LC (~230K LUT) | **1,728** | **38 Mb** (BRAM + 96 URAM) | PS 2 GB + PL DDR4 槽 | $1,678 | **高预算终极方案**：支持 32×32 或双核 Cluster 扩展 |
+| **[ZYNQ-7020 / PYNQ-Z2](https://www.amd.com/en/corporate/university-program/aup-boards/pynq-z2.html)** | XC7Z020 | 85K LC (53.2K LUT) | **220** | ~0.61 MB (4.9 Mb) BRAM / **0 URAM** | 512 MB DDR3 | \$129–\$185 (¥500–1200) | **高风险（不推荐）**：16×16 阵列直接爆 DSP；无 URAM 且 512 MB DDR3 难装端侧 LLM 权重 |
+| **[AMD Kria KV260](https://www.amd.com/en/products/system-on-modules/kria/k26/kv260-vision-starter-kit.html)** | Zynq US+ XCK26 | 256K LC (~117K LUT) | **1,248** | **~2.95 MB** 原始 / ~2.56 MB 可用 (144 BRAM + 64 URAM, 23.6 Mb) | **4 GB 64-bit DDR4** | **\$249 MSRP** (约 ¥1,800–2,500) | **默认性价比首选**：1,248 DSP 与 64 URAM 轻松装下 `PHYS_K0=2/4` + 满血 L1；适合跑 **Qwen2.5-1.5B INT8** 与 **3B W4A8**（需自配 12V/3A 电源） |
+| **[ALINX AXU5EV-E](https://www.alinx.com/public/upload/file/AXU5EV-E_User_Manual.pdf)** | Zynq US+ XCZU5EV | 256.2K LC (117.1K LUT) | **1,248** | **~2.95 MB** (5.1 Mb BRAM + 64 URAM) | PS 4 GB + **PL 1 GB DDR4** | 国内约 ¥3,500–4,500 | **国内现货备选**：同级芯片且多 1 GB PL 独立 DDR4，KV260 缺货时可直接平替 |
+| **[Digilent Genesys ZU-5EV](https://digilent.com/shop/genesys-zu-zynq-ultrascale-mpsoc-development-board/)** | Zynq US+ XCZU5EV | 256K LC (~117K LUT) | **1,248** | **~2.95 MB** (144 BRAM + 64 URAM) | **PS 端 DDR4 SO-DIMM 槽**（标配 4 GB，可换 8/16 GB） | 约 \$1,995 | **内存可扩展备选**：同级芯片 + PS 端可换内存条（免 MIG），适合跑 **3B INT8 / 7B INT4** |
+| **[AMD ZCU106](https://www.amd.com/en/products/adaptive-socs-and-fpgas/evaluation-boards/zcu106.html)** | Zynq US+ XCZU7EV | 504K LC (~230K LUT) | **1,728** | **~4.75 MB** (312 BRAM + **96 URAM**, 38 Mb) | **PS 端 DDR4 SO-DIMM 槽**（标配 4 GB，可换 16/32 GB）+ PL 2 GB | \$3,234 | **高预算旗舰**：PS 端大内存可扩展 + 96 URAM，支持满血阵列或双核 Cluster 扩展（优于无 URAM 的 ZCU102） |
+
+> **注（片上存储名词与单位换算）**：**BRAM**（Block RAM，单块 36 Kb = 4.5 KB 含 ECC / 4 KB 有效）为小颗粒固化 SRAM，适合做 FIFO、指令队列与 ACC 累加器；**URAM**（UltraRAM，单块 288 Kb = 36 KB 含 ECC / 32 KB 有效）为 UltraScale+ 大颗粒固化 SRAM，专供 L1 256 KB 大容量 Scratchpad。FPGA 原厂手册习惯以 bit（小 `b`，即 `Mb`）标注容量，换算为字节需除以 8（`23.6 Mb ÷ 8 ≈ 2.95 MB`）。
 
 ---
 
 ## 三、 本机 Mac 工具链实测巡检结果与按需安装命令 / Local Mac Toolchain Audit
 
 巡检时间：2026-12-03（本机环境：Apple Silicon `arm64`，macOS `27.0`）。
+
+**表 3-1：本机 Mac 仿真与综合工具链巡检状态**
 
 | 工具 / Tool | 用途 / Purpose | 当前状态 / Status | 路径与版本 / Path & Version |
 | :--- | :--- | :--- | :--- |

@@ -1,0 +1,243 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 860" width="1280" height="860">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 19px; font-weight: 700; fill: #FFFFFF; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12px; fill: #CBD5E1; }
+      .badge-text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 700; fill: #38BDF8; }
+      .sec-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 13px; font-weight: 700; fill: #FFFFFF; }
+      .sec-title-dark { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 13px; font-weight: 700; fill: #1E293B; }
+      .sec-title-amber { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 13px; font-weight: 700; fill: #92400E; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12.5px; font-weight: 700; fill: #0F172A; }
+      .box-text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11px; fill: #334155; }
+      .box-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10.5px; fill: #1E40AF; font-weight: 600; }
+      .arrow-lbl-blue { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif; font-size: 10.5px; font-weight: 700; fill: #0369A1; }
+      .arrow-lbl-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif; font-size: 10.5px; font-weight: 700; fill: #DC2626; }
+      .arrow-lbl-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif; font-size: 10.5px; font-weight: 700; fill: #047857; }
+      .arrow-lbl-amber { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", sans-serif; font-size: 10.5px; font-weight: 700; fill: #B45309; }
+      .footer-text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12px; fill: #E2E8F0; }
+    </style>
+
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0284C7"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect x="0" y="0" width="1280" height="860" fill="#FFFFFF"/>
+
+  <!-- Header Banner -->
+  <rect x="16" y="14" width="1248" height="62" rx="10" fill="#0F172A"/>
+  <text x="34" y="40" class="title">AMD Kria KV260 板级硬件架构：固化 ASIC (PS) + 可编程 FPGA (PL) + Vivado 部署全链路</text>
+  <text x="34" y="61" class="subtitle">直观区分 XCK26 芯片内固化的 ARM SoC 硬核、Vivado 综合烧录链路与 PL 逻辑门内运行的自研 NPU，以及控制面 (MMIO) 与数据面 (DMA) 物理边界</text>
+  <rect x="1086" y="28" width="160" height="32" rx="6" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+  <text x="1166" y="49" text-anchor="middle" class="badge-text">XCK26 (Zynq US+)</text>
+
+  <!-- Top Strip: Offline Vivado Build Flow -->
+  <rect x="16" y="88" width="1248" height="106" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5" stroke-dasharray="6,4"/>
+  <text x="34" y="110" class="sec-title-amber">离线构建端（x86 Linux / 云主机）— Vivado 工具链：将自研 SystemVerilog 综合为 FPGA 比特流与设备树</text>
+
+  <!-- Step 1 -->
+  <rect x="34" y="122" width="244" height="58" rx="8" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.5"/>
+  <text x="156" y="142" text-anchor="middle" class="box-title">1. 自研 NPU RTL 源码</text>
+  <text x="156" y="159" text-anchor="middle" class="box-text">rtl/*.sv + PHYS_K0 = 2 或 4</text>
+  <text x="156" y="173" text-anchor="middle" class="box-text">与 ASIC / 仿真版零源码分叉</text>
+
+  <line x1="278" y1="151" x2="314" y2="151" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+
+  <!-- Step 2 -->
+  <rect x="318" y="122" width="290" height="58" rx="8" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.5"/>
+  <text x="463" y="142" text-anchor="middle" class="box-title">2. Vivado Block Design &amp; 地址分配</text>
+  <text x="463" y="159" text-anchor="middle" class="box-text">例化 Zynq PS IP · Address Editor 分配 0xA000_0000</text>
+  <text x="463" y="173" text-anchor="middle" class="box-text">连线：HPM0 (MMIO) + HP0 (DMA) + pl_ps_irq0</text>
+
+  <line x1="608" y1="151" x2="644" y2="151" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+
+  <!-- Step 3 -->
+  <rect x="648" y="122" width="268" height="58" rx="8" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.5"/>
+  <text x="782" y="142" text-anchor="middle" class="box-title">3. Vivado 综合 / 布局布线</text>
+  <text x="782" y="159" text-anchor="middle" class="box-text">MAC → DSP48E2 · L1/ACC → URAM/BRAM</text>
+  <text x="782" y="173" text-anchor="middle" class="box-text">控制逻辑 → LUT/FF · 时序收敛 (WNS ≥ 0)</text>
+
+  <line x1="916" y1="151" x2="952" y2="151" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+
+  <!-- Step 4 -->
+  <rect x="956" y="122" width="290" height="58" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.5"/>
+  <text x="1101" y="142" text-anchor="middle" class="box-title">4. 生成 KV260 部署包</text>
+  <text x="1101" y="159" text-anchor="middle" class="box-mono">.bit.bin (PL电路) + .dtbo (设备树)</text>
+  <text x="1101" y="173" text-anchor="middle" class="box-text">通过 SCP 拷贝到 KV260 的 Ubuntu 文件系统</text>
+
+  <!-- Downward deployment arrow from Vivado Step 4 into KV260 -->
+  <line x1="1101" y1="180" x2="1101" y2="218" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <rect x="938" y="196" width="154" height="18" rx="4" fill="#FFFFFF"/>
+  <text x="1015" y="209" text-anchor="middle" class="arrow-lbl-amber">SCP 传入 / xmutil 加载</text>
+
+  <!-- Main Board Container: AMD Kria KV260 PCB -->
+  <rect x="16" y="222" width="1248" height="546" rx="12" fill="#F8FAFC" stroke="#475569" stroke-width="2"/>
+  <text x="34" y="246" class="sec-title-dark">AMD Kria KV260 开发板（K26 SOM 核心板 + 视觉载板）</text>
+
+  <!-- Left Column: On-board External Peripherals -->
+  <!-- Box 1: microSD / Ethernet (Aligned with Ubuntu Linux) -->
+  <rect x="34" y="346" width="206" height="148" rx="10" fill="#F1F5F9" stroke="#64748B" stroke-width="1.5"/>
+  <text x="137" y="368" text-anchor="middle" class="box-title">microSD / 千兆网口</text>
+  <text x="137" y="385" text-anchor="middle" class="box-text">板载存储与网络通信</text>
+  <line x1="48" y1="395" x2="226" y2="395" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="46" y="414" class="box-text">• 存放 Ubuntu 22.04 镜像</text>
+  <text x="46" y="433" class="box-text">• 存放 .bit.bin / .dtbo</text>
+  <text x="46" y="452" class="box-text">• 存放模型与 .npub 文件</text>
+  <text x="46" y="471" class="box-text">• SSH 登录执行推理测试</text>
+
+  <!-- Box 2: 4 GB DDR4 (Aligned with Hardened DDR4 Controller) -->
+  <rect x="34" y="508" width="206" height="106" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="1.8"/>
+  <text x="137" y="530" text-anchor="middle" class="box-title">板载 4 GB 64-bit DDR4</text>
+  <text x="137" y="547" text-anchor="middle" class="box-text">SOM 独立物理内存颗粒</text>
+  <line x1="48" y1="556" x2="226" y2="556" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="46" y="574" class="box-text">• Ubuntu OS 与 CMA 内存池</text>
+  <text x="46" y="592" class="box-text">• 模型权重 / 激活 / .npub</text>
+
+  <!-- Box 3: Debug & Power (PMIC) -->
+  <rect x="34" y="628" width="206" height="102" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.5"/>
+  <text x="137" y="649" text-anchor="middle" class="box-title">12V 供电 → PMIC &amp; 调试</text>
+  <line x1="48" y1="658" x2="226" y2="658" stroke="#FDBA74" stroke-width="1"/>
+  <text x="46" y="676" class="box-text">• PMIC 独立分轨供 PS / PL</text>
+  <text x="46" y="694" class="box-text">• 同步给板载 4 GB DDR4 供电</text>
+  <text x="46" y="713" class="box-text">• USB UART 串口 / JTAG 调试</text>
+
+  <!-- Right Main Container: AMD XCK26 Single Silicon Die -->
+  <rect x="278" y="258" width="968" height="492" rx="12" fill="#FFFFFF" stroke="#1E293B" stroke-width="2"/>
+  <rect x="278" y="258" width="968" height="34" rx="10" fill="#1E293B"/>
+  <rect x="278" y="280" width="968" height="12" fill="#1E293B"/>
+  <text x="762" y="280" text-anchor="middle" class="sec-title">AMD XCK26 单颗异构芯片内部硅片划分：左半「出厂固化 ASIC 硬核 (PS)」+ 右半「可编程 FPGA 逻辑门 (PL)」</text>
+
+  <!-- PS Section (Hardened ASIC) -->
+  <rect x="294" y="304" width="388" height="430" rx="10" fill="#EFF6FF" stroke="#0284C7" stroke-width="2"/>
+  <rect x="294" y="304" width="388" height="32" rx="8" fill="#0284C7"/>
+  <rect x="294" y="324" width="388" height="12" fill="#0284C7"/>
+  <text x="488" y="325" text-anchor="middle" class="sec-title">PS 端：出厂固化 ASIC 硬核（不可改电路）</text>
+
+  <!-- PS Box 1: ARM Cortex-A53 + Ubuntu -->
+  <rect x="310" y="346" width="356" height="148" rx="8" fill="#FFFFFF" stroke="#38BDF8" stroke-width="1.5"/>
+  <text x="488" y="366" text-anchor="middle" class="box-title">Quad-core ARM Cortex-A53（运行 Ubuntu Linux）</text>
+
+  <rect x="322" y="376" width="332" height="48" rx="6" fill="#F0F9FF" stroke="#7DD3FC" stroke-width="1"/>
+  <text x="488" y="394" text-anchor="middle" class="box-title">用户态：Python / C++ 推理 + LinuxUioBackend</text>
+  <text x="488" y="413" text-anchor="middle" class="box-text">执行 xmutil loadapp · mmap(/dev/uio0) 读写寄存器</text>
+
+  <rect x="322" y="434" width="332" height="48" rx="6" fill="#E0F2FE" stroke="#38BDF8" stroke-width="1"/>
+  <text x="488" y="452" text-anchor="middle" class="box-title">内核态：uio_pdrv_genirq + CMA + Cache</text>
+  <text x="488" y="471" text-anchor="middle" class="box-text">解析 .dtbo 认领 0xA000_0000 与中断 → 暴露 /dev/uio0</text>
+
+  <!-- PS Box 2: Hardened DDR4 Controller & GIC -->
+  <rect x="310" y="508" width="356" height="96" rx="8" fill="#FFFFFF" stroke="#38BDF8" stroke-width="1.5"/>
+  <rect x="322" y="520" width="160" height="72" rx="6" fill="#ECFDF5" stroke="#10B981" stroke-width="1.5"/>
+  <text x="402" y="540" text-anchor="middle" class="box-title">硬核 DDR4 控制器</text>
+  <text x="402" y="558" text-anchor="middle" class="box-text">出厂固化 ASIC 模块</text>
+  <text x="402" y="576" text-anchor="middle" class="box-text">直连 4 GB DDR4</text>
+
+  <rect x="494" y="520" width="160" height="72" rx="6" fill="#FEF2F2" stroke="#F87171" stroke-width="1.5"/>
+  <text x="574" y="540" text-anchor="middle" class="box-title">GIC 中断控制器</text>
+  <text x="574" y="558" text-anchor="middle" class="box-text">接收 PL 完成中断</text>
+  <text x="574" y="576" text-anchor="middle" class="box-text">唤醒 /dev/uio0</text>
+
+  <!-- PS Box 3: Hardened AXI Bridges -->
+  <rect x="310" y="618" width="356" height="104" rx="8" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.5"/>
+  <text x="488" y="638" text-anchor="middle" class="box-title">固化 PS–PL AXI 桥（硬件写死地址译码）</text>
+  <text x="322" y="658" class="box-text">• HPM0 (主口)：256 MB (0xA000_0000~AFFF_FFFF)</text>
+  <text x="322" y="677" class="box-text">• HPM1 (主口)：256 MB (0xB000_0000~BFFF_FFFF)</text>
+  <text x="322" y="696" class="box-text">• HP0 (从口)：PL DMA 直通 4 GB DDR4</text>
+  <text x="322" y="714" class="box-text">  （另含 40-bit 高地址窗，可按需扩至多 GB）</text>
+
+  <!-- Board-Level Arrows drawn on top of XCK26 border -->
+  <line x1="244" y1="420" x2="306" y2="420" stroke="#475569" stroke-width="2" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)"/>
+  <line x1="244" y1="556" x2="318" y2="556" stroke="#059669" stroke-width="2.5" marker-start="url(#arr-green)" marker-end="url(#arr-green)"/>
+  <line x1="240" y1="678" x2="274" y2="678" stroke="#EA580C" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+
+  <!-- PS <-> PL Interconnect Arrows (x=682 to x=798) -->
+  <!-- 1. AXI4-Lite MMIO (PS -> PL) -->
+  <line x1="682" y1="406" x2="796" y2="406" stroke="#0284C7" stroke-width="2.5" marker-end="url(#arr-blue)"/>
+  <text x="740" y="391" text-anchor="middle" class="arrow-lbl-blue">AXI4-Lite MMIO</text>
+  <text x="740" y="422" text-anchor="middle" class="arrow-lbl-blue">0xA000_0000</text>
+  <text x="740" y="435" text-anchor="middle" class="arrow-lbl-blue">(仅占 64 KB)</text>
+
+  <!-- 2. Clock & Reset (PS -> PL) -->
+  <line x1="682" y1="486" x2="796" y2="486" stroke="#D97706" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+  <text x="740" y="473" text-anchor="middle" class="arrow-lbl-amber">pl_clk0 / rstn</text>
+  <text x="740" y="502" text-anchor="middle" class="arrow-lbl-amber">100~200MHz时钟</text>
+
+  <!-- 3. IRQ (PL -> PS) -->
+  <line x1="798" y1="566" x2="684" y2="566" stroke="#DC2626" stroke-width="2.5" marker-end="url(#arr-red)"/>
+  <text x="740" y="553" text-anchor="middle" class="arrow-lbl-red">pl_ps_irq0</text>
+  <text x="740" y="582" text-anchor="middle" class="arrow-lbl-red">任务完成中断</text>
+
+  <!-- 4. AXI4 Master DMA (PL <-> PS) -->
+  <line x1="686" y1="678" x2="796" y2="678" stroke="#059669" stroke-width="2.8" marker-start="url(#arr-green)" marker-end="url(#arr-green)"/>
+  <text x="740" y="663" text-anchor="middle" class="arrow-lbl-green">AXI4 Master DMA</text>
+  <text x="740" y="696" text-anchor="middle" class="arrow-lbl-green">S_AXI_HP0_FPD</text>
+  <text x="740" y="710" text-anchor="middle" class="arrow-lbl-green">直通 4 GB DDR4</text>
+
+  <!-- PL Section (Programmable FPGA Fabric) -->
+  <rect x="798" y="304" width="432" height="430" rx="10" fill="#F5F3FF" stroke="#6D28D9" stroke-width="2"/>
+  <rect x="798" y="304" width="432" height="32" rx="8" fill="#6D28D9"/>
+  <rect x="798" y="324" width="432" height="12" fill="#6D28D9"/>
+  <text x="1014" y="325" text-anchor="middle" class="sec-title">PL 端：可编程 FPGA 逻辑门（烧录 .bit.bin 后即自研 NPU）</text>
+
+  <!-- PL Physical Resource Strip -->
+  <rect x="814" y="344" width="400" height="28" rx="6" fill="#EDE9FE" stroke="#A78BFA" stroke-width="1"/>
+  <text x="1014" y="362" text-anchor="middle" class="box-text">物理资源：117K LUT · 1,248 DSP48E2 · 144 BRAM + 64 URAM (2.95 MB)</text>
+
+  <!-- NPU Module 1: Global CSU -->
+  <rect x="814" y="382" width="400" height="62" rx="8" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.5"/>
+  <text x="1014" y="402" text-anchor="middle" class="box-title">Global CSU 控制单元（AXI4-Lite Slave · 映射至 LUT/FF）</text>
+  <text x="1014" y="420" text-anchor="middle" class="box-text">承接 0xA000_0000 读写：DOORBELL / CSU_EXT_BASE_0..7 / 队列指针</text>
+  <text x="1014" y="435" text-anchor="middle" class="box-text">实际寄存器仅 &lt; 1 KB，完成时拉高 pl_ps_irq0 通知 ARM</text>
+
+  <!-- NPU Module 2: Frontend -->
+  <rect x="814" y="456" width="194" height="74" rx="8" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1.5"/>
+  <text x="911" y="476" text-anchor="middle" class="box-title">Core Frontend</text>
+  <text x="911" y="494" text-anchor="middle" class="box-text">64-bit ISA 取指 / 译码</text>
+  <text x="911" y="510" text-anchor="middle" class="box-text">事件同步 / 状态机</text>
+  <text x="911" y="524" text-anchor="middle" class="box-mono">映射：LUT + FF</text>
+
+  <!-- NPU Module 3: PPU / VPU -->
+  <rect x="1020" y="456" width="194" height="74" rx="8" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1.5"/>
+  <text x="1117" y="476" text-anchor="middle" class="box-title">PPU / VPU 后处理</text>
+  <text x="1117" y="494" text-anchor="middle" class="box-text">量化 / ReLU / RMSNorm</text>
+  <text x="1117" y="510" text-anchor="middle" class="box-text">BF16 / INT8 向量运算</text>
+  <text x="1117" y="524" text-anchor="middle" class="box-mono">映射：LUT + 少量 DSP</text>
+
+  <!-- NPU Module 4: MXU -->
+  <rect x="814" y="544" width="194" height="86" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.8"/>
+  <text x="911" y="564" text-anchor="middle" class="box-title">MXU 矩阵计算引擎</text>
+  <text x="911" y="582" text-anchor="middle" class="box-text">16×PHYS_K0×16 折叠阵列</text>
+  <text x="911" y="598" text-anchor="middle" class="box-text">K0=2 (~512) / K0=4 (~1024)</text>
+  <text x="911" y="618" text-anchor="middle" class="box-mono">映射：硬核 DSP48E2</text>
+
+  <!-- NPU Module 5: L1 + ACC -->
+  <rect x="1020" y="544" width="194" height="86" rx="8" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.8"/>
+  <text x="1117" y="564" text-anchor="middle" class="box-title">L1 + ACC 片上缓存</text>
+  <text x="1117" y="582" text-anchor="middle" class="box-text">L1 256 KB (16-Bank)</text>
+  <text x="1117" y="598" text-anchor="middle" class="box-text">ACC 32 KB (Ping-Pong)</text>
+  <text x="1117" y="618" text-anchor="middle" class="box-mono">映射：URAM288 + BRAM36</text>
+
+  <!-- NPU Module 6: TMA DMA -->
+  <rect x="814" y="644" width="400" height="76" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.8"/>
+  <text x="1014" y="664" text-anchor="middle" class="box-title">TMA 异步张量 DMA（AXI4 Master · 映射至 LUT/FF）</text>
+  <text x="1014" y="683" text-anchor="middle" class="box-text">按 CSU_EXT_BASE 中的 CMA 物理地址，经 S_AXI_HP0_FPD 直连 DDR4</text>
+  <text x="1014" y="701" text-anchor="middle" class="box-text">高带宽搬运权重、输入特征图与输出张量（L1 ↔ 4 GB DDR4）</text>
+
+  <!-- Footer Summary Banner -->
+  <rect x="16" y="782" width="1248" height="62" rx="10" fill="#0F172A"/>
+  <text x="34" y="807" class="footer-text">核心边界速记：① PS 是出厂固化 ASIC 硬核（跑 Ubuntu 与硬核 DDR4 控制器），PL 是可编程逻辑门（经 Vivado 生成 .bit.bin 烧录后即自研 NPU）；</text>
+  <text x="34" y="829" class="footer-text">② CPU 访问 NPU 寄存器须落在 PS 预留的 PL 窗口内（HPM0 默认 256 MB，本设计仅占 64 KB @ 0xA000_0000）；③ NPU 读写 DDR 走 HP0 DMA 直通全部 4 GB，不受 256 MB 限制。</text>
+</svg>

@@ -947,6 +947,24 @@ var.math-block {
 }
 .sidebar-domain ul { list-style: none; padding-left: 0; margin: 0; }
 .sidebar-domain li { margin: 3px 0; }
+.sidebar-domain li.dom-root > a {
+  font-weight: 700;
+  color: var(--text);
+}
+.sidebar-domain li.dom-child {
+  margin-left: 12px;
+  padding-left: 8px;
+  border-left: 1.5px solid #d0d7de;
+}
+.sidebar-domain li.dom-subchild {
+  margin-left: 26px;
+  padding-left: 8px;
+  border-left: 1.5px dashed #d0d7de;
+}
+.sidebar-domain li.dom-subchild > a {
+  font-size: 12px;
+  color: var(--muted);
+}
 .sidebar-domain a {
   display: block;
   padding: 4px 8px;
@@ -980,32 +998,45 @@ var.math-block {
 
 
 DOC_FRIENDLY_LABELS: dict[str, str] = {
-    "docs/architecture_rationale_4t_20t.md": "总览 · 1. 架构设计",
-    "arch/specs/npu_isa_v1.md": "1.2 ISA v1.0 完整规范",
-    "docs/algo_to_arch_optimization.md": "1.1 算法→架构优化",
-    "docs/chip_parameterized_spec.md": "1.2 芯片参数化规格",
-    "verif/ca_model/p1_ca_model_lld.md": "1.4 CA Model 详设与用户指南",
-    "verif/ca_model/iter1_ca_calibration_report.md": "1.4 Iter-1 RTL 校准报告",
-    "docs/chip_design_master.md": "总览 · 2. 芯片设计",
-    "rtl/docs/p1_mas_pinlist.md": "2.1 核内总览与跨模块 Pinlist",
-    "rtl/docs/2.1a_frontend_csu_lld.md": "2.1a 控制与前端详设 (CSU/FE)",
-    "rtl/docs/2.1b_tma_l1xbar_lld.md": "2.1b 访存与L1互联详设 (TMA/Xbar)",
-    "rtl/docs/2.1c_mxu_ppu_vec_lld.md": "2.1c 张量与向量详设 (MXU/PPU/Vec)",
-    "rtl/docs/2.2_soc_integration_ppa_lld.md": "2.2 SoC集成、IP客户指南与PPA",
-    "fpga/kv260/kv260_bringup_lld.md": "2.3 KV260 上板详设与客户手册",
-    "docs/software_design_master.md": "总览 · 3. 软件设计",
+    # 1. 架构设计（父总览 → 因果顺排子文档 → 附属实测报告）
+    "docs/architecture_rationale_4t_20t.md": "总览 · 1. 架构与微架构总设计",
+    "docs/algo_to_arch_optimization.md": "1.1 算法负载与架构优化 (OPT)",
+    "docs/chip_parameterized_spec.md": "1.2 芯片参数化规格与队列推导",
+    "arch/specs/npu_isa_v1.md": "1.3 64-bit ISA v1.0 完整规范",
+    "verif/ca_model/p1_ca_model_lld.md": "1.4 周期精确性能模型 (CA Model)",
+    "verif/ca_model/iter1_ca_calibration_report.md": "└ Iter-1 RTL 校准实测报告",
+    # 2. 芯片设计（父总览 → 核内接口 → 3 组核内 RTL → SoC/PPA）
+    "docs/chip_design_master.md": "总览 · 2. 芯片与硬件总设计",
+    "rtl/docs/p1_mas_pinlist.md": "2.1 核内全局 Pinlist 与跨模块接口",
+    "rtl/docs/2.1a_frontend_csu_lld.md": "2.2 控制与前端详设 (CSU/FE)",
+    "rtl/docs/2.1b_tma_l1xbar_lld.md": "2.3 访存与片上互联详设 (TMA/Xbar)",
+    "rtl/docs/2.1c_mxu_ppu_vec_lld.md": "2.4 张量与向量详设 (MXU/PPU/Vec)",
+    "rtl/docs/2.2_soc_integration_ppa_lld.md": "2.5 SoC 集成、IP 客户指南与 PPA",
+    # 3. 软件设计（父总览 → 算子 → 编译器总览与三段 Pass → 板端 Runtime）
+    "docs/software_design_master.md": "总览 · 3. 软件与编译器总设计",
     "sw/kernels/docs/p1_kernels_lld.md": "3.1 NPU 算子库与自定义算子指南",
-    "sw/compiler/docs/3.2_compiler_overview_lld.md": "3.2 编译器·总览与CLI用户手册",
-    "sw/compiler/docs/3.2a_frontend_quant_lld.md": "3.2a 编译器·前端与量化",
-    "sw/compiler/docs/3.2b_scheduler_l1_lld.md": "3.2b 编译器·调度与L1",
-    "sw/compiler/docs/3.2c_codegen_npub_lld.md": "3.2c 编译器·代码生成与打包",
-    "sw/runtime/docs/p1_runtime_hal_lld.md": "3.3 板端C Runtime SDK与HAL详设",
-    "docs/test_design_master.md": "总览 · 4. 测试设计",
+    "sw/compiler/docs/3.2_compiler_overview_lld.md": "3.2 编译器总览与 CLI 用户手册",
+    "sw/compiler/docs/3.2a_frontend_quant_lld.md": "└ 3.2a 前端与量化详设",
+    "sw/compiler/docs/3.2b_scheduler_l1_lld.md": "└ 3.2b 调度与 L1 规划详设",
+    "sw/compiler/docs/3.2c_codegen_npub_lld.md": "└ 3.2c 代码生成与打包详设",
+    "sw/runtime/docs/p1_runtime_hal_lld.md": "3.3 板端 C Runtime SDK 与 HAL 详设",
+    # 4. 测试设计（父总览 → 硬件 DV → 算子 → 编译器 → 系统 E2E）
+    "docs/test_design_master.md": "总览 · 4. 全栈测试与验证总设计",
     "verif/docs/4.1_hw_dv_lld.md": "4.1 芯片硬件验证详设 (HW DV)",
     "verif/docs/4.2_kernel_qa_lld.md": "4.2 算子独立测试详设 (Kernel QA)",
     "verif/docs/4.3_compiler_qa_lld.md": "4.3 编译器独立测试详设 (Compiler QA)",
-    "verif/docs/4.4_sys_e2e_qa_lld.md": "4.4 驱动与全栈E2E详设 (Sys/E2E)",
-    "docs/fpga_bringup.md": "总览 · 5. FPGA 上板",
+    "verif/docs/4.4_sys_e2e_qa_lld.md": "4.4 驱动与全栈 E2E 详设 (Sys/E2E)",
+    # 5. FPGA 上板（父总览 → KV260 详设，单归属零跳栏）
+    "docs/fpga_bringup.md": "总览 · 5. FPGA 仿真与上板指南",
+    "fpga/kv260/kv260_bringup_lld.md": "5.1 KV260 上板详设与客户/FAE 手册",
+}
+
+# Sub-child documents rendered with level-3 tree indentation beneath their parent child doc
+DOC_SUBCHILD_PATHS: set[str] = {
+    "verif/ca_model/iter1_ca_calibration_report.md",
+    "sw/compiler/docs/3.2a_frontend_quant_lld.md",
+    "sw/compiler/docs/3.2b_scheduler_l1_lld.md",
+    "sw/compiler/docs/3.2c_codegen_npub_lld.md",
 }
 
 
@@ -1032,13 +1063,13 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
     domains: list[tuple[str, str, list[str]]] = [
         (
             "docs/architecture_rationale_4t_20t.md",
-            "1. 架构设计 · 模块文档",
+            "1. 架构设计 · 文档树",
             _collect(
                 [
                     "docs/architecture_rationale_4t_20t.md",
-                    "arch/specs/npu_isa_v1.md",
                     "docs/algo_to_arch_optimization.md",
                     "docs/chip_parameterized_spec.md",
+                    "arch/specs/npu_isa_v1.md",
                     "verif/ca_model/p1_ca_model_lld.md",
                     "verif/ca_model/iter1_ca_calibration_report.md",
                 ],
@@ -1047,7 +1078,7 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
         ),
         (
             "docs/chip_design_master.md",
-            "2. 芯片设计 · 模块详设",
+            "2. 芯片设计 · 文档树",
             _collect(
                 [
                     "docs/chip_design_master.md",
@@ -1056,14 +1087,13 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
                     "rtl/docs/2.1b_tma_l1xbar_lld.md",
                     "rtl/docs/2.1c_mxu_ppu_vec_lld.md",
                     "rtl/docs/2.2_soc_integration_ppa_lld.md",
-                    "fpga/kv260/kv260_bringup_lld.md",
                 ],
                 ("rtl/",),
             ),
         ),
         (
             "docs/software_design_master.md",
-            "3. 软件设计 · 模块详设",
+            "3. 软件设计 · 文档树",
             _collect(
                 [
                     "docs/software_design_master.md",
@@ -1079,7 +1109,7 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
         ),
         (
             "docs/test_design_master.md",
-            "4. 测试设计 · 模块详设",
+            "4. 测试设计 · 文档树",
             _collect(
                 [
                     "docs/test_design_master.md",
@@ -1093,20 +1123,16 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
         ),
         (
             "docs/fpga_bringup.md",
-            "5. FPGA 上板 · 模块详设",
+            "5. FPGA 上板 · 文档树",
             _collect(["docs/fpga_bringup.md", "fpga/kv260/kv260_bringup_lld.md"], ("fpga/",)),
         ),
     ]
 
-    # Pick exact owning domain (fpga/ prefers fpga_bringup when on fpga_bringup.md or fpga/*)
     matched: tuple[str, str, list[str]] | None = None
-    if src_posix == "docs/fpga_bringup.md" or src_posix.startswith("fpga/"):
-        matched = domains[4]
-    else:
-        for dom in domains:
-            if src_posix in dom[2]:
-                matched = dom
-                break
+    for dom in domains:
+        if src_posix in dom[2]:
+            matched = dom
+            break
 
     if not matched or len(matched[2]) <= 1:
         return src_posix, "", ""
@@ -1118,9 +1144,15 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
         href = prefix + p[:-3] + ".html"
         label = html.escape(_friendly_label(p))
         is_cur = p == src_posix
+        if p == master_posix:
+            li_cls = ' class="dom-root"'
+        elif p in DOC_SUBCHILD_PATHS:
+            li_cls = ' class="dom-subchild"'
+        else:
+            li_cls = ' class="dom-child"'
         side_cls = ' class="dom-active"' if is_cur else ""
         pill_cls = "domain-pill pill-active" if is_cur else "domain-pill"
-        side_lis.append(f'<li><a{side_cls} href="{href}">{label}</a></li>')
+        side_lis.append(f'<li{li_cls}><a{side_cls} href="{href}">{label}</a></li>')
         pills.append(f'<a class="{pill_cls}" href="{href}">{label}</a>')
 
     sidebar_dom = (
