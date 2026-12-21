@@ -1,4 +1,7 @@
 // Vivado xsim 4-state smoke testbench for npu_top (PHYS_K0=2 KV260 Iter-1 pre-bitstream gate)
+// Design-Doc: verif/docs/4.1_hw_dv_lld.md
+// Sections: §1.1, §3.4, §6.1
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 `timescale 1ns/1ps
 `include "npu_isa_v1.svh"
 `include "npu_sku_params.svh"

@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Persistent PVBackend IPC Worker (PM Ruling #23 P0-1 verbatim wire protocol).
 
+Design-Doc: verif/docs/4.1_hw_dv_lld.md
+Sections: §1.2, §2.1, §2.3, §2.4
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+
 CLI:
     python3 verif/pv_model/pv_worker.py --shm <file_path> --shm-size <bytes> --iter1-p1
 

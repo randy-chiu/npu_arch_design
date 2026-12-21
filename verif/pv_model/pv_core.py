@@ -1,4 +1,9 @@
-"""Core 5-pipe asynchronous execution engine & Global CSU MMIO for Bit-Exact P1 PV Model."""
+"""Core 5-pipe asynchronous execution engine & Global CSU MMIO for Bit-Exact P1 PV Model.
+
+Design-Doc: verif/docs/4.1_hw_dv_lld.md, arch/specs/npu_isa_v1.md
+Sections: §1.3, §2.1, §2.3, §2.4, §3.4, §3.5
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+"""
 from __future__ import annotations
 
 import math

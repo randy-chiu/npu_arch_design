@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """L2 Core Multi-Template ISG + Epoch Byte-Level SCB + Dual PV/RTL 6-Fault Injection.
 
+Design-Doc: verif/docs/4.1_hw_dv_lld.md
+Sections: §1.2, §4.3, §5.1, §5.3
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+
 Supports both unittest discovery and CLI invocation:
   /opt/homebrew/bin/python3 verif/core_isg/test_l2_core_isg.py --seeds 60
   /opt/homebrew/bin/python3 verif/core_isg/test_l2_core_isg.py --seeds 1000

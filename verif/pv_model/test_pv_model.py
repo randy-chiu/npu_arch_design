@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Comprehensive unit tests for Bit-Exact P1 PV Model & PVBackend IPC worker."""
+"""Comprehensive unit tests for Bit-Exact P1 PV Model & PVBackend IPC worker.
+
+Design-Doc: verif/docs/4.1_hw_dv_lld.md, arch/specs/npu_isa_v1.md
+Sections: §1.2, §2.1, §2.4, §5.3
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+"""
 from __future__ import annotations
 
 import mmap
