@@ -1,31 +1,55 @@
-"""Standalone P1 Vector Micro-Kernels: BiasAddInt8Kernel, ReluInt8Kernel, ResidualAddInt8Kernel."""
+"""Standalone P1 Vector Micro-Kernels: BiasAddInt8Kernel, ReluInt8Kernel, ResidualAddInt8Kernel.
+
+Design-Doc: sw/kernels/docs/p1_kernels_lld.md
+Sections: §1.3, §5.1, §5.3, §5.4, §5.5, §5.6
+Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+"""
 from __future__ import annotations
 
-from typing import List
+from typing import Any, Dict, List, Optional
 
+from sw.common.hw_cost_primitives import (
+    estimate_t_tma_ld,
+    estimate_t_tma_st,
+    estimate_t_vec,
+)
 from sw.compiler.ir.npu_isa_v1 import CsrId, DType, PipeId
-from sw.compiler.ir.schedule_ir import TileSpec
+from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
+from sw.compiler.ir.schedule_ir import TensorBinding, TileSpec
 
 from .base import (
     L1_LINE_BYTES,
+    M0,
+    N0,
     SCALAR_BASE,
+    BufferDemand,
+    FusionShardingSpec,
     KernelExtraConfig,
     KernelOp,
     KernelValidationError,
+    LayoutDtypeSpec,
     MicroKernelTemplate,
+    OpTrait,
+    PipeCycleBreakdown,
+    ResourceDemand,
+    TacticEnv,
+    TacticProposal,
     agu_alias,
     agu_init_l1,
     agu_step,
+    align_up,
     ceil_div,
     cfg_seti,
     loop_begin,
     loop_end,
+    make_resource_demand,
     movi,
     pack_csr_tma_ld_attr,
     pack_csr_tma_shape,
     pack_csr_tma_st_attr,
     pack_csr_tma_stride,
     pack_csr_vec_shape,
+    register_tactic,
     set_event,
     tma_load_2d_lit,
     tma_store_2d_lit,
@@ -33,6 +57,7 @@ from .base import (
     vec_max,
     wait_event,
 )
+from .tactic_cost_cache import TacticCostCache
 
 
 def _check_vec_common(spec: TileSpec, cfg: KernelExtraConfig) -> int:
@@ -58,6 +83,71 @@ class BiasAddInt8Kernel(MicroKernelTemplate):
     """Standalone 1D Bias broadcast across M rows: Out[m, n] = sat_i8(X[m, n] + Bias[n])."""
 
     op_kind = "bias_add_int8"
+
+    def get_trait(self, op_attrs: Optional[Dict[str, Any]] = None) -> OpTrait:
+        return OpTrait(
+            op_kind=self.op_kind,
+            axis_dependencies={"M": "elementwise", "N": "broadcast_1d"},
+            splittable_axes=("M", "N"),
+            reduction_axes=(),
+            online_reduction_mode="none",
+            uses_acc=False,
+            supported_ranks=(2,),
+            cascadable_in=True,
+            cascadable_out=True,
+        )
+
+    def layout_dtype(self) -> LayoutDtypeSpec:
+        return LayoutDtypeSpec(
+            input_layouts={"a": "ND", "bias": "1D"},
+            output_layout="ND",
+            supported_dtypes=(("INT8", "INT8", "INT8"),),
+            weight_pack_format="NONE",
+            has_weight_packer=False,
+        )
+
+    def resources(
+        self,
+        m_tile: int,
+        k_tile: int,
+        n_tile: int,
+        *,
+        k_chunks: int = 1,
+        bias_en: bool = False,
+        res_add_en: bool = False,
+        per_channel: bool = False,
+        double_buf: bool = False,
+        m_valid: Optional[int] = None,
+        n_valid: Optional[int] = None,
+        relu_zp: int = 0,
+    ) -> ResourceDemand:
+        mv = m_valid if m_valid is not None else m_tile
+        nv = n_valid if n_valid is not None else n_tile
+        row_stride = ceil_div(nv, L1_LINE_BYTES)
+        bufs = {
+            "a": BufferDemand(lines=mv * row_stride, bank_group=0),
+            "out": BufferDemand(lines=mv * row_stride, bank_group=2),
+            "bias": BufferDemand(lines=row_stride, bank_group=3),
+        }
+        return make_resource_demand(
+            bufs,
+            uses_acc=False,
+            acc_banks=0,
+            acc_bytes=0,
+            lut_bytes=0,
+            agu_slots=2 if mv > 1 else 0,
+            srf_regs=0,
+            event_slots=(5, 13),
+            hw_loop_levels=1 if mv > 1 else 0,
+        )
+
+    def fusion_sharding(self) -> FusionShardingSpec:
+        return FusionShardingSpec(
+            ppu_fusable_epilogues=(),
+            ppu_epilogue_order=(),
+            supported_sharding_modes=("NONE", "DP_M", "DP_N"),
+            requires_cross_core_reduce=False,
+        )
 
     def _validate_specific(self, spec: TileSpec, cfg: KernelExtraConfig) -> None:
         row_stride = _check_vec_common(spec, cfg)
@@ -169,6 +259,70 @@ class ReluInt8Kernel(MicroKernelTemplate):
 
     op_kind = "relu_int8"
 
+    def get_trait(self, op_attrs: Optional[Dict[str, Any]] = None) -> OpTrait:
+        return OpTrait(
+            op_kind=self.op_kind,
+            axis_dependencies={"M": "elementwise", "N": "elementwise"},
+            splittable_axes=("M", "N"),
+            reduction_axes=(),
+            online_reduction_mode="none",
+            uses_acc=False,
+            supported_ranks=(2,),
+            cascadable_in=True,
+            cascadable_out=True,
+        )
+
+    def layout_dtype(self) -> LayoutDtypeSpec:
+        return LayoutDtypeSpec(
+            input_layouts={"a": "ND"},
+            output_layout="ND",
+            supported_dtypes=(("INT8", "INT8", "INT8"),),
+            weight_pack_format="NONE",
+            has_weight_packer=False,
+        )
+
+    def resources(
+        self,
+        m_tile: int,
+        k_tile: int,
+        n_tile: int,
+        *,
+        k_chunks: int = 1,
+        bias_en: bool = False,
+        res_add_en: bool = False,
+        per_channel: bool = False,
+        double_buf: bool = False,
+        m_valid: Optional[int] = None,
+        n_valid: Optional[int] = None,
+        relu_zp: int = 0,
+    ) -> ResourceDemand:
+        mv = m_valid if m_valid is not None else m_tile
+        nv = n_valid if n_valid is not None else n_tile
+        row_stride = ceil_div(nv, L1_LINE_BYTES)
+        bufs = {
+            "a": BufferDemand(lines=mv * row_stride, bank_group=0),
+            "out": BufferDemand(lines=mv * row_stride, bank_group=2),
+        }
+        return make_resource_demand(
+            bufs,
+            uses_acc=False,
+            acc_banks=0,
+            acc_bytes=0,
+            lut_bytes=0,
+            agu_slots=0,
+            srf_regs=0 if relu_zp == 0 else 1,
+            event_slots=(5, 13),
+            hw_loop_levels=0,
+        )
+
+    def fusion_sharding(self) -> FusionShardingSpec:
+        return FusionShardingSpec(
+            ppu_fusable_epilogues=(),
+            ppu_epilogue_order=(),
+            supported_sharding_modes=("NONE", "DP_M", "DP_N"),
+            requires_cross_core_reduce=False,
+        )
+
     def _validate_specific(self, spec: TileSpec, cfg: KernelExtraConfig) -> None:
         _check_vec_common(spec, cfg)
         if not cfg.a_in_l1 and "tma_to_vec" not in cfg.events:
@@ -235,6 +389,71 @@ class ResidualAddInt8Kernel(MicroKernelTemplate):
     """Standalone saturating elementwise INT8 Residual Add: Out = sat_i8(A + Res)."""
 
     op_kind = "residual_add_int8"
+
+    def get_trait(self, op_attrs: Optional[Dict[str, Any]] = None) -> OpTrait:
+        return OpTrait(
+            op_kind=self.op_kind,
+            axis_dependencies={"M": "elementwise", "N": "elementwise"},
+            splittable_axes=("M", "N"),
+            reduction_axes=(),
+            online_reduction_mode="none",
+            uses_acc=False,
+            supported_ranks=(2,),
+            cascadable_in=True,
+            cascadable_out=True,
+        )
+
+    def layout_dtype(self) -> LayoutDtypeSpec:
+        return LayoutDtypeSpec(
+            input_layouts={"a": "ND", "res": "ND"},
+            output_layout="ND",
+            supported_dtypes=(("INT8", "INT8", "INT8"),),
+            weight_pack_format="NONE",
+            has_weight_packer=False,
+        )
+
+    def resources(
+        self,
+        m_tile: int,
+        k_tile: int,
+        n_tile: int,
+        *,
+        k_chunks: int = 1,
+        bias_en: bool = False,
+        res_add_en: bool = False,
+        per_channel: bool = False,
+        double_buf: bool = False,
+        m_valid: Optional[int] = None,
+        n_valid: Optional[int] = None,
+        relu_zp: int = 0,
+    ) -> ResourceDemand:
+        mv = m_valid if m_valid is not None else m_tile
+        nv = n_valid if n_valid is not None else n_tile
+        row_stride = ceil_div(nv, L1_LINE_BYTES)
+        bufs = {
+            "a": BufferDemand(lines=mv * row_stride, bank_group=0),
+            "res": BufferDemand(lines=mv * row_stride, bank_group=3),
+            "out": BufferDemand(lines=mv * row_stride, bank_group=2),
+        }
+        return make_resource_demand(
+            bufs,
+            uses_acc=False,
+            acc_banks=0,
+            acc_bytes=0,
+            lut_bytes=0,
+            agu_slots=0,
+            srf_regs=0,
+            event_slots=(5, 13),
+            hw_loop_levels=0,
+        )
+
+    def fusion_sharding(self) -> FusionShardingSpec:
+        return FusionShardingSpec(
+            ppu_fusable_epilogues=(),
+            ppu_epilogue_order=(),
+            supported_sharding_modes=("NONE", "DP_M", "DP_N"),
+            requires_cross_core_reduce=False,
+        )
 
     def _validate_specific(self, spec: TileSpec, cfg: KernelExtraConfig) -> None:
         row_stride = _check_vec_common(spec, cfg)
@@ -312,3 +531,155 @@ class ResidualAddInt8Kernel(MicroKernelTemplate):
                 tma_store_2d_lit(spec.ext_base_ids["out"], cfg.ext_offsets.get("out", 0), spec.l1_bufs["out"].base_line, comment="Store Out")
             )
         return ops
+
+
+# ── Built-in Tier-1 & Tier-2 TacticPool Registrations for P1 VEC Ops ──
+
+_VEC_KERNELS_FOR_TACTICS: Dict[str, MicroKernelTemplate] = {
+    "bias_add_int8": BiasAddInt8Kernel(),
+    "relu_int8": ReluInt8Kernel(),
+    "residual_add_int8": ResidualAddInt8Kernel(),
+}
+
+
+def _build_vec_proposal(
+    op_kind: str,
+    env: TacticEnv,
+    *,
+    tactic_id: str,
+    tier: int,
+    cascade_in: bool,
+    cascade_out: bool,
+    cost_cache: Optional[TacticCostCache],
+    notes: str = "",
+) -> Optional[TacticProposal]:
+    l1_kb = int(env.sku_params["l1_kb"])
+    l1_max_lines = (l1_kb * 1024) // L1_LINE_BYTES
+    bg_lines = l1_max_lines // COMMON_PARAMS["L1_BANK_GROUPS"]
+    axi_bpc = int(env.sku_params["axi_data_bits"]) // 8
+
+    # Non-ACC VEC ops tile up to single Bank Group L1 capacity (no artificial ACC 16 KB / n_t <= 256 cap)
+    n_aligned = align_up(env.n_total, N0)
+    max_n_by_bg = (bg_lines // M0) * L1_LINE_BYTES
+    n_t = min(n_aligned, max(N0, (max_n_by_bg // N0) * N0))
+    lines_per_row = ceil_div(n_t, L1_LINE_BYTES)
+    max_m_by_bg = (bg_lines // max(1, lines_per_row) // M0) * M0
+    m_t = min(align_up(env.m_total, M0), max(M0, max_m_by_bg))
+
+    m_chunks = ceil_div(env.m_total, m_t)
+    n_chunks = ceil_div(env.n_total, n_t)
+    if (cascade_in or cascade_out) and (m_chunks > 1 or n_chunks > 1):
+        return None
+
+    kernel = _VEC_KERNELS_FOR_TACTICS[op_kind]
+    demand = kernel.resources(m_t, 1, n_t, relu_zp=env.relu_zp)
+    if any(bg > bg_lines for bg in demand.l1_bg_lines) or demand.l1_total_lines > l1_max_lines:
+        return None
+
+    tile_elems = min(env.m_total, m_t) * min(env.n_total, n_t)
+    t_ld_a = 0 if cascade_in else estimate_t_tma_ld(tile_elems, axi_bpc)
+    t_ld_aux = 0
+    aux_bytes = 0
+    if op_kind == "bias_add_int8":
+        aux_bytes = min(env.n_total, n_t)
+        t_ld_aux = estimate_t_tma_ld(aux_bytes, axi_bpc)
+    elif op_kind == "residual_add_int8":
+        aux_bytes = tile_elems
+        t_ld_aux = estimate_t_tma_ld(aux_bytes, axi_bpc)
+
+    t_tma_ld = t_ld_a + t_ld_aux
+    t_vec = estimate_t_vec(tile_elems, passes=1)
+    t_tma_st = 0 if cascade_out else estimate_t_tma_st(tile_elems, axi_bpc)
+    total_cycles = m_chunks * n_chunks * (t_tma_ld + t_vec + t_tma_st)
+    ddr_read_bytes = m_chunks * n_chunks * ((0 if cascade_in else tile_elems) + aux_bytes)
+
+    cost_source = "analytical"
+    if cost_cache is not None:
+        total_cycles, cost_source = cost_cache.resolve_cycles(
+            env.sku_name, op_kind, tactic_id, env.shape_key, total_cycles
+        )
+
+    bindings: List[TensorBinding] = [
+        TensorBinding(
+            name="a",
+            loc="L1" if cascade_in else "DDR",
+            already_loaded=cascade_in,
+            keep_in_l1=False,
+            bank_group=0,
+        ),
+        TensorBinding(
+            name="out",
+            loc="L1" if cascade_out else "DDR",
+            already_loaded=False,
+            keep_in_l1=cascade_out,
+            bank_group=2,
+        ),
+    ]
+    if op_kind == "bias_add_int8":
+        bindings.append(TensorBinding(name="bias", loc="DDR", already_loaded=False, keep_in_l1=False, bank_group=3))
+    elif op_kind == "residual_add_int8":
+        bindings.append(TensorBinding(name="res", loc="DDR", already_loaded=False, keep_in_l1=False, bank_group=3))
+
+    return TacticProposal(
+        op_kind=op_kind,
+        tactic_id=tactic_id,
+        tier=tier,
+        m_tile=m_t,
+        k_tile=1,
+        n_tile=n_t,
+        m_chunks=m_chunks,
+        k_chunks=1,
+        n_chunks=n_chunks,
+        loop_order="MN",
+        inter_tile_pp=False,
+        resources=demand,
+        expected_bindings=tuple(bindings),
+        pipe_cycles=PipeCycleBreakdown(
+            t_tma_ld=t_tma_ld,
+            t_mxu=0,
+            t_ppu=0,
+            t_vec=t_vec,
+            t_tma_st=t_tma_st,
+            total_cycles=total_cycles,
+            cost_source=cost_source,
+        ),
+        ddr_read_bytes=ddr_read_bytes,
+        est_mfu=0.0,
+        notes=notes,
+    )
+
+
+def _register_vec_tactics(op_kind: str) -> None:
+    @register_tactic(op_kind, "tier1_vec_row_strip", tier=1)
+    def _tier1(env: TacticEnv, cost_cache: Optional[TacticCostCache]) -> List[TacticProposal]:
+        prop = _build_vec_proposal(
+            op_kind,
+            env,
+            tactic_id="tier1_vec_row_strip",
+            tier=1,
+            cascade_in=False,
+            cascade_out=False,
+            cost_cache=cost_cache,
+            notes="Tier-1 universal row-strip fallback (no ACC 16 KB cap)",
+        )
+        return [prop] if prop is not None else []
+
+    @register_tactic(op_kind, "tier2_vec_l1_cascade", tier=2)
+    def _tier2_cascade(env: TacticEnv, cost_cache: Optional[TacticCostCache]) -> List[TacticProposal]:
+        if not (env.cascade_in_l1 or env.cascade_out_l1):
+            return []
+        prop = _build_vec_proposal(
+            op_kind,
+            env,
+            tactic_id="tier2_vec_l1_cascade",
+            tier=2,
+            cascade_in=env.cascade_in_l1,
+            cascade_out=env.cascade_out_l1,
+            cost_cache=cost_cache,
+            notes="Tier-2 zero-DDR L1 cascaded VEC strip",
+        )
+        return [prop] if prop is not None else []
+
+
+for _vec_op in ("bias_add_int8", "relu_int8", "residual_add_int8"):
+    _register_vec_tactics(_vec_op)
