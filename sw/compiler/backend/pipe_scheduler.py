@@ -111,6 +111,23 @@ def _find_first_load_idx(ops: List[KernelOp], target_lines: Set[int], include_ag
     return -1
 
 
+def _compute_outermost_loops(ops: List[KernelOp]) -> List[Optional[Tuple[int, int]]]:
+    """Map each op index in ops to its enclosing outermost [loop_begin, loop_end] span, or None."""
+    outer: List[Optional[Tuple[int, int]]] = [None] * len(ops)
+    stack: List[int] = []
+    for i, op in enumerate(ops):
+        if op.mnemonic == "LOOP_BEGIN":
+            stack.append(i)
+        elif op.mnemonic == "LOOP_END":
+            if stack:
+                b_idx = stack.pop()
+                if not stack:
+                    span = (b_idx, i)
+                    for k in range(b_idx, i + 1):
+                        outer[k] = span
+    return outer
+
+
 def schedule_tiles(
     tile_op_lists: List[List[KernelOp]],
     tiles: List[TileSpec],
@@ -126,12 +143,17 @@ def schedule_tiles(
     # Per-tile mutable insertion maps: tile_idx -> {op_idx: [ops]}
     before_ins: List[Dict[int, List[KernelOp]]] = [{} for _ in tiles]
     after_ins: List[Dict[int, List[KernelOp]]] = [{} for _ in tiles]
+    outer_loops: List[List[Optional[Tuple[int, int]]]] = [_compute_outermost_loops(ops) for ops in tile_op_lists]
 
     def _add_before(t_idx: int, op_idx: int, op: KernelOp) -> None:
-        before_ins[t_idx].setdefault(op_idx, []).append(op)
+        span = outer_loops[t_idx][op_idx]
+        target_idx = span[0] if span is not None else op_idx
+        before_ins[t_idx].setdefault(target_idx, []).append(op)
 
     def _add_after(t_idx: int, op_idx: int, op: KernelOp) -> None:
-        after_ins[t_idx].setdefault(op_idx, []).append(op)
+        span = outer_loops[t_idx][op_idx]
+        target_idx = span[1] if span is not None else op_idx
+        after_ins[t_idx].setdefault(target_idx, []).append(op)
 
     # Line-granular last-reader tracking enables zero-wait inter-tile ping-pong across disjoint L1 slots
     last_st_by_line: Dict[int, int] = {}                     # line -> last tile_idx whose TMA_ST read it

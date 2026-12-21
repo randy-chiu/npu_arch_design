@@ -189,6 +189,144 @@ class Test32cPipeSchedulerAndVectorClockWhitebox(unittest.TestCase):
         self.assertGreater(art.gate_report.max_in_flight_events[EVT_CASC_TO_MXU], 0)
         self.assertGreater(art.gate_report.max_in_flight_events[EVT_CASC_TO_VEC], 0)
 
+    def test_bias_add_loop_exterior_sync_cascading_and_pvmodel_0ulp(self) -> None:
+        # RT-P0-01 regression: BiasAdd(16,64) [uses LOOP_BEGIN..LOOP_END around VEC_ADD] -> Relu -> ResidualAdd
+        # pure-VEC 3-stage L1 cascading must align SET_EVENT/WAIT_EVENT strictly outside hardware loops.
+        from sw.compiler.frontend.onnx_proto import (
+            ONNX_DTYPE_FLOAT,
+            OnnxGraph,
+            OnnxModel,
+            OnnxNode,
+            OnnxTensor,
+            OnnxValueInfo,
+            encode_onnx_model,
+        )
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+        from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
+
+        m, n = 16, 64
+        x_f = _det_vals(m * n, seed=101, scale=0.8)
+        b_f = _det_vals(n, seed=202, scale=0.2)
+        g = OnnxGraph(
+            name="bias_relu_res_casc_16x64",
+            nodes=[
+                OnnxNode("Add", ["X", "B"], ["t_bias"], name="vec_bias"),
+                OnnxNode("Relu", ["t_bias"], ["t_relu"], name="vec_relu"),
+                OnnxNode("Add", ["t_relu", "X"], ["Y"], name="vec_res"),
+            ],
+            initializers=[OnnxTensor("B", [n], ONNX_DTYPE_FLOAT, b_f)],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, n])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, n])],
+        )
+        onnx_blob = encode_onnx_model(OnnxModel(graph=g))
+
+        # 1) Full compile_onnx_to_npub pipeline
+        npub_blob, art = compile_onnx_to_npub(onnx_blob, [{"X": x_f}])
+        self.assertTrue(art.gate_report.passed)
+        self.assertEqual([nd.op_type for nd in art.graph_ir.subgraphs[0].nodes], ["BiasAdd", "Relu", "ResidualAdd"])
+        self.assertTrue(any(op.mnemonic == "LOOP_BEGIN" for op in art.kernel_ops))
+
+        def _assert_no_sync_inside_loops(ops_seq: List[KernelOp], tag: str) -> None:
+            depth = 0
+            for idx, op in enumerate(ops_seq):
+                if op.mnemonic == "LOOP_BEGIN":
+                    depth += 1
+                elif op.mnemonic == "LOOP_END":
+                    depth -= 1
+                elif depth > 0:
+                    self.assertNotIn(
+                        op.mnemonic,
+                        ("SET_EVENT", "WAIT_EVENT"),
+                        f"{tag}: {op.mnemonic} at pc={idx} illegally inside hardware loop (depth={depth})",
+                    )
+            self.assertEqual(depth, 0)
+
+        _assert_no_sync_inside_loops(art.kernel_ops, "opt_ops")
+
+        # 2) Direct schedule_tiles + verify_static_gates (bypassing csr_optimizer) must pass with 0 errors
+        raw_tile_ops = [emit_kernel(t) for t in art.schedule_ir.tiles]
+        spliced = schedule_tiles(raw_tile_ops, art.schedule_ir.tiles, append_halt=True)
+        _assert_no_sync_inside_loops(spliced, "spliced_direct")
+        direct_rep = verify_static_gates(spliced, self.isa)
+        self.assertTrue(direct_rep.passed)
+        self.assertTrue(all(v == 0 for v in direct_rep.final_events.values()))
+
+        # 3) PVModel 0-ULP bit-exact check
+        sx = art.graph_ir.tensors["X"].quant.scale[0]
+        zx = art.graph_ir.tensors["X"].quant.zero_point[0]
+        x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
+        y_ref = eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"]
+
+        _, cmd_b, wgt_b, const_b = unpack_npub(npub_blob)
+        mem = PvMemoryModel()
+        base = 0x1_0000_0000
+        b_cmd, b_wgt, b_arena, b_in, b_out, b_const = (
+            base,
+            base + 0x10_0000,
+            base + 0x20_0000,
+            base + 0x30_0000,
+            base + 0x40_0000,
+            base + 0x50_0000,
+        )
+        mem.write_bytes(b_cmd, cmd_b)
+        mem.write_bytes(b_wgt, wgt_b)
+        mem.write_bytes(b_const, const_b)
+        mem.write_bytes(b_in, bytes(v & 0xFF for v in x_q))
+        res = PVModel().run_job(mem, b_cmd, len(cmd_b), [b_wgt, b_arena, 0, 0, b_in, b_out, b_const, 0])
+        self.assertEqual(res.status, NPU_OK)
+        got_raw = mem.read_bytes(b_out, m * n)
+        got_i8 = [b - 256 if b >= 128 else b for b in got_raw]
+        self.assertEqual(got_i8, y_ref)
+
+        # 4) Nested 2-level hardware loop alignment: SET_EVENT after outermost LOOP_END, WAIT_EVENT before outermost LOOP_BEGIN
+        t0 = TileSpec(
+            op_kind="bias_add_int8",
+            m_tile=16,
+            n_tile=32,
+            k_tile=1,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0, 16, 0), "bias": L1Slice(16, 1, 0), "out": L1Slice(32, 16, 0)},
+            acc_bank_id=0,
+            ext_base_ids={"a": 4, "bias": 0},
+            extra={"out_to_ddr": False, "a_in_l1": False, "out_tensor": "H_NEST", "in_tensors": ["X", "B"]},
+        )
+        t1 = TileSpec(
+            op_kind="relu_int8",
+            m_tile=16,
+            n_tile=32,
+            k_tile=1,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={"a": L1Slice(32, 16, 0), "out": L1Slice(64, 16, 0)},
+            acc_bank_id=0,
+            ext_base_ids={"out": 5},
+            extra={"out_to_ddr": True, "a_in_l1": True, "out_tensor": "Y_NEST", "in_tensors": ["H_NEST"]},
+        )
+        nested_t0_ops = [
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(1, 32, 1)),
+            loop_begin(0, 2, end_pc_off=4),
+            loop_begin(1, 2, end_pc_off=2),
+            vec_add(32, 0, 16),
+            loop_end(1, 0),
+            loop_end(0, 0),
+        ]
+        nested_t1_ops = [
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(1, 32, 1)),
+            loop_begin(0, 2, end_pc_off=4),
+            loop_begin(1, 2, end_pc_off=2),
+            vec_max(64, 32, 0xF004, src1_scalar=1),
+            loop_end(1, 0),
+            loop_end(0, 0),
+        ]
+        spliced_nested = schedule_tiles([nested_t0_ops, nested_t1_ops], [t0, t1], append_halt=True)
+        _assert_no_sync_inside_loops(spliced_nested, "nested_2level")
+        self.assertTrue(verify_static_gates(spliced_nested, self.isa).passed)
+
     def test_vector_clock_detects_raw_war_waw_and_accepts_transitive_happens_before(self) -> None:
         setup = [
             cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 32, 0)),
