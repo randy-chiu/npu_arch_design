@@ -1,4 +1,9 @@
-"""Unit, Negative-Injection & End-to-End Test Suite for 3.2a/b/c P1 Compiler."""
+"""Unit, Negative-Injection & End-to-End Test Suite for 3.2a/b/c P1 Compiler.
+
+Design-Doc: sw/compiler/docs/3.2_compiler_overview_lld.md, sw/compiler/docs/3.2c_codegen_npub_lld.md
+Sections: §2.2, §4.1, §5.4, §6.2
+Contracts: arch/configs/npu_isa_v1.jsonc, sw/compiler/ir/npub_format.py
+"""
 from __future__ import annotations
 
 import hashlib

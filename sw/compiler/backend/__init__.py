@@ -1,4 +1,9 @@
-"""3.2b/3.2c Compiler Backend: Cost Model, Tiler, Weight Packer, L1 Arena, Scheduler, CSR Opt, Codegen."""
+"""3.2b/3.2c Compiler Backend: Cost Model, Tiler, Weight Packer, L1 Arena, Scheduler, CSR Opt, Codegen.
+
+Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md, sw/compiler/docs/3.2_compiler_overview_lld.md
+Sections: §1.2, §3.2
+Contracts: sw/compiler/ir/schedule_ir.py, sw/compiler/ir/machine_ir.py, sw/compiler/ir/npub_format.py
+"""
 from .codegen import CompileArtifacts, assemble_ops, compile_onnx_to_npub, disassemble_u64
 from .cost_model import TileCost, estimate_gemm_tile_cost, estimate_t_mxu
 from .csr_optimizer import optimize_csrs

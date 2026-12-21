@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Unit tests for Frozen G1 Software Contracts (GraphIR, TileSpec, EventBudget, .npub)."""
+"""Unit tests for Frozen G1 Software Contracts (GraphIR, TileSpec, EventBudget, .npub).
+
+Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2c_codegen_npub_lld.md
+Sections: §2.3, §5.4, §6.2
+Contracts: sw/compiler/ir/graph_ir.py, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/machine_ir.py, sw/compiler/ir/npub_format.py
+"""
 import pathlib
 import sys
 import unittest

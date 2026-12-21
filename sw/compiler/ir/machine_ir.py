@@ -1,4 +1,9 @@
-"""MachineIR & Event Conservation Contract (Pass 5-6 Output, Owned by 1.3 / Consumed by 3.2c)."""
+"""MachineIR & Event Conservation Contract (Pass 5-6 Output, Owned by 1.3 / Consumed by 3.2c).
+
+Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md, docs/software_design_master.md
+Sections: §1.4, §2.3, §4.4, §5.4
+Contracts: arch/configs/npu_isa_v1.jsonc
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

@@ -2,6 +2,10 @@
 
 Zero hardcoded opcodes/CSR IDs: loads directly from frozen JSONC SSOTs and verifies SHA-256 parity
 against `sw/compiler/ir/npu_isa_v1.py` & `npu_sku_params.py`.
+
+Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
+Sections: §1.4, §4.4, §5.3, §5.4
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, arch/specs/npu_isa_v1.md
 """
 from __future__ import annotations
 

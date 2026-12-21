@@ -1,4 +1,9 @@
-"""GraphIR Contract (Pass 1-2 Output, Owned by 1.3 / Consumed by 3.2a & 3.2b)."""
+"""GraphIR Contract (Pass 1-2 Output, Owned by 1.3 / Consumed by 3.2a & 3.2b).
+
+Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md
+Sections: §2.3, §3.2, §4.3
+Contracts: arch/configs/npu_isa_v1.jsonc
+"""
 from __future__ import annotations
 
 import json

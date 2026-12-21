@@ -1,4 +1,9 @@
-"""3.2c Cross-Tile/Layer Event Scheduler (P0-3) & 5-Pipe Abstract-State-Machine Static Gate."""
+"""3.2c Cross-Tile/Layer Event Scheduler (P0-3) & 5-Pipe Abstract-State-Machine Static Gate.
+
+Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
+Sections: §1.4, §2.3, §2.4, §4.3, §4.4
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/machine_ir.py
+"""
 from __future__ import annotations
 
 from collections import deque

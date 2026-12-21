@@ -1,4 +1,9 @@
-"""3.2c SSOT 64-bit Assembler/Disassembler & End-to-End `.onnx -> .npub` Compilation Driver."""
+"""3.2c SSOT 64-bit Assembler/Disassembler & End-to-End `.onnx -> .npub` Compilation Driver.
+
+Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
+Sections: §1.2, §1.3, §1.4, §5.3, §5.4
+Contracts: arch/configs/npu_isa_v1.jsonc, sw/compiler/ir/machine_ir.py, sw/compiler/ir/npub_format.py
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
