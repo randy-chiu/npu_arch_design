@@ -1,6 +1,8 @@
+// Design-Doc: rtl/docs/2.1c_mxu_ppu_vec_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §1.3, §1.3.1, §3.6, §5.3, §5.4, §5.5
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // Seat 6: Vector Engine (16-Lane INT8 / 8-Lane INT32 SIMD ALU + 1-Lane Scalar S4..S255 Mode)
 // P1 Opcodes: VEC_ADD, VEC_SUB, VEC_MUL, VEC_MAX
-// Strictly aligned with rtl/docs/p1_mas_pinlist.md §3.6 & PM Rulings #15 / #23 (P1-3, P1-4)
 `include "npu_p1_pkg.sv"
 
 module vector_top #(

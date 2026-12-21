@@ -1,3 +1,6 @@
+// Design-Doc: rtl/docs/2.1c_mxu_ppu_vec_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §1.3, §1.3.1, §3.5, §4.3, §4.4, §4.5
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // Seat 5: PPU (Single-Pass 3-Stage Fused Post-Processing Pipeline)
 // Exact Option A Stage Order (PM Ruling #15 & #23 P0-4):
 //   Bias (64b) -> Scale Mul (u16) -> Signed RNE/RTZ Right Shift (0..47) + ZP (i16)
