@@ -1,5 +1,8 @@
 // Scalar Register File S0..S255 (1 KB, 256 x 32-bit, Compiled RF / LUTRAM Macro Wrapper)
 // Hardwired RO slots: S0=0, S1=CORE_ID(0), S2=NUM_CORES(1), S3=CYCLE_LO
+// Design-Doc: rtl/docs/2.1a_frontend_csu_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §1.3, §2.0, §3.2, §4.3, §5.4
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 module scalar_rf_256x32 (
     input  logic        clk,
     input  logic        rst_n,

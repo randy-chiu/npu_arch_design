@@ -1,6 +1,8 @@
 // Seat 2: Core Frontend (4KB InstFIFO, 64-bit P1 Decoder, 4-Level HW Loop, 8-Slot @AGU,
 //         Shadow CSRs, 5-Pipe Snapshot FIFOs Depth-8, 16x4-bit Event Scoreboard, S0..S255 RF)
-// Strictly aligned with rtl/docs/p1_mas_pinlist.md §2 & §3.2 and PM Rulings #15 / #23
+// Design-Doc: rtl/docs/2.1a_frontend_csu_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §1.3, §2.0, §2.1, §2.2, §3.2, §4.3, §4.4, §5.3, §5.4, §6.3, §6.4, §7.1, §7.3
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 `include "npu_p1_pkg.sv"
 
 module core_frontend (

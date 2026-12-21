@@ -1,5 +1,7 @@
 // Seat 1: Global CSU (AXI4-Lite Slave, MMIO, Doorbell, IRQ, WDT, PMU, AXI-Draining Soft-Reset)
-// Strictly aligned with rtl/docs/p1_mas_pinlist.md §3.1 & PM Rulings #15 / #23 (P0-5)
+// Design-Doc: rtl/docs/2.1a_frontend_csu_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §1.3, §2.2, §2.3, §3.1, §3.3, §3.4, §7.3
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 `include "npu_p1_pkg.sv"
 
 module global_csu #(
