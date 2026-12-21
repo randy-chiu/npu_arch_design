@@ -1,13 +1,18 @@
-"""3.2b L1 256 KB Block-Partitioned Bank-Group Arena & DDR EXT_BASE_1 Allocator (with P1-6b pinning)."""
+"""3.2b L1 256 KB Block-Partitioned Bank-Group Arena (ResourceDemand-driven) & DDR EXT_BASE_1 Allocator.
+
+Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
+Sections: §1.3, §4.3, §6.3, §6.4
+Contracts: sw/kernels/base.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_sku_params.jsonc
+"""
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from sw.compiler.ir.graph_ir import Subgraph, TensorDesc
-from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
 from sw.compiler.ir.schedule_ir import BufferAlloc, L1Slice
 from sw.compiler.isa_spec import CompilerError
+from sw.kernels.base import ResourceDemand
 
 from .cost_model import L1_LINE_BYTES, next_pow2
 from .tiler import TilePlan
@@ -15,6 +20,19 @@ from .tiler import TilePlan
 
 def _align_up(val: int, align: int) -> int:
     return ((val + align - 1) // align) * align
+
+
+def _default_pair_allocator(
+    alloc: "L1ArenaAllocator",
+    line_count: int,
+    preferred_bg: int,
+    double_slot: bool,
+) -> List[L1Slice]:
+    s0 = alloc.alloc_slice(line_count, preferred_bg=preferred_bg, is_ping_pong=False)
+    if double_slot:
+        s1 = alloc.alloc_slice(line_count, preferred_bg=preferred_bg, is_ping_pong=False)
+        return [s0, s1]
+    return [s0, s0]
 
 
 class L1ArenaAllocator:
@@ -75,6 +93,42 @@ class L1ArenaAllocator:
             "scheduler",
             f"L1 OOM allocating line_count={line_count} (pp={is_ping_pong}, span={span}) in {self.l1_kb}KB L1",
         )
+
+    def alloc_for_resource_demand(
+        self,
+        demand: ResourceDemand,
+        *,
+        pinned_roles: Optional[Dict[str, L1Slice]] = None,
+        double_slot_roles: Sequence[str] = (),
+        pair_allocator: Optional[Callable[["L1ArenaAllocator", int, int, bool], List[L1Slice]]] = None,
+    ) -> Dict[str, List[L1Slice]]:
+        """Allocate 4-BG L1 slices directly from 3.1 OpFamily.resources() BufferDemand entries."""
+        pinned = pinned_roles or {}
+        ds_set = set(double_slot_roles)
+        alloc_pair_fn = pair_allocator or _default_pair_allocator
+        slots: Dict[str, List[L1Slice]] = {}
+
+        for role, bd in demand.l1_buffers.items():
+            if role in pinned:
+                s = pinned[role]
+                slots[role] = [s, s]
+                continue
+
+            pref_bg = bd.bank_group
+            # Preserve BG2 <-> BG0 conflict-free relay when input 'a' is cascaded/pinned in output's BG
+            if role == "out" and "a" in pinned and pinned["a"].bank_group == pref_bg:
+                pref_bg = 0 if pref_bg == 2 else 2
+
+            if bd.double_buffered:
+                s = self.alloc_slice(bd.lines, preferred_bg=pref_bg, is_ping_pong=True)
+                slots[role] = [s, s]
+            elif role in ds_set:
+                slots[role] = alloc_pair_fn(self, bd.lines, pref_bg, True)
+            else:
+                s = self.alloc_slice(bd.lines, preferred_bg=pref_bg, is_ping_pong=False)
+                slots[role] = [s, s]
+
+        return slots
 
     def pin_slice(self, tensor_name: str, sl: L1Slice) -> None:
         self._pinned[tensor_name] = sl

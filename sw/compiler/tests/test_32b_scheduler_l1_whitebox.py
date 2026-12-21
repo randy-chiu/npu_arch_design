@@ -1,4 +1,9 @@
-"""White-box unit tests for 3.2b Scheduler & L1 Planning (cost_model, tiler, weight_packer, l1_allocator, loop_agu_lower)."""
+"""White-box unit tests for 3.2b Scheduler & L1 Planning (cost_model, tiler, weight_packer, l1_allocator, loop_agu_lower).
+
+Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
+Sections: §3.3, §4.3, §5.3, §6.3, §7.3, §7.4
+Contracts: sw/kernels/registry.py, sw/kernels/base.py, sw/compiler/ir/schedule_ir.py
+"""
 from __future__ import annotations
 
 import struct
@@ -950,6 +955,140 @@ class Test32bLoopAguLowerWhitebox(unittest.TestCase):
                 self.assertEqual((plan.m_tile, plan.n_tile, plan.k_tile, plan.loop_order), best_choice)
                 if fits_single:
                     self.assertEqual((plan.m_chunks, plan.n_chunks, plan.k_chunks), (1, 1, 1))
+
+
+class Test32bOpFamilyContractAndTensorBindingWhitebox(unittest.TestCase):
+    """White-box verification of 3.1 5-item OpFamily contracts, TacticCostCache priority, and TensorBinding."""
+
+    def setUp(self) -> None:
+        self.isa = IsaSpec.load_default()
+        self.sku_4t = self.isa.get_sku("GEN1_4T")
+
+    def test_tiler_and_cost_cache_override_changes_selected_tactic(self) -> None:
+        from sw.kernels.tactic_cost_cache import CalibratedTacticCost, TacticCostCache
+
+        # Shape (M=64, K=192, N=192) on GEN1_4T: analytical chooses tier2_a_stationary_mn (MN)
+        sg = Subgraph(
+            "sg_cache", "NPU", ["X", "W", "B"], ["Y"],
+            [OpNode("fc", "Linear", ("X", "W", "B"), ("Y",), attrs={"bias_en": True, "quant_gran": 1})],
+        )
+        ts = {
+            "X": TensorDesc("X", (64, 192), "INT8"),
+            "W": TensorDesc("W", (192, 192), "INT8", is_const=True),
+            "B": TensorDesc("B", (192,), "INT32", is_const=True),
+            "Y": TensorDesc("Y", (64, 192), "INT8"),
+        }
+        plan_ana = plan_tiling(sg, ts, self.sku_4t, sku_name="GEN1_4T")[0]
+        self.assertEqual(plan_ana.tactic_id, "tier2_a_stationary_mn")
+        self.assertEqual(plan_ana.cost_source, "analytical")
+
+        # Inject a CA-calibrated cache entry favoring tier2_ksplit_doublebuf with lower cycles
+        cache = TacticCostCache()
+        cache.put(
+            CalibratedTacticCost(
+                sku_name="GEN1_4T",
+                op_kind="gemm_int8",
+                tactic_id="tier2_ksplit_doublebuf",
+                shape_key="64x192x192",
+                ca_cycles=999,
+                est_mfu=0.88,
+            )
+        )
+        plan_ca = plan_tiling(sg, ts, self.sku_4t, sku_name="GEN1_4T", cost_cache=cache)[0]
+        self.assertEqual(plan_ca.tactic_id, "tier2_ksplit_doublebuf")
+        self.assertEqual(plan_ca.cost_source, "ca_cache")
+        self.assertGreaterEqual(plan_ca.k_chunks, 2)
+
+    def test_weight_packer_and_l1_allocator_consume_op_family_contracts(self) -> None:
+        from unittest.mock import patch
+
+        from sw.kernels.registry import get_op_family
+
+        # 1) Weight packer delegates directly to OpFamily.pack_weights() when has_weight_packer=True
+        family = get_op_family("gemm_int8")
+        self.assertTrue(family.layout_dtype().has_weight_packer)
+        sg = Subgraph("sg_wp", "NPU", ["X", "W"], ["Y"], [OpNode("fc", "Linear", ("X", "W"), ("Y",))])
+        ts = {
+            "X": TensorDesc("X", (16, 16), "INT8"),
+            "W": TensorDesc("W", (16, 16), "INT8", is_const=True),
+            "Y": TensorDesc("Y", (16, 16), "INT8"),
+        }
+        plans = plan_tiling(sg, ts, self.sku_4t)
+        data = TensorDataStore(int_tensors={"W": [1] * 256})
+        with patch.object(family, "pack_weights", wraps=family.pack_weights) as spy_pack:
+            layout = pack_weights_for_subgraph(sg, plans, ts, data)
+            self.assertEqual(spy_pack.call_count, 1)
+        self.assertEqual(layout.k_step_bytes["W"], 256)
+
+        # 2) L1ArenaAllocator.alloc_for_resource_demand allocates directly from OpFamily.resources()
+        demand = family.resources(32, 64, 32, k_chunks=2, bias_en=True, per_channel=True, double_buf=True)
+        alloc = L1ArenaAllocator(l1_kb=256, num_bank_groups=4)
+        slots = alloc.alloc_for_resource_demand(demand)
+        self.assertEqual(set(slots.keys()), set(demand.l1_buffers.keys()))
+        for role, bd in demand.l1_buffers.items():
+            sl = slots[role][0]
+            self.assertEqual(sl.line_count, bd.lines)
+            self.assertEqual(sl.bank_group, bd.bank_group)
+            if bd.double_buffered:
+                self.assertGreater(sl.pp_xor, 0)
+            else:
+                self.assertEqual(sl.pp_xor, 0)
+
+    def test_tensor_bindings_drive_31_emit_without_legacy_boolean_switches(self) -> None:
+        from dataclasses import replace
+
+        from sw.kernels.registry import emit_kernel_ops
+
+        # 1) Cascaded 2-layer MLP: verify tensor_bindings on both tiles & zero-boolean emission parity
+        m, d = 16, 64
+        blob = build_mlp_2layer_onnx(
+            m, d, d, d,
+            _det_vals(d * d, 71), _det_vals(d, 72),
+            _det_vals(d * d, 73), _det_vals(d, 74),
+            residual=True,
+        )
+        gir, ds = fuse_graph(*import_onnx(blob))
+        qg, qd = quantize_graph(gir, ds, [{"X": _det_vals(m * d, 75, scale=1.0)}])
+        sched, _, arena_size = lower_to_schedule_ir(qg.subgraphs[0], qg.tensors, qd, sku_name="GEN1_4T", isa=self.isa)
+        self.assertEqual(arena_size, 0)
+        self.assertEqual(len(sched.tiles), 2)
+
+        tb0 = {tb.name: tb for tb in sched.tiles[0].tensor_bindings}
+        tb1 = {tb.name: tb for tb in sched.tiles[1].tensor_bindings}
+        self.assertEqual(tb0["a"].loc, "DDR")
+        self.assertFalse(tb0["a"].already_loaded)
+        self.assertEqual(tb0["out"].loc, "L1")
+        self.assertTrue(tb0["out"].keep_in_l1)
+        self.assertEqual(tb1["a"].loc, "L1")
+        self.assertTrue(tb1["a"].already_loaded)
+        self.assertEqual(tb1["a"].addr, sched.tiles[0].l1_bufs["out"].base_line)
+        self.assertEqual(tb1["out"].loc, "DDR")
+        self.assertFalse(tb1["out"].keep_in_l1)
+        self.assertIn("res", tb1)
+
+        # Strip all legacy *_in_l1 / out_to_ddr keys from extra and prove 3.1 emits identical KernelOps!
+        legacy_keys = ("a_in_l1", "b_in_l1", "bias_in_l1", "res_in_l1", "quant_l1_loaded", "out_to_ddr")
+        for tile in sched.tiles:
+            ops_full = emit_kernel_ops(tile)
+            clean_extra = {k: v for k, v in tile.extra.items() if k not in legacy_keys}
+            tile_tb_only = replace(tile, extra=clean_extra)
+            ops_tb_only = emit_kernel_ops(tile_tb_only)
+            self.assertEqual(ops_full, ops_tb_only)
+
+        # 2) Standalone VEC op (BiasAdd): verify tensor_bindings & zero-boolean emission parity
+        sg_v = Subgraph("sg_v", "NPU", ["X", "B"], ["Y"], [OpNode("ba", "BiasAdd", ("X", "B"), ("Y",))])
+        ts_v = {
+            "X": TensorDesc("X", (4, 32), "INT8", quant=QuantParam("per_tensor", (0.1,), (0,))),
+            "B": TensorDesc("B", (32,), "INT8", is_const=True),
+            "Y": TensorDesc("Y", (4, 32), "INT8", quant=QuantParam("per_tensor", (0.1,), (0,))),
+        }
+        ds_v = TensorDataStore(int_tensors={"B": [2] * 32})
+        sched_v, _, _ = lower_to_schedule_ir(sg_v, ts_v, ds_v, sku_name="GEN1_4T", isa=self.isa)
+        t_v = sched_v.tiles[0]
+        tb_v = {tb.name: tb for tb in t_v.tensor_bindings}
+        self.assertEqual(set(tb_v.keys()), {"a", "bias", "out"})
+        clean_v = replace(t_v, extra={k: v for k, v in t_v.extra.items() if k not in legacy_keys})
+        self.assertEqual(emit_kernel_ops(t_v), emit_kernel_ops(clean_v))
 
 
 if __name__ == "__main__":
