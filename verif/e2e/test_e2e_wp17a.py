@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """WP-17a Full-Stack E2E Acceptance Gate (True Customer Physical Deployment Path).
 
+Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
+Sections: §1.2, §2.1, §3.3, §3.4, §6.3, §6.4
+Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
+
 Closes the 4-step physical customer deployment loop without bypassing Host CPU C/C++ Runtime:
   Step 1: Load git-tracked binary `.onnx` + `calib.json` from `verif/e2e/fixtures/` and invoke real
           `python3 -m sw.compiler.cli compile` & `inspect --json` subprocesses to emit `.npub` + `report.json`;
