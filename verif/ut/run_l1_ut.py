@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Python unittest orchestrator for L1 C++ Verilator 7-Module Boundary UT Suite."""
+"""Python unittest orchestrator for L1 C++ Verilator 7-Module Boundary UT Suite.
+
+Design-Doc: verif/docs/4.1_hw_dv_lld.md
+Sections: §1.2, §3.4, §3.5
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/runtime/hal/npu_sim_bridge.h
+"""
 from __future__ import annotations
 
 import os

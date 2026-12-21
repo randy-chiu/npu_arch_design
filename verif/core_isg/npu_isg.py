@@ -1,5 +1,9 @@
 """Multi-Template Deterministic State-Ledger L2 Instruction Stream Generator (ISG).
 
+Design-Doc: verif/docs/4.1_hw_dv_lld.md
+Sections: §1.3, §4.1, §4.3, §4.4, §5.3
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+
 Provides 4 independent randomized templates achieving 100% RTL hit rate across all
 19 Iter-1 active P1 ISA instructions:
   Template A: GEMM + PPU + single-level K-loop (non-aligned tails, Bias/ReLU/CLAMP/RELU6/Residual)

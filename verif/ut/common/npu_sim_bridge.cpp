@@ -1,4 +1,7 @@
 /* Verilator C++ Bridge implementing canonical sw/runtime/hal/npu_sim_bridge.h (#23 P0-2).
+ * Design-Doc: verif/docs/4.1_hw_dv_lld.md
+ * Sections: §1.1, §1.2, §1.3, §3.3, §3.5
+ * Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/runtime/hal/npu_sim_bridge.h
  *
  * Compile with:
  *   -Isw/runtime/hal -Iverif/ut/common -DNPU_AXI_DATA_W=256 (or 128 for PHYS_K0=2)

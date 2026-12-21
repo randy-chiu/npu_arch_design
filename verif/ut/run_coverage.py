@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Verilator RTL Code Coverage Collector & Verification Sufficiency Scorecard.
 
+Design-Doc: verif/docs/4.1_hw_dv_lld.md
+Sections: §1.2, §5.3
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+
 Compiles coverage-instrumented Verilator binaries (--coverage-line --coverage-branch --coverage-toggle),
 runs:
   1. L1 7-Module Boundary UT Suite (PHYS_K0=8, PHYS_K0=4, PHYS_K0=2, WDT_TIMEOUT_CYC=512, ASYNC_AXI_CDC)
