@@ -1,4 +1,8 @@
-/* sw/runtime/hal/npu_hal_internal.h — Shared Internal HAL Definitions & Global CSU Helper API */
+/* sw/runtime/hal/npu_hal_internal.h — Shared Internal HAL Definitions & Global CSU Helper API
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md, arch/specs/npu_isa_v1.md
+ * Sections: §2.3, §2.4, §4.3, §5.3, §5.4
+ * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/include/npu_isa_v1.h, sw/runtime/include/npu_sku_params.h
+ */
 #ifndef NPU_HAL_INTERNAL_H
 #define NPU_HAL_INTERNAL_H
 

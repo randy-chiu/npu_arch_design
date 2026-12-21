@@ -1,4 +1,7 @@
 /* Edge-AI NPU Job-Level HAL & Host Runtime C ABI Contract (Frozen G1 SSOT)
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md, arch/specs/npu_isa_v1.md
+ * Sections: §1.1, §1.3, §1.5, §2.3, §2.4, §3.3, §4.3, §5.3
+ * Contracts: sw/runtime/include/npu_isa_v1.h, sw/runtime/include/npu_sku_params.h
  * Authority: docs/software_design_master.md (Ch. 3) & docs/architecture_rationale_4t_20t.md (Ch. 3)
  * Polymorphic Backends: PVBackend (Mac/KV260) | SimBackend (Mac Verilator) | LinuxUioBackend (KV260) | Future DRM
  */

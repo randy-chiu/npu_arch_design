@@ -4,7 +4,7 @@
 
 - **文档版本**：`Iter-1 v1.9 Coding-Ready 详细设计（Seat 3.3 独立交付）`
 - **归属席位**：`3.3 Host CPU 侧软件工程师`（Host Runtime、Job-Level 用户态 `NpuHal` 三后端、板端 C SDK 与 `npu_mlp_smoke` 工具）
-- **对应源码与构建入口**：`sw/runtime/Makefile` · `sw/runtime/include/{npu_hal.h,npu_isa_v1.h,npu_sku_params.h}` · `sw/runtime/hal/{npu_hal_internal.h,npu_sim_bridge.h,npu_pv_ipc.h,csu_mmio_helper.c,pv_backend.c,sim_backend.cpp,linux_uio_backend.c}` · `sw/runtime/core/{npu_crc32.c,npub_loader.c,npu_runtime.c}` · `sw/runtime/tools/npu_mlp_smoke.cpp` · `sw/runtime/tests/test_runtime_unit.cpp`
+- **对应源码与构建入口**：`sw/runtime/Makefile` · `sw/runtime/include/{npu_hal.h,npu_isa_v1.h,npu_sku_params.h}` · `sw/runtime/hal/{npu_hal_internal.h,npu_sim_bridge.h,npu_pv_ipc.h,csu_mmio_helper.c,pv_backend.c,sim_backend.cpp,linux_uio_backend.c}` · `sw/runtime/core/{npu_crc32.h,npu_crc32.c,npub_loader.h,npub_loader.c,npu_runtime.c}` · `sw/runtime/tools/npu_mlp_smoke.cpp` · `sw/runtime/tests/{test_runtime_unit.cpp,mock_sim_bridge.cpp,mock_pv_worker.py}`
 - **上游冻结真源**：[硬件 SSOT 配置说明](../../../arch/configs/README.md) · [64-bit ISA v1.0 规范](../../../arch/specs/npu_isa_v1.md) · [项目管理与 HW→SW 耦合矩阵（表 2-2）](../../../docs/project_plan.md) · [软件与编译器总设计（第三章）](../../../docs/software_design_master.md) · [FPGA 仿真与上板指南](../../../docs/fpga_bringup.md)
 - **关联模块详设**：[3.2 编译器总体架构](../../compiler/docs/3.2_compiler_overview_lld.md) · [3.2c 代码生成与 `.npub` 封装](../../compiler/docs/3.2c_codegen_npub_lld.md) · [2.3 KV260 物理实现与上板](../../../fpga/kv260/kv260_bringup_lld.md) · [全栈测试与验证总设计](../../../docs/test_design_master.md)
 
@@ -676,7 +676,7 @@ if (ops->arm_irq) ops->arm_irq(priv)                   // UIO: write(uio_fd, &1,
 ops->write_barrier(priv); mmio_w32(CORE0_DOORBELL, 1u) // ARM64 dsb sy 屏障后按响门铃点火
 wait_rc = ops->wait_irq(priv, eff_timeout_ms)          // UIO: 单调时钟 EINTR 安全 poll; Sim: step_until_irq
 irq_st  = snapshot_crash_dump_and_pmu(out_res)         // Step 1: 软复位前先转储 fault_pc / irq_st / PMU
-if (irq_st != 0) mmio_w32(CSU_IRQ_STATUS, irq_st)      // Step 2: 唯一所有权精确 RW1C 清灯
+if (irq_st != 0) { mmio_w32(CSU_IRQ_STATUS, irq_st); ops->write_barrier(priv) } // Step 2: 唯一所有权精确 RW1C 清灯 + dsb sy
 if (wait_rc == NPU_ERR_TIMEOUT || (irq_st & 0x7Eu) != 0u) {
     csu_helper_soft_reset(ops, priv, job->core_mask)   // Step 3-4: 软复位 -> 等 AXI 排空回 IDLE -> 重配 0x7F
     return (wait_rc == NPU_ERR_TIMEOUT || irq_st == 0x40u) ? NPU_ERR_TIMEOUT : NPU_ERR_HW_FAULT
@@ -784,10 +784,10 @@ if (wait_rc == NPU_ERR_TIMEOUT || (irq_st & 0x7Eu) != 0u) {
 | :--- | :--- | :--- | :--- |
 | **`UT-RT-01`** | `npu_crc32.c` | 空串、标准向量 `"123456789"`（`0xCBF43926`），以及与 Python `pack_npub` 真实生成 `.npub` 的双 CRC-32 交叉校验 | 100% 逐比特一致 |
 | **`UT-RT-02`** | `npub_loader.c` | 空指针、`<128B` 截断、载荷截断重算 CRC、坏魔数、篡改 Header/Payload 1 bit、未 64B 对齐、`uint64` `off+sz` 溢出回绕、非 8B 指令长、`isa_major` 与 `W4A8` 能力失配 | 100% 精确返回 `INVALID_ARG(-1)` 或 `CAP_MISMATCH(-3)`，零崩溃 |
-| **`UT-RT-03`** | `csu_mmio_helper.c` | `> 4 GiB` 48-bit 高位物理地址（`0x0001_2345_6780`）LO/HI 拆分、门铃前 `arm_irq + write_barrier` 保序、越过 `2^48` 拒收、单一 `RW1C` 写回审计 | 寄存器序列与位域 100% 精确 |
+| **`UT-RT-03`** | `csu_mmio_helper.c` | `> 4 GiB` 48-bit 高位物理地址（`0x0001_2345_6780`）LO/HI 拆分、门铃前 `arm_irq + write_barrier` 与清灯后 `write_barrier` 保序、越过 `2^48` 拒收、单一 `RW1C` 写回审计 | 寄存器序列与位域 100% 精确 |
 | **`UT-RT-04`** | `csu_mmio_helper.c` | 全 6 类硬件故障位（`b1..b6`）、宿主超时、越界 4KB 保护页 `AXI_DECERR` 注入；验证先转储现场再 `RESET_DRAIN -> IDLE` 轮询与 `CSU_IRQ_ENABLE=0x7F` 自动重配后立即恢复正常任务 | `b1..b5 -> -4`，`b6/超时 -> -5`；恢复任务 `NPU_OK` |
 | **`UT-RT-05`** | `sim_backend.cpp` | `strict_cache=1` 全路径：漏刷 `cmd_buf` `CLEAN` 触发 `ILLEGAL_INSN`、漏刷 `in_buf` `CLEAN` 读到 `0xA5`、漏刷 `out_buf` `INVALIDATE` 滞留脏哨兵 `0xCD`、`npu_session_run` 自动同步通过 | 100% 抓获两类漏刷 Cache 缺陷 |
-| **`UT-RT-06`** | `npu_runtime.c` | `npu_kv_bind_table` 外部 KV 池换绑与防误释放；连续 100 步递增 `seq_pos = 0..99` 注入 `EXT_BASE_3` 64B 槽并实测单步平均宿主延迟 | `seq_pos` 全程精确且平均耗时 **`< 5.0 us`** |
+| **`UT-RT-06`** | `npu_runtime.c` | `npu_kv_bind_table` 外部 KV 池换绑与防误释放；连续 100 步递增 `seq_pos = 0..99` 注入 `EXT_BASE_3` 64B 槽并实测单步平均宿主延迟；`seq_pos >= max_seq_len` 越界拦截 | `seq_pos` 全程精确、越界返 `-1` 且平均耗时 **`< 5.0 us`** |
 | **`UT-RT-07`** | `pv_backend.c` & 多态虚表 | 三套 `npu_hal_ops_t` 8 槽完整性；`PVBackend` 真实子进程 `<II` 管道 IPC + 共享 `mmap` 与 `SimBackend(K0=8/2)` 同进程对拍及软复位恢复 | 双端输出与故障码 100% 一致，零僵尸进程 |
 | **`UT-RT-08`** | `linux_uio_backend.c` | 可移植 `npu_cma_pool_t` First-Fit 分配器（48-bit 基址对齐跳跃、空洞碎片复用、满池 `NO_MEM`、重复释放防呆）及非 Linux 宿主安全桩 | 零重叠、零越界、OOM 精确返回 `-2` |
 | **`UT-RT-09`** | 全生命周期内存安全 | `npu_model_load` 中途第 `k` 段故意注入 `alloc_dma / sync_cache` 失败验证逆序全回滚；全公开 API 传入 `NULL` 与非法枚举防崩溃压测 | 0 内存/DMA 句柄泄漏，析构传 `NULL` 安全空返回 |

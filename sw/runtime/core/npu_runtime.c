@@ -1,4 +1,8 @@
-/* sw/runtime/core/npu_runtime.c — Host Runtime C API (Frozen sw/runtime/include/npu_hal.h) */
+/* sw/runtime/core/npu_runtime.c — Host Runtime C API (Frozen sw/runtime/include/npu_hal.h)
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
+ * Sections: §1.1, §1.3, §1.5, §2.4, §3.4, §4.3, §5.3, §5.5
+ * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/include/npu_isa_v1.h
+ */
 #include "npu_hal.h"
 #include "npub_loader.h"
 #include "../hal/npu_hal_internal.h"
@@ -319,13 +323,21 @@ npu_status_t npu_session_run(npu_model_t *model, const npu_dma_buf_t *input_buf,
 
     pthread_mutex_lock(&ctx->submit_lock);
 
+    npu_status_t rc = NPU_OK;
+
+    /* Guard bound KV-Cache seq_pos against max_seq_len (p1_runtime_hal_lld.md §5.3) */
+    if (model->kv_max_seq_len > 0u && seq_pos >= model->kv_max_seq_len) {
+        rc = NPU_ERR_INVALID_ARG;
+        goto unlock;
+    }
+
     /* 1. Update 64B-aligned EXT_BASE_3 Runtime Control Slot (<5 us fast path) */
     npu_ctrl_slot_t *slot = (npu_ctrl_slot_t *)model->ctrl_slot_buf.cpu_vaddr;
     slot->seq_pos = seq_pos;
     slot->max_seq_len = model->kv_max_seq_len;
     slot->kv_page_tbl_paddr = 0ULL;
 
-    npu_status_t rc = ops->sync_cache(hctx, &model->ctrl_slot_buf, NPU_CACHE_CLEAN);
+    rc = ops->sync_cache(hctx, &model->ctrl_slot_buf, NPU_CACHE_CLEAN);
     if (rc != NPU_OK) {
         goto unlock;
     }

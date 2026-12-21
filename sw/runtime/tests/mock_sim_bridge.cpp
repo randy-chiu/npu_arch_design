@@ -1,4 +1,7 @@
 /* sw/runtime/tests/mock_sim_bridge.cpp — Behavioral Mock of npu_sim_bridge.h for Wave 2A Self-Tests
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
+ * Sections: §2.4, §5.3, §5.4, §6.3
+ * Contracts: sw/runtime/hal/npu_sim_bridge.h, sw/runtime/include/npu_isa_v1.h
  * Simulates Global CSU MMIO registers, 48-bit DMA callbacks, RESET_DRAIN -> RUN -> IDLE FSM,
  * PMU counters, fault injection, and timeout behavior.
  */

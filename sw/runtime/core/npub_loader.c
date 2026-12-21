@@ -1,4 +1,8 @@
-/* sw/runtime/core/npub_loader.c — Frozen 128B .npub Parser & Integrity Validator */
+/* sw/runtime/core/npub_loader.c — Frozen 128B .npub Parser & Integrity Validator
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
+ * Sections: §3.1, §3.3, §3.4, §6.3
+ * Contracts: sw/compiler/ir/npub_format.py, sw/runtime/include/npu_hal.h
+ */
 #include "npub_loader.h"
 #include "npu_crc32.h"
 

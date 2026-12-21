@@ -1,4 +1,7 @@
 /* sw/runtime/hal/pv_backend.c — Polymorphic PVBackend (Persistent Python Worker + POSIX mmap)
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
+ * Sections: §2.3, §2.4, §4.3
+ * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/hal/npu_pv_ipc.h
  * Implements frozen npu_hal_ops_t (sw/runtime/include/npu_hal.h) and Red-Team P0-1 IPC spec.
  * Compiles and runs natively on both macOS (AppleClang) and KV260 ARM64 Linux (gcc/clang).
  */

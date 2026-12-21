@@ -1,4 +1,7 @@
 /* sw/runtime/hal/npu_pv_ipc.h — Canonical PVBackend <-> pv_worker.py IPC Contract (P0-1 Locked)
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
+ * Sections: §2.4
+ * Contracts: sw/runtime/include/npu_hal.h
  * Wire framing: Little-Endian <II [msg_type, payload_len]; responses set (msg_type | 0x80000000u).
  */
 #ifndef NPU_PV_IPC_H
