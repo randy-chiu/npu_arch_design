@@ -1,4 +1,9 @@
-"""Boundary, non-aligned tail, extreme-value, and RNE tie stress vector factory (4.2 Kernel QA)."""
+"""Boundary, non-aligned tail, extreme-value, and RNE tie stress vector factory (4.2 Kernel QA).
+
+Design-Doc: verif/docs/4.2_kernel_qa_lld.md
+Sections: §1.3, §3.1, §3.3
+Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc
+"""
 from __future__ import annotations
 
 import random

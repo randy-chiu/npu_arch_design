@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""4.2 Kernel QA: Dual-track cross-check (PV == Independent FP64/Fraction == SimBackend K0=8/K0=2)."""
+"""4.2 Kernel QA: Dual-track cross-check (PV == Independent FP64/Fraction == SimBackend K0=8/K0=2).
+
+Design-Doc: verif/docs/4.2_kernel_qa_lld.md
+Sections: §1.1, §1.3, §2.4, §3.3, §4.3, §4.5
+Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc
+"""
 from __future__ import annotations
 
 import math
@@ -7,6 +12,7 @@ import pathlib
 import random
 import struct
 import sys
+import tempfile
 import unittest
 from typing import Any, Dict, List, Set, Tuple
 
@@ -199,7 +205,7 @@ def _execute_gemm_kernel_case(
     """Emit REAL sw/kernels gemm_int8 and cross-check Blind FP64 == PV == Sim(K0=8) == Sim(K0=2)."""
     from sw.compiler.backend.codegen import assemble_ops
     from sw.compiler.backend.weight_packer import pack_fractal_weight_int8
-    from sw.compiler.ir.schedule_ir import L1Slice, TileSpec
+    from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec
     from sw.kernels.base import halt_op
     from sw.kernels.registry import emit_kernel
     from verif.core_isg.npu_isg import IsgTestCase
@@ -338,9 +344,11 @@ def _execute_gemm_kernel_case(
                 "clamp_max": c.clamp_max,
                 "clamp_min": c.clamp_min,
             },
-            "a_in_l1": False,
-            "out_to_ddr": True,
         },
+        tensor_bindings=(
+            TensorBinding(name="a", loc="DDR", addr=0, already_loaded=False, bank_group=0),
+            TensorBinding(name="out", loc="DDR", addr=0, keep_in_l1=False, bank_group=2),
+        ),
     )
 
     ops = emit_kernel(spec) + [halt_op()]
@@ -826,6 +834,559 @@ class TestKernelQa(unittest.TestCase):
         self.assertTrue(all(sc["extremes_hit"].values()))
         self.assertEqual(sc["acc_banks_hit"], [0, 1])
         self.assertEqual(sc["vec_ops_rtl_hit"], ["bias_add_int8", "relu_int8", "residual_add_int8"])
+
+    def test_op_family_5_contracts_tactic_pool_and_cost_cache(self) -> None:
+        """4.2 Mechanism QA: 5-item OpFamily contracts, Tier-1/2 TacticPool & TacticCostCache override."""
+        from sw.compiler.ir.npu_sku_params import SKUS
+        from sw.kernels.base import TACTIC_POOL, TacticEnv
+        from sw.kernels.registry import get_op_family, list_supported_kernels, query_op_tactics
+        from sw.kernels.tactic_cost_cache import CalibratedTacticCost, TacticCostCache
+
+        expected_ops = ("bias_add_int8", "gemm_int8", "relu_int8", "residual_add_int8")
+        self.assertEqual(list_supported_kernels(), expected_ops)
+
+        sku_params = SKUS["GEN1_4T"]
+        for op_kind in expected_ops:
+            with self.subTest(op_kind=op_kind):
+                fam = get_op_family(op_kind)
+                trait = fam.get_trait()
+                layout = fam.layout_dtype()
+                fusion = fam.fusion_sharding()
+                res = fam.resources(32, 32, 32, k_chunks=2, bias_en=(op_kind in ("gemm_int8", "bias_add_int8")))
+
+                self.assertEqual(trait.op_kind, op_kind)
+                self.assertEqual(trait.uses_acc, op_kind == "gemm_int8")
+                self.assertTrue(trait.cascadable_in and trait.cascadable_out)
+                self.assertIn(("INT8", "INT8", "INT8"), layout.supported_dtypes)
+                self.assertEqual(layout.has_weight_packer, op_kind == "gemm_int8")
+                self.assertEqual(res.uses_acc, op_kind == "gemm_int8")
+                self.assertEqual(res.l1_total_lines, sum(res.l1_bg_lines))
+                if op_kind == "gemm_int8":
+                    self.assertGreater(res.acc_bytes, 0)
+                    self.assertEqual(fusion.ppu_epilogue_order, ("Bias", "Requant", "Act", "ResAdd"))
+                    packed = fam.pack_weights(
+                        [1] * (16 * 16), k_total=16, n_total=16, k_tile=16, n_tile=16, k_chunks=1, n_chunks=1
+                    )
+                    self.assertEqual(len(packed), 256)
+                else:
+                    self.assertEqual(res.acc_bytes, 0)
+                    self.assertEqual(res.acc_banks, 0)
+                    self.assertIn("DP_M", fusion.supported_sharding_modes)
+
+                env_cascade = TacticEnv(
+                    sku_name="GEN1_4T",
+                    sku_params=sku_params,
+                    m_total=32,
+                    k_total=64,
+                    n_total=32,
+                    cascade_in_l1=True,
+                    cascade_out_l1=True,
+                )
+                props = query_op_tactics(op_kind, env_cascade)
+                self.assertGreaterEqual(len(props), 1)
+                self.assertTrue(any(p.tier == 1 for p in props))
+                self.assertTrue(any(p.tier == 2 for p in props))
+                if op_kind != "gemm_int8":
+                    t2 = [p for p in props if p.tier == 2]
+                    self.assertTrue(
+                        any(
+                            any(tb.name == "a" and tb.already_loaded for tb in p.expected_bindings)
+                            and any(tb.name == "out" and tb.keep_in_l1 for tb in p.expected_bindings)
+                            for p in t2
+                        )
+                    )
+
+        # Verify TacticCostCache overrides analytical cycle estimates and round-trips cleanly via JSON.
+        env_gemm = TacticEnv(sku_name="GEN1_4T", sku_params=sku_params, m_total=32, k_total=64, n_total=32)
+        baseline = query_op_tactics("gemm_int8", env_gemm)
+        self.assertGreaterEqual(len(baseline), 2)
+        self.assertTrue(all(p.pipe_cycles.cost_source == "analytical" for p in baseline))
+        target_prop = baseline[-1]  # Pick the worst-ranked analytical tactic and override its CA cycles.
+
+        cache = TacticCostCache()
+        cache.put(
+            CalibratedTacticCost(
+                sku_name="GEN1_4T",
+                op_kind="gemm_int8",
+                tactic_id=target_prop.tactic_id,
+                shape_key=env_gemm.shape_key,
+                ca_cycles=77,
+                est_mfu=0.88,
+                pct_of_roofline=91.5,
+                bottleneck="COMPUTE_BOUND",
+            )
+        )
+        with tempfile.TemporaryDirectory() as td:
+            cache_path = pathlib.Path(td) / "tactic_cache.json"
+            cache.save(cache_path)
+            reloaded = TacticCostCache.load(cache_path)
+
+        overridden = query_op_tactics("gemm_int8", env_gemm, cost_cache=reloaded)
+        self.assertEqual(overridden[0].tactic_id, target_prop.tactic_id)
+        self.assertEqual(overridden[0].pipe_cycles.total_cycles, 77)
+        self.assertEqual(overridden[0].pipe_cycles.cost_source, "ca_cache")
+        self.assertAlmostEqual(overridden[0].est_mfu, 0.88, places=6)
+        self.assertTrue(any(p.pipe_cycles.cost_source == "analytical" for p in overridden[1:]))
+
+        # Verify zero-intrusion Tier-2 registration & clean unregistration on global TACTIC_POOL.
+        plugin_id = "tier2_qa_synthetic_probe"
+        try:
+            TACTIC_POOL.register_fn("relu_int8", plugin_id, lambda _e, _c: [], tier=2)
+            self.assertIn(plugin_id, TACTIC_POOL.list_tactics("relu_int8"))
+        finally:
+            TACTIC_POOL.unregister("relu_int8", plugin_id)
+        self.assertNotIn(plugin_id, TACTIC_POOL.list_tactics("relu_int8"))
+
+    def test_tensor_binding_l1_cascade_gemm_and_vec_pv_vs_fp64(self) -> None:
+        """4.2 Mechanism QA: Pure TensorBinding(already_loaded=True, keep_in_l1=True) GEMM+VEC cascade == FP64 0-ULP."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.backend.weight_packer import pack_fractal_weight_int8
+        from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import (
+            cfg_seti,
+            halt_op,
+            pack_csr_tma_ld_attr,
+            pack_csr_tma_shape,
+            pack_csr_tma_stride,
+            set_event,
+            tma_load_2d_lit,
+            wait_event,
+        )
+        from sw.kernels.registry import emit_kernel_ops
+
+        isa = IsaSpec.load_default()
+        pv = PVModel()
+        rng = random.Random(20261221)
+
+        m, k, n = 13, 32, 25
+        m_tile, k_tile, n_tile = 16, 32, 32
+        a_mat = [[rng.randint(-80, 80) for _ in range(k)] for _ in range(m)]
+        b_mat = [[rng.randint(-80, 80) for _ in range(n)] for _ in range(k)]
+        bias_gemm = [rng.randint(-1500, 1500) for _ in range(n)]
+        bias_vec = [rng.randint(-30, 30) for _ in range(n)]
+        res_vec = [[rng.randint(-40, 40) for _ in range(n)] for _ in range(m)]
+        relu_zp = -4
+
+        w_flat = [b_mat[ki][nj] for ki in range(k) for nj in range(n)]
+        w_packed = pack_fractal_weight_int8(w_flat, k, n, k_tile=k_tile, n_tile=n_tile, k_chunks=1, n_chunks=1)
+        off_bias_g = (len(w_packed) + 63) & ~63
+        bias_g_bytes = b"".join(struct.pack("<i", v) for v in (bias_gemm + [0] * (n_tile - n)))
+        off_bias_v = (off_bias_g + len(bias_g_bytes) + 63) & ~63
+        bias_v_bytes = bytes(v & 0xFF for v in bias_vec)
+        off_res_v = (off_bias_v + len(bias_v_bytes) + 63) & ~63
+        res_v_bytes = bytes(v & 0xFF for row in res_vec for v in row)
+        wgt_blob = bytearray(off_res_v + len(res_v_bytes) + 64)
+        wgt_blob[0 : len(w_packed)] = w_packed
+        wgt_blob[off_bias_g : off_bias_g + len(bias_g_bytes)] = bias_g_bytes
+        wgt_blob[off_bias_v : off_bias_v + len(bias_v_bytes)] = bias_v_bytes
+        wgt_blob[off_res_v : off_res_v + len(res_v_bytes)] = res_v_bytes
+        a_bytes = bytes(v & 0xFF for row in a_mat for v in row)
+
+        # Pure TensorBinding residency (ZERO legacy *_in_l1 / out_to_ddr keys in extra):
+        # Preload A -> L1(BG0) -> gemm_int8(a.already_loaded=True, out.keep_in_l1=True -> BG2)
+        # -> bias_add_int8(a.already_loaded=True @ BG2, out.keep_in_l1=True -> BG0)
+        # -> relu_int8(a.already_loaded=True @ BG0, out.keep_in_l1=True -> BG2)
+        # -> residual_add_int8(a.already_loaded=True @ BG2, out.keep_in_l1=False -> DDR).
+        a_lines = m_tile * math.ceil(k_tile / 32)
+        b_lines = (k_tile // 8) * (n_tile // 16) * 4
+        out_lines = m_tile * math.ceil(n_tile / 32)
+        v_stride = math.ceil(n / 32)
+        v_lines = m * v_stride
+
+        preload_a_ops = [
+            cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT8), "Preload A attr"),
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(m, k, 0), "Preload A shape"),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(k, math.ceil(k_tile / 32)), "Preload A stride"),
+            tma_load_2d_lit(4, 0x0000, 0, zero_pad_en=1, comment="Preload A to L1 BG0"),
+            set_event(PipeId.TMA_LD, 1 << 7, "Preload A done"),
+            wait_event(PipeId.MXU, 1 << 7, consume=1, comment="MXU wait preloaded A"),
+        ]
+
+        gemm_spec = TileSpec(
+            op_kind="gemm_int8",
+            m_tile=m_tile,
+            n_tile=n_tile,
+            k_tile=k_tile,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={
+                "a": L1Slice(0x0000, a_lines, bank_group=0),
+                "b": L1Slice(0x0800, b_lines, bank_group=1),
+                "out": L1Slice(0x1000, out_lines, bank_group=2),
+                "bias": L1Slice(0x1800, 2 * (n_tile // 16), bank_group=3),
+            },
+            acc_bank_id=0,
+            ext_base_ids={"b": 0, "bias": 0},  # Intentionally omit 'a' and 'out' DDR bases!
+            bias_en=True,
+            extra={
+                "m_valid": m,
+                "n_valid": n,
+                "k_last_valid": k,
+                "ext_offsets": {"b": 0, "bias": off_bias_g},
+                "quant_cfg": {"scale_is_fp16": 0, "gran": 0, "shift_amt": 13, "scale_or_l1": 320, "zp_or_l1": 0},
+                "postop_cfg": {"res_add_en": 0, "round_mode": 0, "act_type": 0, "clamp_max": 127, "clamp_min": -128},
+            },
+            tensor_bindings=(
+                TensorBinding(name="a", loc="L1", addr=0x0000, already_loaded=True, bank_group=0),
+                TensorBinding(name="b", loc="DDR", addr=0, already_loaded=False, bank_group=1),
+                TensorBinding(name="bias", loc="DDR", addr=off_bias_g, already_loaded=False, bank_group=3),
+                TensorBinding(name="out", loc="L1", addr=0x1000, keep_in_l1=True, bank_group=2),
+            ),
+        )
+        gemm_ops = emit_kernel_ops(gemm_spec)
+        self.assertEqual([op for op in gemm_ops if op.mnemonic == "TMA_STORE_2D"], [])
+        self.assertEqual(len([op for op in gemm_ops if op.mnemonic == "TMA_LOAD_2D"]), 2)  # Only B and Bias
+
+        # Bridge PPU -> VEC for L1-resident GEMM output
+        bridge_ppu_to_vec = [
+            set_event(PipeId.PPU, 1 << 8, "GEMM PPU L1 ready"),
+            wait_event(PipeId.VEC, 1 << 8, consume=1, comment="VEC wait GEMM L1"),
+        ]
+
+        bias_spec = TileSpec(
+            op_kind="bias_add_int8",
+            m_tile=16,
+            n_tile=n_tile,
+            k_tile=8,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={
+                "a": L1Slice(0x1000, v_lines, bank_group=2),
+                "bias": L1Slice(0x1880, v_stride, bank_group=3),
+                "out": L1Slice(0x0080, v_lines, bank_group=0),
+            },
+            acc_bank_id=0,
+            ext_base_ids={"bias": 0},  # Omit 'a' and 'out' DDR bases
+            agu_slots=(0, 1),
+            extra={"m_valid": m, "n_valid": n, "ext_offsets": {"bias": off_bias_v}},
+            tensor_bindings=(
+                TensorBinding(name="a", loc="L1", addr=0x1000, already_loaded=True, bank_group=2),
+                TensorBinding(name="bias", loc="DDR", addr=off_bias_v, already_loaded=False, bank_group=3),
+                TensorBinding(name="out", loc="L1", addr=0x0080, keep_in_l1=True, bank_group=0),
+            ),
+        )
+        bias_ops = emit_kernel_ops(bias_spec)
+        self.assertEqual([op for op in bias_ops if op.mnemonic == "TMA_STORE_2D"], [])
+        self.assertEqual(len([op for op in bias_ops if op.mnemonic == "TMA_LOAD_2D"]), 1)  # Only Bias
+
+        relu_spec = TileSpec(
+            op_kind="relu_int8",
+            m_tile=16,
+            n_tile=n_tile,
+            k_tile=8,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={
+                "a": L1Slice(0x0080, v_lines, bank_group=0),
+                "out": L1Slice(0x1000, v_lines, bank_group=2),
+            },
+            acc_bank_id=0,
+            ext_base_ids={},  # Pure L1-to-L1 VEC op needs ZERO DDR bases!
+            extra={"m_valid": m, "n_valid": n, "relu_zp": relu_zp},
+            tensor_bindings=(
+                TensorBinding(name="a", loc="L1", addr=0x0080, already_loaded=True, bank_group=0),
+                TensorBinding(name="out", loc="L1", addr=0x1000, keep_in_l1=True, bank_group=2),
+            ),
+        )
+        relu_ops = emit_kernel_ops(relu_spec)
+        self.assertEqual([op for op in relu_ops if op.mnemonic == "TMA_LOAD_2D"], [])
+        self.assertEqual([op for op in relu_ops if op.mnemonic == "TMA_STORE_2D"], [])
+
+        res_spec = TileSpec(
+            op_kind="residual_add_int8",
+            m_tile=16,
+            n_tile=n_tile,
+            k_tile=8,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={
+                "a": L1Slice(0x1000, v_lines, bank_group=2),
+                "res": L1Slice(0x1900, v_lines, bank_group=3),
+                "out": L1Slice(0x0080, v_lines, bank_group=0),
+            },
+            acc_bank_id=0,
+            ext_base_ids={"res": 0, "out": 5},
+            extra={"m_valid": m, "n_valid": n, "ext_offsets": {"res": off_res_v, "out": 0}},
+            tensor_bindings=(
+                TensorBinding(name="a", loc="L1", addr=0x1000, already_loaded=True, bank_group=2),
+                TensorBinding(name="res", loc="DDR", addr=off_res_v, already_loaded=False, bank_group=3),
+                TensorBinding(name="out", loc="DDR", addr=0, keep_in_l1=False, bank_group=0),
+            ),
+        )
+        res_ops = emit_kernel_ops(res_spec)
+        self.assertEqual(len([op for op in res_ops if op.mnemonic == "TMA_LOAD_2D"]), 1)  # Only Res
+        self.assertEqual(len([op for op in res_ops if op.mnemonic == "TMA_STORE_2D"]), 1)
+
+        full_ops = preload_a_ops + gemm_ops + bridge_ppu_to_vec + bias_ops + relu_ops + res_ops + [halt_op()]
+        cmd_bytes = assemble_ops(full_ops, isa, iter1_p1_only=True).to_bytes()
+
+        base = 0x0001_0000_0000
+        cmd_p, bw, binp, bout = base, base + 0x10_0000, base + 0x20_0000, base + 0x30_0000
+        out_len = m * n
+        ddr = PvMemoryModel()
+        ddr.write_bytes(cmd_p, cmd_bytes)
+        ddr.write_bytes(bw, bytes(wgt_blob))
+        ddr.write_bytes(binp, a_bytes)
+        ddr.write_bytes(bout, bytes([0xDE] * (out_len + 64)))
+
+        pv_res = pv.run_job(ddr, cmd_p, len(cmd_bytes), [bw, 0, 0, 0, binp, bout, 0, 0])
+        self.assertEqual(pv_res.status, NPU_OK)
+        self.assertEqual(ddr.read_bytes(bout + out_len, 64), bytes([0xDE] * 64))
+
+        ref_g = ref_gemm_int8_fp64(a_mat, b_mat, bias_gemm, [320], 13, [0], "RNE", "NONE")
+        ref_b = ref_bias_add_int8(ref_g, bias_vec, sat_en=True)
+        ref_r = ref_relu_int8(ref_b, zp=relu_zp)
+        ref_final = ref_residual_add_int8(ref_r, res_vec, sat_en=True)
+        exp_bytes = bytes(v & 0xFF for row in ref_final for v in row)
+        self.assertEqual(ddr.read_bytes(bout, out_len), exp_bytes)
+
+    def test_large_non_acc_vec_ops_exceeding_16kb_acc_pv_vs_fp64(self) -> None:
+        """4.2 Mechanism QA: Non-GEMM VEC ops >16 KB ACC capacity pass TileSpec.validate() & PV == FP64 0-ULP."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.ir.schedule_ir import ACC_BANK_BYTES, L1Slice, TileSpec
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import halt_op
+        from sw.kernels.registry import emit_kernel
+
+        isa = IsaSpec.load_default()
+        pv = PVModel()
+        rng = random.Random(202616384)
+
+        # Output INT8 bytes = 129 * 160 = 20,640 B > 16,384 B (ACC_BANK_BYTES);
+        # hypothetical INT32 ACC footprint = 144 * 160 * 4 = 92,160 B >> 16 KB.
+        vm, vn = 129, 160
+        m_tile, n_tile = 144, 160
+        self.assertGreater(vm * vn, ACC_BANK_BYTES)
+
+        x_v = [[rng.randint(-128, 127) for _ in range(vn)] for _ in range(vm)]
+        b_v = [rng.randint(-128, 127) for _ in range(vn)]
+        r_v = [[rng.randint(-128, 127) for _ in range(vn)] for _ in range(vm)]
+        relu_zp = -3
+
+        x_vb = bytes(v & 0xFF for row in x_v for v in row)
+        b_vb = bytes(v & 0xFF for v in b_v)
+        r_vb = bytes(v & 0xFF for row in r_v for v in row)
+        r_stride = math.ceil(vn / 32)  # 5 lines/row
+        v_lines = vm * r_stride        # 645 lines (20.64 KB per buffer, fits in 256 KB L1)
+
+        cases = [
+            (
+                "large_relu_int8",
+                TileSpec(
+                    op_kind="relu_int8",
+                    m_tile=m_tile,
+                    n_tile=n_tile,
+                    k_tile=8,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, v_lines, bank_group=0),
+                        "out": L1Slice(0x1000, v_lines, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"a": 4, "out": 5},
+                    extra={"m_valid": vm, "n_valid": vn, "relu_zp": relu_zp, "ext_offsets": {"a": 0, "out": 0}},
+                ),
+                b"",
+                ref_relu_int8(x_v, zp=relu_zp),
+            ),
+            (
+                "large_bias_add_int8",
+                TileSpec(
+                    op_kind="bias_add_int8",
+                    m_tile=m_tile,
+                    n_tile=n_tile,
+                    k_tile=8,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, v_lines, bank_group=0),
+                        "bias": L1Slice(0x1800, r_stride, bank_group=3),
+                        "out": L1Slice(0x1000, v_lines, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"a": 4, "bias": 0, "out": 5},
+                    agu_slots=(0, 1),
+                    extra={"m_valid": vm, "n_valid": vn, "ext_offsets": {"a": 0, "bias": 0, "out": 0}},
+                ),
+                b_vb,
+                ref_bias_add_int8(x_v, b_v, sat_en=True),
+            ),
+            (
+                "large_residual_add_int8",
+                TileSpec(
+                    op_kind="residual_add_int8",
+                    m_tile=m_tile,
+                    n_tile=n_tile,
+                    k_tile=8,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, v_lines, bank_group=0),
+                        "res": L1Slice(0x1800, v_lines, bank_group=3),
+                        "out": L1Slice(0x1000, v_lines, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"a": 4, "res": 0, "out": 5},
+                    extra={"m_valid": vm, "n_valid": vn, "ext_offsets": {"a": 0, "res": 0, "out": 0}},
+                ),
+                r_vb,
+                ref_residual_add_int8(x_v, r_v, sat_en=True),
+            ),
+        ]
+
+        base = 0x0001_0000_0000
+        cmd_p, bw, binp, bout = base, base + 0x10_0000, base + 0x20_0000, base + 0x30_0000
+        bases = [bw, 0, 0, 0, binp, bout, 0, 0]
+        for cname, spec, b0_data, ref_mat in cases:
+            with self.subTest(case=cname):
+                self.assertFalse(spec.uses_acc())
+                spec.validate()  # Must NOT reject non-ACC VEC tile exceeding 16 KB ACC!
+                ops = emit_kernel(spec) + [halt_op()]
+                cmd = assemble_ops(ops, isa, iter1_p1_only=True).to_bytes()
+                exp_b = bytes(v & 0xFF for row in ref_mat for v in row)
+                out_len = len(exp_b)
+                ddr = PvMemoryModel()
+                ddr.write_bytes(cmd_p, cmd)
+                if b0_data:
+                    ddr.write_bytes(bw, b0_data)
+                ddr.write_bytes(binp, x_vb)
+                ddr.write_bytes(bout, bytes([0xDE] * (out_len + 64)))
+                vr = pv.run_job(ddr, cmd_p, len(cmd), bases)
+                self.assertEqual(vr.status, NPU_OK)
+                self.assertEqual(ddr.read_bytes(bout, out_len), exp_b)
+                self.assertEqual(ddr.read_bytes(bout + out_len, 64), bytes([0xDE] * 64))
+
+    def test_negative_boundaries_invalid_shape_l1_oob_and_acc_oob(self) -> None:
+        """4.2 Mechanism QA: Negative boundary guards reject illegal shapes, L1 OOB/overlap, ACC OOB & bad bindings."""
+        from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec
+        from sw.kernels.base import KernelValidationError
+        from sw.kernels.registry import emit_kernel
+
+        def _base_gemm(**overrides: Any) -> TileSpec:
+            kwargs: Dict[str, Any] = dict(
+                op_kind="gemm_int8",
+                m_tile=16,
+                n_tile=16,
+                k_tile=16,
+                k_chunks=1,
+                act_dtype="INT8",
+                wgt_dtype="INT8",
+                out_dtype="INT8",
+                l1_bufs={
+                    "a": L1Slice(0x0000, 16, bank_group=0),
+                    "b": L1Slice(0x0800, 8, bank_group=1),
+                    "out": L1Slice(0x1000, 16, bank_group=2),
+                },
+                acc_bank_id=0,
+                ext_base_ids={"a": 4, "b": 0, "out": 5},
+                extra={"m_valid": 16, "n_valid": 16, "k_last_valid": 16},
+            )
+            kwargs.update(overrides)
+            return TileSpec(**kwargs)
+
+        # 1. Illegal shapes: non-positive dims, m_valid > m_tile, k_last_valid > k_tile, a_in_l1 with k_chunks > 1
+        for label, bad_spec in (
+            ("m_tile_zero", _base_gemm(m_tile=0)),
+            ("m_valid_gt_tile", _base_gemm(extra={"m_valid": 17, "n_valid": 16, "k_last_valid": 16})),
+            ("k_last_gt_tile", _base_gemm(extra={"m_valid": 16, "n_valid": 16, "k_last_valid": 17})),
+            (
+                "already_loaded_multi_k",
+                _base_gemm(
+                    k_chunks=2,
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, pp_xor=0x10, bank_group=0),
+                        "b": L1Slice(0x0800, 8, pp_xor=0x08, bank_group=1),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    },
+                    tensor_bindings=(TensorBinding(name="a", loc="L1", addr=0x0000, already_loaded=True),),
+                ),
+            ),
+        ):
+            with self.subTest(neg_shape=label):
+                with self.assertRaises(KernelValidationError) as ctx:
+                    emit_kernel(bad_spec)
+                self.assertEqual(ctx.exception.code, "E_KRN_SHAPE_INVALID")
+
+        # 2. L1 capacity OOB, buffer overlap, and non-power-of-two pp_xor
+        for label, bad_l1 in (
+            (
+                "l1_capacity_oob",
+                _base_gemm(
+                    l1_bufs={
+                        "a": L1Slice(8180, 16, bank_group=0),
+                        "b": L1Slice(0x0800, 8, bank_group=1),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    }
+                ),
+            ),
+            (
+                "l1_overlap",
+                _base_gemm(
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 32, bank_group=0),
+                        "b": L1Slice(0x0010, 8, bank_group=0),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    }
+                ),
+            ),
+            (
+                "bad_pp_xor_non_pow2",
+                _base_gemm(
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, pp_xor=3, bank_group=0),
+                        "b": L1Slice(0x0800, 8, bank_group=1),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    }
+                ),
+            ),
+        ):
+            with self.subTest(neg_l1=label):
+                with self.assertRaises(KernelValidationError) as ctx:
+                    emit_kernel(bad_l1)
+                self.assertEqual(ctx.exception.code, "E_KRN_L1_OOB_OR_OVERLAP")
+
+        # 3. ACC bank capacity overflow (>16 KB) & invalid acc_bank_id on GEMM (uses_acc=True)
+        acc_oob_spec = _base_gemm(
+            m_tile=64,
+            n_tile=80,  # 64 * 80 * 4 = 20,480 B > 16,384 B
+            l1_bufs={
+                "a": L1Slice(0x0000, 64, bank_group=0),
+                "b": L1Slice(0x0800, 40, bank_group=1),
+                "out": L1Slice(0x1000, 192, bank_group=2),
+            },
+            extra={"m_valid": 64, "n_valid": 80, "k_last_valid": 16},
+        )
+        self.assertTrue(acc_oob_spec.uses_acc())
+        with self.assertRaises(ValueError):
+            acc_oob_spec.validate()
+        with self.assertRaises(KernelValidationError) as ctx:
+            emit_kernel(acc_oob_spec)
+        self.assertEqual(ctx.exception.code, "E_KRN_ACC_OOB")
+
+        bad_bank_spec = _base_gemm(acc_bank_id=2)
+        with self.assertRaises(KernelValidationError) as ctx:
+            emit_kernel(bad_bank_spec)
+        self.assertEqual(ctx.exception.code, "E_KRN_ACC_OOB")
+
+        # 4. Illegal TensorBinding location
+        with self.assertRaises(ValueError):
+            TensorBinding(name="a", loc="HBM").validate()
 
 
 if __name__ == "__main__":
