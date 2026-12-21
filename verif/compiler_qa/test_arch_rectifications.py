@@ -14,8 +14,9 @@ Verifies:
   7. Multi-branch Diamond / Skip-Connection DAG L1 peak contention, DDR Arena coloring & PVModel 0-ULP
   8. Cross-layer L1 cascading & intra-layer stationary TensorBinding end-to-end verification (arena==0, 0-ULP)
   9. Large-dim pure VEC subgraph (BiasAdd / Relu / ResidualAdd, >16 KB ACC) end-to-end compilation & PVModel 0-ULP
- 10. Illegal shape / L1 OOM / 2-pipe & 3-pipe deadlock boundary counterexamples -> deterministic CompilerError
- 11. Real TacticCostCache injection steering 3.2b plan_tiling / lower_to_schedule_ir selection + PVModel 0-ULP
+ 10. Triple pure VEC L1 cascade (BiasAdd -> Relu -> ResidualAdd, 16x64 & 16x512) loop-exterior sync events & PVModel 0-ULP
+ 11. Illegal shape / L1 OOM / 2-pipe & 3-pipe deadlock boundary counterexamples -> deterministic CompilerError
+ 12. Real TacticCostCache injection steering 3.2b plan_tiling / lower_to_schedule_ir selection + PVModel 0-ULP
 """
 from __future__ import annotations
 
@@ -182,6 +183,25 @@ def _build_pure_vec_relu_res_onnx(m: int, n: int, seed: int) -> Tuple[bytes, Lis
             OnnxNode("Add", ["t_relu", "X"], ["Y"], name="vec_res_add"),
         ],
         initializers=[],
+        inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, n])],
+        outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, n])],
+    )
+    x_f = [rng.uniform(-1.0, 1.0) for _ in range(m * n)]
+    return encode_onnx_model(OnnxModel(graph=g)), x_f
+
+
+def _build_triple_pure_vec_cascade_onnx(m: int, n: int, seed: int) -> Tuple[bytes, List[float]]:
+    """Build a 3-op pure non-ACC VEC L1 cascade ONNX subgraph: BiasAdd -> Relu -> ResidualAdd(with X)."""
+    rng = random.Random(seed)
+    bias = [rng.uniform(-0.2, 0.2) for _ in range(n)]
+    g = OnnxGraph(
+        name=f"triple_pure_vec_cascade_{m}x{n}",
+        nodes=[
+            OnnxNode("Add", ["X", "B"], ["t_bias"], name="vec_bias_add"),
+            OnnxNode("Relu", ["t_bias"], ["t_relu"], name="vec_relu"),
+            OnnxNode("Add", ["t_relu", "X"], ["Y"], name="vec_res_add"),
+        ],
+        initializers=[OnnxTensor("B", [n], ONNX_DTYPE_FLOAT, bias)],
         inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, n])],
         outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, n])],
     )
@@ -466,6 +486,81 @@ class TestArchitectureRectifications(unittest.TestCase):
                 self.assertEqual(guard, b"\xDE" * 64)
 
                 # Independent FP64 cosine sanity check
+                sy = art.graph_ir.tensors["Y"].quant.scale[0]
+                zy = art.graph_ir.tensors["Y"].quant.zero_point[0]
+                got_f = [(v - zy) * sy for v in got_i8]
+                ref_f = [(v - zy) * sy for v in y_ref_i8]
+                self.assertGreaterEqual(cosine_similarity_fp64(got_f, ref_f), 0.9999)
+
+    def test_triple_pure_vec_l1_cascade_loop_exterior_events_end_to_end(self) -> None:
+        """RT-P0-01 regression: 3-op pure VEC L1 cascade BiasAdd -> Relu -> ResidualAdd at (16, 64) and
+        large-dim (16, 512) (>16 KB ACC). Verifies compile_onnx_to_npub and direct schedule_tiles +
+        verify_static_gates pass with 0 errors, all SET_EVENT/WAIT_EVENT are outside LOOP_BEGIN..LOOP_END,
+        and PVModel (>4GB) achieves 0-ULP with intact 64B 0xDE guard tail."""
+        isa = IsaSpec.load_default()
+        cases = [
+            ("triple_vec_16x64", 16, 64, 4322, False),
+            ("triple_vec_16x512", 16, 512, 4323, True),
+        ]
+        for label, m, n, seed, expect_gt_acc in cases:
+            with self.subTest(case=label):
+                onnx_blob, x_f = _build_triple_pure_vec_cascade_onnx(m, n, seed=seed)
+                npub_blob, art = compile_onnx_to_npub(onnx_blob, [{"X": x_f}])
+
+                op_types = [nd.op_type for nd in art.graph_ir.subgraphs[0].nodes]
+                self.assertEqual(op_types, ["BiasAdd", "Relu", "ResidualAdd"])
+                self.assertEqual(art.arena_size, 0)
+                self.assertEqual(art.npub_header.arena_size, 0)
+                self.assertEqual(len(art.schedule_ir.tiles), 3)
+
+                for spec in art.schedule_ir.tiles:
+                    self.assertFalse(spec.uses_acc())
+                    self.assertIs(spec.extra["uses_acc"], False)
+                    spec.validate(l1_max_lines=L1_GEN1_MAX_LINES)
+                    if expect_gt_acc:
+                        self.assertGreater(spec.n_tile, 256)
+                        self.assertGreater(spec.m_tile * spec.n_tile * 4, ACC_BANK_BYTES)
+
+                # Direct schedule_tiles + verify_static_gates check (0 errors)
+                tile_ops = [emit_kernel(tile) for tile in art.schedule_ir.tiles]
+                sched_ops = schedule_tiles(tile_ops, art.schedule_ir.tiles, append_halt=True)
+                verify_static_gates(sched_ops, isa, sku_name="GEN1_4T", iter1_p1_only=True)
+                opt_ops = optimize_csrs(sched_ops, isa)
+                verify_static_gates(opt_ops, isa, sku_name="GEN1_4T", iter1_p1_only=True)
+
+                # Every SET_EVENT / WAIT_EVENT must be placed strictly outside LOOP_BEGIN..LOOP_END
+                for stage_name, ops_seq in (("schedule_tiles", sched_ops), ("optimize_csrs", opt_ops)):
+                    loop_depth = 0
+                    seen_loop = False
+                    seen_event = False
+                    for op in ops_seq:
+                        if op.mnemonic == "LOOP_BEGIN":
+                            loop_depth += 1
+                            seen_loop = True
+                        elif op.mnemonic == "LOOP_END":
+                            self.assertGreater(loop_depth, 0, f"Unmatched LOOP_END in {stage_name}")
+                            loop_depth -= 1
+                        elif op.mnemonic in ("SET_EVENT", "WAIT_EVENT"):
+                            seen_event = True
+                            self.assertEqual(
+                                loop_depth,
+                                0,
+                                f"{stage_name}: {op.mnemonic} must be outside LOOP_BEGIN..LOOP_END "
+                                f"(loop_depth={loop_depth})",
+                            )
+                    self.assertEqual(loop_depth, 0, f"Unclosed HW loop in {stage_name}")
+                    self.assertTrue(seen_loop, f"Expected BiasAdd HW loop in {stage_name}")
+                    self.assertTrue(seen_event, f"Expected cross-tile sync events in {stage_name}")
+
+                # PVModel (>4GB) 0-ULP + 64B 0xDE guard tail + FP64 cosine
+                sx = art.graph_ir.tensors["X"].quant.scale[0]
+                zx = art.graph_ir.tensors["X"].quant.zero_point[0]
+                x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
+                y_ref_i8 = eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"]
+                got_i8, guard = _run_npub_on_pv_gt4gb(npub_blob, x_q, m * n)
+                self.assertEqual(got_i8, y_ref_i8)
+                self.assertEqual(guard, b"\xDE" * 64)
+
                 sy = art.graph_ir.tensors["Y"].quant.scale[0]
                 zy = art.graph_ir.tensors["Y"].quant.zero_point[0]
                 got_f = [(v - zy) * sy for v in got_i8]
