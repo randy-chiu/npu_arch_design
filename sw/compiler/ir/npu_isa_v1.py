@@ -1,5 +1,8 @@
 """AUTO-GENERATED FILE — DO NOT EDIT MANUALLY.
 Source: arch/configs/npu_isa_v1.jsonc (sha256: 8c353a80f6c30c89)
+Design-Doc: arch/specs/npu_isa_v1.md
+Sections: §2.2, §2.3, §3.1, §3.2, §3.3, §3.4, §4
+Contracts: arch/configs/npu_isa_v1.jsonc
 """
 from enum import IntEnum
 from typing import Dict, Tuple

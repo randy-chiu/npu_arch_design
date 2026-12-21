@@ -88,6 +88,8 @@ def audit_svg(path: Path) -> list[str]:
     for idx, (kind, tbox, tlabel) in enumerate(elements):
         if kind != "text":
             continue
+        if re.match(r"^\s*(图\s*\d+[-.]\d+|Fig\.?\s*\d+[-.]\d+)", tlabel, flags=re.IGNORECASE):
+            issues.append(f"[HARDCODED-FIG-NUM] '{tlabel[:36]}' embeds figure number inside SVG (keep figure numbers in Markdown captions only)")
         x1, y1, x2, y2 = tbox
         if x1 < -2 or y1 < -2 or x2 > vb_w + 4 or y2 > vb_h + 4:
             issues.append(f"[OVERFLOW] '{tlabel[:32]}' bbox=({x1:.1f},{y1:.1f},{x2:.1f},{y2:.1f}) exceeds {vb_w:.0f}x{vb_h:.0f}")

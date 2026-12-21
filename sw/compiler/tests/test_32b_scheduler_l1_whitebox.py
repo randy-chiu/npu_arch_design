@@ -238,7 +238,7 @@ class Test32bTilerAndDdrSpillWhitebox(unittest.TestCase):
             plan_tiling(sg, qg.tensors, tiny_sku)
         self.assertEqual(c_oom.exception.code, "E_SCH_L1_OOM")
 
-        # Wide VEC tile respects ACC 16KB cap (ceil(m_t/16)*ceil(n_t/16) <= 16)
+        # Pure VEC op bypasses ACC SRAM: tile up to single-BG L1 capacity (48x304 fits easily in 64 KB BG)
         vec_sg = Subgraph(
             "sg_vec", "NPU", ["X"], ["Y"],
             [OpNode("r", "Relu", ("X",), ("Y",))],
@@ -248,8 +248,8 @@ class Test32bTilerAndDdrSpillWhitebox(unittest.TestCase):
             "Y": TensorDesc("Y", (40, 300), "INT8", quant=QuantParam("per_tensor", (0.1,), (0,))),
         }
         v_plans = plan_tiling(vec_sg, vec_tensors, self.sku_4t)
-        self.assertEqual((v_plans[0].m_tile, v_plans[0].n_tile), (16, 256))
-        self.assertEqual((v_plans[0].m_chunks, v_plans[0].n_chunks), (3, 2))
+        self.assertEqual((v_plans[0].m_tile, v_plans[0].n_tile), (48, 304))
+        self.assertEqual((v_plans[0].m_chunks, v_plans[0].n_chunks), (1, 1))
 
 
 class Test32bWeightPackerWhitebox(unittest.TestCase):

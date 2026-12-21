@@ -1,21 +1,21 @@
-# Gen-1 4T NPU（`PHYS_K0 = 8`）Yosys 0.71 满血 PPA 综合与 `ltp` 组合逻辑深度实测报告
+# Gen-1 4T NPU（`PHYS_K0 = 8`）Yosys 0.71 完整配置 PPA 综合与 `ltp` 组合逻辑深度实测报告
 
 > **报告归属与物理基线口径**：芯片团队 `2.2` SoC 集成 & ASIC PPA 综合工程师  
 > **综合工具与环境**：`Yosys 0.71+post`（macOS Apple Silicon 离线门禁）· `Verilator 5.054` 静态 Lint  
-> **目标物理基线**：Gen-1 4T 单核全满血规格（`PHYS_K0 = 8`, `16 × 8 × 16 = 2,048` INT8 MAC, `L1_KB = 256`, `AXI_DATA_W = 256`, `1.0 GHz` 目标频点, `12nm / 28nm` CMOS 标准单元等效 NAND2 `kGE` 折算口径：`1 DFF ≈ 5.5 GE`、工艺库 `FA1D/AOI/OAI` 压缩后组合逻辑约 `0.40×–0.50×` 通用 `techmap` 原语；不含 Foundry SRAM 实体面积、时钟树 CTS 与寄生布线延迟）  
+> **目标物理基线**：Gen-1 4T 单核全完整配置规格（`PHYS_K0 = 8`, `16 × 8 × 16 = 2,048` INT8 MAC, `L1_KB = 256`, `AXI_DATA_W = 256`, `1.0 GHz` 目标频点, `12nm / 28nm` CMOS 标准单元等效 NAND2 `kGE` 折算口径：`1 DFF ≈ 5.5 GE`、工艺库 `FA1D/AOI/OAI` 压缩后组合逻辑约 `0.40×–0.50×` 通用 `techmap` 原语；不含 Foundry SRAM 实体面积、时钟树 CTS 与寄生布线延迟）  
 > **关联详设文档**：[`rtl/docs/2.2_soc_integration_ppa_lld.md`](../rtl/docs/2.2_soc_integration_ppa_lld.md) · [`docs/chip_design_master.md`](../docs/chip_design_master.md)
 
 ---
 
 ## 一、 核心结论摘要（3 级 `mac_pe` 流水重构前后总览）
 
-本轮针对 `main` 最新 3 级流水叶子算术核 `rtl/mxu/mac_pe.sv`（`Stage 1 AREG/BREG → Stage 2 MREG → Stage 3 平衡归约树 + PREG`，全数据通路无异步复位、`(* use_dsp = "yes" *)`）及全片 CDC `(* ASYNC_REG = "TRUE" *)` 加固版本，完整执行了 `scripts/audit_rtl_depth.py`（展平后 `ltp -noff` 最长拓扑深度）与 `PHYS_K0 = 8` 满血 4T 全芯片 Yosys `techmap; opt; check; stat` 审计。
+本轮针对 `main` 最新 3 级流水叶子算术核 `rtl/mxu/mac_pe.sv`（`Stage 1 AREG/BREG → Stage 2 MREG → Stage 3 平衡归约树 + PREG`，全数据通路无异步复位、`(* use_dsp = "yes" *)`）及全片 CDC `(* ASYNC_REG = "TRUE" *)` 加固版本，完整执行了 `scripts/audit_rtl_depth.py`（展平后 `ltp -noff` 最长拓扑深度）与 `PHYS_K0 = 8` 完整配置 4T 全芯片 Yosys `techmap; opt; check; stat` 审计。
 
 **表 1-1：Gen-1 4T（`PHYS_K0 = 8`）重构前后核心 PPA 与组合逻辑深度关键指标总览**
 
 | 审计指标 | 改造前基线（Iter-1 非流水 MXU） | 改造后实测（原始 `memory -nomap`） | 改造后实测（同口径映射 `20 × $mem_v2`） | 变化幅度与工程定性结论 |
 | :--- | :---: | :---: | :---: | :--- |
-| **`mac_pe` `ltp -noff`（`K0=2 / 4 / 8`）** | *(未拆出独立叶子)* | **`37` / `51` / `62`** | **`37` / `51` / `62`** | **100% PASS**（门禁 `<= 75`；`K0=8` 满血仍留 `13` 级裕量） |
+| **`mac_pe` `ltp -noff`（`K0=2 / 4 / 8`）** | *(未拆出独立叶子)* | **`37` / `51` / `62`** | **`37` / `51` / `62`** | **100% PASS**（门禁 `<= 75`；`K0=8` 完整配置仍留 `13` 级裕量） |
 | **`mxu_top` `ltp -noff`（`K0=2 / 4 / 8`）** | **`119`** *(`K0=2`)* | **`57` / `57` / `62`** | **`57` / `57` / `62`** | **`-52.1%`（`K0=2`） / `-47.9%`（`K0=8`）**，100% PASS（门禁 `<= 90`） |
 | **全片 `npu_top` 原语单元数（`CDC=0`）** | `3,461,181` | **`2,461,458`** | **`2,712,194`** | 同口径 **`-748,987` cells（`-21.64%`）**（平衡树 + 单 `aux_reg` + 去 `$mul` 越界检） |
 | **全片 D 触发器 DFF 总数（`CDC=0`）** | `59,180` | **`98,242`** | **`124,866`** | 同口径 **`+65,686` DFF** = 精确 `+65,536`（256 PE `AREG/BREG/MREG`）+ `+150` 控制拍 |
@@ -36,7 +36,7 @@ python3 scripts/audit_rtl_depth.py --top mac_pe --phys-k0 2 --strict
 python3 scripts/audit_rtl_depth.py --top mxu_top --phys-k0 2 --strict
 python3 scripts/audit_rtl_depth.py --top all --phys-k0 2 --report-only
 ```
-并补充实测了 `PHYS_K0 = 4` 与 `PHYS_K0 = 8` 满血态下的 `mac_pe` 及 `mxu_top` 逻辑深度。
+并补充实测了 `PHYS_K0 = 4` 与 `PHYS_K0 = 8` 完整配置态下的 `mac_pe` 及 `mxu_top` 逻辑深度。
 
 **表 2-1：全芯片 9 大综合目标 Yosys 0.71 展平态 `ltp -noff` 组合逻辑深度实测全表**
 
@@ -44,7 +44,7 @@ python3 scripts/audit_rtl_depth.py --top all --phys-k0 2 --report-only
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
 | **`mac_pe`** | **`2`** | *(未拆出)* | **`37`** | `<= 75` | **PASS** | 3 级切片后仅剩 2 路 `16b` 归约 + `32b` 累加 |
 | **`mac_pe`** | **`4`** | *(未拆出)* | **`51`** | `<= 75` | **PASS** | 2 层平衡二叉树归约 + `32b` `PREG` 累加 |
-| **`mac_pe`** | **`8`** | *(未拆出)* | **`62`** | `<= 75` | **PASS** | 3 层平衡二叉树归约 + `32b` `PREG` 累加（4T 满血留 `13` 级裕量） |
+| **`mac_pe`** | **`8`** | *(未拆出)* | **`62`** | `<= 75` | **PASS** | 3 层平衡二叉树归约 + `32b` `PREG` 累加（完整 4T 配置留 `13` 级裕量） |
 | **`mxu_top`** | **`2`** | **`119`** | **`57`** | `<= 90` | **PASS** | 较改造前骤降 **`-52.1%`**，远低于 `90` 红线 |
 | **`mxu_top`** | **`4`** | — | **`57`** | `<= 90` | **PASS** | KV260 `200 MHz` 目标配置，无控制面长组合路径 |
 | **`mxu_top`** | **`8`** | — | **`62`** | `<= 90` | **PASS** | 较 `119` 基线骤降 **`-47.9%`**；全模块最长路径精确收敛于 `u_mac_pe.acc_s3_q[31]`（62 级） |
@@ -61,11 +61,11 @@ python3 scripts/audit_rtl_depth.py --top all --phys-k0 2 --report-only
 
 ---
 
-## 三、 Gen-1 4T 满血（`PHYS_K0 = 8`）分模块面积、DFF 与 `$mem_v2` 详细账本
+## 三、 Gen-1 完整 4T 配置（`PHYS_K0 = 8`）分模块面积、DFF 与 `$mem_v2` 详细账本
 
 ### 3.1 分模块原语单元与等效 kGE 对账表
 
-**表 3-1：Gen-1 4T 满血（`PHYS_K0 = 8, AXI_DATA_W = 256, L1_KB = 256`）Yosys 0.71 分模块实测账本与 `2,535 kGE` 预算对账**
+**表 3-1：Gen-1 完整 4T 配置（`PHYS_K0 = 8, AXI_DATA_W = 256, L1_KB = 256`）Yosys 0.71 分模块实测账本与 `2,535 kGE` 预算对账**
 
 | 预算分组 | 包含 RTL 模块实例 | 改造前原语数 (`cells`) | 改造后原始 `nomap` (`cells`) | 改造后同口径 (`20×$mem_v2`) | 改造前 → 改造后估算 (kGE) | `1.4` Gen-1 预算 (kGE) | 真同步 `$mem_v2` |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -88,7 +88,7 @@ python3 scripts/audit_rtl_depth.py --top all --phys-k0 2 --report-only
 | **全芯片 DFF 总计（`CDC=0`）** | **`59,180`** | **`98,242`** | **`124,866`** | 同口径总增量精确等于 **`+65,686` FFs**（零不明状态位） |
 | **开启 `ASYNC_AXI_CDC=1` 增量** | — | **`+320`** | **`+320`** *(+`10,992b` 分布 RAM)* | `10` 颗格雷码异步 FIFO 指针与 2-FF 同步器 + 2-FF `irq_sync_q` |
 
-> **ASIC 流片 G3 阶段面积再优化建议（`2.2` 专项提示）**：当前 `256 × mac_pe` 各自保留独立的 `AREG/BREG`（`256 × 128b = 32,768` FFs），在 KV260 FPGA 上可被 DSP48E2 内部硬核 `AREG/BREG` 零成本吸收；在 28nm/12nm ASIC 综合阶段，可将 `AREG/BREG` 沿 16 行与 16 列边界共享（仅需 `16×64b + 16×64b = 2,048` FFs），在不改变 3 级流水拍数的前提下净省 **`30,720` FFs（约 `-170 kGE`）**，将全芯片 4T 满血面积进一步压低至 **`~1,650 kGE`**！
+> **ASIC 流片 G3 阶段面积再优化建议（`2.2` 专项提示）**：当前 `256 × mac_pe` 各自保留独立的 `AREG/BREG`（`256 × 128b = 32,768` FFs），在 KV260 FPGA 上可被 DSP48E2 内部硬核 `AREG/BREG` 零成本吸收；在 28nm/12nm ASIC 综合阶段，可将 `AREG/BREG` 沿 16 行与 16 列边界共享（仅需 `16×64b + 16×64b = 2,048` FFs），在不改变 3 级流水拍数的前提下净省 **`30,720` FFs（约 `-170 kGE`）**，将全芯片 完整 4T 配置面积进一步压低至 **`~1,650 kGE`**！
 
 ---
 

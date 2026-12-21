@@ -549,15 +549,17 @@ class MicroKernelTemplate(ABC):
             raise KernelValidationError("E_KRN_L1_OOB_OR_OVERLAP", f"Invalid sku_l1_kb={cfg.sku_l1_kb}")
         l1_max_lines = (cfg.sku_l1_kb * 1024) // L1_LINE_BYTES
 
-        # ACC capacity & bank check before frozen TileSpec.validate()
-        if spec.acc_bank_id not in (0, 1):
-            raise KernelValidationError("E_KRN_ACC_OOB", f"acc_bank_id={spec.acc_bank_id} not in {{0,1}}")
-        acc_bytes = math.ceil(spec.m_tile / M0) * math.ceil(spec.n_tile / N0) * M0 * N0 * 4
-        if acc_bytes > ACC_BANK_BYTES:
-            raise KernelValidationError(
-                "E_KRN_ACC_OOB",
-                f"ACC tile {spec.m_tile}x{spec.n_tile} needs {acc_bytes}B > {ACC_BANK_BYTES}B",
-            )
+        # ACC capacity & bank check applies ONLY to ACC-consuming ops (GEMM/Conv/MatMul),
+        # never to pure VEC ops (Add/Sub/Mul/Relu/Softmax/RMSNorm) that bypass ACC SRAM.
+        if spec.uses_acc():
+            if spec.acc_bank_id not in (0, 1):
+                raise KernelValidationError("E_KRN_ACC_OOB", f"acc_bank_id={spec.acc_bank_id} not in {{0,1}}")
+            acc_bytes = math.ceil(spec.m_tile / M0) * math.ceil(spec.n_tile / N0) * M0 * N0 * 4
+            if acc_bytes > ACC_BANK_BYTES:
+                raise KernelValidationError(
+                    "E_KRN_ACC_OOB",
+                    f"ACC tile {spec.m_tile}x{spec.n_tile} needs {acc_bytes}B > {ACC_BANK_BYTES}B",
+                )
 
         # pp_xor power-of-two guard + frozen TileSpec L1 overlap/OOB validation
         for bname, sl in spec.l1_bufs.items():

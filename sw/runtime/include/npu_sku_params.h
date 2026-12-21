@@ -1,5 +1,8 @@
 /* AUTO-GENERATED FILE — DO NOT EDIT MANUALLY. */
 /* Source: arch/configs/npu_sku_params.jsonc (sha256: 8fd5f61f0c09539e) */
+/* Design-Doc: docs/chip_parameterized_spec.md */
+/* Sections: §2.1, §2.2, §2.3, §2.4, §3 */
+/* Contracts: arch/configs/npu_sku_params.jsonc */
 #ifndef NPU_SKU_PARAMS_H
 #define NPU_SKU_PARAMS_H
 

@@ -2,7 +2,7 @@
 
 [TOC]
 
-- **文档版本**：`Iter-1 v1.9 Coding-Ready 详细设计（Human-First 自顶向下人话版 · Rule 15/16 全对齐 · Seat 3.3 独立交付）`
+- **文档版本**：`Iter-1 v1.9 Coding-Ready 详细设计（Seat 3.3 独立交付）`
 - **归属席位**：`3.3 Host CPU 侧软件工程师`（Host Runtime、Job-Level 用户态 `NpuHal` 三后端、板端 C SDK 与 `npu_mlp_smoke` 工具）
 - **对应源码与构建入口**：`sw/runtime/Makefile` · `sw/runtime/include/{npu_hal.h,npu_isa_v1.h,npu_sku_params.h}` · `sw/runtime/hal/{npu_hal_internal.h,npu_sim_bridge.h,npu_pv_ipc.h,csu_mmio_helper.c,pv_backend.c,sim_backend.cpp,linux_uio_backend.c}` · `sw/runtime/core/{npu_crc32.c,npub_loader.c,npu_runtime.c}` · `sw/runtime/tools/npu_mlp_smoke.cpp` · `sw/runtime/tests/test_runtime_unit.cpp`
 - **上游冻结真源**：[硬件 SSOT 配置说明](../../../arch/configs/README.md) · [64-bit ISA v1.0 规范](../../../arch/specs/npu_isa_v1.md) · [项目管理与 HW→SW 耦合矩阵（表 2-2）](../../../docs/project_plan.md) · [软件与编译器总设计（第三章）](../../../docs/software_design_master.md) · [FPGA 仿真与上板指南](../../../docs/fpga_bringup.md)
@@ -10,9 +10,9 @@
 
 ---
 
-## 第一章：模块职责边界、板端 C/C++ Runtime SDK 集成与 `npu_mlp_smoke` 命令行用户指南（面向客户嵌入式应用与 BSP 工程师）
+## 1. 模块定位与 C Runtime SDK 指南
 
-### 1.1 为什么要设立 Host Runtime？全链路定位与职责红线
+### 1.1 Host Runtime 定位与职责边界
 
 #### （1）第一性原理直觉：芯片省掉“自带小管家”后，谁来管内存和发令？
 
@@ -23,9 +23,9 @@
 1. **对上（面向客户 C/C++ 业务进程与 BSP 验机脚本）**：交付零第三方依赖的纯 C 推理库（`libnpu_runtime_kv260.a / .so`、`libnpu_runtime_mac.a`）与独立命令行验板工具 `npu_mlp_smoke`，让客户用 5 个标准函数就能安全完成模型加载、零拷贝推理与性能读取；
 2. **对下（面向模拟环境与真实硅片）**：通过一层极薄的作业级硬件抽象层（**Job-Level `NpuHal`**）统一接管芯片全局控制单元（**`Global CSU`**，Memory-Mapped I/O 即 MMIO 寄存器映射）、48-bit 连续物理内存（DMA，Direct Memory Access 直接内存访问）以及 ARM 主控端与 FPGA 逻辑端（PS–PL）之间的非一致性缓存刷洗。
 
-矩阵乘维度顺序与全栈硬件阵列 `M0×K0×N0 = 16×8×16`（`A[M,K] × B[K,N] = C[M,N]`）严格统一为 **`(M, K, N)`**。当同一份 `.npub` 运行在 ASIC 满血版（`GEN1_4T, PHYS_K0=8`）或 Kria KV260 FPGA 折叠版（`KV260_ITER1_K2, PHYS_K0=2`）时，硬件内部微拍折叠对 `.npub` 指令流与 Host Runtime **100% 透明**——Runtime 无需任何条件分支或重编译，仅在任务完成后的硬件性能计数器（PMU）`total_cycles` 与 `pipe_busy[2]`（`MXU` 活跃拍数）上如实反映物理折叠比。
+矩阵乘维度顺序与全栈硬件阵列 `M0×K0×N0 = 16×8×16`（`A[M,K] × B[K,N] = C[M,N]`）严格统一为 **`(M, K, N)`**。当同一份 `.npub` 运行在 ASIC 完整配置版（`GEN1_4T, PHYS_K0=8`）或 Kria KV260 FPGA 折叠版（`KV260_ITER1_K2, PHYS_K0=2`）时，硬件内部微拍折叠对 `.npub` 指令流与 Host Runtime **100% 透明**——Runtime 无需任何条件分支或重编译，仅在任务完成后的硬件性能计数器（PMU）`total_cycles` 与 `pipe_busy[2]`（`MXU` 活跃拍数）上如实反映物理折叠比。
 
-> **全代际终局架构定义与分阶段演进范围（Rule 0）**：
+> **全代际终局架构定义与分阶段演进范围**：
 > `.npub` 容器格式与 `sw/runtime/` 运行时天然数据类型无关，全目标统一承载 **`INT8 / UINT8 / W4A8 / FP16 / BF16 / FP32`** 混合精度模型（含视觉检测头 `FP16` 出站、LLM `W4A8 + FP16/BF16` Prefill 分桶与 Decode 共享只读权重多入口及 Paged KV-Cache 绑定），通过**三轴语义化版本兼容**（详见第三章 §3.3）硬保 Gen-1 `.npub` 在 Gen-2 硬件与新版 Runtime 前向运行。面向推理生态与可观测性，终局架构在 `NpuHal` 冻结 `submit_async`（`fence` 异步完成栅栏）与 `import/export_dmabuf` 零拷贝原语，支持导出 `pipe_busy[5]` / Cache / Fallback 的 Chrome Trace JSON 回灌校准 `3.2b` 代价模型，并在 `sw/runtime/frameworks/` 下提供 `llama.cpp`（子图卸载）、ONNX Runtime Execution Provider（ORT EP，复用 `3.2a` `CapabilityTable`）与 vLLM（桥接 Paged KV）独立可选薄适配层（严禁污染核心 `libnpu_runtime`）。
 > - **分阶段落地**：**`Iter-1`（当前代码基线）** 先闭环单核 `CAP_INT8` 同步推理、`npu_hal.h` 8 原语与三后端（`PV / Sim / UIO`）对拍；**`Iter-2A`** 承接视觉 `UINT8 / FP16` 出站模型与 CPU Fallback；**`Iter-2B`** 扩展 `W4A8 / FP16 / BF16` LLM 多入口、`< 5 us` Paged KV 热路径、可剥离 `--emit-debug` 符号反查、Chrome Trace Profiler 与兼容超集 `npu_runtime.h` 异步流接口；**`Iter-3B`** 零重写上层 `core/` 演进至 Gen-2 四核集群与量产 `LinuxAccelDrmBackend`（`drivers/accel/`）。
 
@@ -47,7 +47,7 @@
 
 ---
 
-### 1.2 编译构建产物矩阵与客户工程链接指南（`make -C sw/runtime`）
+### 1.2 构建产物与工程链接指南
 
 `sw/runtime/Makefile` 采用纯 C11 / C++17 标准工具链构建（开启 `-Wall -Wextra -Werror -fPIC -pthread`），无需依赖第三方外部库。在头文件组织上，Iter-1 冻结契约将公开 Runtime C API 与底层 8 原语 `NpuHal` 虚表统一收敛在 `sw/runtime/include/npu_hal.h`（自动包含单一真源 SSOT 派生的 `npu_isa_v1.h`，顶层架构文档规划的异步流扩展头文件 `npu_runtime.h` 在 Iter-2B 作为带 `struct_size` 的兼容超集平滑演进）；选择具体后端虚表符号（`npu_hal_uio_ops / npu_hal_pv_ops / npu_hal_sim_ops`）与获取关联 `npu_hal_ctx_t`（`npu_runtime_get_hal_ctx`）通过 `sw/runtime/hal/npu_hal_internal.h` 导出。
 
@@ -71,7 +71,7 @@ gcc -O2 -Isw/runtime/include -Isw/runtime/hal app_main.c \
 
 ---
 
-### 1.3 标准 5 步 C API 零拷贝推理工作流
+### 1.3 五步 C API 零拷贝推理
 
 #### （1）先看直觉与全景图：为什么必须先“申请 DMA 缓冲”，而不能直接传普通 `malloc()` 指针？
 
@@ -116,7 +116,7 @@ npu_model_unload(model); npu_ctx_destroy(ctx);
 
 ---
 
-### 1.4 命令行验板工具 `./build/sw_runtime/npu_mlp_smoke` 完整参数与实操示例
+### 1.4 npu_mlp_smoke 参数与示例
 
 板卡刚通电（Bring-up）时，现场工程师最怕“业务代码、驱动和硬件三层搅在一起分不清谁坏了”。`sw/runtime/tools/npu_mlp_smoke.cpp` 正是为此准备的独立验板瑞士军刀：它内聚 `PVBackend + LinuxUioBackend` 双后端，零 Verilator 依赖，既能让算法工程师在 Mac/PC 上无板验证 `.npub`，也能配套 `fpga/kv260/scripts/run_kv260_smoke.sh` 在 KV260 实板上一键完成寄存器探针与 0-ULP 逐字节验收。此外，工具在分配输出 DMA 缓冲时会自动在末尾多贴一条 **`+64 B` 防写穿哨兵封条（预填 `0xDE`）**——推理结束后逐字节检查封条是否完好，一旦硬件 `TMA_STORE_2D` 越界写穿 1 个字节立刻告警拦截。
 
@@ -161,7 +161,7 @@ npu_model_unload(model); npu_ctx_destroy(ctx);
 
 ---
 
-### 1.5 并发线程安全约定与《`NPU_ERR_*` 返回码及硬件异常恢复排障速查表》
+### 1.5 线程安全与返回码排障速查
 
 板端应用常见两个顾虑：**“多个业务线程同时往 NPU 塞任务会不会写乱硬件寄存器？”**以及**“万一加载了一个有缺陷的模型把 NPU 卡死，会不会拖垮整块开发板？”**
 
@@ -189,9 +189,9 @@ npu_model_unload(model); npu_ctx_destroy(ctx);
 
 ---
 
-## 第二章（专章一）：用户态多态 `NpuHal` 三后端架构与 UIO → 量产 `drivers/accel/` 安全演进
+## 2. NpuHal 三后端与驱动演进
 
-### 2.1 问题定义（大白话物理痛点与精确 I/O）
+### 2.1 物理约束与精确 I/O
 
 芯片还没流片、甚至 FPGA 板子还没寄到实验室时，驱动和运行时团队每天面临两大现实矛盾：
 
@@ -202,7 +202,7 @@ npu_model_unload(model); npu_ctx_destroy(ctx);
   - **上层输入（来自 `sw/runtime/core/`）**：与具体传输介质完全无关的作业级请求——设备路径/配置串 `dev_path`、DMA 内存申请 `(size_bytes, align)`、缓存刷洗指令 `(npu_dma_buf_t, npu_cache_dir_t)`、完整作业描述符 `npu_job_desc_t`（含 `core_mask`、`cmd_paddr`、`cmd_len_bytes`、`ext_base[0..7]`、`timeout_ms`）以及软复位掩码 `core_mask`。
   - **底层输出（面向三类执行体与上层）**：驱动 Python 功能黄金模型、Verilator C++ RTL 仿真器或 KV260 物理硅片完成计算，向上统一返回硬件能力 `npu_hw_caps_t`、64B 对齐的 48-bit `npu_dma_buf_t` 及包含 5 管道周期与异常现场的 `npu_job_result_t`。
 
-### 2.2 业界竞分与我方环境异同剖析
+### 2.2 业界对比与我方权衡
 
 **表 2-1：AI 芯片硅前联调与运行时驱动分层五大技术流派对比**
 
@@ -218,7 +218,7 @@ npu_model_unload(model); npu_ctx_destroy(ctx);
   - **相似处（直接吸收）**：与瑞芯微 RKNN、Intel NPU 一样，我方面向资源受限端侧 SoC，必须坚持**“模型解析与调度留用户态、内核态只做极薄内存隔离与门铃提交”**，且量产终局对齐 Linux 主线 `drivers/accel/` 作业级隔离边界。
   - **差异处（针对性裁剪）**：① 云边大芯片拥有数百人 BSP 团队和独立 PCIe 卡槽，可承受重型在线图引擎（GE）与独立虚拟平台；而我方为无核内 SU、全离线静态编译的 4T/20T 精简团队，在线图引擎纯属负资产；② 我方必须在 macOS 宿主机上高频执行 **“同一进程内左侧跑 Python `PVModel`、右侧跑 Verilator 真实 RTL、当场逐字节对拍”**，并在 KV260 实板上复用同一份二进制跑 `UIO vs PV` 验板——这是任何闭源商业驱动或 QEMU 虚拟化都无法兼顾的独特诉求。
 
-### 2.3 我方融合方案：8 原语极薄 Job-Level `NpuHal` + 同进程多态架构
+### 2.3 8 原语 NpuHal 多态架构
 
 吸收 **RKNN 的用户态轻量化边界** 与 **Linux `drivers/accel/` 的作业级隔离原则**，我方用一张清晰的分层图锁死上下游防火墙：
 
@@ -247,19 +247,19 @@ flowchart TD
 **图 2-1：Host Runtime Core 与 8 原语 Job-Level `NpuHal` 多态后端分层架构图**
 
 对照图 2-1，这套架构用三层渐进思路彻底解开了前文的两大矛盾：
-1. **大白话直觉（只交“包裹单”，不交“仓库钥匙”）**：`sw/runtime/core/` 只管把一整次推理任务打包成一张“作业包裹单”（`npu_job_desc_t`：指令在哪、8 个基址槽放哪、超时多久），通过 `npu_hal_ops_t` 虚表递给底层；底层究竟是用管道发给 Python 模拟器、喂给 Verilator C++ 芯片模型、在 KV260 上写 UIO 寄存器，还是在量产芯片上发 Linux DRM `ioctl`，上层完全看不见也不关心。
+1. **直观机理（只交“包裹单”，不交“仓库钥匙”）**：`sw/runtime/core/` 只管把一整次推理任务打包成一张“作业包裹单”（`npu_job_desc_t`：指令在哪、8 个基址槽放哪、超时多久），通过 `npu_hal_ops_t` 虚表递给底层；底层究竟是用管道发给 Python 模拟器、喂给 Verilator C++ 芯片模型、在 KV260 上写 UIO 寄存器，还是在量产芯片上发 Linux DRM `ioctl`，上层完全看不见也不关心。
 2. **8 原语冻结防火墙（`VTABLE`）**：`npu_hal_ops_t` 仅暴露 **`open`、`close`、`query_caps`、`alloc_dma`、`free_dma`、`sync_cache`、`submit_and_wait`、`soft_reset`** 共 8 个作业级函数指针（`Iter-2B` 扩展异步 `submit_async` / `fence` 与 `import/export_dmabuf` 零拷贝原语）。需要直接写 `Global CSU` 寄存器的两个后端（`SimBackend` 与 `LinuxUioBackend`）在 HAL **内部**共享同一份 `hal/csu_mmio_helper.c`，既消除重复寄存器序列，又确保未来切入 `LinuxAccelDrmBackend` 时上层 `core/` **0 行代码修改**。
 3. **无 QEMU 同进程多态**：每个后端导出独立只读虚表单例（`npu_hal_pv_ops / npu_hal_sim_ops / npu_hal_uio_ops`）。Mac 构建包（`libnpu_runtime_mac.a`）同时编入 `PV + Sim`，允许单进程内左右开弓做 `PV == RTL(K0=8/2)` 逐字节对拍；KV260 板端包同时编入 `UIO + PV`，在真板上当场完成 `FPGA 硅片 == PV 黄金真值` 验收，速度比 QEMU 快两个数量级。
 
 ---
 
-### 2.4 递归拆解：三大现役后端的内部物理机制与精确数据结构
+### 2.4 三大后端机制与数据结构
 
 把图 2-1 中的三个现役后端递归拆成三个独立子问题，逐一讲清“为什么要这样设计 → 精确协议/字段”：
 
 #### （1）子问题一：`PVBackend` 为什么用“匿名管道 + POSIX 共享内存”，而不是 C 嵌 `libpython`？
 
-- **大白话物理痛点**：如果直接在 C 语言里链接 `libpython` 调用 `4.1` 的 Python 黄金模型（`PVModel`），会立刻踩中两个工程深坑：① macOS（Python 3.14）与 KV260 Ubuntu（Python 3.10）的 `libpython` C ABI 根本不兼容，跨平台编译极易炸裂；② Python 全局解释器锁（GIL）会和 C 多线程验证框架互相卡死。反过来，如果每次推理都新启一个 `python3` 进程并靠管道传几十 MB 权重，光解释器冷启动就要花 `~30 ms`、管道内核拷贝又慢又笨。
+- **直观机理物理痛点**：如果直接在 C 语言里链接 `libpython` 调用 `4.1` 的 Python 黄金模型（`PVModel`），会立刻踩中两个工程深坑：① macOS（Python 3.14）与 KV260 Ubuntu（Python 3.10）的 `libpython` C ABI 根本不兼容，跨平台编译极易炸裂；② Python 全局解释器锁（GIL）会和 C 多线程验证框架互相卡死。反过来，如果每次推理都新启一个 `python3` 进程并靠管道传几十 MB 权重，光解释器冷启动就要花 `~30 ms`、管道内核拷贝又慢又笨。
 - **我方机制**：把 `PVModel` 做成**常驻子进程**，父子进程之间就像合用一块大黑板（`/tmp/npu_pv_shm_XXXXXX` 默认 `64 MiB` POSIX 双向 `MAP_SHARED` 共享内存），只在匿名管道里递 8 字节小纸条（Little-Endian `<II` 帧头：`msg_type, payload_len`，响应帧统一置位 `0x8000_0000`）通知“黑板上哪几段地址准备好了”，彻底消除大块内存拷贝，单次 IPC 往返 `< 200 us`。共享内存池经可移植 First-Fit 分配器 `npu_cma_pool_t` 切分，模拟物理基址刻意锚定在 **`0x0001_0000_0000ULL`（4 GiB 之上）** 以常态化压测 48-bit 高位传递；同时也支持 `dev_path="inproc=1"` 进程内 C 回调快速单测路径。
 
 **表 2-2：`PVBackend` 与 `4.1 pv_worker.py` 联签二进制帧协议（Little-Endian）**
@@ -275,7 +275,7 @@ flowchart TD
 
 #### （2）子问题二：`SimBackend` 为什么要把模拟 DDR 做成“带 4 KB 保护沟的稀疏表”？
 
-- **大白话物理痛点**：驱动 `4.1` 的 Verilator 真实 RTL 模型（支持 `phys_k0=8` 256-bit AXI 与 `phys_k0=2` 128-bit AXI）时，最粗糙的做法是直接 `malloc` 一整块几 GB 的平坦大数组当模拟 DDR——这不仅吃光笔记本内存，更致命的是**会掩盖芯片 DMA 越界 Bug**：如果硬件 `TMA` 地址多算了 1 个字节，它在大数组里只会悄悄踩坏相邻缓冲区的尾巴而不会立刻报错！
+- **直观机理物理痛点**：驱动 `4.1` 的 Verilator 真实 RTL 模型（支持 `phys_k0=8` 256-bit AXI 与 `phys_k0=2` 128-bit AXI）时，最粗糙的做法是直接 `malloc` 一整块几 GB 的平坦大数组当模拟 DDR——这不仅吃光笔记本内存，更致命的是**会掩盖芯片 DMA 越界 Bug**：如果硬件 `TMA` 地址多算了 1 个字节，它在大数组里只会悄悄踩坏相邻缓冲区的尾巴而不会立刻报错！
 - **我方机制**：`SimBackend` 通过全仓唯一权威 C 桥接头文件 `sw/runtime/hal/npu_sim_bridge.h`（`4.1` 的 `npu_sim_bridge.cpp` 直接引用，严禁双份拷贝）连接 Verilator，并采用**带 `4096 B`（4 KB）未映射保护空洞的 48-bit 稀疏区域表 `regions[256]`**：每次 `alloc_dma` 从 `0x0001_0000_0000ULL` 起分配 64B 对齐区间，并在相邻两块缓冲之间强制挖开一条 4 KB 悬崖。只要 Verilator RTL 发出的 AXI 突发地址越界哪怕 1 个字节踏入空洞，回调 `sim_ddr_read_cb / sim_ddr_write_cb` 立刻返回 **`NPU_SIM_AXI_DECERR(3)`**（或命中故障注入地址时返回 `SLVERR(2)`），直接逼出 RTL `Global CSU` 拉起 `AXI_BUS_ERR` 中断，让越界漏洞无处遁形！
 
 **表 2-3：`SimBackend` 与 `4.1` Verilator 唯一权威 C ABI 契约表（`sw/runtime/hal/npu_sim_bridge.h`）**
@@ -307,13 +307,13 @@ flowchart TD
 
 ---
 
-### 2.5 原型 UIO（单租户）→ 量产 Linux `drivers/accel/`（DRM + IOMMU + `SIGKILL` 僵尸回收与片上清零）安全演进
+### 2.5 从 UIO 到量产 accel 驱动演进
 
-#### （1）大白话物理痛点：为什么原型 UIO 绝对不能直接拿去跑商用多进程？
+#### （1）直观机理物理痛点：为什么原型 UIO 绝对不能直接拿去跑商用多进程？
 
 原型期的 `LinuxUioBackend`（`/dev/uio0` + `/dev/udmabuf0`）相当于**把整座大楼的物理总钥匙直接交给了一个特权管理员进程**——在实验室做 Bring-up 和性能摸底极其高效，但一旦产品进入多进程商用环境（例如安防摄像头识别进程与语音大模型进程同板并发，或运行不可信第三方插件），裸 UIO 会立刻暴露三大致命安全洞：
 
-1. **无 IOMMU 隔离，任意物理内存裸奔**：用户进程可以随手往 `EXT_BASE` 填一个不属于自己的物理地址（甚至指向 Linux 内核代码段），指挥 NPU DMA 越权偷读他人隐私数据或踩爆系统内核；
+1. **无 IOMMU 隔离，任意物理内存裸奔**：用户进程可以随手往 `EXT_BASE` 填一个不属于自己的物理地址（甚至指向 Linux 内核代码段），指挥 NPU DMA 越权偷读他人隐私数据或越界破坏系统内核；
 2. **指令流伪造写 `G0` 越权**：虽然我方正规编译器 `3.2c` 会静态拦截写 `G0: CSR_EXT_BASE` 的指令，但恶意进程可以绕过编译器手拼一段非法机器码企图在核内改写外部基址——内核态必须在提交入口做零信任复核；
 3. **进程被 `SIGKILL (kill -9)` 瞬间强杀引发“僵尸 DMA 写穿 + 片上机密残留”**：假设进程 A 正在跑 LLM 推理，突然被系统 `kill -9` 强杀，操作系统会立刻把进程 A 的物理内存归还给系统分配给别人。如果此时 NPU 还在后台继续往旧物理地址写 DMA（僵尸 Job），就会把无辜进程的内存踩得面目全非；更隐蔽的是，进程 A 的用户 Prompt 激活与私密权重仍明文残留在芯片片上的 **`256 KB L1`、`32 KB ACC` 与 `SRF` 标量寄存器**里，紧接着上场的进程 B 如果构造一条不初始化直接读出的指令，就能把进程 A 的隐私窃取一空！
 
@@ -361,9 +361,9 @@ flowchart LR
 
 ---
 
-## 第三章（专章二）：零信任 `.npub` 加载器、三轴语义化版本兼容与 48-bit 8 槽物理基址重定位
+## 3. 零信任 .npub 加载与基址重定位
 
-### 3.1 问题定义（大白话物理痛点与精确 I/O）
+### 3.1 物理约束与精确 I/O
 
 把硬盘上的 `.npub` 模型文件安全变成硬件可执行状态，需要同时越过四道底层物理鸿沟：
 
@@ -380,7 +380,7 @@ flowchart LR
   - **输入**：原始内存块 `(npub_data, npub_size)` 与设备硬件能力 `ctx->hw_caps`（`isa_ver / cap_mask / num_cores / l1_kb`）。
   - **输出**：通过全部零信任关卡后产出 `npu_model_t`（持有已完成加载期 `NPU_CACHE_CLEAN` 的常驻 48-bit DMA 缓冲），并在每次 `npu_session_run` 时组装绑定 8 槽物理基址的 `npu_job_desc_t`；任一关卡失败或中途 DMA 耗尽时返回精确错误码并 **100% 逆序回滚已分配缓冲**。
 
-### 3.2 业界竞分与我方环境异同剖析
+### 3.2 业界对比与我方权衡
 
 **表 3-1：NPU 可执行模型容器版本兼容与外部地址重定位三大流派对比**
 
@@ -394,7 +394,7 @@ flowchart LR
 
 ---
 
-### 3.3 三轴语义化版本兼容契约（硬保 Gen-1 → Gen-2 前向兼容，替代精确 `isa_sha256` 强绑）
+### 3.3 三轴语义化版本兼容契约
 
 为彻底根治“底层加一条新指令或容器加一个调试段就作废全量老模型”的脆弱耦合，我方采用**三轴正交解耦的语义化版本兼容体系**，并将 Python `npub_format.py` 与 C `npu_npub.h / npub_loader.c` 由单一 Schema 派生且通过双端一致性单测消除漂移。
 
@@ -423,9 +423,9 @@ flowchart LR
 
 ---
 
-### 3.4 完整零信任加载流水线、防回绕数学判据、`EXT_BASE_0..7` 重定位与手算实例
+### 3.4 加载流水线与 EXT_BASE 重定位
 
-**大白话直觉（8 个“快递柜编号”如何做到零指令改写）**：把 `Global CSU` 里的 `CSU_EXT_BASE_0..7` 想象成芯片门口的 8 个带电子屏的快递柜（`0` 号柜永远存权重、`1` 号柜存中间激活、`2` 号柜存 KV-Cache、`3` 号柜存动态控制槽、`4` 号柜存输入、`5` 号柜存输出、`6` 号柜存常量表）。离线编译器在指令里只写“从 **4 号柜**偏移 `+0` 字节处搬入输入张量”，根本不需要知道物理内存地址；推理启动前，Host Runtime 只需把本次分配到的真实 48-bit 物理地址刷在 8 个电子屏上，硬件 `TMA` 发 AXI 读请求时自动实时相加 `CSU_EXT_BASE[slot] + rel_offset`。这样 `.npub` 指令流终身只读，每帧切换输入/输出缓冲只需写 4 个 32-bit 寄存器！
+**直观机理（8 个“快递柜编号”如何做到零指令改写）**：把 `Global CSU` 里的 `CSU_EXT_BASE_0..7` 想象成芯片门口的 8 个带电子屏的快递柜（`0` 号柜永远存权重、`1` 号柜存中间激活、`2` 号柜存 KV-Cache、`3` 号柜存动态控制槽、`4` 号柜存输入、`5` 号柜存输出、`6` 号柜存常量表）。离线编译器在指令里只写“从 **4 号柜**偏移 `+0` 字节处搬入输入张量”，根本不需要知道物理内存地址；推理启动前，Host Runtime 只需把本次分配到的真实 48-bit 物理地址刷在 8 个电子屏上，硬件 `TMA` 发 AXI 读请求时自动实时相加 `CSU_EXT_BASE[slot] + rel_offset`。这样 `.npub` 指令流终身只读，每帧切换输入/输出缓冲只需写 4 个 32-bit 寄存器！
 
 ```mermaid
 flowchart LR
@@ -489,9 +489,9 @@ $$\text{REG\_LO} = \text{uint32\_t}(\text{paddr} \mathbin{\&} \text{0xFFFF\_FFFF
 
 ---
 
-## 第四章（专章三）：ARM PS–PL 非一致性 DMA 缓存维护、无环锁序、KV260 6 项硬自检清单与 `strict_cache=1` 毒化验证
+## 4. 非一致性 DMA 缓存与 KV260 自检
 
-### 4.1 问题定义（大白话物理痛点与精确 I/O）
+### 4.1 物理约束与精确 I/O
 
 为什么在 Mac 电脑上跑得 100% 正确的程序，一烧到 KV260 ARM64 真板上就可能算出乱码，甚至刚运行就瞬间弹出 **`SIGILL`（非法指令崩溃）**？
 
@@ -505,7 +505,7 @@ $$\text{REG\_LO} = \text{uint32\_t}(\text{paddr} \mathbin{\&} \text{0xFFFF\_FFFF
   - **输入**：DMA 缓冲区描述符 `npu_dma_buf_t`、同步方向 `npu_cache_dir_t`（`NPU_CACHE_CLEAN = 0`、`NPU_CACHE_INVALIDATE = 1`、`NPU_CACHE_CLEAN_INVAL = 2`），以及多线程并发环境下的后端上下文。
   - **输出**：在 KV260 上保证 ARM L1+L2 缓存与物理 DDR4 严格方向一致且多线程零死锁；在 Mac Verilator `SimBackend(strict_cache=1)` 下无需真板即可 **100% 前置抓获任何漏调 H2D `CLEAN` 或 D2H `INVALIDATE` 的缺陷**。
 
-### 4.2 业界竞分与我方环境异同剖析
+### 4.2 业界对比与我方权衡
 
 **表 4-1：异构 SoC（ARM + NPU/FPGA）DMA 缓存一致性三大实现流派对比**
 
@@ -517,7 +517,7 @@ $$\text{REG\_LO} = \text{uint32\_t}(\text{paddr} \mathbin{\&} \text{0xFFFF\_FFFF
 
 - **友商与我方环境异同（Context Delta）**：高端手机旗舰 SoC 常配备昂贵的系统级缓存（SLC）与全硬件 ACE/CHI 一致性互联，但在 Kria KV260 FPGA 与低成本 4T 端侧 ASIC 中，非一致性直连总线是面积与带宽的最优解；我方把“显式定向刷洗”彻底封进 `npu_session_run` 内部，既拿满 CPU 缓存带宽，又让客户业务层零心智负担。
 
-### 4.3 我方融合方案：64B 强制独占、无环锁序与 `strict_cache=1` 双向毒化验证
+### 4.3 64B 独占、锁序与缓存毒化
 
 #### （1）先看全景图：三层无环锁单行道 + 缓存双向刷洗镜像
 
@@ -537,7 +537,7 @@ flowchart LR
 
 **图 4-1：三层无环互斥锁序与 PS–PL / `strict_cache=1` 双向 DMA 缓存同步机制**
 
-#### （2）大白话拆解三大核心工程防线
+#### （2）直观拆解三大核心工程防线
 
 1. **64B 强制地址+长度双圆整（根治伪共享，安全替代 `DC IVAC`）**：
    `npu_dma_validate_alloc` 对全后端统一强制 `eff_align = max(align, 64)` 且 `alloc_size = (size_bytes + 63) & ~63`（例如申请 `13 B` 也独占一整条 `64 B` 缓存行；ARM64 启动时经 `mrs ctr_el0` 验证 `DminLine` 为 `64 B`）。因为每块缓冲绝不和任何其他变量共用缓存行，用户态快路径用合法的 **`DC CIVAC`（Clean & Invalidate to PoC，PoC 即一致点）** 替代违禁的 `DC IVAC`，既不会触发 `SIGILL`，也绝不会误伤邻居变量，末了紧跟一条 `DSB SY` 屏障落盘。
@@ -572,11 +572,11 @@ flowchart LR
 
 ---
 
-### 4.4 KV260 ARM64 真板 6 项硬自检清单（Bring-up 与发版强制门禁）
+### 4.4 KV260 真板六项自检清单
 
 任何改动涉及 `sw/runtime/` 或 KV260 板级交付时，必须逐项对照下表完成 **6 项 ARM64 真板硬自检**（严禁仅凭 x86/macOS 编译通过即放行上板）：
 
-**表 4-3：KV260 ARM64 真板 6 项硬自检清单（对齐 `npu-sw-compiler-runtime` v1.2）**
+**表 4-3：KV260 ARM64 真板 6 项硬自检清单**
 
 | 序号 | 硬自检项目 | 违反后的真实板级事故 | 本仓库强制工程实现与代码落点 | 自动化核验锚点 |
 | :---: | :--- | :--- | :--- | :--- |
@@ -589,9 +589,9 @@ flowchart LR
 
 ---
 
-## 第五章（专章四）：门铃提交、中断等待、Fault 先转储后复位自愈与 `< 5 us` `seq_pos` 动态控制槽热路径
+## 5. 门铃提交、故障自愈与热路径
 
-### 5.1 问题定义（大白话物理痛点与精确 I/O）
+### 5.1 物理约束与精确 I/O
 
 把 `.npub` 加载好、缓存刷干净之后，真正把芯片“按响开工”并安全收回结果，在物理硬件上还藏着四个极易翻车的微秒级细节：
 
@@ -608,7 +608,7 @@ flowchart LR
   - **输入**：`npu_job_desc_t`、`seq_pos`（含可选 Paged KV 页表基址与 `max_seq_len` 上界）以及底层 `csu_mmio_ops_t` 6 回调适配表。
   - **输出**：精确保序的 MMIO 写入序列、`< 5 us` 的 Host `seq_pos` 更新与越界防护、无竞态中断唤醒、**先转储 Crash Dump 后排空复位**的 6 类异常自愈闭环，以及 100% 恢复健康态可立即续跑合法 `.npub` 的硬件设备。
 
-### 5.2 业界竞分与我方环境异同剖析
+### 5.2 业界对比与我方权衡
 
 **表 5-1：任务提交同步、硬件异常恢复与动态标量传参技术方案对比**
 
@@ -622,7 +622,7 @@ flowchart LR
 
 ---
 
-### 5.3 核心握手时序图与“先转储 Crash Dump → 再排空复位”铁律
+### 5.3 握手时序与先转储后复位
 
 ```mermaid
 sequenceDiagram
@@ -685,7 +685,7 @@ if (wait_rc == NPU_ERR_TIMEOUT || (irq_st & 0x7Eu) != 0u) {
 
 ---
 
-### 5.4 `Global CSU` 全量 MMIO 寄存器语义表
+### 5.4 Global CSU MMIO 寄存器表
 
 **表 5-3：`Global CSU` 全量 MMIO 寄存器与 `3.3` 驱动访问语义速查表（派生自 `npu_isa_v1.h`，基址 `0xA000_0000`）**
 
@@ -709,7 +709,7 @@ if (wait_rc == NPU_ERR_TIMEOUT || (irq_st & 0x7Eu) != 0u) {
 
 ---
 
-### 5.5 端到端具象走查：一次完整 2-Layer MLP `.npub` 推理（正常完成 + 异常自愈双分支）
+### 5.5 2-Layer MLP 推理端到端走查
 
 对照图 5-1 的 11 步时序与第三章表 3-4 的真实模型实例 `mlp2_16x64x64_res.npub`（两层矩阵乘维度均为 `(M, K, N) = (16, 64, 64)`，共 52 条 64-bit 指令即 `cmd_len_bytes = 416 B = 0x1A0`，分配于 `> 4 GiB` 高位物理基址 `0x000F_1234_0000` 起），追踪业务线程调用 `npu_session_run(model, &in_buf, &out_buf, /*seq_pos=*/7, &res)` 时各阶段的真实 C 结构体内存实例与 MMIO 寄存器序列：
 
@@ -738,9 +738,9 @@ if (wait_rc == NPU_ERR_TIMEOUT || (irq_st & 0x7Eu) != 0u) {
 
 ---
 
-## 第六章：硬件变更对 Host Runtime 影响清单、已知局限与全栈验收矩阵
+## 6. 影响清单、已知局限与验收
 
-### 6.1 硬件变更对 Host Runtime 影响清单（对齐 `docs/project_plan.md` 表 2-2）
+### 6.1 硬件变更影响清单
 
 在芯片微架构持续做面积/主频/吞吐（PPA）优化的过程中，Host Runtime 坚持**“不偷窥核内微架构”**的隔离原则：90% 的芯片内部改动（数组折叠、流水级拆拍、SRAM 换宏、核内事件/循环槽）被编译器和硬件只读寄存器屏蔽在 `.npub` 与核内，对 `sw/runtime/` 属于 **L0 零代码影响**；只有触及 **`Global CSU` MMIO / 中断 / `EXT_BASE` 外部接口或 Gen-2 多核提交协议**的变更，才落入 `3.3` 的 L1–L2 联动半径：
 
@@ -757,9 +757,9 @@ if (wait_rc == NPU_ERR_TIMEOUT || (irq_st & 0x7Eu) != 0u) {
 
 ---
 
-### 6.2 设计边界、显式取舍与当前已知局限（Known Limitations & Non-Goals）
+### 6.2 设计边界与已知局限
 
-为确保架构评审仅凭本文档即可一目了然核查方案边界与分阶段取舍（Rule 11），下表显式列出 `3.3` 当前已冻结实现与后续迭代计划补齐的 6 项边界：
+为确保架构评审仅凭本文档即可一目了然核查方案边界与分阶段取舍，下表显式列出 `3.3` 当前已冻结实现与后续迭代计划补齐的 6 项边界：
 
 **表 6-2：`3.3 Host Runtime & NpuHal` 分阶段设计边界与当前已知局限清单**
 
@@ -774,7 +774,7 @@ if (wait_rc == NPU_ERR_TIMEOUT || (irq_st & 0x7Eu) != 0u) {
 
 ---
 
-### 6.3 白盒自测与全栈三端 Bit-Exact 交叉验收矩阵
+### 6.3 白盒自测与三端交叉验收
 
 `sw/runtime/` 的代码质量由两层独立验证共同锁死：第一层是 `3.3` 目录内的纯 C/C++ 白盒单测套件 `make -C sw/runtime test`（不依赖 RTL 编译环境即可秒级跑完 9 大组边界与错误注入单测及 CLI 自检）；第二层是与 `4.1` Verilator RTL、`4.4` 端到端系统 QA 及 `2.3` KV260 实板联动的全栈交叉验收。
 
@@ -795,7 +795,7 @@ if (wait_rc == NPU_ERR_TIMEOUT || (irq_st & 0x7Eu) != 0u) {
 
 **表 6-4：跨团队全栈端到端与实板联合验收矩阵（联动 `4.1` / `4.4` / `2.3`）**
 
-| 联合验收项 | 执行入口脚本 / 测试程序 | 覆盖的真实软硬件链路 | 准出硬门禁 |
+| 联合验收项 | 执行入口脚本 / 测试程序 | 覆盖的真实软硬件链路 | 准出强制校验 |
 | :--- | :--- | :--- | :--- |
 | **四方全链路磁盘 `.onnx` → C Runtime → RTL 对拍** | `verif/e2e/test_e2e_wp17a.py` & `test_wp15b_runtime_integration.py` | 磁盘 `.onnx` → `npuc compile` CLI → `.npub` → Host C `libnpu_runtime_mac.a` → 同进程驱动 `PVBackend` 与 Verilator `SimBackend(K0=8 & K0=2)` | `PV == Sim(K0=8) == Sim(K0=2) == Compiler Ref` **0-ULP 逐字节一致** |
 | **48-bit `>4GB`、5 类 RTL 异常自愈、多模型零串扰与脏 Cache 负向自检** | `verif/e2e/test_drv_robustness.py`（驱动 `test_drv_robustness_sim.cpp`） | 基址直达 `0x00AB_CD00_0000`；5 类真实 RTL 故障触发先转储再 `CSU_SOFT_RESET` 后续跑 `.npub`；3 模型 6 轮无复位交替推理；`strict_cache=1` `0xA5 / 0xCE` 反向自检 | `PVBackend` 与 `SimBackend(K0=8 & K0=2)` 全部 **100% PASS，0 AXI 违例** |

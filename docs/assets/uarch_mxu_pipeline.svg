@@ -113,7 +113,7 @@
   <text x="682.0" y="547.144" fill="#334155" font-size="9.2" font-weight="400" text-anchor="middle">• 当 K_tiles&gt;16 时整条 A 超过 2 KB，退化 1 Line/cyc 逐行读</text>
   <text x="682.0" y="573.944" fill="#B91C1C" font-size="9.2" font-weight="600" text-anchor="middle">• 每算 4 个 k_tile 被迫停机 18 拍重载 16 行 A</text>
   <text x="682.0" y="600.7439999999999" fill="#B91C1C" font-size="9.2" font-weight="600" text-anchor="middle">• 切换 n_idx 清空 a_loaded 导致整条 A 反复重载</text>
-  <text x="682.0" y="627.544" fill="#991B1B" font-size="9.2" font-weight="700" text-anchor="middle">• 实测 64×256×64 达 2,946 拍 (较快模式暴慢 5.5×!)</text>
+  <text x="682.0" y="627.544" fill="#991B1B" font-size="9.2" font-weight="700" text-anchor="middle">• 实测 64×256×64 达 2,946 拍 (较快模式慢 5.5×!)</text>
   <rect x="914" y="498" width="404" height="144" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.3"/>
   <text x="1116.0" y="520.76" fill="#0F766E" font-size="10.5" font-weight="700" text-anchor="middle">3. Iter-2A Phase 2A-1 目标 (OPT-I2-04 + 跨管协同)</text>
   <text x="1116.0" y="547.144" fill="#0F766E" font-size="9.2" font-weight="700" text-anchor="middle">• IBUF_A 改造为 2×1 KB 双缓冲同步 SRAM 宏</text>

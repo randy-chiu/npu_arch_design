@@ -9,7 +9,7 @@
 | 序号 | 顶层总览（父文档） | 维护团队 | 核心定位与下属子文档树（左侧目录 1-to-1 对齐） |
 | :---: | :--- | :--- | :--- |
 | **0** | [项目管理总规划](project_plan.md) | PM（`0.1`） | 24 席物理并行团队编排、协议变更联动、Iter-0~3B 双门禁（`G2-Sim/G2-Board`）、分模块 LOC、测试覆盖率计分卡与缺陷账本 |
-| **1** | [架构与微架构总设计](architecture_rationale_4t_20t.md) | 架构团队（`1.1 ~ 1.4`） | 4T→20T 物理墙、7 类竞品权衡、4 大子系统微架构图、规格总表与 Roofline 闭环；下辖 **`1.1` 算法优化 → `1.2` 参数化规格 → `1.3` ISA v1.0 规范 → `1.4` CA Model（└ Iter-1 校准报告）** |
+| **1** | [架构总览：4T→20T 顶层设计](architecture_rationale_4t_20t.md) | 架构团队（`1.1 ~ 1.4`） | **维度一（系统与微架构）**：[架构总览](architecture_rationale_4t_20t.md) + [核心微架构详设](microarchitecture_core_detail.md)；**维度二（专项规范与性能建模）**：**`1.1` 算法优化 → `1.2` 参数化规格 → `1.3` ISA v1.0 规范 → `1.4` CA Model（└ Iter-1 校准报告）** |
 | **2** | [芯片与硬件总设计](chip_design_master.md) | 芯片团队（`2.1a~c`、`2.2`） | 承接架构冻结输入，聚焦 SRAM 宏推断、3 级 `mac_pe` 与 `PHYS_K0` 折叠、防呆握手与 Yosys 4T PPA；下辖 **`2.1` Pinlist → `2.2` CSU/FE → `2.3` TMA/Xbar → `2.4` MXU/PPU/Vec → `2.5` SoC/PPA** |
 | **3** | [软件与编译器总设计](software_design_master.md) | 软件团队（`3.1 ~ 3.3`） | 算子微核 SDK、3 层 IR / 6-Pass 编译器与板端 C Runtime 总设；下辖 **`3.1` 算子库 → `3.2` 编译器总览（└ `3.2a/b/c`）→ `3.3` 板端 Runtime** |
 | **4** | [全栈测试与验证总设计](test_design_master.md) | 测试团队（`4.1 ~ 4.4`） | 6 大组件选型、L1/L2/L3 盲测矩阵与真实覆盖率计分卡；下辖 **`4.1` HW DV → `4.2` Kernel QA → `4.3` Compiler QA → `4.4` Sys/E2E** |
@@ -25,6 +25,7 @@
 
 | 所属父域 | 左侧目录编号与子文档（点击直达） | 对应席位 | 面向外部客户/用户专章 | 文档质量与实测指标 |
 | :--- | :--- | :---: | :---: | :--- |
+| **1. 架构设计** | **[微架构详设：控制、存储与计算引擎](microarchitecture_core_detail.md)** | `1.1 ~ 1.2` | 核内微架构白盒总详设 | 控制面（CSU/Frontend）、存储互联（L1/TMA/集群）与计算引擎（MXU/双体 ACC/PPU/Vec）完整拆解 |
 | **1. 架构设计** | **[1.1 算法负载与架构优化 (OPT)](algo_to_arch_optimization.md)** | `1.1` | 内部演进活账本 | `OPT-01 ~ OPT-08` 持续评审记录 |
 | **1. 架构设计** | **[1.2 芯片参数化规格与队列推导](chip_parameterized_spec.md)** | `1.2` | 内部推导附册 | Little's Law 队列深度与 `4T/20T/KV260` 参数公式 |
 | **1. 架构设计** | **[1.3 64-bit ISA v1.0 完整规范](../arch/specs/npu_isa_v1.md)** | `1.2` | 软硬唯一 ISA 契约 | 39 条正交指令逐 bit 编码与 Shadow CSR 冻结规范 |
@@ -53,5 +54,5 @@
 - [硬件 SSOT 配置说明](../arch/configs/README.md)（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc` 单一真源）
 - [附录：专业术语表](glossary.md)（全站 HTML 自动悬停释义与跳转锚点）
 - [仓库级 AI Agent 总纪律（AGENTS.md v2.0）](../AGENTS.md)
-- **5 大全生命周期领域 Skill（代码仓唯一真源）**：[设计文档 v2.1](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.0](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v2.0](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件与编译器 v2.0](../.agents/skills/npu-sw-compiler-runtime/SKILL.md) · [独立盲测与红队 v2.0](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
+- **5 大全生命周期领域 Skill（代码仓唯一真源）**：[设计文档 v2.2](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.1](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v2.1](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件全栈工程 v2.1](../.agents/skills/npu-sw-stack/SKILL.md) · [独立盲测与红队 v3.0](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
 - [团队角色工作手册索引（agents/README.md）](../agents/README.md)（18 份岗位级 Playbook）

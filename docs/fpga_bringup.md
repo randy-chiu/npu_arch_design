@@ -8,13 +8,13 @@ Companion Masters: [0. 项目管理](project_plan.md) · [2. 芯片与硬件总�
 
 ---
 
-## 一、 总览：先仿真评估、后买板子上板 / Executive Overview
+## 1. 先仿真后上板总体策略
 
 核心工程策略：**暂不急买 FPGA 开发板，先在 Mac 本地完成 95% 功能/性能仿真与开源综合资源门控，确认 16×16 阵列与缓存规模后再定型板卡并上板联调（Simulate & Synthesize First, Buy Board & Bring-Up Later）**。
 
 对软件工程背景的开发者来说，过早买板子容易踩两个坑：一是还没量化片上存储与 DSP 消耗就买了资源偏小的板卡（如 ZYNQ-7020 扩 16×16 必爆 DSP/BRAM）；二是陷入繁琐的裸机 DDR 控制器和在线抓波形调试。采用下述 5 阶段节奏 + Zynq UltraScale+（Ubuntu/PYNQ）路线，可以把硬件验证体验拉近到“像调用本地加速卡一样写 Python 验证”。
 
-### 五阶段开发与验证节奏 / Five-Phase Development Roadmap
+### 1.1 五阶段开发与验证节奏
 
 **表 1-1：端侧 NPU 五阶段仿真与 FPGA 上板开发验证节奏**
 
@@ -28,9 +28,9 @@ Companion Masters: [0. 项目管理](project_plan.md) · [2. 芯片与硬件总�
 
 ---
 
-## 二、 分述：软件背景防踩坑指南与板卡选型 / Pitfall Guide & Board Selection
+## 2. 板卡选型与 PS–PL 硬件边界
 
-### 2.1 软件工程师做芯片验证的 3 个关键防踩坑策略
+### 2.1 三项关键工程防踩坑策略
 
 1. **应对 macOS 不支持 AMD Vivado**：
    - AMD Vivado 仅支持 x86_64 Linux/Windows，不支持 Apple Silicon macOS。不要在 Mac 虚拟机里硬跑卡顿的 Vivado GUI。
@@ -41,10 +41,10 @@ Companion Masters: [0. 项目管理](project_plan.md) · [2. 芯片与硬件总�
 3. **上板前确保“仿真即板上”**：
    - **AXI 契约仿真**：在 Cocotb 中用 `cocotbext-axi` 模拟 PS 寄存器与 DDR，主动注入随机反压（`ARREADY`/`WREADY` 随机拉低）与读延迟，并外挂 `faxi` 协议检查器防挂死 KV260 PS 端口。
    - **统一用户态 HAL（3 级后端）**：将驱动抽象为用户态 `NpuHal`（`PVBackend`、`SimBackend` 与 `LinuxUioBackend`，通过 `/dev/uio0` + CMA + ARM Cache 刷洗对接 KV260 Ubuntu），上层推理代码零修改复用。
-   - **参数化 `PHYS_K0` 折叠（零源码分叉）**：KV260 上保持 **L1（256–512 KB）与 `M0×N0 = 16×16` 100% 满血**，仅通过顶层参数 `parameter PHYS_K0 = 2`（Iter-1 冒烟）或 `4`（Iter-3A 终验）将阵列静态折叠为 `16×2×16` / `16×4×16`（MXU 硬件状态机自动时分复用），确保与仿真版共用同一份 RTL 源码和 `.npub` 二进制。
+   - **参数化 `PHYS_K0` 折叠（零源码分叉）**：KV260 上保持 **L1（256–512 KB）与 `M0×N0 = 16×16` 100% 完整配置**，仅通过顶层参数 `parameter PHYS_K0 = 2`（Iter-1 冒烟）或 `4`（Iter-3A 终验）将阵列静态折叠为 `16×2×16` / `16×4×16`（MXU 硬件状态机自动时分复用），确保与仿真版共用同一份 RTL 源码和 `.npub` 二进制。
    - **RTL 可综合纪律**：消除未复位 `X` 态（开启 Verilator `--x-initial unique`）；大型片上 Buffer 按同步读写 BRAM/URAM 模板编写，严禁把几十 KB 数组误综合成触发器（FF）。
 
-### 2.2 AMD Kria KV260 板级硬件架构与 PS–PL 地址空间边界
+### 2.2 KV260 板级架构与地址边界
 
 为了直观厘清「芯片里哪些是出厂固化的 ASIC 硬核、哪些是 Vivado 综合烧录进来的自研 NPU 逻辑门、Ubuntu 驱动如何与 NPU 通信」，下图给出 KV260 从离线构建到板上运行的完整硬件边界：
 
@@ -55,23 +55,23 @@ Companion Masters: [0. 项目管理](project_plan.md) · [2. 芯片与硬件总�
 2. **数据面（DDR 访存）完全不受 256 MB 窗口限制**：NPU 的 `TMA` 作为 AXI4 Master 反向接入 PS 侧 `S_AXI_HP0_FPD` 从口，按 `CSU_EXT_BASE_0..7` 里由软件写入的 CMA 物理地址直接读写板载全部 **4 GB DDR4**（模型权重、激活张量与 `.npub` 指令流均走此高速通路）。
 3. **动态加载与驱动认领闭环**：Vivado 离线产出的 `.bit.bin`（电路配置）与 `.dtbo`（设备树覆盖层，写明基址 `0xA000_0000`、大小 `64 KB`、`compatible = "generic-uio"` 及中断号）拷贝到 KV260 后，由 Ubuntu 上执行 `sudo xmutil loadapp` 一次性完成 PL 烧录与 `/dev/uio0` 设备节点挂载。
 
-### 2.3 FPGA 开发板容量对比与爆容风险评估 / Board Comparison & Scaling Risk
+### 2.3 开发板容量与爆容评估
 
 **表 2-1：主流 FPGA 开发板片上资源与 16×16 阵列 / 端侧 LLM 适配对比**
 
 | 开发板 / Board | 器件 / Device | 逻辑单元 (LUT) | DSP Slice | 片上 BRAM / URAM（有效字节 / 原厂 Mb） | 板载 DDR | 参考价格 | 扩 16×16 阵列与端侧 LLM 评估 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **[ZYNQ-7020 / PYNQ-Z2](https://www.amd.com/en/corporate/university-program/aup-boards/pynq-z2.html)** | XC7Z020 | 85K LC (53.2K LUT) | **220** | ~0.61 MB (4.9 Mb) BRAM / **0 URAM** | 512 MB DDR3 | \$129–\$185 (¥500–1200) | **高风险（不推荐）**：16×16 阵列直接爆 DSP；无 URAM 且 512 MB DDR3 难装端侧 LLM 权重 |
-| **[AMD Kria KV260](https://www.amd.com/en/products/system-on-modules/kria/k26/kv260-vision-starter-kit.html)** | Zynq US+ XCK26 | 256K LC (~117K LUT) | **1,248** | **~2.95 MB** 原始 / ~2.56 MB 可用 (144 BRAM + 64 URAM, 23.6 Mb) | **4 GB 64-bit DDR4** | **\$249 MSRP** (约 ¥1,800–2,500) | **默认性价比首选**：1,248 DSP 与 64 URAM 轻松装下 `PHYS_K0=2/4` + 满血 L1；适合跑 **Qwen2.5-1.5B INT8** 与 **3B W4A8**（需自配 12V/3A 电源） |
+| **[AMD Kria KV260](https://www.amd.com/en/products/system-on-modules/kria/k26/kv260-vision-starter-kit.html)** | Zynq US+ XCK26 | 256K LC (~117K LUT) | **1,248** | **~2.95 MB** 原始 / ~2.56 MB 可用 (144 BRAM + 64 URAM, 23.6 Mb) | **4 GB 64-bit DDR4** | **\$249 MSRP** (约 ¥1,800–2,500) | **默认性价比首选**：1,248 DSP 与 64 URAM 轻松装下 `PHYS_K0=2/4` + 完整配置 L1；适合跑 **Qwen2.5-1.5B INT8** 与 **3B W4A8**（需自配 12V/3A 电源） |
 | **[ALINX AXU5EV-E](https://www.alinx.com/public/upload/file/AXU5EV-E_User_Manual.pdf)** | Zynq US+ XCZU5EV | 256.2K LC (117.1K LUT) | **1,248** | **~2.95 MB** (5.1 Mb BRAM + 64 URAM) | PS 4 GB + **PL 1 GB DDR4** | 国内约 ¥3,500–4,500 | **国内现货备选**：同级芯片且多 1 GB PL 独立 DDR4，KV260 缺货时可直接平替 |
 | **[Digilent Genesys ZU-5EV](https://digilent.com/shop/genesys-zu-zynq-ultrascale-mpsoc-development-board/)** | Zynq US+ XCZU5EV | 256K LC (~117K LUT) | **1,248** | **~2.95 MB** (144 BRAM + 64 URAM) | **PS 端 DDR4 SO-DIMM 槽**（标配 4 GB，可换 8/16 GB） | 约 \$1,995 | **内存可扩展备选**：同级芯片 + PS 端可换内存条（免 MIG），适合跑 **3B INT8 / 7B INT4** |
-| **[AMD ZCU106](https://www.amd.com/en/products/adaptive-socs-and-fpgas/evaluation-boards/zcu106.html)** | Zynq US+ XCZU7EV | 504K LC (~230K LUT) | **1,728** | **~4.75 MB** (312 BRAM + **96 URAM**, 38 Mb) | **PS 端 DDR4 SO-DIMM 槽**（标配 4 GB，可换 16/32 GB）+ PL 2 GB | \$3,234 | **高预算旗舰**：PS 端大内存可扩展 + 96 URAM，支持满血阵列或双核 Cluster 扩展（优于无 URAM 的 ZCU102） |
+| **[AMD ZCU106](https://www.amd.com/en/products/adaptive-socs-and-fpgas/evaluation-boards/zcu106.html)** | Zynq US+ XCZU7EV | 504K LC (~230K LUT) | **1,728** | **~4.75 MB** (312 BRAM + **96 URAM**, 38 Mb) | **PS 端 DDR4 SO-DIMM 槽**（标配 4 GB，可换 16/32 GB）+ PL 2 GB | \$3,234 | **高预算旗舰**：PS 端大内存可扩展 + 96 URAM，支持完整配置阵列或双核 Cluster 扩展（优于无 URAM 的 ZCU102） |
 
 > **注（片上存储名词与单位换算）**：**BRAM**（Block RAM，单块 36 Kb = 4.5 KB 含 ECC / 4 KB 有效）为小颗粒固化 SRAM，适合做 FIFO、指令队列与 ACC 累加器；**URAM**（UltraRAM，单块 288 Kb = 36 KB 含 ECC / 32 KB 有效）为 UltraScale+ 大颗粒固化 SRAM，专供 L1 256 KB 大容量 Scratchpad。FPGA 原厂手册习惯以 bit（小 `b`，即 `Mb`）标注容量，换算为字节需除以 8（`23.6 Mb ÷ 8 ≈ 2.95 MB`）。
 
 ---
 
-## 三、 本机 Mac 工具链实测巡检结果与按需安装命令 / Local Mac Toolchain Audit
+## 3. 本机工具链巡检与安装
 
 巡检时间：2026-12-03（本机环境：Apple Silicon `arm64`，macOS `27.0`）。
 
@@ -87,7 +87,7 @@ Companion Masters: [0. 项目管理](project_plan.md) · [2. 芯片与硬件总�
 | `riscv-none-elf-gcc` | 现有 SoC C 固件编译 | 未安装 | — |
 | `pytest` / `cocotb` / `numpy` | Python 自动化协同仿真与 Golden 比对 | 未安装 | — |
 
-### 后续准备启动 Phase 2/3 时的按需安装命令（尚未执行）
+### 3.1 按需安装命令
 
 ```bash
 # 1. 安装开源 Verilog 仿真与综合工具链
@@ -105,7 +105,7 @@ pip install --upgrade pip pytest cocotb cocotbext-axi numpy
 
 ---
 
-## 四、 `2.3 FPGA 物理实现与上板 Agent` 四段式收口与实测验收骨架
+## 4. KV260 物理综合与验收台账
 
 - **① 职责与目标**：负责在不分叉 RTL 源码与 `.npub` 二进制的前提下，完成 AMD Kria KV260 的参数化综合、布局布线、时序收敛（WNS ≥ 0）、Bitstream 打包及真实 Linux PS–PL 上板 Bring-up。
 - **② 物理约束与关键风险**：macOS 不支持 Vivado（须脚本化 `.tcl` 上 x86 Linux 批处理）；KV260（1,248 DSP、117K LUT）放不下完整 2,048 MAC，且最易踩 ARM PS–PL Cache 不一致与 AXI 挂死坑。
@@ -121,7 +121,7 @@ pip install --upgrade pip pytest cocotb cocotbext-axi numpy
 
 --- 
 
-## 五、 总结 / Summary
+## 5. 阶段推进总结
 
 - 当前阶段优先推进 `Iter-0`（冻结 64-bit ISA v1.0）与本地 Mac 仿真/Yosys 综合闭环；
 - 在 **`Iter-1` 末尾** 安排首次 **AMD Kria KV260** `100 MHz`（`PHYS_K0=2`）极简上板冒烟，提前扫清 Vivado 综合、UIO/CMA/Cache 与板级通信风险；并在 **`Iter-3A`** 完成 `150–200 MHz`（`PHYS_K0=4`）双模态全栈 Bit-Exact 实板验收。

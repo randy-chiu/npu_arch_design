@@ -17,7 +17,7 @@
 2. **反过拟合校准纪律（严格执行 `p1_ca_model_lld.md` §6.3）**：
    - **Step 1（第一性原理微架构参数标定）**：仅依据 7 个单管道合成微基准与 `rtl/{core_frontend,mxu,ppu,tma,vector}/*.sv` 的真实有限状态机（FSM）与 3 级 `mac_pe` 流水排空深度（$D_{\text{pipe}} = 3$）特征，锁定一层 `PRESET_ITER1_RTL_CALIBRATED` 配置（严禁按模型/形状硬编码魔数修正项）；
    - **Step 2（端到端盲测验证）**：锁定参数后零改动，直接对 5 个真实 `.onnx → sw/compiler → .npub` 2-Layer INT8 MLP 双配置盲跑校验，并附加验证 `acc_en = 1` 跨 K-Chunk 原地累加微基准以覆盖单口 `ACC` `35` 拍下限与 Iter-1 串行预载路径。
-3. **PPA 守护闭环**：对比 `Iter-1 实测 RTL` vs. `4T 满血流水目标（PRESET_ITER1_VERILATOR / PRESET_ASIC_GEN1_4T）`，量化定位 Iter-1 性能缺口并持续跟踪 Iter-2A/2B 优化单。
+3. **PPA 守护闭环**：对比 `Iter-1 实测 RTL` vs. `4T 全流水目标（PRESET_ITER1_VERILATOR / PRESET_ASIC_GEN1_4T）`，量化定位 Iter-1 性能缺口并持续跟踪 Iter-2A/2B 优化单。
 
 ---
 
@@ -29,7 +29,7 @@
 
 **表 2-1：`PRESET_ITER1_RTL_CALIBRATED` Layer-2 微架构校准参数与 RTL 物理溯源**
 
-| 参数 (`MicroarchTimingProfile`) | 4T 满血流水目标 (`PRESET_ITER1_VERILATOR`) | Iter-1 RTL 标定值 (`PRESET_ITER1_RTL_CALIBRATED`) | RTL 源码物理溯源 |
+| 参数 (`MicroarchTimingProfile`) | 4T 全流水目标 (`PRESET_ITER1_VERILATOR`) | Iter-1 RTL 标定值 (`PRESET_ITER1_RTL_CALIBRATED`) | RTL 源码物理溯源 |
 | :--- | :---: | :---: | :--- |
 | `ifetch_cold_start_cycles` | `0` | **`9`** | `global_csu → core_frontend → tma IFETCH (IF_AR/R/EMIT) → InstFIFO → Decode → PipeFIFO` 冷启动固定拍数 |
 | `mxu_pipe_drain_cycles` ($D_{\text{pipe}}$) | **`3`** | **`3`** | `rtl/mxu/mac_pe.sv` + `mxu_top.sv`：3 级标准 DSP48E2/ASIC 流水（`Stage 2 MREG` + `Stage 3 PREG` + `s3_done_q→aux_reg` 快照 = 3 拍）；`acc_en=0` 借 `last_k_can_fire (flush_row_q >= 12)` 提前 3 拍放行，仅命令末 `+3` 拍；`acc_en=1` 单口 `ACC` 后台下限 `32 → 35` 拍 |
@@ -104,18 +104,18 @@
 
 3. **L1 块分区零冲突验证**：
    - 经 `@sw-compiler` 块分区 Bank-Group 分配器（`BG0=A, BG1=B, BG2=Out, BG3=Aux`）编译出的 5 个真实 `.npub` 负载（含启用跨 Tile 乒乓的 `mlp_64x192x192_res`），在 `CA Model` 16-Bank 冲突模型下 **全部实现 `0.00%` L1 Bank 冲突率**（远优于 Iter-2A `<5%` 视觉红线）。
-4. **Iter-1 实测 RTL vs. 4T 满血流水目标 PPA 差距定量拆解（`GEN1_4T`, `PHYS_K0=8`）**：
+4. **Iter-1 实测 RTL vs. 4T 全流水目标 PPA 差距定量拆解（`GEN1_4T`, `PHYS_K0=8`）**：
 
-**表 3-2：Iter-1 实测 RTL 与 4T 满血流水目标 / LPDDR5-5500 的 PPA 差距拆解表（`GEN1_4T`，3 级 `mac_pe`）**
+**表 3-2：Iter-1 实测 RTL 与 4T 全流水目标 / LPDDR5-5500 的 PPA 差距拆解表（`GEN1_4T`，3 级 `mac_pe`）**
 
-| 真实编译负载 | Iter-1 实测 RTL (`K8`) | 4T 满血流水目标 (`PRESET_ITER1_VERILATOR`) | 潜在加速比 | Iter-1 `MFU_eff` → 目标 `MFU_eff` | Iter-1 实测 AXI 有效带宽 | 4T LPDDR5-5500 (`100 cyc` 延迟) 预估 |
+| 真实编译负载 | Iter-1 实测 RTL (`K8`) | 4T 全流水目标 (`PRESET_ITER1_VERILATOR`) | 潜在加速比 | Iter-1 `MFU_eff` → 目标 `MFU_eff` | Iter-1 实测 AXI 有效带宽 | 4T LPDDR5-5500 (`100 cyc` 延迟) 预估 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | `mlp_16x64x64_res` | `1,799 cyc` | `619 cyc` | **`2.91×`** | `3.56% → 10.34%` | `7.13 GB/s` | `1,627 cyc` |
 | `mlp_13x48x48_tail` | `1,145 cyc` | `365 cyc` | **`3.14×`** | `1.70% → 5.34%` | `5.35 GB/s` | `1,399 cyc` |
 | `mlp_32x128x128_res` | `6,391 cyc` | `2,184 cyc` | **`2.93×`** | `8.01% → 23.44%` | `7.45 GB/s` | `2,923 cyc` |
 | `mlp_64x192x192_res` | `21,056 cyc` | `5,476 cyc` | **`3.85×`** | `10.94% → 42.07%` | `6.67 GB/s` | `9,422 cyc` |
 
-> **关键发现（含 3 级 `mac_pe` PPA 净账评估）**：`2.1` 将 `MXU` 重构为 3 级标准 DSP48E2/ASIC `mac_pe` 流水线后，成功将 `mxu_top` Yosys 组合逻辑深度压降至目标红线以内（为 ASIC 1.0–1.25 GHz 与 KV260 DSP48E2 映射扫清物理障碍），而在全部端到端 MLP 负载上的延迟代价仅为 **`+3` 拍/条 `MXU_GEMM`（整网周期变化 `< 0.25%`，`MFU_eff` 变化 `< 0.05%`）**，属于极高性价比的架构级时序收益。当前 Iter-1 性能距离 4T 满血流水目标的 **`2.91×–3.85×`** 差距仍主要来自 4 大执行引擎的保守串行 FSM（实测 AXI 有效带宽仅 `5.4–7.5 GB/s`，相对 4T 单口峰值 `32 GB/s` 利用率 `< 24%`），在进入 Iter-2A（YOLOv8s，目标 `MFU ≥ 55%`）前须按表 4-1 优先级逐项消解。
+> **关键发现（含 3 级 `mac_pe` PPA 净账评估）**：`2.1` 将 `MXU` 重构为 3 级标准 DSP48E2/ASIC `mac_pe` 流水线后，成功将 `mxu_top` Yosys 组合逻辑深度压降至目标红线以内（为 ASIC 1.0–1.25 GHz 与 KV260 DSP48E2 映射扫清物理障碍），而在全部端到端 MLP 负载上的延迟代价仅为 **`+3` 拍/条 `MXU_GEMM`（整网周期变化 `< 0.25%`，`MFU_eff` 变化 `< 0.05%`）**，属于极高性价比的架构级时序收益。当前 Iter-1 性能距离 4T 全流水目标的 **`2.91×–3.85×`** 差距仍主要来自 4 大执行引擎的保守串行 FSM（实测 AXI 有效带宽仅 `5.4–7.5 GB/s`，相对 4T 单口峰值 `32 GB/s` 利用率 `< 24%`），在进入 Iter-2A（YOLOv8s，目标 `MFU ≥ 55%`）前须按表 4-1 优先级逐项消解。
 
 ---
 

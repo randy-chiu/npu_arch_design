@@ -9,20 +9,20 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 ---
 
-## 零、 软件团队编队、两翼架构总览与章节归属（3 大块 · 5 席）
+## 0. 软件栈总览与团队分工
 
 **表 0-1：软件团队 3 大块（5 个专职席位）分工、源码仓目录与本文档章节归属总表**
 
 | 所属板块 | 软件团队席位 | 核心负责模块与交付边界 | 新仓源码目录 | 本文档章节与独立模块详设（LLD）入口 | 当前状态 |
 | :--- | :--- | :--- | :--- | :--- | :---: |
-| **3.1 NPU 算子库**（1 席） | **NPU 算子库 Agent** | 基于 **5 项白盒契约 API + 两档策略池**（Tier-1 任意 Shape 保底含 2-Pass Online 归约 + Tier-2 热点 Shape 极致特化策略池），交付高性能微核与**客户自定义算子指南** | `sw/kernels/` | **[第一章](#一-31-npu-算子库1-席micro-kernel-模板库与-tilespec-落地设计)**<br>**独立详设（Rule 16 自顶向下图解 + 策略池演进）：[p1_kernels_lld.md](../sw/kernels/docs/p1_kernels_lld.md)** | Iter-1 已交付 · **v1.9 完备标杆** |
+| **3.1 NPU 算子库**（1 席） | **NPU 算子库 Agent** | 基于 **5 项白盒契约 API + 两档策略池**（Tier-1 任意 Shape 保底含 2-Pass Online 归约 + Tier-2 热点 Shape 极致特化策略池），交付高性能微核与**客户自定义算子指南** | `sw/kernels/` | **[第一章](#一-31-npu-算子库1-席micro-kernel-模板库与-tilespec-落地设计)**<br>**独立详设：[p1_kernels_lld.md](../sw/kernels/docs/p1_kernels_lld.md)** | Iter-1 已交付 · **v1.9 完备标杆** |
 | **3.2 编译器**（总体总览 + 3 子 Agent 并行） | **`3.2` 编译器总体架构与用户指南** | 客户 CLI 使用手册（`npuc compile/inspect/disasm`，`--wgt-quant` 可配置量化）、类比 `GCC/ld ↔ libc` 终局架构、HW→SW 爆炸半径速查、张量切分几何 SVG 与 2-Layer MLP 走查 | `sw/compiler/` | **[第二章](#二-32-编译器3-子-agent-并行架构6-pass-离线编排与-npub-生成)**<br>**首选总体架构：[3.2_compiler_overview_lld.md](../sw/compiler/docs/3.2_compiler_overview_lld.md)** | Iter-1 已交付 · **v1.9 完备标杆** |
-| | **`3.2a` 前端与量化子 Agent** | 通用导入/无环 CPU Fallback/硬件 `PPU` 尾融合 + **30% 可插拔 Macro-Pattern 融合库** + 可配置混合精度量化 | `sw/compiler/frontend/` & `sw/compiler/midend/` | **[第二章 · 2.4.1 节](#241-前端与量化子-agentpass-12图解析llm-静态化融合与量化)**<br>**独立详设（Rule 16 自顶向下 + Known Limitations）：[3.2a_frontend_quant_lld.md](../sw/compiler/docs/3.2a_frontend_quant_lld.md)** | Iter-1 已交付 · **v1.9 完备标杆** |
-| | **`3.2b` 调度与 L1 规划子 Agent** | **70% 固定通用全局规划底座（6 维优化）**：L1/L2 条带级联、Layout 消转置、跨算子/多核并行、LUT/ACC/4-BG 统筹、DDR Arena 复用、全局 DP 策略择优 | `sw/compiler/backend/`（前段） | **[第二章 · 2.4.2 节](#242-调度与-l1-规划子-agentpass-34tiling分形打包l1-arena-与循环agu)**<br>**独立详设（Rule 16 几何图解 + 3 级 `mac_pe`）：[3.2b_scheduler_l1_lld.md](../sw/compiler/docs/3.2b_scheduler_l1_lld.md)** | Iter-1 已交付 · **v1.9 完备标杆** |
-| | **`3.2c` 代码生成与打包子 Agent** | **100% 固定通用后端静态链接器（类比 `ld`）**：物理地址重定位、跨段事件缝合、CSR LICM、形式化 0 死锁证明与 `.npub` 打包 | `sw/compiler/backend/`（后段）& `sw/compiler/ir/` | **[第二章 · 2.4.3 节](#243-代码生成与打包子-agentpass-565-管道同步csr-优化与-ssot-编码)**<br>**独立详设（Rule 16 自顶向下 + Known Limitations）：[3.2c_codegen_npub_lld.md](../sw/compiler/docs/3.2c_codegen_npub_lld.md)** | Iter-1 已交付 · **v1.9 完备标杆** |
-| **3.3 Host CPU 侧软件**（1 席） | **Host 驱动、Runtime 与推理框架扩展 Agent** | Job-Level 用户态 `NpuHal`（三后端 + 未来 DRM 演进）、`.npub` 三轴版本兼容加载器、**板端 C/C++ SDK 客户指南**、KV260 6 项硬自检与 `seq_pos` 热路径 | `sw/runtime/` | **[第三章](#三-33-host-cpu-侧软件1-席用户态-halruntime-调度与推理框架演进)**<br>**独立详设（Rule 16 图解 + 板端 C SDK 指南）：[p1_runtime_hal_lld.md](../sw/runtime/docs/p1_runtime_hal_lld.md)** | Iter-1 已交付 · **v1.9 完备标杆** |
+| | **`3.2a` 前端与量化子 Agent** | 通用导入/无环 CPU Fallback/硬件 `PPU` 尾融合 + **30% 可插拔 Macro-Pattern 融合库** + 可配置混合精度量化 | `sw/compiler/frontend/` & `sw/compiler/midend/` | **[第二章 · 2.4.1 节](#241-前端与量化子-agentpass-12图解析llm-静态化融合与量化)**<br>**独立详设：[3.2a_frontend_quant_lld.md](../sw/compiler/docs/3.2a_frontend_quant_lld.md)** | Iter-1 已交付 · **v1.9 完备标杆** |
+| | **`3.2b` 调度与 L1 规划子 Agent** | **70% 固定通用全局规划底座（6 维优化）**：L1/L2 条带级联、Layout 消转置、跨算子/多核并行、LUT/ACC/4-BG 统筹、DDR Arena 复用、全局 DP 策略择优 | `sw/compiler/backend/`（前段） | **[第二章 · 2.4.2 节](#242-调度与-l1-规划子-agentpass-34tiling分形打包l1-arena-与循环agu)**<br>**独立详设：[3.2b_scheduler_l1_lld.md](../sw/compiler/docs/3.2b_scheduler_l1_lld.md)** | Iter-1 已交付 · **v1.9 完备标杆** |
+| | **`3.2c` 代码生成与打包子 Agent** | **100% 固定通用后端静态链接器（类比 `ld`）**：物理地址重定位、跨段事件缝合、CSR LICM、形式化 0 死锁证明与 `.npub` 打包 | `sw/compiler/backend/`（后段）& `sw/compiler/ir/` | **[第二章 · 2.4.3 节](#243-代码生成与打包子-agentpass-565-管道同步csr-优化与-ssot-编码)**<br>**独立详设：[3.2c_codegen_npub_lld.md](../sw/compiler/docs/3.2c_codegen_npub_lld.md)** | Iter-1 已交付 · **v1.9 完备标杆** |
+| **3.3 Host CPU 侧软件**（1 席） | **Host 驱动、Runtime 与推理框架扩展 Agent** | Job-Level 用户态 `NpuHal`（三后端 + 未来 DRM 演进）、`.npub` 三轴版本兼容加载器、**板端 C/C++ SDK 客户指南**、KV260 6 项硬自检与 `seq_pos` 热路径 | `sw/runtime/` | **[第三章](#三-33-host-cpu-侧软件1-席用户态-halruntime-调度与推理框架演进)**<br>**独立详设：[p1_runtime_hal_lld.md](../sw/runtime/docs/p1_runtime_hal_lld.md)** | Iter-1 已交付 · **v1.9 完备标杆** |
 
-### 0.1 软件栈的“两翼分工”总览（Level 1）
+### 0.1 两翼分工总览
 
 因为芯片采用**“无核内 SU 标量微核 + 唯一硬件 `Global CSU`”**架构，软件系统天然划分为两大清晰边界：**NPU 侧离线编译与算子栈（`3.1 + 3.2`）** 负责在编译期把所有 Tiling、L1 布局、循环与 5 管道同步算明白并封装为 `.npub`；**Host CPU 侧驱动与运行时栈（`3.3`）** 负责把 `.npub` 按需喂给 `Global CSU` 并接管动态控制流（`seq_pos`、Tokenizer、Top-P、NMS）。
 
@@ -30,17 +30,17 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 ---
 
-## 一、 `3.1 NPU 算子库（1 席）`：Micro-Kernel 模板库与 `TileSpec` 落地设计
+## 1. NPU 算子库（3.1）
 
 > **模块独立详细设计（LLD）与已落地逐算子实现直达**：[3.1 NPU 算子微内核详设（sw/kernels/docs/p1_kernels_lld.md）](../sw/kernels/docs/p1_kernels_lld.md)  
 > - **已落地 4 大算子完整实现专节**：`gemm_int8`（第四章：`k_chunks=1/2/≥3` + K 尾块剥离 + `a_in_l1/b_in_l1` + `PPU_STORE` 融合）、`bias_add_int8` / `relu_int8` / `residual_add_int8`（第五章逐算子独立模板与事件流）。  
-> - **架构边界已拍板（`DEC-I2-KRN-SCHED-BOUNDARY` · v1.9）**：确立 **类比 `GCC/ld ↔ libc` 融合终局架构**——`3.2` 编译器聚焦 **70% 固定通用 6 维全局优化 + 30% 前端 Macro-Pattern 插件 + 静态链接与 0 死锁证明**，`3.1` 算子库提供 **5 项白盒契约 API + 两档策略池（Tier-1 任意 Shape 保底含 2-Pass Online 归约 + Tier-2 热点 Shape 极致特化策略池）**；同时全面遵循 [`docs/project_plan.md`](project_plan.md#22-硬件微架构-ppa-变更对软件全栈的量化耦合与爆炸半径矩阵hw--sw-blast-radius) **表 2-2（HW→SW 量化耦合与爆炸半径矩阵）** 管控硬件变更影响（Iter-1 既有 `TileSpec` 实现将于 `Iter-2A Phase 2A-0` 平滑升级为 `OpContract / TacticPool` 薄封装）。
+> - **架构边界已拍板（`DEC-I2-KRN-SCHED-BOUNDARY` · v1.9）**：确立 **类比 `GCC/ld ↔ libc` 融合终局架构**——`3.2` 编译器聚焦 **70% 固定通用 6 维全局优化 + 30% 前端 Macro-Pattern 插件 + 静态链接与 0 死锁证明**，`3.1` 算子库提供 **5 项白盒契约 API + 两档策略池（Tier-1 任意 Shape 保底含 2-Pass Online 归约 + Tier-2 热点 Shape 极致特化策略池）**；同时全面遵循 [`docs/project_plan.md`](project_plan.md) **表 2-2（HW→SW 量化耦合与爆炸半径矩阵）** 管控硬件变更影响（Iter-1 既有 `TileSpec` 实现将于 `Iter-2A Phase 2A-0` 平滑升级为 `OpContract / TacticPool` 薄封装）。
 
 ### 1.1 职责与目标
-- **核心目标**：接收编译器中段（`3.2` 调度与 L1 规划子 Agent）下发的合法 **`TileSpec`** 参数，为视觉 CNN/ViT 与 3B–10B LLM 核心算子提供参数化、符号化的 **Micro-Kernel 调度模板**，在单 Tile 内榨干 5 条异步管道并发、L1 Ping/Pong 双缓冲与双 Bank `ACC` 重叠效率。
-- **权责边界**：`sw/kernels/` 唯一 Owner；严守 `TileSpec` 单向契约——**只负责“给定时空块内的最优流水编排”，绝不反向篡改整图 Tiling、全局 L1 Arena 地址或外部模型解析**，也不硬编码 64-bit 指令位域（统一输出 `ScheduleOp`，交由 `3.2` 后端 `codegen.py` 按 `npu_isa_v1.jsonc` 机械编码）。
+- **核心目标**：按 **`DEC-I2-KRN-SCHED-BOUNDARY`** 确立的 **5 项白盒契约 + 两档策略池（Tier-1 任意 Shape 保底 + Tier-2 热点特化 `TacticPool`）**，为视觉 CNN/ViT 与 3B–10B LLM 核心算子提供参数化、符号化的单 Tile 微核模板，实现 5 条异步管道并发、L1 Ping/Pong 双缓冲与双 Bank `ACC` 高效重叠；同时将 Tier-2 `TacticPool` 建设为未来 AI Agent 自动生成并零侵入注册高性能微核的标准插槽。
+- **权责边界**：`sw/kernels/` 唯一 Owner；对外暴露 5 项白盒契约（几何/归约属性、Layout/Dtype 与**权重打包回调**、专属资源清单 `resources(env)`、基于共享原语库与 `ca_model` 标定缓存的 `query_tactics(env)` 报价、PPU 吸附与多核切分声明）及单 Tile 级 `emit_ops(tactic_ctx)`；**外层 `M/N` 空间循环、整图 Tiling、跨层 L1 条带级联与全局 L1 Arena 分配严格归 `3.2b`**，64-bit 机器码编码归 `3.2c`。
 
-### 1.2 业界算子库深度竞分与第一性原理取舍（Why before How）
+### 1.2 业界算子库对比与取舍
 
 在动手写任何算子模板前，先厘清业界 5 种主流 NPU/GPU 算子库范式，明确 **为什么我们选“编译器全局 Tiling + 算子库参数化符号模板”**，以及后续性能优化的抓手在哪里。
 
@@ -55,10 +55,10 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 | **编译器边界参考** | **Apache TVM TensorIR** | 把计算定义与调度参数（`split/reorder/cache_read`）解耦 | 小时级黑盒搜索难以精确约束 4 级硬件循环 + `@AGU` + 16 槽事件着色 | **吸收**：用 `TileSpec` 将“模板结构”与“Tile 参数”彻底解耦；**舍弃**：黑盒随机搜索 |
 
 #### 为什么必须这么设计？（3 条第一性原理）
-1. **为什么拆成“编译器管全局 `TileSpec` + 算子库管块内微核模板”？**
-   - **如果让算子库自己管全局 L1**：相邻算子（如 `RMSNorm → Linear` 或 `Conv → Conv`）无法把中间张量留在 L1 里做 Vela Cascading，片外 DDR 带宽立刻翻倍。
-   - **如果让编译器硬拼裸指令、不要算子库**：像 FlashAttention-2 在线 Softmax（双 Bank `ACC` 原地 `ACC_RESCALE` + `VEC_REDUCE`）和 W4A8 `K_chunks=1/2/≥3` 边界双缓冲这类强硬件直觉的流水编排，很难靠通用 Pass 自动推导到 ≥55% MFU。
-   - **最优解**：单向契约——编译器负责跨层视角（选最优 `M_t/N_t/K_t`、分 L1 Arena 和 `pp_xor`），算子库负责块内视角（拿到合法 `TileSpec` 后吐出零气泡、零事件残留的微核 `ScheduleOp` 序列）。未来优化时，**访存/容量问题找编译器 `tiler/l1_allocator`，单算子 MFU/精度问题找算子库模板**，权责彻底清晰。
+1. **为什么拆成“编译器管全局调度（`3.2b`）+ 算子库提供 5 项白盒契约与两档 `TacticPool`（`3.1`）”？**
+   - **如果让算子库自己管全局 L1**：相邻算子（如 `RMSNorm → Linear` 或 `Conv → Conv`）无法把中间张量留在 L1 里做跨层条带级联，片外 DDR 带宽立刻翻倍。
+   - **如果让编译器硬拼裸指令或塞满算子专属布尔开关**：像 FlashAttention-2 在线 Softmax（双 Bank `ACC` 原地 `ACC_RESCALE` + `VEC_REDUCE`）与自动生成微核这类强硬件特征的流水编排，无法靠通用 Pass 自动推导，且布尔开关会随算子增长线性膨胀。
+   - **最优解**：彻底解耦——`3.2b` 保持通用稳定，专注跨层 L1 驻留、外层空间循环与全局策略择优；`3.1` 通过 `OpFamily` 5 项白盒契约上报资源、权重打包回调与 5 管道耗时报价（共享原语库粗筛 + `ca_model` 实测缓存优先），并在单 Tile `emit_ops(tactic_ctx)` 中统一消费通用 `TensorBinding(loc, already_loaded, keep_in_l1)`。新增任意 Tier-2 热点策略对 `3.2b` 实现 **0 代码改动**。
 2. **为什么算子库输出符号化 `ScheduleOp`，而不是直接拼 64-bit 机器码？**
    - 这样算子库在 **ISA 位域未最终冻结前（Iter-0）就能零返工开工**，且同一套微核模板天然同时兼容 `Gen-1 4T (PHYS_K0=8)`、`KV260 (PHYS_K0=2/4)` 与 `Gen-2 20T`，只需读取不同 SKU 参数。
 3. **核心微架构风险与防线**：
@@ -66,7 +66,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
    - **非 16 对齐尾块风险**：`M=13`、`C=3`、`N=25` 等必须通过 `tail_m / tail_n / tail_k` 参数化处理（`TMA` 行字节截断 + `pad_val = act_zp` 自动补零），严禁越界踩脏相邻 L1 Bank。
    - **Decode `M=1` 阵列利用率陷阱**：当 `m_tile == 1` 时必须自动开启 `gemv_fold_en = True`，把 `16×8×16` 脉动阵列折叠为向量-矩阵高吞吐模式，目标 DDR 权重带宽利用率 ≥ 80%。
 
-### 1.3 核心结论：Coding-Ready 详细设计（`TileSpec` 契约、微核接口与 5 大算子数据流）
+### 1.3 TileSpec 契约与算子数据流
 
 #### （1）源码仓目录结构（`sw/kernels/`）
 
@@ -162,6 +162,8 @@ class TileSpec:
    - **W4A8 分组反量化**：自动下发 `CSR_WGT_DEQUANT`（`group_size=64` 或 `128`，Scale/ZP 随 Weight Tile 同步预取入 `l1_bufs["scale"]`），`IBUF_B` 在微架构层透明完成 W4→INT8 解包。
    - **Worked Example（`gemm_int8, k_chunks=3` 事件计数逐段追踪，验证退场全 0）**：
 
+**表 1-2：`gemm_int8`（`k_chunks=3`）三阶段事件计数守恒追踪**
+
 | 阶段 | `tma_to_mxu (RAW)` 净变化 | `mxu_to_tma (WAR)` 净变化 | `mxu_to_ppu` 净变化 | `ppu_to_st` 净变化 |
 | :--- | :---: | :---: | :---: | :---: |
 | **Prologue**（Load C0/C1 + MXU C0） | `+2 - 1 = +1` | `+1` | `0` | `0` |
@@ -197,29 +199,29 @@ class TileSpec:
 | **LLM 注意力与非线性** | `flash_attn_online_softmax` / `rmsnorm` / `rope` / `swiglu` | `ACC_RESCALE` + `VEC_REDUCE` + `VEC_SFU` + `VEC_PERM` + `TMA_KV_APPEND` | `Iter-2B` | 符合 `npu_isa_v1.md` / `npu_isa_v1.jsonc` 数值容差 | `待 Iter-2B 填充` |
 | **20T 集群通信** | `l2_allreduce_tp4` | `TMA_STORE/LOAD(L2)` + `BARRIER` + `VEC_ADD` | `Iter-3B` | 4 核与单核参考 Bit-Exact 一致 | `待 Iter-3B 填充` |
 
-### 1.4 下一步工作计划（`3.1 NPU 算子库`）
+### 1.4 演进计划
 - **`Iter-0`（当前）**：已通过红队专项审查并完成 P0/P1 修复；与 `1.3`、`3.2` 联合签核冻结 `sw/kernels/tile_spec.py` 与 `base.py`。
 - **`Iter-1`**：交付 `gemm_int8`（含 `K=1/2/≥3` 与非 16 对齐尾块）及 Bias/ReLU/Residual 融合模板，通过 `4.2 Kernel QA` FP64 交叉验证与边界压测。
 - **`Iter-2A / 2B / 3B`**：依次补齐视觉、LLM 全家桶与 20T L2 All-Reduce 模板并填报表 1-2 实测 MFU。
 
 ---
 
-## 二、 `3.2 编译器（3 子 Agent 并行）`：竞品取舍、三层 IR、6 大 Pass 与 `.npub` 详细设计
+## 2. 编译器架构（3.2）
 
-> **编译器全套独立详细设计（建议按顺序阅读 · Human-First LLD v1.3 完备标杆 · 点击直达）**：
+> **编译器全套独立详细设计（建议按顺序阅读 · 点击直达）**：
 > - **① `3.2` 编译器总体架构、用户使用指南与串联示例（首选入口）**：[sw/compiler/docs/3.2_compiler_overview_lld.md](../sw/compiler/docs/3.2_compiler_overview_lld.md)（含 `npuc` 客户命令行手册、量化/反量化全通路落点、两级分块与 5 车道异步时间轴及具象 IR 数据结构串联）
 > - **② `3.2a` 前端与量化**：[sw/compiler/docs/3.2a_frontend_quant_lld.md](../sw/compiler/docs/3.2a_frontend_quant_lld.md)
 > - **③ `3.2b` 调度与 L1 规划**：[sw/compiler/docs/3.2b_scheduler_l1_lld.md](../sw/compiler/docs/3.2b_scheduler_l1_lld.md)
 > - **④ `3.2c` 代码生成与打包**：[sw/compiler/docs/3.2c_codegen_npub_lld.md](../sw/compiler/docs/3.2c_codegen_npub_lld.md)
 
-### 2.1 职责与目标（3 个子 Agent 的解耦边界）
-- **核心目标**：以确定性离线算法接管无 SU 硬件省下的全部动态控制复杂度，输出 100% 静态可校验、零死锁、高 MFU 的 `.npub` 可执行包。
+### 2.1 三段解耦边界
+- **核心目标**：保持编译器底座通用稳定，以确定性离线算法接管无 SU 硬件省下的动态控制复杂度，输出 100% 静态可校验、零死锁、高 MFU 的 `.npub` 可执行包；同时支撑 `3.1` Tier-2 `TacticPool` 零侵入扩展与自动化算子评测闭环。
 - **3 个子 Agent 单向解耦边界（严禁循环依赖）**：
-  1. **前端与量化子 Agent（Pass 1–2）**：负责 `sw/compiler/frontend/` & `midend/`，输入 ONNX/Safetensors/GGUF，输出融合量化后的静态 **`GraphIR`**；
-  2. **调度与 L1 规划子 Agent（Pass 3–4）**：负责 `sw/compiler/backend/` 前段（`cost_model / tiler / weight_packer / l1_allocator / loop_agu_lower`），输入 `GraphIR`，输出完成分形打包、L1/ACC 分配与 Loop/AGU 展开的 **`ScheduleIR` + `TileSpec`**；
-  3. **代码生成与打包子 Agent（Pass 5–6）**：负责 `sw/compiler/backend/` 后段（`pipe_scheduler / csr_optimizer / codegen`）与 `sw/compiler/ir/`，输入 `ScheduleIR` 与 `3.1` 模板，输出通过 16 槽静态死锁校验的 64-bit 机器码与 **`.npub`**。
+  1. **前端与量化子 Agent（Pass 1–2）**：负责 `sw/compiler/frontend/` & `midend/`，通过 Layer A 声明式能力表驱动通用 PPU 尾融合 + Layer B `MacroFusionRegistry` 插件挂载宏融合，输出量化后的静态 **`GraphIR`**；
+  2. **调度与 L1 规划子 Agent（Pass 3–4）**：负责 `sw/compiler/backend/` 前段（`tiler / l1_allocator / loop_agu_lower` 及全局策略择优），消费 `3.1` 的 5 项白盒契约（权重打包回调、共享原语库报价与 `ca_model` 实测缓存）完成全局 L1/L2 驻留、外层空间循环与跨层条带级联，构造通用 `TacticContext(TensorBinding)` 下发 `3.1`（不再在 `3.2b` 私有硬编码 `weight_packer` 与独立 GEMM `cost_model`）；
+  3. **代码生成与打包子 Agent（Pass 5–6）**：负责 `sw/compiler/backend/` 后段（`pipe_scheduler / csr_optimizer / codegen`）与 `sw/compiler/ir/`，接收 `3.1` 符号段 `KernelSegment`，完成跨段事件缝合、CSR LICM、16 槽静态死锁校验与 **`.npub`** 封装。
 
-### 2.2 芯片硬约束与 5 大业界编译器竞分分析
+### 2.2 业界编译器对比与取舍
 
 #### （1）决定编译器形态的 6 个芯片物理硬约束
 1. **无核内标量 CPU（No SU）**：仅含 `S0..S255`、4 级硬件循环与 `@AGU0..7`，循环边界、非对齐尾块与 Ping/Pong 必须在静态期编排为无分支确定性指令流；
@@ -236,7 +238,7 @@ class TileSpec:
 - **Intel OpenVINO NPU（VPUNN）**：*吸收* Task 级 5 管道重叠周期建模与 Prefill 分桶 + Decode `seq=1` 静态化；*舍弃* 神经网络版 VPUNN NN。
 - **Huawei CANN & NVDLA/Gemmini**：*吸收* 5 管道信号量双缓冲（Prologue/Steady/Epilogue）、离线 Macro-Tile 分形权重重排与 ONNX Runtime EP 集成范式；*舍弃* CANN 重型运行时图引擎（GE）与核内标量编程栈。
 
-### 2.3 核心结论：代码仓结构、三层 IR 与 `.npub` 二进制容器精确定义
+### 2.3 三层 IR 与 .npub 容器
 
 #### （1）编译器代码仓目录结构（`sw/compiler/`）
 
@@ -256,11 +258,11 @@ sw/compiler/
 │   ├── graph_fusion.py        # Conv+BN 折叠、PPU 融合、FlashAttn/RMSNorm/SwiGLU/RoPE 宏识别
 │   └── quantizer.py           # INT8 / W4A8 Per-Group 量化校准与 Scale/ZP 生成
 └── backend/
-    ├── cost_model.py          # [3.2 调度与 L1 规划子 Agent] 5 管道 Roofline 解析周期模型
-    ├── tiler.py               # [3.2 调度与 L1 规划子 Agent] 算子级 Tiling + Vela Cascading
-    ├── weight_packer.py       # [3.2 调度与 L1 规划子 Agent] Macro-Tile 分形重排与 W4/Scale/ZP 打包
-    ├── l1_allocator.py        # [3.2 调度与 L1 规划子 Agent] L1/ACC 32B-Line + pp_xor + Bank 冲突 Arena
-    ├── loop_agu_lower.py      # [3.2 调度与 L1 规划子 Agent] 4 级硬件循环、@AGU0..7 分配与尾块剥离
+    ├── cost_model.py          # [3.2b · Phase 2 收敛] 调用 sw/common/hw_cost_primitives.py 共享原语库与 3.1 tactic_cost_cache（消除三轨漂移）
+    ├── tiler.py               # [3.2b 调度与 L1 规划子 Agent] 全局策略择优 + 跨层 L1 Cascading（VEC 分块仅受 L1 上限约束）
+    ├── weight_packer.py       # [Iter-1 遗留 · Phase 2 迁入 3.1 权重打包回调] Macro-Tile 分形重排与 W4/Scale/ZP 打包
+    ├── l1_allocator.py        # [3.2b 调度与 L1 规划子 Agent] L1/ACC 32B-Line + pp_xor + Bank 冲突 Arena
+    ├── loop_agu_lower.py      # [3.2b 调度与 L1 规划子 Agent] 外层 M/N 空间循环、4 级硬件循环、@AGU0..7 分配与 TensorBinding 绑定
     ├── pipe_scheduler.py      # [3.2 代码生成与打包子 Agent] 5 管道 RAW/WAR/WAW、16 槽着色与静态死锁校验
     ├── csr_optimizer.py       # [3.2 代码生成与打包子 Agent] 两遍 LICM + Shadow CSR 差分消冗余
     └── codegen.py             # [3.2 代码生成与打包子 Agent] jsonc 驱动的 64-bit 编码/反汇编与合法性校验
@@ -381,7 +383,7 @@ SchedNode = PipeOp | AguOp | EventOp | CsrWriteOp | LoopRegion
 
 ---
 
-### 2.4 三子 Agent 负责的 6 大 Pass 算法细则与端到端走查
+### 2.4 六大 Pass 算法与端到端走查
 
 #### 2.4.1 前端与量化子 Agent（Pass 1–2）：图解析、LLM 静态化、融合与量化
 
@@ -412,11 +414,12 @@ def partition_graph_acyclic(graph: GraphIR, cap_table: CapabilityTable) -> list[
   - Conv + BN 离线数学折叠：$W' = W \cdot \frac{\gamma}{\sqrt{\sigma^2 + \epsilon}},\; b' = \beta + (b - \mu)\cdot \frac{\gamma}{\sqrt{\sigma^2 + \epsilon}}$；
   - `[BiasAdd?] → [Quant/Requant?] → [ReLU|ReLU6|Clamp?] → [ResidualAdd?]` 折叠进 `fused_postop`，后端映射为单条 `PPU_STORE`。
 
-#### 2.4.2 调度与 L1 规划子 Agent（Pass 3–4）：Tiling、分形打包、L1 Arena 与循环/AGU
+#### 2.4.2 调度与 L1 规划子 Agent（Pass 3–4）：全局策略择优、L1 Arena 与外层循环/AGU
 
-- **Pass 3：5 管道 Roofline 代价模型 + Macro-Tile 分形打包 + L1/ACC 静态 Arena**：
-  - 单次稳态总周期 $T_{\text{step}} = \max(T_{\text{TMA\_LD}}, T_{\text{MXU}})$，在满足 `L1 ≤ L1_MAX_LINES` 与 `ACC ≤ 64 KB` 前提下枚举 $M_0/N_0/K_0$ 与 `group_size` 整数倍求解最优分块；
-  - `weight_packer.py` 紧跟 `tiler.py` 按 `(N_macro, K_macro, K_t//K0, N_t//N0, K0, N0)` 打包，保证单次 `TMA_LOAD_2D` 连续长 Burst，非对称 Padding 填 `zp`：
+- **Pass 3：统一两级代价评估 + 3.1 权重打包回调 + L1/ACC 静态 Arena**：
+  - **两级代价评估（消除三轨漂移）**：Level-1 由 `3.1 query_tactics(env)` 调用唯一共享原语耗时库 `sw/common/hw_cost_primitives.py` 完成 5 管道解析粗筛；Level-2 对 Tier-2 热点策略优先读取 `sw/kernels/tactic_cost_cache.py` 中经 RTL 校准的 `ca_model` 实测周期（实测缓存优先于解析估算）；
+  - **容量约束与公共契约防越位**：全局满足 `L1 ≤ L1_MAX_LINES`；双 Bank `ACC` 总容量为 **`32 KB`（单 Bank 容量上限 `16 KB`）**，该约束仅下沉至实际使用 ACC 的算子 `resources()` 校验，**严禁对不使用 ACC 的 VEC/Reduce 算子（如大维度 `RMSNorm / Softmax`）施加 16 KB 上限截断**；
+  - 选定分块与策略后，通过 `3.1` 的 `layout_dtype()` **权重打包回调**按 `(N_macro, K_macro, K_t//K0, N_t//N0, K0, N0)` 完成离线分形打包（Iter-1 既有 `weight_packer.py` 将在 Iter-2A 平滑迁入 `3.1` 回调），保证单次 `TMA_LOAD_2D` 连续长 Burst，非对称 Padding 填 `zp`：
 
 ```python
 def pack_w4_fractal_macro(
@@ -492,7 +495,7 @@ def encode_instruction(op: PipeOp, isa_spec: IsaSpec) -> int:
 2. **Pass 3–4（调度子 Agent）**：求解 `(M_t=64, N_t=64, K_t=128)`；`weight_packer` 输出连续 W4（4.5 MiB）+ FP16 Group-64 Scale（288 KiB）= **`5,013,504 B`**；L1 全量分配 `A_pp(0x0000, BG0)`、`B_pp(0x0200, BG1)`、`Scale_pp(0x0300)`、`Out_pp(0x0400, BG2)`、`Res_pp(0x0600, BG3)`（峰值 **56.5 KB / 256 KB**），`ACC` 固定 `0xC000/0xC800`；`M=2` 命中 `Q==2` 直接展开，`N=48` 映射 `lvl=1`，`K=24` 拆 Prologue + `LOOP(cnt=22)` + Epilogue（WAR 排空）。
 3. **Pass 5–6（代码生成子 Agent）**：分配 `EVT[0..4]`，LICM 外提 `MXU/WGT/PPU` CSR、循环内按 `X/W/Scale` 差分切换 `G3`，输出约 **85–95 条 64-bit 指令（~720 B）**，经静态状态机校验 `EVT[0..15]==0` 后封装为 `.npub`。
 
-### 2.5 三阶段交付路线、验证契约与下一步工作计划（`3.2 编译器 3 子 Agent`）
+### 2.5 交付路线与验证契约
 
 **表 2-2：编译器三阶段交付路线与五级闭环验证契约**
 
@@ -506,7 +509,7 @@ def encode_instruction(op: PipeOp, isa_spec: IsaSpec) -> int:
 
 ---
 
-## 三、 `3.3 Host CPU 侧软件（1 席）`：用户态 HAL、Runtime 调度与推理框架演进
+## 3. Host CPU 运行时（3.3）
 
 > **模块独立详细设计（LLD）直达**：[3.3 Host Runtime & Job-Level NpuHal 详设（sw/runtime/docs/p1_runtime_hal_lld.md）](../sw/runtime/docs/p1_runtime_hal_lld.md)
 
@@ -514,7 +517,7 @@ def encode_instruction(op: PipeOp, isa_spec: IsaSpec) -> int:
 - **核心目标**：作为无核内 SU 芯片的“总控大脑”，交付极薄用户态 `NpuHal`（三后端多态，无 QEMU）、`.npub` Runtime 调度器、动态控制流 Fallback，以及面向主流开源推理框架的薄适配接口，确保 **同一套 Host Runtime 零修改在 Mac 仿真（PV / Verilator）与 KV260 ARM64 真板无缝通跑**。
 - **权责边界**：`sw/runtime/` 唯一 Owner；独占写入 `Global CSU` MMIO（含 `CSU_EXT_BASE_0..7` 重定位表），**永不介入离线 Tiling/L1 规划，也永不在运行时改写 `.npub` 指令流语义**。
 
-### 3.2 业界驱动与运行时深度竞分与第一性原理取舍（Why before How）
+### 3.2 业界驱动运行时对比与取舍
 
 在冻结 `npu_hal.h` 与 `npu_runtime.h` 前，先横向对标业界 5 大主流 NPU 驱动与运行时架构，明确我们的取舍逻辑与演进抓手。
 
@@ -540,7 +543,7 @@ def encode_instruction(op: PipeOp, isa_spec: IsaSpec) -> int:
    - **全局 `EXT_BASE` → Per-Core `EXT_BASE`/MMU 反转阈值**：Gen-1 单核由提交互斥锁串行独占 `CSU_EXT_BASE[0..7]`；Gen-2 4 核同模型共享 `EXT_BASE[0..7]`（切模型前须全局 Drain）；若 Gen-3 需多模型异构并发抢占，硬件将 `CSU_EXT_BASE` 升级为 Per-Core 寄存器。
    - **三大运行时红线**：① 全链路 `uint64_t` 物理地址并断言 `dma_addr < (1ULL << 48)` 且 64B 对齐；② ARM64 非一致性 HP 口强制闭环 `CACHE_CLEAN / INVAL` 与 Doorbell 前 `dsb sy` 屏障；③ `CSU_IRQ_STATUS` 的 RW1C 清灯 **独占归属 `NpuHal` 底层（`wait_job` / ISR）**，严禁上层二次清灯引发丢中断竞态。
 
-### 3.3 核心结论：Coding-Ready 详细设计（目录、Job-Level `NpuHal` ABI、`Global CSU` 状态机与 `NpuRuntime` C API）
+### 3.3 NpuHal ABI 与 Runtime C API
 
 #### （1）源码仓目录结构（`sw/runtime/`）
 
@@ -646,15 +649,16 @@ typedef struct NpuHalOps {
 | `npu_session_run(sess, entry, io, seq_pos, stream)` | **异步提交**混合子图与 CPU Fallback（调用 `hal.submit_job`） | `ggml_backend_graph_compute()` | `Compute()` 回调 | `execute_model()` |
 | `npu_stream_sync(stream, perf_out)` | **同步等待**完成、`CACHE_INVAL` 并返回 PMU 5 管道账本 | 同步输出 logits 给 Sampler | 同步输出 Tensor | Async Step Sync |
 
-### 3.4 下一步工作计划（`3.3 Host CPU 侧软件`）
+### 3.4 演进计划
 - **`Iter-0`（当前）**：已通过红队专项审查并完成全部 P0/P1 修复；与 `1.3`、`4.1` 联审冻结 `sw/runtime/include/npu_hal.h`、`npu_runtime.h` 与 `SimBackend` DPI-C ABI。
 - **`Iter-1`**：交付 Job-Level `NpuHal`、`csu_mmio_helper.c`、`PVBackend`、`LinuxUioBackend`（含 KV260 `.dts`/CMA/64B Cache 刷洗/`dsb sy`）及 `.npub` 加载器；与 `4.1` 联调打通 `SimBackend` 并配合 `2.3`/`4.4` 完成 KV260 首次实板冒烟。
 - **`Iter-2A / 2B / 3`**：补齐视觉 NMS Fallback、LLM `<5 μs` 动态 `seq_pos` 注入、`llama.cpp`/ORT EP 薄适配，并在量产期平滑接入 `drivers/accel/`（DRM + IOMMU）后端。
 
 ---
 
-## 四、 软件团队源码目录与验证契约索引
+## 4. 源码目录与验证契约索引
 
-- **源码仓归属**：`sw/kernels/`（3.1）· `sw/compiler/`（3.2）· `sw/runtime/`（3.3）· `arch/configs/`（SSOT 真源）
-- **五级数值闭环与专项测试**：`ONNX Runtime Golden → GraphIR 解释器 → PV Model (0 ULP) → CA Model (<15% 误差) → Verilator RTL / KV260 (Bit-Exact)`，完整用例矩阵见 **[4. 全栈测试与验证总设计文档](test_design_master.md)**（`TC-NPUSW-*`、`TC-CPUSW-*`、`TC-E2E-*`）。
+- **源码仓归属**：`sw/common/hw_cost_primitives.py`（共享硬件原语耗时真源）· `sw/kernels/`（3.1）· `sw/compiler/`（3.2）· `sw/runtime/`（3.3）· `arch/configs/`（SSOT 真源）
+- **自动化算子评测闭环（支撑未来 AI 自动微核寻优）**：通过 `scripts/eval_kernel.py` 单命令串联 **`3.2c` 静态死锁/事件守恒校验 → `pv_model` 数值对拍（0-ULP 或 Cosine/KL 阈值）→ `ca_model` + `verif/ca_model/roofline.py`（周期/MFU/瓶颈分类/`% of Roofline`）**，输出确定性 JSON 报告并支持回填 Tier-2 `tactic_cost_cache`。
+- **五级数值闭环与专项测试**：`ONNX Runtime Golden → GraphIR 解释器 → PV Model (0 ULP) → CA Model（RTL 校准单用例 ≤10%、均值 ≤5%）→ Verilator RTL / KV260 (Bit-Exact)`，完整用例矩阵见 **[4. 全栈测试与验证总设计文档](test_design_master.md)**（`TC-NPUSW-*`、`TC-CPUSW-*`、`TC-E2E-*`）。
 - **历史原型说明**：早期 Phase-0 / v0 工具与固件脚本已只读归档至 **`archive/v0_legacy/sw/`**。

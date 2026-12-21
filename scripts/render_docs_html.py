@@ -947,6 +947,20 @@ var.math-block {
 }
 .sidebar-domain ul { list-style: none; padding-left: 0; margin: 0; }
 .sidebar-domain li { margin: 3px 0; }
+.sidebar-domain li.dom-group {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.03em;
+  margin: 10px 0 4px 2px;
+  padding: 6px 6px 2px;
+  border-top: 1px dashed var(--border);
+}
+.sidebar-domain li.dom-group:first-child {
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: none;
+}
 .sidebar-domain li.dom-root > a {
   font-weight: 700;
   color: var(--text);
@@ -998,8 +1012,9 @@ var.math-block {
 
 
 DOC_FRIENDLY_LABELS: dict[str, str] = {
-    # 1. 架构设计（父总览 → 因果顺排子文档 → 附属实测报告）
-    "docs/architecture_rationale_4t_20t.md": "总览 · 1. 架构与微架构总设计",
+    # 1. 架构设计（双维度分组：系统与微架构设计 / 专项规范与性能建模）
+    "docs/architecture_rationale_4t_20t.md": "架构总览：4T→20T 顶层设计",
+    "docs/microarchitecture_core_detail.md": "微架构详设：控制、存储与计算引擎",
     "docs/algo_to_arch_optimization.md": "1.1 算法负载与架构优化 (OPT)",
     "docs/chip_parameterized_spec.md": "1.2 芯片参数化规格与队列推导",
     "arch/specs/npu_isa_v1.md": "1.3 64-bit ISA v1.0 完整规范",
@@ -1029,6 +1044,12 @@ DOC_FRIENDLY_LABELS: dict[str, str] = {
     # 5. FPGA 上板（父总览 → KV260 详设，单归属零跳栏）
     "docs/fpga_bringup.md": "总览 · 5. FPGA 仿真与上板指南",
     "fpga/kv260/kv260_bringup_lld.md": "5.1 KV260 上板详设与客户/FAE 手册",
+}
+
+# Optional dimension/section group headers rendered inside the left sidebar domain tree
+DOC_GROUP_HEADERS: dict[str, str] = {
+    "docs/architecture_rationale_4t_20t.md": "维度一 · 系统与微架构设计",
+    "docs/algo_to_arch_optimization.md": "维度二 · 专项规范与性能建模",
 }
 
 # Sub-child documents rendered with level-3 tree indentation beneath their parent child doc
@@ -1067,6 +1088,7 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
             _collect(
                 [
                     "docs/architecture_rationale_4t_20t.md",
+                    "docs/microarchitecture_core_detail.md",
                     "docs/algo_to_arch_optimization.md",
                     "docs/chip_parameterized_spec.md",
                     "arch/specs/npu_isa_v1.md",
@@ -1138,16 +1160,19 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
         return src_posix, "", ""
 
     master_posix, dom_title, docs_list = matched
+    has_groups = any(p in DOC_GROUP_HEADERS for p in docs_list)
     side_lis = []
     pills = []
     for p in docs_list:
+        if p in DOC_GROUP_HEADERS:
+            side_lis.append(f'<li class="dom-group">{html.escape(DOC_GROUP_HEADERS[p])}</li>')
         href = prefix + p[:-3] + ".html"
         label = html.escape(_friendly_label(p))
         is_cur = p == src_posix
-        if p == master_posix:
-            li_cls = ' class="dom-root"'
-        elif p in DOC_SUBCHILD_PATHS:
+        if p in DOC_SUBCHILD_PATHS:
             li_cls = ' class="dom-subchild"'
+        elif p == master_posix and not has_groups:
+            li_cls = ' class="dom-root"'
         else:
             li_cls = ' class="dom-child"'
         side_cls = ' class="dom-active"' if is_cur else ""
@@ -1173,7 +1198,7 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
 
 def build_sidebar_html(headings: list[tuple[int, str, str]], domain_sidebar_html: str = "") -> str:
     h23 = [h for h in headings if h[0] in (2, 3)]
-    nav_items = headings if len(h23) < 18 else h23
+    nav_items = h23 if h23 else headings
     if not nav_items:
         toc_part = '<div class="sidebar-title">本页目录</div><div class="sidebar-empty">无子章节</div>'
     else:

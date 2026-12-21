@@ -4,18 +4,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict
 
+from sw.common.hw_cost_primitives import (
+    K0,
+    L1_LINE_BYTES,
+    M0,
+    MXU_PIPE_DRAIN_CYC,
+    N0,
+    TILE_CTRL_OVERHEAD_CYC,
+    ceil_div,
+    estimate_t_mxu,
+    estimate_t_ppu,
+    estimate_t_tma_ld,
+    estimate_t_tma_st,
+)
 from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
-
-M0 = COMMON_PARAMS["M0"]
-K0 = COMMON_PARAMS["K0"]
-N0 = COMMON_PARAMS["N0"]
-L1_LINE_BYTES = COMMON_PARAMS["L1_LINE_BYTES"]
-TILE_CTRL_OVERHEAD_CYC = 32  # Per-tile CSR setup & cross-pipe event dispatch overhead
-MXU_PIPE_DRAIN_CYC = 3       # 3-stage DSP48E2/ASIC mac_pe drain depth (MREG + PREG + s3_done->aux_reg)
-
-
-def ceil_div(a: int, b: int) -> int:
-    return (a + b - 1) // b
 
 
 def next_pow2(n: int) -> int:
@@ -44,16 +46,6 @@ class TileCost:
     inter_tile_pp: bool = False
     ddr_read_bytes: int = 0
     l1_util_ratio: float = 0.0
-
-
-def estimate_t_mxu(m_tiles: int, n_tiles: int, k_tiles: int, phys_k0: int, acc_en: int) -> int:
-    """Exact closed-form T_mxu equation synced with 2.1 3-stage mac_pe (D_pipe = 3)."""
-    f_k = K0 // phys_k0
-    n_out = m_tiles * n_tiles
-    t_comp = k_tiles * f_k
-    t_acc_rw = (32 + MXU_PIPE_DRAIN_CYC) if acc_en else 16
-    t_start = 16 if acc_en else 4
-    return t_start + t_comp + (n_out - 1) * max(t_comp, t_acc_rw) + 16 + MXU_PIPE_DRAIN_CYC + 2
 
 
 def estimate_gemm_tile_cost(
@@ -96,11 +88,11 @@ def estimate_gemm_tile_cost(
 
     t_mxu_first = estimate_t_mxu(mt, nt, kt, phys_k0, acc_en=0)
     t_mxu_acc = estimate_t_mxu(mt, nt, kt, phys_k0, acc_en=1)
-    t_tma_ld = ceil_div(a_bytes + b_bytes, axi_bytes_per_cyc) + 16
-    t_tma_ld_b_only = ceil_div(b_bytes, axi_bytes_per_cyc) + 16
-    t_tma_ld_a_only = ceil_div(a_bytes, axi_bytes_per_cyc) + 16
-    t_ppu = (2 * nt if bias_en else 0) + mt * nt * 16 + 3
-    t_tma_st = ceil_div(mt * M0 * nt * N0, axi_bytes_per_cyc) + 16
+    t_tma_ld = estimate_t_tma_ld(a_bytes + b_bytes, axi_bytes_per_cyc)
+    t_tma_ld_b_only = estimate_t_tma_ld(b_bytes, axi_bytes_per_cyc)
+    t_tma_ld_a_only = estimate_t_tma_ld(a_bytes, axi_bytes_per_cyc)
+    t_ppu = estimate_t_ppu(mt, nt, bias_en=bias_en)
+    t_tma_st = estimate_t_tma_st(mt * M0 * nt * N0, axi_bytes_per_cyc)
 
     eff_loop_order = loop_order if (k_chunks == 1 and loop_order in ("MN", "NM")) else "MN"
     eff_inter_tile_pp = bool(inter_tile_pp and (m_chunks * n_chunks >= 2))

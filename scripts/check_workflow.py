@@ -15,23 +15,24 @@ ROOT = Path(__file__).resolve().parents[1]
 # Seat-level directory allowlists for automated Worktree boundary enforcement (G1)
 SEAT_ALLOWLISTS: dict[str, tuple[str, ...]] = {
     "0.1": ("AGENTS.md", "README.md", "agents/", ".agents/", "docs/project_plan.md", "docs/README.md",
-            "docs/architecture_rationale_4t_20t.md", "docs/chip_design_master.md",
+            "docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md",
+            "docs/chip_design_master.md",
             "docs/software_design_master.md", "docs/test_design_master.md", "docs/fpga_bringup.md",
             "docs/assets/", "scripts/"),
-    "1.1": ("docs/architecture_rationale_4t_20t.md", "docs/algo_to_arch_optimization.md", "arch/"),
-    "1.2": ("arch/", "docs/architecture_rationale_4t_20t.md", "docs/chip_parameterized_spec.md", "rtl/include/"),
+    "1.1": ("docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md", "docs/algo_to_arch_optimization.md", "arch/"),
+    "1.2": ("arch/", "docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md", "docs/chip_parameterized_spec.md", "rtl/include/"),
     "1.3": ("sw/compiler/ir/", "sw/runtime/include/", "docs/architecture_rationale_4t_20t.md", "docs/software_design_master.md"),
-    "1.4": ("verif/ca_model/", "ppa/", "docs/architecture_rationale_4t_20t.md"),
+    "1.4": ("verif/ca_model/", "sw/common/", "ppa/", "docs/architecture_rationale_4t_20t.md"),
     "2.1": ("rtl/", "docs/assets/uarch_"),
     "2.1a": ("rtl/global_csu/", "rtl/core_frontend/", "rtl/common/", "rtl/docs/2.1a_", "rtl/docs/p1_mas_pinlist.md", "docs/assets/uarch_"),
     "2.1b": ("rtl/tma/", "rtl/l1_xbar/", "rtl/common/", "rtl/docs/2.1b_", "rtl/docs/p1_mas_pinlist.md", "docs/assets/uarch_"),
     "2.1c": ("rtl/mxu/", "rtl/ppu/", "rtl/vector/", "rtl/common/", "rtl/docs/2.1c_", "rtl/docs/p1_mas_pinlist.md", "docs/assets/uarch_"),
-    "2.2": ("rtl/soc_top/", "rtl/common/", "rtl/docs/2.2_", "ppa/"),
+    "2.2": ("rtl/soc_top/", "rtl/common/", "rtl/docs/2.2_", "rtl/docs/p1_mas_pinlist.md", "ppa/"),
     "2.3": ("fpga/", "docs/fpga_bringup.md"),
-    "3.1": ("sw/kernels/",),
+    "3.1": ("sw/kernels/", "sw/common/"),
     "3.2": ("sw/compiler/",),
     "3.2a": ("sw/compiler/frontend/", "sw/compiler/midend/", "sw/compiler/docs/3.2a_", "sw/compiler/test_", "sw/compiler/tests/"),
-    "3.2b": ("sw/compiler/backend/", "sw/compiler/docs/3.2b_", "sw/compiler/test_", "sw/compiler/tests/"),
+    "3.2b": ("sw/compiler/backend/", "sw/compiler/docs/3.2b_", "sw/compiler/docs/3.2_compiler_overview_lld.md", "sw/compiler/test_", "sw/compiler/tests/"),
     "3.2c": ("sw/compiler/backend/", "sw/compiler/ir/", "sw/compiler/isa_spec.py", "sw/compiler/cli.py",
              "sw/compiler/docs/3.2c_", "sw/compiler/test_", "sw/compiler/tests/"),
     "3.3": ("sw/runtime/",),
@@ -497,9 +498,201 @@ def check_anti_patching_gate(modified_files: set[str], errors: list[str]) -> Non
             )
 
 
+BANNED_ENGINEERING_TERMS: tuple[str, ...] = (
+    "硬顶", "核爆级", "硬账", "硬算账", "硬门禁", "硬防呆",
+    "碾压", "白嫖", "榨干", "砸晕", "打爆", "死墙",
+    "暴慢", "大白话", "满血", "踩爆", "一脚油门",
+)
+_BANNED_TERMS_RE = re.compile("|".join(re.escape(w) for w in BANNED_ENGINEERING_TERMS))
+
+
+def check_terminology_gate(targets: set[str], errors: list[str]) -> None:
+    """Enforce npu-design-doc v2.2: ban non-standard AI-coined or exaggerated terms in docs, playbooks, and SVGs."""
+    for rel in sorted(targets):
+        if rel == ".agents/skills/npu-design-doc/SKILL.md":
+            continue
+        p = ROOT / rel
+        if not p.is_file() or p.suffix not in {".md", ".svg"}:
+            continue
+        txt = p.read_text(encoding="utf-8", errors="ignore")
+        hits = sorted(set(_BANNED_TERMS_RE.findall(txt)))
+        if hits:
+            errors.append(
+                f"Terminology Gate (npu-design-doc v2.2): '{rel}' contains non-standard/exaggerated term(s) {hits}. "
+                "Replace with standard chip/software engineering terminology."
+            )
+
+
+def is_tiling_sw_lld(rel: str) -> bool:
+    """Return True for SW LLDs that own tensor tiling or operator kernel geometry."""
+    return (
+        (rel.startswith("sw/kernels/docs/") and rel.endswith("_lld.md"))
+        or (rel.startswith("sw/compiler/docs/3.2b_") and rel.endswith("_lld.md"))
+        or rel == "sw/compiler/docs/3.2_compiler_overview_lld.md"
+    )
+
+
+def check_sw_tiling_svg_gate(targets: set[str], errors: list[str]) -> None:
+    """Enforce npu-design-doc v2.2: SW LLDs covering tiling or operator kernels must include at least one SVG diagram."""
+    svg_any_re = re.compile(r"!\[[^\]]*\]\([^)]+\.svg\)")
+    for rel in sorted(targets):
+        if not is_tiling_sw_lld(rel):
+            continue
+        p = ROOT / rel
+        if not p.is_file():
+            continue
+        txt = p.read_text(encoding="utf-8", errors="ignore")
+        if not svg_any_re.search(txt):
+            errors.append(
+                f"SW Tiling SVG Gate (npu-design-doc v2.2): '{rel}' must include at least one Tiling geometry SVG diagram "
+                "(annotating full tensor shape, split axis, M0×K0×N0 tile size, chunk count, dataflow direction, and L1/ACC mapping)."
+            )
+
+
+_META_LEAKAGE_RE = re.compile(
+    r"先图后文|Rule\s*\d+|四步法|递归拆解|递归展开|物理直觉导读|核心机制导读|Human-First"
+    r"|npu-design-doc|npu-sw-stack|npu-hw-rtl-physical|npu-arch-ppa-model|npu-verif-redteam-qa"
+)
+
+
+def check_meta_leakage_gate(targets: set[str], errors: list[str]) -> None:
+    """Enforce npu-design-doc v2.2: ban leaking authoring rules, Rule numbers, or Skill names into technical design docs."""
+    for rel in sorted(targets):
+        p = ROOT / rel
+        if not p.is_file() or p.suffix != ".md":
+            continue
+        if rel in {"AGENTS.md", "README.md", "docs/README.md", "docs/project_plan.md"}:
+            continue
+        if rel.startswith(("agents/", ".agents/")):
+            continue
+        if not (is_lld_doc_name(p.name) or is_master_doc_path(rel)):
+            continue
+        txt = p.read_text(encoding="utf-8", errors="ignore")
+        hits = sorted(set(_META_LEAKAGE_RE.findall(txt)))
+        if hits:
+            errors.append(
+                f"Zero Meta-Rule Leakage Gate (npu-design-doc v2.2): '{rel}' leaks internal authoring/Skill meta-terms {hits}. "
+                "Use pure engineering semantics in headings and prose."
+            )
+
+
+_SOURCE_TRACE_EXTS = {".sv", ".v", ".py", ".c", ".h", ".cc", ".cpp", ".hpp"}
+_SOURCE_TRACE_ROOTS = ("rtl/", "sw/", "verif/", "fpga/")
+_HEADER_DESIGN_DOC_RE = re.compile(r"Design-Doc\s*:\s*(.+)", re.IGNORECASE)
+_HEADER_SECTIONS_RE = re.compile(r"Sections\s*:\s*(.+)", re.IGNORECASE)
+_HEADER_CONTRACTS_RE = re.compile(r"Contracts\s*:\s*(.+)", re.IGNORECASE)
+_SECTION_NUM_RE = re.compile(r"(?:§\s*)?(\d+(?:\.\d+)*)")
+
+
+def is_governed_source_file(rel: str) -> bool:
+    if not rel.startswith(_SOURCE_TRACE_ROOTS):
+        return False
+    if any(seg in rel for seg in ("/build/", "/obj_dir/", "/__pycache__/", "archive/")):
+        return False
+    p = ROOT / rel
+    if not p.is_file() or p.suffix not in _SOURCE_TRACE_EXTS:
+        return False
+    if p.name == "__init__.py":
+        lines = [
+            ln.strip()
+            for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        if len(lines) <= 5:
+            return False
+    return True
+
+
+def all_active_source_files() -> set[str]:
+    found: set[str] = set()
+    for root_dir in _SOURCE_TRACE_ROOTS:
+        base = ROOT / root_dir
+        if not base.exists():
+            continue
+        for p in sorted(base.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(ROOT).as_posix()
+            if is_governed_source_file(rel):
+                found.add(rel)
+    return found
+
+
+def _doc_has_section(doc_text: str, sec_num: str) -> bool:
+    pat = re.compile(
+        rf"^#{{1,4}}\s+(?:§\s*)?{re.escape(sec_num)}(?:\.|\s|$|：|:|·|、|\)|）|-|–|—)",
+        re.M,
+    )
+    return bool(pat.search(doc_text))
+
+
+def check_source_header_traceability(targets: set[str], errors: list[str]) -> None:
+    """Enforce AGENTS.md Rule 2: every governed source/test file must declare Design-Doc & Sections in top 35 lines."""
+    doc_cache: dict[str, str] = {}
+    for rel in sorted(targets):
+        if not is_governed_source_file(rel):
+            continue
+        p = ROOT / rel
+        head_lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()[:35]
+        head_text = "\n".join(head_lines)
+
+        m_doc = _HEADER_DESIGN_DOC_RE.search(head_text)
+        m_sec = _HEADER_SECTIONS_RE.search(head_text)
+        m_con = _HEADER_CONTRACTS_RE.search(head_text)
+
+        if not m_doc:
+            errors.append(
+                f"Source-Header Gate (AGENTS.md Rule 2): '{rel}' is missing 'Design-Doc: <doc_path>' in its top 35 lines."
+            )
+            continue
+        if not m_sec:
+            errors.append(
+                f"Source-Header Gate (AGENTS.md Rule 2): '{rel}' is missing 'Sections: §<sec>' in its top 35 lines."
+            )
+            continue
+
+        raw_docs = [t.strip().strip("`") for t in re.split(r"[,;]", m_doc.group(1)) if t.strip()]
+        valid_docs: list[str] = []
+        for d in raw_docs:
+            d_clean = d.split()[0].strip("`").rstrip(".,;")
+            dp = ROOT / d_clean
+            if not d_clean.endswith(".md") or not dp.is_file():
+                errors.append(
+                    f"Source-Header Gate (AGENTS.md Rule 2): '{rel}' cites non-existent Design-Doc '{d_clean}'."
+                )
+            else:
+                valid_docs.append(d_clean)
+                if d_clean not in doc_cache:
+                    doc_cache[d_clean] = dp.read_text(encoding="utf-8", errors="ignore")
+
+        sec_nums = _SECTION_NUM_RE.findall(m_sec.group(1))
+        if not sec_nums:
+            errors.append(
+                f"Source-Header Gate (AGENTS.md Rule 2): '{rel}' 'Sections:' header has no valid section numbers ({m_sec.group(1).strip()!r})."
+            )
+        elif valid_docs:
+            for sn in sec_nums:
+                if not any(_doc_has_section(doc_cache[d], sn) for d in valid_docs):
+                    errors.append(
+                        f"Source-Header Gate (AGENTS.md Rule 2): '{rel}' cites section '§{sn}' not found in {valid_docs}."
+                    )
+
+        if m_con:
+            raw_cons = [t.strip().strip("`") for t in re.split(r"[,;]", m_con.group(1)) if t.strip()]
+            for c in raw_cons:
+                c_clean = c.split()[0].strip("`").rstrip(".,;")
+                if c_clean.lower() in {"none", "n/a", "无"}:
+                    continue
+                if not (ROOT / c_clean).is_file():
+                    errors.append(
+                        f"Source-Header Gate (AGENTS.md Rule 2): '{rel}' cites non-existent Contract '{c_clean}'."
+                    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Edge-AI NPU workflow, LLD & Worktree boundary gate.")
     parser.add_argument("--all-llds", action="store_true", help="Run Mermaid, SVG & LLD checks across all active LLDs.")
+    parser.add_argument("--check-headers", action="store_true", help="Enforce Design-Doc/Sections header traceability on ALL active source/test files.")
     parser.add_argument("--seat", type=str, default=None, help="Enforce seat directory allowlist (e.g. 2.1, 3.2b, 4.1, 5.1).")
     parser.add_argument("--base", type=str, default=None, help="Git base ref for --seat diff (e.g. main).")
     parser.add_argument("--allow-contract-sync", action="store_true", help="Downgrade CONTRACT_TOUCHED to warning after PM sync approval.")
@@ -510,12 +703,20 @@ def main() -> int:
     check_rendered_html_integrity(errors)
     check_seat_boundary_and_contracts(args.seat, args.base, args.allow_contract_sync, errors)
     files = diff_files_against(args.base) if args.base else changed_files()
-    check_human_first_lld_quality(set(all_active_lld_docs()) | files, errors)
+    all_llds = set(all_active_lld_docs())
+    check_human_first_lld_quality(all_llds | files, errors)
     check_anti_patching_gate(files, errors)
     check_table_caption_gate(files, errors)
-    # Check Mermaid & SVG visual gates on modified LLD & docs/*.md files, and across ALL LLDs once merged/clean (or with --all-llds)
-    mermaid_targets = (set(all_active_lld_docs()) | files) if (not files or args.all_llds) else files
-    check_mermaid_visual_gates(mermaid_targets, errors)
+    # Check Mermaid, SVG, terminology, meta-leakage & Tiling SVG gates on modified files, and across ALL LLDs when clean or --all-llds
+    visual_targets = (all_llds | files) if (not files or args.all_llds) else files
+    check_mermaid_visual_gates(visual_targets, errors)
+    check_terminology_gate(all_llds | files, errors)
+    check_meta_leakage_gate(all_llds | files, errors)
+    check_sw_tiling_svg_gate(visual_targets, errors)
+    if args.check_headers:
+        check_source_header_traceability(all_active_source_files(), errors)
+    elif args.seat:
+        check_source_header_traceability(files, errors)
 
     if not files:
         if errors:
@@ -531,6 +732,7 @@ def main() -> int:
         files,
         (
             "docs/architecture_rationale_4t_20t.md",
+            "docs/microarchitecture_core_detail.md",
             "docs/chip_parameterized_spec.md",
             "docs/algo_to_arch_optimization.md",
             "docs/project_plan.md",

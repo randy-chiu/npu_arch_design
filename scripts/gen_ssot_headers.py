@@ -36,6 +36,9 @@ def gen_isa_svh(isa: Dict[str, Any], digest: str) -> str:
     out = [
         "// AUTO-GENERATED FILE — DO NOT EDIT MANUALLY.",
         f"// Source: arch/configs/npu_isa_v1.jsonc (sha256: {digest[:16]})",
+        "// Design-Doc: arch/specs/npu_isa_v1.md",
+        "// Sections: §2.2, §2.3, §3.1, §3.2, §3.3, §3.4, §4",
+        "// Contracts: arch/configs/npu_isa_v1.jsonc",
         "`ifndef NPU_ISA_V1_SVH",
         "`define NPU_ISA_V1_SVH",
         "",
@@ -82,6 +85,9 @@ def gen_sku_svh(sku: Dict[str, Any], digest: str) -> str:
     out = [
         "// AUTO-GENERATED FILE — DO NOT EDIT MANUALLY.",
         f"// Source: arch/configs/npu_sku_params.jsonc (sha256: {digest[:16]})",
+        "// Design-Doc: docs/chip_parameterized_spec.md",
+        "// Sections: §2.1, §2.2, §2.3, §2.4, §3",
+        "// Contracts: arch/configs/npu_sku_params.jsonc",
         "`ifndef NPU_SKU_PARAMS_SVH",
         "`define NPU_SKU_PARAMS_SVH",
         "",
@@ -101,6 +107,9 @@ def gen_isa_h(isa: Dict[str, Any], digest: str) -> str:
     out = [
         "/* AUTO-GENERATED FILE — DO NOT EDIT MANUALLY. */",
         f"/* Source: arch/configs/npu_isa_v1.jsonc (sha256: {digest[:16]}) */",
+        "/* Design-Doc: arch/specs/npu_isa_v1.md */",
+        "/* Sections: §2.2, §2.3, §3.1, §3.2, §3.3, §3.4, §4 */",
+        "/* Contracts: arch/configs/npu_isa_v1.jsonc */",
         "#ifndef NPU_ISA_V1_H",
         "#define NPU_ISA_V1_H",
         "",
@@ -152,6 +161,9 @@ def gen_sku_h(sku: Dict[str, Any], digest: str) -> str:
     out = [
         "/* AUTO-GENERATED FILE — DO NOT EDIT MANUALLY. */",
         f"/* Source: arch/configs/npu_sku_params.jsonc (sha256: {digest[:16]}) */",
+        "/* Design-Doc: docs/chip_parameterized_spec.md */",
+        "/* Sections: §2.1, §2.2, §2.3, §2.4, §3 */",
+        "/* Contracts: arch/configs/npu_sku_params.jsonc */",
         "#ifndef NPU_SKU_PARAMS_H",
         "#define NPU_SKU_PARAMS_H",
         "",
@@ -169,6 +181,9 @@ def gen_isa_py(isa: Dict[str, Any], digest: str) -> str:
     out = [
         '"""AUTO-GENERATED FILE — DO NOT EDIT MANUALLY.',
         f"Source: arch/configs/npu_isa_v1.jsonc (sha256: {digest[:16]})",
+        "Design-Doc: arch/specs/npu_isa_v1.md",
+        "Sections: §2.2, §2.3, §3.1, §3.2, §3.3, §3.4, §4",
+        "Contracts: arch/configs/npu_isa_v1.jsonc",
         '"""',
         "from enum import IntEnum",
         "from typing import Dict, Tuple",
@@ -217,6 +232,9 @@ def gen_sku_py(sku: Dict[str, Any], digest: str) -> str:
     out = [
         '"""AUTO-GENERATED FILE — DO NOT EDIT MANUALLY.',
         f"Source: arch/configs/npu_sku_params.jsonc (sha256: {digest[:16]})",
+        "Design-Doc: docs/chip_parameterized_spec.md",
+        "Sections: §2.1, §2.2, §2.3, §2.4, §3",
+        "Contracts: arch/configs/npu_sku_params.jsonc",
         '"""',
         f"SKU_SHA256 = {digest!r}",
         f"DEFAULT_SKU = {sku['default_sku']!r}",

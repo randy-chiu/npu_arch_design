@@ -58,7 +58,7 @@ npu_arch_design/
 │   └── e2e/                       # [4.4] L3 统一 Test Bundle 与三端对拍（PV == Sim == KV260）
 ├── fpga/
 │   └── kv260/                     # [2.3] Kria KV260 Vivado 折叠综合脚本、约束、.dts 与 Bring-up
-├── ppa/                           # [1.4 / 2.2] Yosys 4T 满血 ASIC 综合脚本、PPA 预算与复盘台账
+├── ppa/                           # [1.4 / 2.2] Yosys 完整 4T 配置 ASIC 综合脚本、PPA 预算与复盘台账
 ├── scripts/                       # 工程自动化工具链（SVG 审计、HTML 站渲染、工作流门禁、SSOT 生成）
 └── archive/
     └── v0_legacy/                 # 历史 Phase-0 / v0 原型代码与旧文档只读归档

@@ -2,17 +2,17 @@
 
 [TOC]
 
-- **文档编号**：`FPGA-LLD-KV260-v1.5`（对应工作包 **`WP-13` / `WP-17b`** 首次上板冒烟 → **`WP-31`** Iter-3A 时序收敛终验 · 对齐 `npu-design-doc` v1.6 & `npu-hw-rtl-physical` v1.1 物理签核门禁）
+- **文档编号**：`FPGA-LLD-KV260-v1.5`（对应工作包 **`WP-13` / `WP-17b`** 首次上板冒烟 → **`WP-31`** Iter-3A 时序收敛终验）
 - **责任席位**：`2.3 FPGA 物理实现与上板工程师`（FPGA Bring-up Engineer）
 - **归属交付文件**：[`rtl/soc_top/npu_kv260_top.sv`](../../rtl/soc_top/npu_kv260_top.sv) · [`fpga/kv260/tcl/create_bd.tcl`](tcl/create_bd.tcl) · [`tcl/synth_impl.tcl`](tcl/synth_impl.tcl) · [`tcl/export_pkg.tcl`](tcl/export_pkg.tcl) · [`xdc/kv260_iter1.xdc`](xdc/kv260_iter1.xdc) · [`dts/npu_kv260.dtsi`](dts/npu_kv260.dtsi) · [`dts/shell.json`](dts/shell.json) · [`scripts/run_kv260_smoke.sh`](scripts/run_kv260_smoke.sh)
 - **上游锁定真源（SSOT）**：[`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc)（`KV260_ITER1_K2` & `KV260_ITER3A_K4`）· [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md) · [`docs/fpga_bringup.md`](../../docs/fpga_bringup.md) · [`docs/chip_design_master.md`](../../docs/chip_design_master.md)（第三章）
-- **矩阵维度记法统一声明**：全篇矩阵乘维度顺序严格统一为 **`(M, K, N)`**（对齐硬件原子分形阵列 **`M0×K0×N0 = 16×8×16`**：$A[M, K] \times B[K, N] = C[M, N]$；KV260 折叠态保持输出面 $M_0 \times N_0 = 16 \times 16$ 满血不变，仅在内积归约深度 $K_0 = 8$ 上通过编译期参数 `PHYS_K0 ∈ {2, 4}` 做硬件时分折叠）。
+- **矩阵维度记法统一声明**：全篇矩阵乘维度顺序严格统一为 **`(M, K, N)`**（对齐硬件原子分形阵列 **`M0×K0×N0 = 16×8×16`**：$A[M, K] \times B[K, N] = C[M, N]$；KV260 折叠态保持输出面 $M_0 \times N_0 = 16 \times 16$ 完整保持不变，仅在内积归约深度 $K_0 = 8$ 上通过编译期参数 `PHYS_K0 ∈ {2, 4}` 做硬件时分折叠）。
 
 ---
 
-## 第一章：模块定位、零分叉交付边界与精确 I/O 契约
+## 1. 模块定位与交付边界
 
-### 1.1 模块全栈定位与“同 RTL 源码 + 同 `.npub` 二进制”三端闭环
+### 1.1 全栈定位与三端零分叉闭环
 
 纯软件仿真（`PV Model` 与 Verilator 双态仿真）虽能以极高吞吐覆盖算术逻辑与指令流水，却无法触及真实 SoC 硅片运行时的四大系统级物理边界：
 1. **ARM PS–PL 非一致性 DMA 缓存污染**：Cortex-A53 拥有 64B Line 的 L1/L2 D-Cache，若驱动在 Doorbell 前后漏做显式 Cache Clean/Invalidate，仿真 100% 全绿的模型在实板上会静默读回旧缓存脏数据；
@@ -55,12 +55,12 @@ flowchart LR
 
 图中三端验证闭环的工程流转关系如下：
 - **单一真源（`SRC_SSOT`）**：`rtl/global_csu..soc_top/npu_top.sv` 核心 RTL 代码与编译器 `npuc` 输出的 `model.npub` 在仿真和 FPGA 上 100% 共享，零平台定制分支。
-- **开发机仿真支路（`SIM_PATH`）**：`Verilator SimBackend` 同时编译验证 `PHYS_K0=8`（4T 满血）与 `PHYS_K0=2`（KV260 折叠态），与纯 Python `PVBackend` 黄金真值完成前置 `0-ULP` 门禁比对。
+- **开发机仿真支路（`SIM_PATH`）**：`Verilator SimBackend` 同时编译验证 `PHYS_K0=8`（完整 4T 配置）与 `PHYS_K0=2`（KV260 折叠态），与纯 Python `PVBackend` 黄金真值完成前置 `0-ULP` 门禁比对。
 - **KV260 物理实现与实板支路（`FPGA_PATH`）**：经薄封装 `npu_kv260_top.sv` 进入 x86 Vivado 无头批处理（`tcl/create_bd.tcl → synth_impl.tcl [GATE-FPGA-04 WNS>=0] → export_pkg.tcl`），生成 `.bit.bin + .dtbo + shell.json` 部署至板端 `/lib/firmware/xilinx/`；板端通过 `xmutil loadapp` 激活 `/dev/uio0` 与 `/dev/udmabuf0`，运行 `npu_mlp_smoke --backend uio` 并用 `cmp -s` 校验与 `PV / Verilator` 输出 0 字节差异。
 
 ---
 
-### 1.2 真实仓库交付文件蓝图与职责边界
+### 1.2 交付文件蓝图与职责边界
 
 **表 1-1：`2.3` 席位全套落盘文件清单、真实路径与工程职责表**
 
@@ -68,7 +68,7 @@ flowchart LR
 | :--- | :---: | :--- |
 | [`rtl/soc_top/npu_kv260_top.sv`](../../rtl/soc_top/npu_kv260_top.sv) | RTL 顶层薄封装 | 例化 `npu_top`（锁定 `PHYS_K0=2, L1_KB=256, AXI_DATA_W=128, AXI_ADDR_W=48, AXI_OUTSTANDING=8`），向 Vivado BD 暴露标准 `ap_clk/ap_rst_n/s_axil_*/m_axi_*/irq_out` 端口 |
 | [`fpga/kv260/tcl/create_bd.tcl`](tcl/create_bd.tcl) | Vivado 建图脚本 | 创建 `xck26-sfvc784-2LV-c` 工程，导入 `rtl/` 单真源（含 3 级 `mac_pe.sv` 叶子核），构建 `zynq_ultra_ps_e` + 双 `smartconnect` + `proc_sys_reset` + `npu_kv260_top` 拓扑并支持 `release` / `debug`（带 `system_ila`）双构建隔离 |
-| [`fpga/kv260/tcl/synth_impl.tcl`](tcl/synth_impl.tcl) | 综合实现与硬门禁 | 运行 `synth_1`（综合后快失败 3 项硬断言）→ `impl_1 → write_bitstream`，生成 7 份签核报告（时序/资源/分级资源/CDC/Methodology/Power/DRC），自动断言 `GATE-FPGA-04` 全部 4 项物理红线 |
+| [`fpga/kv260/tcl/synth_impl.tcl`](tcl/synth_impl.tcl) | 综合实现与强制校验 | 运行 `synth_1`（综合后快失败 3 项硬断言）→ `impl_1 → write_bitstream`，生成 7 份签核报告（时序/资源/分级资源/CDC/Methodology/Power/DRC），自动断言 `GATE-FPGA-04` 全部 4 项物理红线 |
 | [`fpga/kv260/tcl/export_pkg.tcl`](tcl/export_pkg.tcl) | 固件打包脚本 | 导出 `.xsa`，调用 `bootgen -arch zynqmp -process_bitstream bin` 生成 `.bit.bin`，调用 `dtc -@` 编译 `.dtbo`，连同 `shell.json` 归集至 `fpga/kv260/build/pkg/npu_kv260_iter1/`（Debug 构建导出时显式告警防混用） |
 | [`fpga/kv260/xdc/kv260_iter1.xdc`](xdc/kv260_iter1.xdc) | 物理与时序约束 | **零裸 `-quiet` 漏匹配约束**：覆盖 `rst_*_sync / irq_sync_q / async_fifo_gray` 的 `ASYNC_REG TRUE`、L1 `bank_mem` / ACC `acc_mem` 的 `RAM_STYLE BLOCK`、3 级 `mac_pe` 的 `USE_DSP YES`，以及 Iter-3A 双时钟 `set_max_delay -datapath_only` + `set_bus_skew` 模板（严禁 `set_false_path`） |
 | [`fpga/kv260/dts/npu_kv260.dtsi`](dts/npu_kv260.dtsi) | 唯一权威设备树 | 全仓唯一 KV260 Device Tree Overlay 真源：同时挂载 PL 固件、`edge-npu@a0000000`（`generic-uio`, 64 KB, `SPI 89` Level-High）与 `udmabuf0`（64 MiB CMA，`sync-mode=1`） |
@@ -85,11 +85,11 @@ flowchart LR
 
 ---
 
-## 第二章：AMD Kria KV260 硬件准备、比特流生成与实板验机用户手册（面向硬件评估客户与 FAE 工程师）
+## 2. KV260 比特流与实板验机手册
 
 本章面向拿到本仓库准备开展 FPGA 实板评估的客户硬件团队、FAE 现场应用工程师与系统测试人员，提供从采购开箱、免费版 Vivado 一键出流到板端 `xmutil` 加载与 Bit-Exact 验机的完整操作规程。
 
-### 2.1 采购与开箱硬件核对清单（必读防踩坑）
+### 2.1 开箱硬件核对清单
 
 AMD 官方发售的 KV260 基础盒装（Starter Kit）**默认不包含电源适配器、MicroSD 卡与 USB 数据线**。开箱上电前请严格按下表逐项核对：
 
@@ -105,7 +105,7 @@ AMD 官方发售的 KV260 基础盒装（Starter Kit）**默认不包含电源�
 
 ---
 
-### 2.2 在 x86 Vivado Basic / ML Standard（免费授权）主机上一键生成固件包
+### 2.2 Vivado 一键生成固件包
 
 XCK26（Kria K26 SOM）属于 **AMD Vivado Basic / ML Standard Edition（原 WebPACK 免费授权版，零 License 采购费用）** 原生支持的免费器件（安装 Vivado 2022.2 ~ 2024.2 时勾选 `SoCs -> Kria SOMs and Starter Kits` 即可，同时确认系统装有 `device-tree-compiler` 即 `dtc` 工具）。由于 Vivado 不支持 macOS，推荐在 x86_64 Ubuntu 工作站或云主机上克隆本仓，在仓库根目录依次执行以下三条无头批处理命令（分别完成建图、综合实现与 `GATE-FPGA-04` 时序签核、以及 `.xsa/.bit.bin/.dtbo` 打包）：
 
@@ -124,7 +124,7 @@ KV260_BUILD_MODE=debug vivado -mode batch -nojournal -nolog -source fpga/kv260/t
 
 ---
 
-### 2.3 板端加载 Overlay、核验内核节点与运行 `run_kv260_smoke.sh` / `npu_mlp_smoke`
+### 2.3 板端加载 Overlay 与冒烟运行
 
 #### 1. 板端一次性环境准备（UIO 与 64 MiB CMA 连续内存模块）
 在 KV260 Ubuntu 22.04 终端中，确认内核启动参数已使能通用 UIO 匹配与 256 MiB CMA 预留（检查 `/proc/cmdline` 含 `uio_pdrv_genirq.of_id=generic-uio cma=256M`，若未配置可在 `/etc/default/flash-kernel` 或 `/boot/firmware/` 启动配置中追加并重启，且已安装加载 `u-dma-buf` 内核模块 `sudo modprobe u-dma-buf`）。随后在板端仓库根目录执行 `make -C sw/runtime`，编译产出零 Verilator 依赖的纯 C/C++ 静态库 `libnpu_runtime_kv260.a` 与实板验机工具 `./build/sw_runtime/npu_mlp_smoke`。
@@ -156,7 +156,7 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 
 ---
 
-### 2.4 实板常见故障现象、物理根因与现场排障速查表
+### 2.4 实板常见故障与排障速查
 
 **表 2-3：KV260 实板 Bring-up 五大典型故障排障指南**
 
@@ -170,16 +170,16 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 
 ---
 
-## 第三章（专章一）：`PHYS_K0=2/4` 零分叉折叠架构与 XCK26 资源账本
+## 3. PHYS_K0 折叠与 XCK26 资源账本
 
-### 3.1 子问题目标、硬件矛盾与精确 I/O
+### 3.1 设计目标与硬件矛盾
 
-- **子问题硬件矛盾**：Gen-1 4T 单核标准阵列几何为 **`M0×K0×N0 = 16×8×16`**（全代际混合精度承载 `2,048` 个 `INT8/W4A8` MAC 与 Iter-2B `1,024` 个 `FP16/BF16` MAC，Iter-1 先落地 `INT8` 路径），配套 `256 KB` 16-Bank L1 Scratchpad 与 `32 KB` 双 Bank `ACC`（承载 `INT32` 与 Iter-2B `FP32` 累加；Iter-3A KV260 `PHYS_K0=4` 仅折内积维，全量混合精度 DataType 100% 满血不裁切）。然而目标入门级评估板 **AMD Kria KV260（XCK26）** 全片总共仅有 **`1,248` 颗 `DSP48E2`**、`117,120` 个 6-LUT、`144` 块 `BRAM36` 与 `64` 块 `URAM288`——若直接原样综合 `2,048` 个 MAC，单 `MXU` 就需要 `164%` 的 DSP（溢出部分被迫用数万 LUT 拼软乘法器，直接导致全片 >95% LUT 拥塞死锁）。
+- **子问题硬件矛盾**：Gen-1 4T 单核标准阵列几何为 **`M0×K0×N0 = 16×8×16`**（全代际混合精度承载 `2,048` 个 `INT8/W4A8` MAC 与 Iter-2B `1,024` 个 `FP16/BF16` MAC，Iter-1 先落地 `INT8` 路径），配套 `256 KB` 16-Bank L1 Scratchpad 与 `32 KB` 双 Bank `ACC`（承载 `INT32` 与 Iter-2B `FP32` 累加；Iter-3A KV260 `PHYS_K0=4` 仅折内积维，全量混合精度 DataType 100% 完整配置不裁切）。然而目标入门级评估板 **AMD Kria KV260（XCK26）** 全片总共仅有 **`1,248` 颗 `DSP48E2`**、`117,120` 个 6-LUT、`144` 块 `BRAM36` 与 `64` 块 `URAM288`——若直接原样综合 `2,048` 个 MAC，单 `MXU` 就需要 `164%` 的 DSP（溢出部分被迫用数万 LUT 拼软乘法器，直接导致全片 >95% LUT 拥塞死锁）。
 - **精确 I/O**：输入与 ASIC/Verilator 100% 同一套 `rtl/` 代码与同一份 `.npub` 二进制；通过顶层编译期参数与存储/DSP 原语映射约束，输出在 XCK26 分级安全水位（`LUT <= 70%, BRAM/URAM <= 75%`；DSP 按折叠态分级：`PHYS_K0=2` 时 **`512 <= DSP <= 60%`**，`PHYS_K0=4` 时 **`1,024 <= DSP <= 90%`** 配合 `PCOUT→PCIN` 级联与 Pblock/`PhysOpt`）内一次收敛的硬件网表。
 
 ---
 
-### 3.2 业界与友商 FPGA 原型缩比流派深度对比
+### 3.2 业界 FPGA 缩比流派对比
 
 **表 3-1：大容量 AI 芯片在中小规模 FPGA 上原型验证的四种技术流派对比**
 
@@ -188,24 +188,24 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 | **流派 1：缩小空间输出维 `M0×N0` 并砍半 `L1` SRAM（如改为 `8×8×8` + `64 KB L1`）** | 把脉动阵列长宽与片上缓存同比例砍小以塞进小 FPGA | LUT/DSP/BRAM 均大幅下降 | **软硬件彻底分叉灾难**：6D 分形权重排布粒度（`16×8×16`）、`ACC` 每微块 32 行步长、编译器 `3.2b` L1 Bank Group 基址（`0x0800 / 0x1000 / 0x1800`）与 `.npub` 二进制全部失效，沦为“在板上验证了另一颗芯片” |
 | **流派 2：1 DSP 双 INT8 打包（SIMD MAC Packing）硬塞 2,048 MAC** | 利用 UltraScale+ `DSP48E2` 27×18 乘法器拼凑双路 INT8 乘加（约需 1,024+ DSP + 大量预加/解包纠偏 LUT） | 勉强塞进 1,248 DSP（占比 >85%） | **重写 `MXU` 算术 RTL + 布线极度拥塞**：破坏了 ASIC 标准单元综合的纯净 RTL，引入符号扩展串扰 Bug 风险，且无法平滑支撑后续 FP16/BF16 模式 |
 | **流派 3：采购超大型企业级原型机（AMD VU19P / Synopsys HAPS）** | 全尺寸不折叠直接放进数百万 LUT 的超大 FPGA | 1:1 容纳多核集群 | **单台成本 `$30,000 ~ $150,000+`** 且无内置硬核 ARM Cortex-A53 PS，与 `$249` 敏捷桌面级全栈软硬协同定位背道而驰 |
-| **流派 4（我方选型）：死守 `M0×N0=16×16` 与 `256 KB L1 / 32 KB ACC` 100% 满血，仅在内积维 $K_0$ 做 `PHYS_K0=2/4` 硬件时分折叠** | 仅通过顶层 `parameter PHYS_K0 = 2`（Iter-1）或 `4`（Iter-3A）将单拍内积树从 8 缩为 2 或 4，`mxu_top` 状态机自动分 4 拍或 2 拍流式吃掉同一 `K0=8` 逻辑微块 | `PHYS_K0=2` 仅占 **43.6% DSP (≤60%)、30.3% LUT、62.5% BRAM**；`PHYS_K0=4` 约占 **85.9% DSP (≤90% 级联门限)、47.1% LUT** | **零 RTL 分叉 + 100% `.npub` 逐比特通用**：片上地址空间、16-Bank 拓扑、分形权重与 `ACC` 几何一字不改，软件完全无感知！ |
+| **流派 4（我方选型）：死守 `M0×N0=16×16` 与 `256 KB L1 / 32 KB ACC` 100% 完整配置，仅在内积维 $K_0$ 做 `PHYS_K0=2/4` 硬件时分折叠** | 仅通过顶层 `parameter PHYS_K0 = 2`（Iter-1）或 `4`（Iter-3A）将单拍内积树从 8 缩为 2 或 4，`mxu_top` 状态机自动分 4 拍或 2 拍流式吃掉同一 `K0=8` 逻辑微块 | `PHYS_K0=2` 仅占 **43.6% DSP (≤60%)、30.3% LUT、62.5% BRAM**；`PHYS_K0=4` 约占 **85.9% DSP (≤90% 级联门限)、47.1% LUT** | **零 RTL 分叉 + 100% `.npub` 逐比特通用**：片上地址空间、16-Bank 拓扑、分形权重与 `ACC` 几何一字不改，软件完全无感知！ |
 
 ---
 
-### 3.3 我方选型硬账：为什么“只折 $K_0$”且“L1 映射 64×BRAM36 而非 64×URAM288”？
+### 3.3 只折 K0 与 BRAM36 映射分析
 
-这里必须算清两笔决定上板成败的底层硬件硬账：
+这里必须算清两笔决定上板成败的底层硬件定量核算：
 
 1. **第一笔账（为什么折 $K_0$ 对 `.npub` 完全透明，而缩 $M_0, N_0$ 或 `L1` 会破坏二进制兼容？）**：
    在矩阵乘 $C[M_0, N_0] \mathrel{+}= \sum_{k=0}^{K_0-1} A[M_0, k] \times B[k, N_0]$ 中，对外可见的架构契约——包括 L1 行宽 `32 B`、激活每微块 `4 Lines (16×8 B)`、分形权重每微块 `4 Lines (8×16 B)`、累加器每微块 `32 Lines (16×16×4 B)` 以及只读硬件几何寄存器 `CSU_SKU_GEOM = 0x1040_0448`（汇报逻辑 `16×8×16` 与 `256 KB L1`）——全部只依赖逻辑块尺寸 $(16, 8, 16)$。由于整数加法严格满足结合律，硬件 `mxu_top.sv` 内部将 $k \in [0..7]$ 在 **1 拍内用深度 8 加法树一次求完**（`PHYS_K0=8`），还是拆成 **$F_K = 8 / \text{PHYS\_K0}$ 个连续时钟拍**（`PHYS_K0=2` 时分 4 拍：`k=0..1 → 2..3 → 4..5 → 6..7`）依次累加进同一组热寄存器 `acc_tile_reg[0:1]`，最终写入 `ACC_BANK` 的 32-bit 整数和在数学上 **100% 逐比特恒等**！因此编译器产出的同一份 `.npub` 在 `PHYS_K0=8 / 4 / 2` 上零修改直通运行。
-2. **第二笔账（UltraScale+ `UG573` 存储原语位宽硬账：为什么 256 KB 16-Bank L1 选用 `64×BRAM36` 而非 `URAM288`？）**：
+2. **第二笔账（UltraScale+ `UG573` 存储原语位宽定量核算：为什么 256 KB 16-Bank L1 选用 `64×BRAM36` 而非 `URAM288`？）**：
    核内 256 KB L1 的物理组织是 **16 个完全独立的单端口 SRAM Bank，每个 Bank 规格为 `512 深度 × 256-bit 宽`（16 KB）**，以支撑 `l1_xbar` 单拍并发读写多个 Bank（每 Bank 单拍吐出 1 条 32B Line = `256-bit`）。查阅 AMD UltraScale+ Memory Resources 规范（`UG573`）：
    - 单块 **`URAM288`（288 Kb = 36 KB）** 的物理端口固定为 **`4096 × 72-bit`**，**不支持拆深扩宽**！若要用 `URAM288` 拼出 1 个 `256-bit` 宽的独立 Bank，必须拿 $\lceil 256 / 72 \rceil = 4$ 块 `URAM288` 并联（浪费 7/8 深度）；16 个独立 Bank 将消耗 $16 \times 4 = \mathbf{64\text{ 块 URAM288}}$——直接吃光 XCK26 全片 `64 / 64 (100%)` URAM，导致跨列长走线严重恶化 `l1_xbar` 时序！
    - 反观单块 **`BRAM36`（`RAMB36E2`，36 Kb = 4.5 KB）**，原生支持 Simple Dual-Port **`512 × 72-bit`** 模式！拼出 1 个 `512 × 256-bit` Bank 恰好严丝合缝消耗 $4$ 块 `BRAM36`（零深度浪费），16 个 Bank 共占 **`64 / 144 BRAM36 (44.4%)`**；加上双 Bank 32 KB `ACC`（2 × `256 × 512-bit` = **`16 BRAM36`**）及 `InstFIFO / IBUF / ScalarRF / LUT_SRAM / AXI FIFO`（合计 **`10 BRAM36`**），全片总计消耗 **`90 / 144 BRAM36 (62.5% <= 75% 门禁)`**，同时将 **`64 块 URAM (0% 占用)`** 100% 留空给未来 Iter-3B 片上 `Shared L2` 缓冲扩展！
 
 ---
 
-### 3.4 三档 SKU 硬件对照、XCK26 分模块资源账本与折叠算例
+### 3.4 三档 SKU 与 XCK26 资源账本
 
 **表 3-2：XCK26（KV260）分模块资源预算账本与 Iter-1 / Iter-3A / ASIC 规格对照表**
 
@@ -216,10 +216,10 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 | **`Global CSU + Core Frontend`** | `~4,200 LUT` / `0 DSP` / `2 BRAM36` | `~4,500 LUT` / `0 DSP` / `2 BRAM36` | 标准单元 + `InstFIFO/RF` SRAM | 含 4KB `InstFIFO` + 1KB `RF` |
 | **`TMA_LD + TMA_ST` (含 4KB 拆包)** | `~5,500 LUT` / `0 DSP` / `4 BRAM36` | `~8,200 LUT` / `0 DSP` / `6 BRAM36` | 标准单元 + 读写弹性 FIFO | Iter-3A 升级 16-deep 双通道 |
 | **`MXU` (阵列 + `IBUF` + 32KB `ACC`)** | `~9,500 LUT` / **`512 DSP`** / **`18 BRAM36`** | `~18,500 LUT` / **`1,024 DSP`** *(或双打包 512)* / **`18 BRAM36`** | 2,048 MAC + `32 KB ACC` 宏 | `mac_pe` 3 级流水 · `ACC` 恒占 `16 BRAM36` |
-| **`PPU + Vector` (16-lane 满血)** | `~6,800 LUT` / **`32 DSP`** / `2 BRAM36` | `~11,500 LUT` / **`48 DSP`** / `2 BRAM36` | 16-lane PPU + 16-lane VEC/SFU | `VEC/PPU` 并行度不折叠 |
-| **`L1 Crossbar` (256 KB, 16 Banks)** | `~6,500 LUT` / `0 DSP` / **`64 BRAM36`** | `~7,500 LUT` / `0 DSP` / **`64 BRAM36`** | 16 × `512×256b` 单口 SRAM 宏 | `16 × 4 = 64 BRAM36` 满血（FF ≤ 4,096） |
+| **`PPU + Vector` (16-lane 完整配置)** | `~6,800 LUT` / **`32 DSP`** / `2 BRAM36` | `~11,500 LUT` / **`48 DSP`** / `2 BRAM36` | 16-lane PPU + 16-lane VEC/SFU | `VEC/PPU` 并行度不折叠 |
+| **`L1 Crossbar` (256 KB, 16 Banks)** | `~6,500 LUT` / `0 DSP` / **`64 BRAM36`** | `~7,500 LUT` / `0 DSP` / **`64 BRAM36`** | 16 × `512×256b` 单口 SRAM 宏 | `16 × 4 = 64 BRAM36` 完整配置（FF ≤ 4,096） |
 | **`AXI SmartConnect + Reset IP`** | `~3,000 LUT` / `0 DSP` / `0 BRAM36` | `~5,000 LUT` / `0 DSP` / `0 BRAM36` | SoC NoC / Interconnect | ZynqMP 硬核 PS 不占 PL LUT |
-| **XCK26 全片合计占比** *(总量: 117.1K LUT / 1,248 DSP / 144 BRAM / 64 URAM)* | **`~35.5K LUT (30.3%)`**<br>**`544 DSP (43.6%)`**<br>**`90 BRAM36 (62.5%)`** / `0 URAM` | **`~55.2K LUT (47.1%)`**<br>**`1,072 DSP (85.9%, PCOUT级联)`**<br>**`92 BRAM36 (63.9%)`** / `0 URAM` | Yosys 4T 满血面积基线<br>(`~2.54 MGE` + `301 KB SRAM`) | **LUT ≤ 70% · BRAM/URAM ≤ 75%**<br>**DSP：`K0=2` ≤ 60% / `K0=4` ≤ 90%** |
+| **XCK26 全片合计占比** *(总量: 117.1K LUT / 1,248 DSP / 144 BRAM / 64 URAM)* | **`~35.5K LUT (30.3%)`**<br>**`544 DSP (43.6%)`**<br>**`90 BRAM36 (62.5%)`** / `0 URAM` | **`~55.2K LUT (47.1%)`**<br>**`1,072 DSP (85.9%, PCOUT级联)`**<br>**`92 BRAM36 (63.9%)`** / `0 URAM` | Yosys 完整 4T 配置面积基线<br>(`~2.54 MGE` + `301 KB SRAM`) | **LUT ≤ 70% · BRAM/URAM ≤ 75%**<br>**DSP：`K0=2` ≤ 60% / `K0=4` ≤ 90%** |
 
 > **小算例 —— 同一条 `(M_t, K_t, N_t) = (64, 64, 64)` `MXU_GEMM` 指令在三档 `PHYS_K0` 下的硬件折叠行为（参数溯源 `arch/configs/npu_sku_params.jsonc`）**：
 > 依据 `common.{M0=16, K0=8, N0=16}`，编译器对 `64×64 × 64×64` 矩阵乘仅发射 **1 条** 64-bit 指令 `MXU_GEMM`（微块网格 `(m_t, k_t, n_t) = (4, 8, 4)`，输出微块数 $N_{\text{out}} = 4 \times 4 = 16$，`acc_en = 0`）。代入全栈锁定的无冲突闭式周期方程 $T_{\text{MXU}}(0) = T_{\text{start}}(0) + T_{\text{comp}} + (N_{\text{out}}-1)\max(T_{\text{comp}}, 16) + 16 + 2$（其中首块 `IBUF_A` 预热 $T_{\text{start}}(0)=4$，折叠因子 $F_K = 8/\text{PHYS\_K0}$，$T_{\text{comp}} = K_{\text{tiles}} \cdot F_K = 8 F_K$，后台单口 `512b ACC` 刷写窗口为 `16` 拍，末块刷回与握手为 `16+2=18` 拍）：
@@ -229,16 +229,16 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 
 ---
 
-## 第四章（专章二）：ZynqMP PS–PL AXI 互联（HP0/HP1 128b + HPM0 AXI-Lite）与跨时钟域 CDC 集成
+## 4. ZynqMP PS–PL 互联与 CDC 集成
 
-### 4.1 子问题目标与精确 I/O
+### 4.1 互联目标与精确 I/O
 
 - **子问题目标**：将参数化核顶层 `npu_top.sv` 桥接至 Zynq UltraScale+ MPSoC（`zynq_ultra_ps_e` 硬核 PS），在满足 ARM64 总线安全规范（零 `SLVERR` 挂死、零 `SError` 内核崩溃、完整 48-bit 分段 DDR4 寻址）的前提下，打通控制寄存器通道、高吞吐 DMA 数据通道、GIC 中断线与可配置跨时钟域（CDC）隔离层。
 - **精确 I/O**：输入 PS 提供的 `pl_clk0/1`、`pl_resetn0`、`M_AXI_HPM0_FPD` 主端口输出，以及 `npu_kv260_top` 发起的 `m_axi_*` 48-bit 读写突发与 `irq_out`；输出 Vivado Block Design 完整网表及地址空间表。
 
 ---
 
-### 4.2 业界 ZynqMP PS–PL 总线接口与 CDC 架构对比
+### 4.2 ZynqMP 总线与 CDC 方案对比
 
 **表 4-1：Zynq UltraScale+ MPSoC PS–PL 数据端口与时钟域集成方案对比**
 
@@ -250,7 +250,7 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 
 ---
 
-### 4.3 我方选型硬账：ZynqMP 4 GB 分段 DDR4 高地址陷阱与总线防挂死三保险
+### 4.3 4 GB 高地址与总线防挂死
 
 在 KV260 上做 48-bit DMA 互联，有三个硬件工程师极易踩中的硅片级深坑，本设计在 RTL 与 BD 层施加了三重硬保险：
 
@@ -263,7 +263,7 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 
 ---
 
-### 4.4 Vivado Block Design 拓扑图与 `npu_kv260_top.sv` 端口协议表
+### 4.4 Block Design 拓扑与端口表
 
 ```mermaid
 flowchart TB
@@ -311,16 +311,16 @@ flowchart TB
 
 ---
 
-## 第五章（专章三）：Linux 设备树 Overlay、UIO 中断与连续物理内存映射契约
+## 5. 设备树、UIO 中断与 CMA 映射
 
-### 5.1 子问题目标与精确 I/O
+### 5.1 驱动接口目标与精确 I/O
 
 - **子问题目标**：在 KV260 官方 Ubuntu 22.04 LTS 系统上，建立一套零自定义重型内核态代码、支持热插拔重加载（`xmutil`）、且能向纯 C/C++ 用户态 `LinuxUioBackend` 安全提供 **MMIO 寄存器映射、硬件中断阻塞睡眠、64 MiB 连续物理内存池与显式 ARM64 Cache 维护** 的设备树与系统契约。
 - **精确 I/O**：输入 [`fpga/kv260/dts/npu_kv260.dtsi`](dts/npu_kv260.dtsi) 与 [`dts/shell.json`](dts/shell.json)；经 `dtc -@` 编译与 `xmutil loadapp` 注入 Linux Live Device Tree 后，向 `3.3` 运行时稳定暴露 `/dev/uio0`、`/dev/udmabuf0` 及对应 `/sys/class/` 元数据节点。
 
 ---
 
-### 5.2 业界 FPGA Linux 驱动与 DMA 内存方案对比
+### 5.2 FPGA Linux 驱动与 DMA 对比
 
 **表 5-1：ZynqMP Linux 加速器驱动与物理连续内存管理四类架构对比**
 
@@ -333,7 +333,7 @@ flowchart TB
 
 ---
 
-### 5.3 我方选型硬账：非一致性 Cache 显式同步与 Level-High UIO 中断防风暴契约
+### 5.3 Cache 显式同步与中断防风暴
 
 1. **为什么在 `npu_kv260.dtsi` 中刻意不写 `dma-coherent`？**
    由于数据面走的是绕过 CCI-400 的 `S_AXI_HP0_FPD`，当 Cortex-A53 CPU 向普通 Write-Back 映射的内存写入 `.npub` 指令流或输入激活时，最新数据往往仍停留在 CPU L1/L2 D-Cache 脏行中，DDR4 里仍是旧垃圾值；反之，当 NPU `TMA_STORE_2D` 把推理结果写进 DDR4 后，若该物理段在 CPU Cache 中留有预取旧行，CPU 读回时将直接命中脏 Cache！因此设备树**刻意省略 `dma-coherent`**，并为 `udmabuf0` 锁定 **`sync-mode = <1>`**：驱动在 H2D 写入完成后触发 **Cache Clean + `dsb sy` 内存屏障**（将脏行推入 DDR4），在收到完成中断后 D2H 读取前触发 **Cache Invalidate**（作废旧缓存行强迫从 DDR4 重取），所有 DMA 分配按 `64 B`（ARMv8 Cache Line 大小）严格对齐。
@@ -346,7 +346,7 @@ flowchart TB
 
 ---
 
-### 5.4 设备树三段式契约、中断/Cache 交互时序图与实板内存/寄存器实例走查
+### 5.4 设备树契约与实板实例走查
 
 [`fpga/kv260/dts/npu_kv260.dtsi`](dts/npu_kv260.dtsi) 与 [`dts/shell.json`](dts/shell.json) 构成全仓唯一权威的板端动态加载契约（`fragment@0` 绑定 `/fpga-full` 写入 `npu_kv260_iter1.bit.bin`，`shell.json` 声明 `XRT_FLAT` 单槽应用），其中 `fragment@1 (/axi)` 与 `fragment@2 (/)` 的核心硬件属性如下：
 
@@ -400,16 +400,16 @@ sequenceDiagram
 
 ---
 
-## 第六章（专章四）：分阶段时序收敛策略（Iter-1 `100 MHz` 冒烟 → Iter-3A `150–200 MHz` `PHYS_K0=4` 收敛）与上板前四道准入门禁
+## 6. 时序收敛与上板四道门禁
 
-### 6.1 子问题目标与精确 I/O
+### 6.1 时序收敛目标与约束
 
 - **子问题目标**：制定从早期系统连通冒烟到高算力高频终验的分阶段物理实现与时序收敛工程路线，并用四道硬性自动化前置门禁锁死上板资格，杜绝在 Vivado 每次 20 分钟的长编译环里调试基础 RTL 逻辑或 AXI 协议错误。
 - **精确 I/O**：输入通过全部前置仿真/综合审计的 `rtl/` 与 `.xdc` 约束；输出 `WNS >= 0.000 ns, TNS == 0.000 ns, WHS >= 0.000 ns, LATCHES == 0` 的签核报告及实板 `TC-FPGA-01..06` 全绿验收记录。
 
 ---
 
-### 6.2 业界 FPGA 原型时序演进策略对比
+### 6.2 业界 FPGA 时序演进对比
 
 **表 6-1：FPGA 原型带板时序与容量推进策略对比**
 
@@ -421,7 +421,7 @@ sequenceDiagram
 
 ---
 
-### 6.3 两阶段物理约束（`.xdc`）与关键路径收敛技术手段
+### 6.3 两阶段 XDC 与关键路径收敛
 
 **表 6-2：Iter-1（`KV260_ITER1_K2`）与 Iter-3A（`KV260_ITER3A_K4`）物理实现及关键路径收敛对照表**
 
@@ -435,7 +435,7 @@ sequenceDiagram
 
 ---
 
-### 6.4 上板前四道硬准入门禁（`GATE-FPGA-01..04`）与实板验收用例矩阵（`TC-FPGA-01..06`）
+### 6.4 四道准入门禁与实板验收矩阵
 
 按 [`docs/project_plan.md`](../../docs/project_plan.md) 第四章硬依赖铁律，**未集齐以下四道前置仿真与综合门禁签核，严禁导出 `.bit.bin` 上板盲调**：
 
@@ -485,7 +485,7 @@ flowchart LR
 
 ---
 
-### 6.5 设计边界、显式取舍与当前已知局限（Known Limitations & Non-Goals）
+### 6.5 设计边界与已知局限
 
 为确保方案短板与演进边界在进入实板综合前即完全透明，下表显式列出 `2.3` KV260 物理实现方案的当前非目标与已知物理边界：
 

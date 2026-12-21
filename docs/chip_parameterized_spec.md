@@ -1,13 +1,10 @@
-# 芯片参数化规格架构与场景推导指南 / Parameterized Chip Spec & Top-Down Derivation Guide
+# 1.2 芯片参数化规格与队列推导
 
 [TOC]
 
-Status: **Active Parameterized Spec Architecture / 参数化规格架构基线（连接顶层架构与 MAS RTL 详设的桥梁）**
-Parent Master Doc: [芯片与硬件总设计文档](chip_design_master.md) · Related: [4T/20T 架构推导](architecture_rationale_4t_20t.md)
+> **文档定位**：本篇为架构域「维度二」核心规格推导附册，为维度一 [架构总览：4T→20T 顶层设计](architecture_rationale_4t_20t.md) 与 [微架构详设：控制、存储与计算引擎](microarchitecture_core_detail.md) 中的全部硬件参数（MXU 分形、AXI 队列、L1 容量/Bank、IBUF/ACC、流水级数）提供自顶向下第一性原理推导，并输出 `arch/configs/npu_sku_params.jsonc` 单一真源。
 
----
-
-## 一、 总览：为什么芯片规格必须“自顶向下推导 + 跨代可配置”？ / Executive Overview
+## 1. 参数化设计动机
 
 在顶层架构图（Level 1）中，我们刻意隐去了具体算力、频率和容量数字，以表达可扩展的拓扑骨架；而在进入模块级 RTL 详细设计（MAS）之前，我们必须用一套**严格参数化、且由业务场景第一性原理推导出来的芯片规格体系**把所有核心参数锚定下来。
 
@@ -20,9 +17,11 @@ Parent Master Doc: [芯片与硬件总设计文档](chip_design_master.md) · Re
 
 ---
 
-## 二、 分述（一）：从 AI 算法场景自顶向下推导各模块核心规格
+## 2. 核心参数自顶向下推导
 
-### 1. MXU 矩阵分形（`M0 × K0 × N0`）推导
+### 2.1 MXU 矩阵分形推导
+
+> **对应微架构设计**：[微架构详设 §3.1 MXU 矩阵引擎与 IBUF](microarchitecture_core_detail.md#31-mxu-矩阵引擎与-ibuf) · [架构总览 §3.1 芯片规格总表](architecture_rationale_4t_20t.md#31-芯片架构规格总表)
 
 - **输入约束**：
   - 视觉 CNN/ViT 通道数与特征图通常为 16/32 的整数倍；LLM 隐藏层维度（2048–4096）与 Head Dim（64/128）均为 16/64 的整数倍；
@@ -33,9 +32,11 @@ Parent Master Doc: [芯片与硬件总设计文档](chip_design_master.md) · Re
     - 对视觉和 LLM Prefill：`16×16` 输出块与常见通道数高度对齐，边缘填充浪费 <5%；
     - 对 LLM Decode `M=1`：阵列可干净折叠为 16 组并行的 `1×16` 点积（沿 K/N 维展开），保持高利用率；
     - 物理面积与布线：相比 `32×2×32`（累加器面积暴涨 4×）或 `8×32×8`（K 维单拍输入带宽爆炸），`16×8×16` 恰好处于**累加器面积、L1 读带宽与物理布线的最佳平衡点**；
-    - FPGA 原型折叠：KV260 上板保持 `M0=16, N0=16` 与 L1 满血不变，仅通过顶层编译参数 `PHYS_K0 = 4`（或冒烟 `2`）静态综合为 `16×4×16`（2 拍硬件时分复用），实现同一份 RTL 源码与同一份 `.npub` 二进制零修改跨平台对拍。
+    - FPGA 原型折叠：KV260 上板保持 `M0=16, N0=16` 与 L1 完整保持不变，仅通过顶层编译参数 `PHYS_K0 = 4`（或冒烟 `2`）静态综合为 `16×4×16`（2 拍硬件时分复用），实现同一份 RTL 源码与同一份 `.npub` 二进制零修改跨平台对拍。
 
-### 2. AXI4 位宽、Burst Length 与 Outstanding 深度推导（利特尔法则）
+### 2.2 AXI4 位宽与队列深度推导
+
+> **对应微架构设计**：[微架构详设 §2.2 TMA 全双工访存与 L1 Crossbar](microarchitecture_core_detail.md#22-tma-全双工访存与-l1-crossbar) · [微架构详设 §2.3 4T→20T 集群扩展](microarchitecture_core_detail.md#23-4t20t-核外集群扩展)
 
 片外 DDR 访问有固有延迟（端侧 LPDDR4X/5 典型约 **80–150 ns**，在 1.0 GHz 下约 **80–150 cycles**）。如果总线一次只发 1 笔请求（Outstanding = 1），无论 DDR 峰值多高，有效带宽都会塌陷到不到 10%。
 
@@ -48,7 +49,9 @@ $$\text{In-Flight Bytes} = \text{AXI\_OUTSTANDING} \times \text{BURST\_LEN} \tim
 - **Gen-2（20T 四核 Cluster，目标吃满 100+ GB/s）**：
   - 4 个 NPU Core并发经 **Shared L2 + Broadcast NoC** 汇聚到 **128-bit LPDDR5X**，每核保持 `Outstanding = 16`，总在途请求达 64 笔，轻松打满片外带宽。
 
-### 3. L1 容量、Bank Group 与 Bank Size 推导
+### 2.3 L1 容量与 Bank 分区推导
+
+> **对应微架构设计**：[微架构详设 §2.1 统一多 Bank L1（256 KB）](microarchitecture_core_detail.md#21-统一多-bank-l1256-kb) · [1.1 OPT-05](algo_to_arch_optimization.md#2-架构优化决策总表)
 
 - **并发带宽决定 Bank 数量**：
   - 理想满速流水下，同一拍 L1 最多同时服务 4 类请求：**DMA 预取写（1 路）+ MXU 读 A（1 路）+ MXU 读 B（1 路）+ PPU 写回 / Vector 读写（1–2 路）**。
@@ -56,7 +59,9 @@ $$\text{In-Flight Bytes} = \text{AXI\_OUTSTANDING} \times \text{BURST\_LEN} \tim
 - **双缓冲驻留决定 L1 总容量**：
   - 典型 LLM/ViT 单层 Tile（如 `M=64, N=128, K=128` INT8）双缓冲（Ping+Pong）约占 64–128 KB，叠加 Vector Softmax/RMSNorm 中间缓冲与 KV 切片，**256 KB（经济型 4T）~ 512 KB（标准 4T/20T 核）** 既能保证高片上复用，又把 SRAM 面积严格控制在单核预算内。
 
-### 4. IBUF_A/IBUF_B、ACC 容量与内部 Pipeline 流水级数推导
+### 2.4 IBUF、ACC 与流水级数推导
+
+> **对应微架构设计**：[微架构详设 §3.1 MXU 与 IBUF](microarchitecture_core_detail.md#31-mxu-矩阵引擎与-ibuf) · [§3.2 双体 32 KB ACC](microarchitecture_core_detail.md#32-双体-32-kb-acc-累加器) · [§3.3 PPU](microarchitecture_core_detail.md#33-ppu-融合后处理流水线) · [§3.4 Vector ALU 与 SFU](microarchitecture_core_detail.md#34-vector-alu-与-sfu)
 
 - **IBUF_A / IBUF_B Skew FIFO（2–4 KB）**：仅需承接 `M0/N0=16` 路的脉动错拍延迟（最长 16 拍）+ W4A8 解包弹性缓冲，无需独立大 SRAM。
 - **ACC Dual-Bank Accumulator（16–32 KB）**：单个输出 Tile 若取 `32×32` INT32（4 KB）或 `64×64` INT32（16 KB），乘以 2（双 Bank 乒乓：Bank A 累加的同时 Bank B 经 PPU 排空），精确落入 **16–32 KB**。
@@ -68,9 +73,11 @@ $$\text{In-Flight Bytes} = \text{AXI\_OUTSTANDING} \times \text{BURST\_LEN} \tim
 
 ---
 
-## 三、 分述（二）：跨芯片可配置参数规格总表（Parameterized SKU Matrix）
+## 3. 跨 SKU 参数化规格总表
 
 下表将所有硬件参数严格分为 **“家族冻结架构常量”** 与 **“按芯片 SKU 可配置参数”**（后续直接映射到 `arch/configs/<sku>.jsonc`）：
+
+**表 3-1：跨芯片可配置参数规格总表（Parameterized SKU Matrix）**
 
 | 参数类别 | 参数名（Config Key） | Gen-1 (4T 端侧单核) | Gen-2 (20T 四核 Cluster) | 衍生/轻量 SKU 示例 (1T–2T) | 可配置性说明 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -92,7 +99,7 @@ $$\text{In-Flight Bytes} = \text{AXI\_OUTSTANDING} \times \text{BURST\_LEN} \tim
 
 ---
 
-## 四、 总结：参数化规格如何落地到下一步工程 / Summary & Next Step
+## 4. 参数落地与工程衔接
 
 1. **顶层图保持纯净**：Level 1 芯片架构图不再硬编码任何具体数字，专注表达可扩展拓扑。
 2. **规格由 CA Model 闭环验证**：后续搭建 **CA Model（周期精确性能模拟器）** 后，把上表参数作为输入，跑通 ResNet/YOLO 与 3B/10B LLM 的真实算子画像，验证 L1 Bank 冲突率、AXI 带宽利用率和 MXU MFU，微调出最优参数组合后再正式锁定进入 **MAS RTL 详设**。

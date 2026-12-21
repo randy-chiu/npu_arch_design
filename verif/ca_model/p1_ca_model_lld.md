@@ -2,7 +2,7 @@
 
 [TOC]
 
-- **文档编号**：`CA-LLD-P1-v1.7`（对应工作包 **`WP-04`** / **`WP-18`** · Rule 16 第一性原理直觉导读 + MXU 3 级 `mac_pe` 流水 `D_pipe=3` 24 点实机重标定版）
+- **文档编号**：`CA-LLD-P1-v1.7`（对应工作包 **`WP-04`** / **`WP-18`** · MXU 3 级 `mac_pe` 流水 `D_pipe=3` 24 点实机重标定版）
 - **责任席位**：`1.4 PPA 量化守护者`（PPA Quantitative Guardian）
 - **对应源码**：[`verif/ca_model/sku_config.py`](sku_config.py) · [`decoder.py`](decoder.py) · [`l1_model.py`](l1_model.py) · [`axi_model.py`](axi_model.py) · [`engine.py`](engine.py) · [`calibration.py`](calibration.py) · [`npu_ca_model.py`](npu_ca_model.py) · [`cli.py`](cli.py) · [`test_ca_model.py`](test_ca_model.py)
 - **上游冻结真源（SSOT）**：[`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) · [`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc) · [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) · [`docs/architecture_rationale_4t_20t.md`](../../docs/architecture_rationale_4t_20t.md)（第四章）· [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md) · [`rtl/docs/2.1c_mxu_ppu_vec_lld.md`](../../rtl/docs/2.1c_mxu_ppu_vec_lld.md)
@@ -11,9 +11,11 @@
 
 ---
 
-## 第一章：模块定位、物理隔离边界、精确 I/O 与核心数据结构
+> **关联维度一文档**：Roofline 理论屋顶见 [架构总览 §4.1](../../docs/architecture_rationale_4t_20t.md#41-roofline-屋顶性能模型) · 核内数据通路与带宽规格见 [微架构详设](../../docs/microarchitecture_core_detail.md) · SKU 参数推导见 [1.2 芯片参数化规格](../../docs/chip_parameterized_spec.md)
 
-### 1.1 模块全栈定位与功能/性能双线解耦架构
+## 1. 模块定位与核心数据结构
+
+### 1.1 全栈定位与功能性能解耦
 
 在端侧 AI NPU 的软硬件协同设计中，架构师、编译器开发者与外部算法团队面临两个本质正交的验证诉求：**“算得对不对”** 与 **“跑得快不快、瓶颈卡在哪条硬件通路上”**。本仓库在架构层将这两项职责彻底物理剥离：
 
@@ -73,7 +75,7 @@ flowchart LR
 
 ---
 
-### 1.2 精确输入/输出契约与防越位红线
+### 1.2 输入输出契约与隔离边界
 
 **表 1-1：`CA Model` 精确输入/输出接口契约与不变量总表**
 
@@ -81,7 +83,7 @@ flowchart LR
 | :---: | :--- | :---: | :--- |
 | **输入 1** | `.npub` 或原始指令流 | `3.2` 编译器 `npuc` / 微基准 | `.npub` 须通过 128B Header 与 Payload 双 CRC32 校验（调用 `npub_format.unpack_npub`）；原始指令流字节长度须为 `8` 的整数倍且以 `HALT` 收尾 |
 | **输入 2** | `SkuHardwareConfig` | `npu_sku_params.py` (SSOT) | Layer-1 硬件不变量：100% 从冻结 SSOT 派生（`M0=16, K0=8, N0=16`、`phys_k0 ∈ {8, 4, 2}`、`l1_kb`、`axi_data_bits`、`axi_outstanding`、`freq_mhz`），零手抄魔数 |
-| **输入 3** | `MicroarchTimingProfile` | `sku_config.py` 四套预设 | Layer-2 微架构时序画像：显式封装流水级数、FIFO 深度、AXI 读写延迟、DDR 带宽上限与 Iter-1 串行/满血流水模式开关 |
+| **输入 3** | `MicroarchTimingProfile` | `sku_config.py` 四套预设 | Layer-2 微架构时序画像：显式封装流水级数、FIFO 深度、AXI 读写延迟、DDR 带宽上限与 Iter-1 串行/全流水模式开关 |
 | **输入 4** | `WorkloadMeta`（可选） | CLI `--effective-macs` / API | 提供未补齐的真实算法乘加数 `effective_macs`、8 槽 `ext_base_addrs` 物理对齐偏移与动态循环标量初值 `initial_sregs` |
 | **输入 5** | `RtlPerfSnapshot`（可选） | `4.1/4.4` Verilator 或 KV260 | 硬件实测 PMU 快照：`total_cycles`（64-bit `CSU_PERF_CYCLE_LO/HI`）与 5 元组 `pipe_busy`（`CSU_PERF_PIPE_BUSY0..4`） |
 | **输出 1** | `CaSimResult` | 算法用户 / `3.2b` / `1.4` | 含 `total_cycles`、`wall_time_us`、`pipe_busy[0..4]`、分管道 `PipeMetrics`、`L1Metrics`、`AxiMetrics`、`mfu_hw_peak / mfu_effective` 与 `BottleneckClass` |
@@ -95,7 +97,7 @@ flowchart LR
 
 ---
 
-### 1.3 源码模块划分与核心数据结构语义总表
+### 1.3 源码结构与核心数据结构
 
 `verif/ca_model/` 下全部 9 个 Python 模块职责正交、单向依赖：
 
@@ -118,16 +120,16 @@ flowchart LR
 | :---: | :--- | :--- | :--- |
 | **Layer-1 SKU** | **`GEN1_4T`**（默认） | 单核 `16×8×16`（`PHYS_K0=8`, `F_K=1`），`2,048 MAC @ 1000 MHz`（4 TOPS），`256 KB L1`，`2×256-bit AXI`（`Outst=16`） | Gen-1 4T 量产 ASIC 目标规格性能评估与 Verilator `K0=8` 校准 |
 | **Layer-1 SKU** | **`KV260_ITER1_K2`** | 单核 `16×2×16`（`PHYS_K0=2`, `F_K=4`），`512 MAC @ 100 MHz`，`256 KB L1`，`1×128-bit AXI`（`Outst=8`） | Iter-1 AMD Kria KV260 首次上板冒烟规格与 Verilator `K0=2` 双配置校准 |
-| **Layer-1 SKU** | **`KV260_ITER3A_K4`** | 单核 `16×4×16`（`PHYS_K0=4`, `F_K=2`），`1,024 MAC @ 200 MHz`，`256 KB L1`，`2×128-bit AXI`（`Outst=16`） | Iter-3A KV260 时序收敛终验规格（单核 0.41 TOPS 满血双口 HP0+HP1） |
+| **Layer-1 SKU** | **`KV260_ITER3A_K4`** | 单核 `16×4×16`（`PHYS_K0=4`, `F_K=2`），`1,024 MAC @ 200 MHz`，`256 KB L1`，`2×128-bit AXI`（`Outst=16`） | Iter-3A KV260 时序收敛终验规格（单核 0.41 TOPS 完整配置双口 HP0+HP1） |
 | **Layer-1 SKU** | **`GEN2_20T`** | 4 核集群（单核 `PHYS_K0=8`, `2,048 MAC @ 1250 MHz`），每核 `512 KB L1` + `32-lane VEC` + `2 MB Shared L2` | Gen-2 20 TOPS 演进规格单核切片容量与算力上限评估 |
-| **Layer-2 Preset** | **`verilator`**（默认） | `PRESET_ITER1_VERILATOR`：满血流水目标（`PPU 1 cyc/row`、`16-deep Outst`）、理想低延迟虚拟 DDR（`rd=8, wr=6 cyc`），单口 AXI | 评估微架构满血流水目标上线，与 `rtl_cal` 对比量化当前 RTL 待挖掘潜能 |
+| **Layer-2 Preset** | **`verilator`**（默认） | `PRESET_ITER1_VERILATOR`：全流水目标（`PPU 1 cyc/row`、`16-deep Outst`）、理想低延迟虚拟 DDR（`rd=8, wr=6 cyc`），单口 AXI | 评估微架构全流水目标上线，与 `rtl_cal` 对比量化当前 RTL 待挖掘潜能 |
 | **Layer-2 Preset** | **`rtl_cal`** | `PRESET_ITER1_RTL_CALIBRATED`：1:1 映射 Iter-1 RTL 真实状态机拍数（`ifetch=9`、单在途 TMA、`PPU 4/6 cyc/row`、`IBUF_A` 快慢门限） | 与 Iter-1 Verilator RTL 对拍校准及复现当前 RTL 周期行为 |
 | **Layer-2 Preset** | **`asic`** | `PRESET_ASIC_GEN1_4T`：真实 64-bit LPDDR5-5500 延迟与带宽封顶（`rd=100 cyc, wr=40 cyc, eff_bw=32.0 GB/s`），双口 256b + `p1_full` 23 条指令 | 无板早期面向 4T ASIC 真实片外 DRAM 延迟/带宽墙的算法选型与 Shape 调优 |
 | **Layer-2 Preset** | **`kv260`** | `PRESET_KV260_BOARD`：ZynqMP `S_AXI_HP0_FPD` DDR4 实板延迟与带宽上限（`rd=20 cyc` 即 200 ns @ 100 MHz, `wr=12 cyc, eff_bw=10.0 GB/s`） | 无板早期预估模型在 Kria KV260 开发板上的真实端到端微秒级耗时 |
 
 ---
 
-## 第二章：离线性能评估器（`CA Model CLI`）用户使用指南（面向无板早期算法/架构评估用户）
+## 2. CA Model CLI 使用指南
 
 ### 2.1 无板早期评估三步工作流
 
@@ -139,7 +141,7 @@ flowchart LR
 
 ---
 
-### 2.2 `verif.ca_model.cli` 命令行参数全集
+### 2.2 CLI 命令行参数速查
 
 以下参数表 100% 对应 [`verif/ca_model/cli.py`](cli.py) 真实实现：
 
@@ -158,7 +160,7 @@ flowchart LR
 
 ---
 
-### 2.3 多 SKU 评估真实命令与输出报告示例
+### 2.3 多 SKU 评估命令与输出示例
 
 以 Iter-1 标准 2 层残差 MLP（输入 `X[16, 64]`，两层权重 `[64, 64]`，维度 `(M, K, N) = (16, 64, 64)`，两层真实算法乘加数 $2 \times 16 \times 64 \times 64 = 131,072$）编译出的 `mlp_16x64x64_res.npub` 为例，在无板环境下对比 4T 量产目标与两档 KV260 折叠配置并导出可视化轨迹：
 
@@ -184,7 +186,7 @@ python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --preset rtl_cal --ef
 
 ---
 
-### 2.4 性能报告解读、模型 Shape 优化策略与常见报错排障
+### 2.4 报告解读与常见排障
 
 拿到 JSON 性能报告后，用户应按 **“先看 `bottleneck_class` 定主因 → 再对比 `mfu_hw_peak` 与 `mfu_effective` 查尾块损耗 → 最后看 `pipe_busy[0..4]` 与 `l1.conflict_rate` 定调优手段”** 的顺序诊断模型：
 
@@ -211,11 +213,11 @@ python3 -m verif.ca_model.cli --npub mlp_16x64x64_res.npub --preset rtl_cal --ef
 
 ---
 
-## 第三章（专章一）：周期建模技术选型 —— 事件驱动 5 管道离散周期引擎 + 参数化 SKU 配置
+## 3. 事件驱动 5 管道周期引擎
 
-### 3.1 子问题目标、约束与精确 I/O
+### 3.1 建模目标与精确 I/O
 
-> **大白话物理直觉导读（为什么不用逐拍模拟器，也不用静态 Roofline，而选“事件驱动分段跳跃引擎”？）**：
+> **设计要点（为什么不用逐拍模拟器，也不用静态 Roofline，而选“事件驱动分段跳跃引擎”？）**：
 > 评估一条持续 `2,000` 拍的矩阵乘与一条持续 `1,665` 拍的 DMA 搬运并发运行需要多久，如果用传统逐拍模拟器（`clk++`），就像拿高速摄像机每秒拍 1,000 帧去记录一条畅通无阻的高速公路——中间 `1,664` 帧画面一模一样，纯属白白空转 Python 循环，跑一遍大模型得等上 4 个小时！反过来，如果只拿静态 Roofline 公式粗算 `总计算量 / 峰值算力`，又像只看高速限速牌却完全忽略收费站排队（`WAIT_EVENT` 同步气泡、深度-8 FIFO 满反压、16-Bank 撞车），误差动辄飙到 `30%–65%`。我方的**事件驱动离散时间轴**像精准盯住“每次车辆进出匝道的瞬间”：只要在相邻两个事件点之间，5 条管道谁在干活、谁占哪几个 Bank 都不变，就可以直接用闭式速率一步跳完上千拍，既保住动态并发精度（实测均值误差 **`3.08%`**），又把速度拉高 **`100×–1000×`**（单次 MLP 仅 `< 3 ms`）。
 
 ```mermaid
@@ -241,7 +243,7 @@ flowchart LR
 
 ---
 
-### 3.2 业界与友商四大周期建模流派深度对比
+### 3.2 业界周期建模流派对比
 
 **表 3-1：业界 AI 加速器与处理器性能建模四大技术路线横向对比**
 
@@ -254,20 +256,20 @@ flowchart LR
 
 ---
 
-### 3.3 我方选型硬账：为什么选“事件驱动 5 管道离散时间轴 + 分段常速率仲裁 + 两层参数解耦”？
+### 3.3 离散时间轴与两层参数解耦
 
-综合表 3-1 的量化对比，我方确立 **“事件驱动 5 管道离散时间轴 + 分段常速率 L1 资源仲裁 + 两层（Layer-1 SSOT / Layer-2 Profile）参数化配置”** 架构，三本硬账算清如下：
+综合表 3-1 的量化对比，我方确立 **“事件驱动 5 管道离散时间轴 + 分段常速率 L1 资源仲裁 + 两层（Layer-1 SSOT / Layer-2 Profile）参数化配置”** 架构，三本定量核算算清如下：
 
-1. **速度硬账（复杂度从 $O(C_{\text{total}})$ 降至 $O(N_{\text{dyn\_insn}})$，提速 `100×–1000×`）**：
-   以 `KV260_ITER1_K2`（溯源 `npu_sku_params.jsonc`：`phys_k0 = 2` $\implies F_K = 4$，`axi_data_bits = 128` $\implies 16\text{ B/cyc}$）为例：执行一条 `(64, 256, 64)` 的 `MXU_GEMM`（微块 `(4, 32, 4)`，3 级 `mac_pe` 满血方程 $4 + 32\times 4 + 15\times 128 + 16 + 3 + 2 = \mathbf{2,073}$ 拍）并与一条 `16 KB` `TMA_LOAD_2D`（`1,024` 拍 128b 传输 + Iter-1 串行 `512` 行写 L1 与突发握手共 **`1,665` 拍**，对应标定锚点 `ubench_tma_ld_16KB`）并发重叠期间，核内没有任何控制流改变或新管道启停。逐拍仿真器要空转 2,073 次 Python 循环做完全重复的加法；而我方离散事件引擎直接求得下一最近完成事件时刻 $t_{\text{next}} = t_{\text{now}} + 1665$，**一步跳过 1,665 拍**，并在 $t+1665$ 改变并发集合后再一步跳完剩余 `408` 拍！因此仿真耗时只取决于**动态执行的指令条数**，与单条指令跨越几百拍还是几万拍完全解耦，`PHYS_K0=2`（周期放大 4 倍）与 `PHYS_K0=8` 的 Python 仿真耗时完全相同（单次 2-Layer MLP 实测 **`< 3 ms`**）。
-2. **精度硬账（分段常速率积分零离散化误差）**：
+1. **速度定量核算（复杂度从 $O(C_{\text{total}})$ 降至 $O(N_{\text{dyn\_insn}})$，提速 `100×–1000×`）**：
+   以 `KV260_ITER1_K2`（溯源 `npu_sku_params.jsonc`：`phys_k0 = 2` $\implies F_K = 4$，`axi_data_bits = 128` $\implies 16\text{ B/cyc}$）为例：执行一条 `(64, 256, 64)` 的 `MXU_GEMM`（微块 `(4, 32, 4)`，3 级 `mac_pe` 完整配置方程 $4 + 32\times 4 + 15\times 128 + 16 + 3 + 2 = \mathbf{2,073}$ 拍）并与一条 `16 KB` `TMA_LOAD_2D`（`1,024` 拍 128b 传输 + Iter-1 串行 `512` 行写 L1 与突发握手共 **`1,665` 拍**，对应标定锚点 `ubench_tma_ld_16KB`）并发重叠期间，核内没有任何控制流改变或新管道启停。逐拍仿真器要空转 2,073 次 Python 循环做完全重复的加法；而我方离散事件引擎直接求得下一最近完成事件时刻 $t_{\text{next}} = t_{\text{now}} + 1665$，**一步跳过 1,665 拍**，并在 $t+1665$ 改变并发集合后再一步跳完剩余 `408` 拍！因此仿真耗时只取决于**动态执行的指令条数**，与单条指令跨越几百拍还是几万拍完全解耦，`PHYS_K0=2`（周期放大 4 倍）与 `PHYS_K0=8` 的 Python 仿真耗时完全相同（单次 2-Layer MLP 实测 **`< 3 ms`**）。
+2. **精度定量核算（分段常速率积分零离散化误差）**：
    只要把系统状态变化点（① 前端发射下一条指令；② 任一活跃管道完成工作量且满足 AXI 返回下界；③ `HALT` 后在途 AXI `BRESP` 全部排空）全部捕获为离散事件，那么在**任意两个相邻事件时刻 $[t_{\text{now}}, t_{\text{next}})$ 之间，5 条管道的活跃集合 $S_{\text{active}}$ 与各自的 L1 16-Bank 访问率向量严格恒定**。此时 L1 Crossbar 的有效推进速率 $\rho_p \in (0, 1]$ 在该区间内是解析常数，一步积分 $\Delta W_p = \rho_p \cdot (t_{\text{next}} - t_{\text{now}})$ 与逐拍累加在数学上等价，同时完整保留了 FIFO 满反压、`WAIT_EVENT` 队头阻塞与 Bank 冲突降速三大动态效应。
-3. **跨环境与跨 SKU 零篡改迁移硬账（Layer-1 vs Layer-2 正交分离）**：
+3. **跨环境与跨 SKU 零篡改迁移定量核算（Layer-1 vs Layer-2 正交分离）**：
    将冻结芯片规格（`SkuHardwareConfig`：只从 `npu_sku_params.py` 机械读取 `phys_k0, axi_data_bits, l1_kb, freq_mhz`）与微架构/外部环境时序画像（`MicroarchTimingProfile`：隔离 Verilator 零延迟虚拟内存 vs 真实 LPDDR5 100 拍延迟 vs Iter-1 单在途 FSM）分层解耦，使得切换 4 款 SKU 与 4 套环境预设时，**核心引擎 `engine.py` 0 行分支特判**。
 
 ---
 
-### 3.4 具体工程机制与跳跃积分小算例
+### 3.4 跳跃积分机制与算例
 
 在 `engine.py` 中，所有内部时刻采用高精度浮点时间轴 `t_now: float`（防连续分式速率 $\rho_p = 1/3$ 等截断累积舍入漂移），最终在 `HALT` 排空时刻执行 `math.ceil(t_now) + prof.halt_drain_overhead` 收口为精确整数拍。
 
@@ -278,11 +280,11 @@ flowchart LR
 
 ---
 
-## 第四章（专章二）：前端单发射、4 级硬件循环/`@AGU` 与 `16×4-bit` 计数事件门控的离散时间推进状态机
+## 4. 前端、循环与事件门控建模
 
-### 4.1 子问题目标与精确 I/O
+### 4.1 建模目标与精确 I/O
 
-> **大白话物理直觉导读（为什么 `CA Model` 宁可自己维护一套轻量控制状态机，也绝不直接调用 `PV Model` 录一份指令 Trace？）**：
+> **设计要点（为什么 `CA Model` 宁可自己维护一套轻量控制状态机，也绝不直接调用 `PV Model` 录一份指令 Trace？）**：
 > 要算清一条 `.npub` 指令流在芯片里跑多少拍，其实**根本不需要知道矩阵里每个数算出来是 `37` 还是 `-12`**——真正决定时间轴的，只有控制流怎么跳（4 级循环与 `@AGU` 乒乓地址）、各管道私有深度-8 FIFO 什么时候塞满反压，以及 `16` 个事件令牌什么时候放行 `WAIT_EVENT`。如果图省事让 `PV Model` 先跑完整个神经网络再录一份离线指令流喂给 `CA Model`，一方面每次测性能都得白做几千万次无用的矩阵乘加，另一方面离线平坦轨迹彻底抹掉了“前端被 `WAIT_EVENT(PIPE_ISSUE)` 动态卡住”与“FIFO 满反压”的真实时序耦合，更违背了架构模型与功能模型物理隔离的防同源共错红线。
 
 - **子问题目标**：在不依赖 `PV Model` 的前提下，完整复刻 `Core Frontend` 的按序单发射（1 insn/cycle）、Doorbell 硬件状态清零、64 槽 48-bit Shadow CSR 按值快照、4 级零气泡硬件循环、8 槽 `@AGU0..7` 自动步进与 `pp_xor` 乒乓异或、5 管道深度-8 FIFO 满停顿以及 `16×4-bit` 计数事件记分牌的跨管道唤醒与死锁拦截。
@@ -290,7 +292,7 @@ flowchart LR
 
 ---
 
-### 4.2 业界控制流与多引擎同步建模方案对比
+### 4.2 业界控制流同步建模对比
 
 **表 4-1：控制流与跨管道事件同步建模三类方案对比**
 
@@ -302,7 +304,7 @@ flowchart LR
 
 ---
 
-### 4.3 我方选型理由与三大硬件对齐契约
+### 4.3 三大硬件对齐契约
 
 为保证前端时间轴与 `rtl/core_frontend/core_frontend.sv` 逐拍一致，状态机严格锚定以下三条微架构契约：
 
@@ -312,7 +314,7 @@ flowchart LR
 
 ---
 
-### 4.4 离散时间推进五步状态机、前端指令表与双缓冲走查算例
+### 4.4 五步状态机与双缓冲算例
 
 ```mermaid
 stateDiagram-v2
@@ -377,11 +379,11 @@ while True:
 
 ---
 
-## 第五章（专章三）：4-BG×4-Bank L1 周期级冲突仲裁、AXI4 4KB 拆包/Outstanding 模型与 `MXU / PPU / VEC` 执行周期方程
+## 5. L1 冲突、AXI4 与执行单元周期
 
-### 5.1 子问题目标与精确 I/O
+### 5.1 建模目标与精确 I/O
 
-> **大白话物理直觉导读（L1 冲突、AXI 拆包与小 K 块 `ACC` 卡口各自的物理真相是什么？）**：
+> **设计要点（L1 冲突、AXI 拆包与小 K 块 `ACC` 卡口各自的物理真相是什么？）**：
 > 1. **为什么 L1 冲突不能粗暴加个固定 `+5%` 经验惩罚？** 片上 256 KB L1 物理上是 4 组共 16 块单端口 SRAM（每块每拍只能进出 1 个人）。如果编译器把激活、权重、输出和偏置乖乖分开放进 `BG0..BG3` 四个独立院子，各管道互不打架，真实冲突就是 **`0.00%`**；反之若两个管道挤进同一块 Bank，速率就会当场腰斩成 `50%`。只有按真实 `block_bg` 地址建直方图，才能真正在仿真期帮编译器揪出地址撞车；
 > 2. **为什么 AXI4 拆包必须扣除起始地址对齐偏移 `addr % beat_bytes`？** AXI 总线每笔突发最多 `16 beats` 且不能跨越 `4 KB` 物理页线。如果起始地址卡在半拍中间（如 32B 总线落在 `0x0010`），第一拍只能装一半有效数据，不扣偏移硬按 `16 × 32 = 512 B` 切块就会溢出成违法的 `17 beats`；
 > 3. **为什么小 $K_t$ 宏块会撞上 `ACC_BANK` 墙导致算力骤降？** 脉动阵列算完一个 `16×16` 输出微块后，需要通过 512-bit 单端口把 1 KB 累加结果刷回 `ACC_BANK`（耗时固定 `16` 拍；若需累加旧值 `acc_en=1`，还需等 3 级 `mac_pe` 排空 `3` 拍刷完后再预载下一块 `16` 拍，单口总占 `35` 拍）。如果内积深度 $K_t$ 太浅，阵列几拍就算完了，只能干等单端口慢慢刷写和预载，所以必须写进闭式 `max(T_comp, 16/35)` 方程里才能算准小 K 块真实耗时。
@@ -408,7 +410,7 @@ flowchart LR
 
 ---
 
-### 5.2 业界存储争用与算子周期建模流派对比
+### 5.2 业界存储与算子建模对比
 
 **表 5-1：片上 SRAM Bank 冲突、片外 AXI 传输与计算单元周期建模方案对比**
 
@@ -420,7 +422,7 @@ flowchart LR
 
 ---
 
-### 5.3 我方选型硬账（三大硬件微架构对齐点）
+### 5.3 三大硬件微架构对齐点
 
 1. **为什么必须精确建模块分区 `block_bg` 地址映射？** 硬件 `l1_xbar.sv` 采用高两位选 Bank Group（`BG = line_addr[L1_ADDR_W-1 : L1_ADDR_W-2]`，256 KB 下 `L1_ADDR_W=13`，即每组 64 KB = `2,048 Lines`）、低两位做组内 4-Bank 交织（`bank_in_bg = line_addr[1:0]`，物理 `bank_id = (BG << 2) | bank_in_bg`）。当 `3.2b` 编译器将 `A`、`B`、`Out`、`Bias/Res` 分别放入 `BG0..BG3` 时，`MXU` 读 `BG0+BG1`（`8 Lines/cyc = 256 B/cyc`）与 `PPU` 写 `BG2` / 读 `BG3` 命中的物理 Bank 集合两两不交，`CA Model` 必须精确给出 **`0.00%` 冲突**；反之若两管道并发访问同一 Bank，`CA Model` 必须如实将速率压至 $\rho_p = 0.5$。
 2. **为什么 AXI4 拆包必须扣减非对齐起始偏移 `addr % beat_bytes`？** AXI4 协议规定单笔 INCR 突发不得跨越 `4 KB (0x1000)` 物理页边界，且本芯片 `tma_top.sv` 限制单笔最大 `16 beats`（`AxLEN <= 15`）。若起始物理地址非 Beat 对齐（如 `256-bit = 32B/beat` 下 `addr = 0x0010`，待传 `512 B`），首拍仅能携带 `16 B` 有效载荷；若朴素按 `chunk = 512 B` 切分，总拍数会变成 $\lceil (16 + 512)/32 \rceil = \mathbf{17\text{ beats}}$，直接违反 AXI 上限！扣除 `addr_off = addr % beat_bytes` 令 `max_burst_bytes = 16 * beat_bytes - addr_off` 后，可从数学上严格保证任意对齐度下 `1 <= beats <= 16`。
@@ -428,7 +430,7 @@ flowchart LR
 
 ---
 
-### 5.4 具体数学模型、周期方程与手算小算例
+### 5.4 数学模型、周期方程与算例
 
 #### 1. 4-BG×4-Bank L1 冲突直方图与分段常速率仲裁方程（`l1_model.py`）
 
@@ -478,13 +480,13 @@ for addr, rem in spans:
   - **当 `acc_en = 0`**：借助 `last_k_can_fire` 在 `flush_row_q >= 12` 提前 `3` 拍放行下一微块末拍，**全部中间微块交接严格维持 `16` 拍（零额外每块气泡）**，全命令仅在最末尾增加 **$+D_{\text{pipe}} = +3$ 拍**；
   - **当 `acc_en = 1`**：单口 `ACC_BANK` 须等待 `D_pipe (3) + 16 = 19` 拍排空刷回完毕方可执行下一微块 `16` 拍预载，故后台单口下限由 `32` 拍升至 **`32 + D_pipe = 35` 拍**：
   $$T_{\text{acc\_rw}} = \begin{cases} 32 + D_{\text{pipe}} = 35, & \text{acc\_en} = 1 \\ 16, & \text{acc\_en} = 0 \end{cases},\qquad T_{\text{start}} = \max\!\big(L_{\text{fill}}(4) + L_{\text{w4}},\, (\text{acc\_en} ? 16 : 0)\big)$$
-  由此导出与 3 级 `mac_pe` RTL 100% 对齐的满血流水闭式周期方程：
+  由此导出与 3 级 `mac_pe` RTL 100% 对齐的全流水闭式周期方程：
   $$D_{\text{MXU\_GEMM}}(0) = T_{\text{start}}(0) + T_{\text{comp}} + (N_{\text{out}} - 1)\cdot \max\!\big(T_{\text{comp}},\, 16\big) + 16 + D_{\text{pipe}}(3) + L_{\text{drain}}(2)$$
   $$D_{\text{MXU\_GEMM}}(1) = T_{\text{start}}(1) + T_{\text{comp}} + (N_{\text{out}} - 1)\cdot \max\!\big(T_{\text{comp}},\, 35\big) + 16 + D_{\text{pipe}}(3) + L_{\text{drain}}(2)$$
   *(注：在 `rtl_cal` 预设下，① 当单行激活跨度 $a_{\text{row\_lines}} > 4$ 即 $k_t > 16$ 超出 Iter-1 2KB `IBUF_A` 快模式容量时，自动切入每 4-`k_t` 块 18 拍的慢模式重载分支；② `mxu_serial_acc_preload = True` 精确反映 Iter-1 共用 `aux_reg` 时 `MXU_PRELOAD_ACC` 串行等待 `19` 拍刷回后再读 `17` 拍的真实 FSM 行为，精准复现 `rtl/mxu/mxu_top.sv` 实测拍数。)*
 
 - **`PPU_STORE`（`Pipe 3`，片上随路重量化与混合精度融合后处理落点）**：
-  矩阵乘累加出的 32-bit 内部和（`INT32` 或 `FP32`）从不直接写出 L1，而是在 `PPU_STORE` 流式通路内一次性完成 **“读 `ACC` (`512b = 16 elems/cyc`) → 加偏置 `Bias` → 定点重缩放 `(acc64 * scale_u16) >> shift` 或浮点缩放（RNE 舍入）→ 融合激活（`ReLU/SiLU` 等）→ 加残差（`INT8/UINT8/FP16/BF16`）→ 饱和钳位 → 打包写回 `L1`（全目标支持 `INT8 / UINT8 / FP16 / BF16` 出站类型；`Iter-1` 先落地 `INT8` 写回与定点缩放，`Iter-2A` 增开 `UINT8 + FP16` 出站，`Iter-2B` 补齐 `BF16` 与 `W4A8` 分组缩放）”**。预载开销包括 `bias_en=1` 时的 $L_{\text{bias}} = 2 n_t$ 行与 `Per-Channel (gran=1)` 时的 $L_{\text{qparam}} = 2 n_t$ 行（分别读取 `l1_scale_addr` 与 `l1_zp_addr`，**绝不特判 `l1_zp_addr == 0`**，因 `0x0000` 为合法 L1 首地址）。在满血 3 级流水目标下（`16 elems/cyc = 16 cyc/tile`）：
+  矩阵乘累加出的 32-bit 内部和（`INT32` 或 `FP32`）从不直接写出 L1，而是在 `PPU_STORE` 流式通路内一次性完成 **“读 `ACC` (`512b = 16 elems/cyc`) → 加偏置 `Bias` → 定点重缩放 `(acc64 * scale_u16) >> shift` 或浮点缩放（RNE 舍入）→ 融合激活（`ReLU/SiLU` 等）→ 加残差（`INT8/UINT8/FP16/BF16`）→ 饱和钳位 → 打包写回 `L1`（全目标支持 `INT8 / UINT8 / FP16 / BF16` 出站类型；`Iter-1` 先落地 `INT8` 写回与定点缩放，`Iter-2A` 增开 `UINT8 + FP16` 出站，`Iter-2B` 补齐 `BF16` 与 `W4A8` 分组缩放）”**。预载开销包括 `bias_en=1` 时的 $L_{\text{bias}} = 2 n_t$ 行与 `Per-Channel (gran=1)` 时的 $L_{\text{qparam}} = 2 n_t$ 行（分别读取 `l1_scale_addr` 与 `l1_zp_addr`，**绝不特判 `l1_zp_addr == 0`**，因 `0x0000` 为合法 L1 首地址）。在完整配置 3 级流水目标下（`16 elems/cyc = 16 cyc/tile`）：
   $$D_{\text{PPU\_STORE}} = L_{\text{bias}} + L_{\text{qparam}} + (m_t \cdot n_t) \times \left\lceil \frac{256}{W_{\text{ppu}}} \right\rceil + L_{\text{ppu\_pipe}}(3)$$
 
 - **`VEC / VEC_EXT`（`Pipe 4`，8 条 P1 混合精度向量与超越函数指令）**：
@@ -500,24 +502,24 @@ for addr, rem in spans:
 | `MXU_GEMM (64, 64, 64)` | `(4, 8, 4)`, `acc_en=1` | **`570`** | **`594`** | $16 + 8 F_K + 15\times\max(8 F_K, 35) + 21$（单口 `ACC` 须等 `3+16=19` 拍刷完才预载，每块 `+3` 拍） |
 | `MXU_GEMM (64, 256, 64)` | `(4, 32, 4)`, `acc_en=0` | **`537`** | **`2,073`** | 深 $K$ 块跨过 `ACC` 端口下限（$32 > 16$），比值达 **`3.86×`**（渐近收敛于 `4.00×`） |
 | `VEC_ADD/SUB/MUL/MAX` | $W_{\text{vec}} = 16$ (INT8/FP16) 或 $8$ (INT32) | $2 + \text{rows} \cdot \lceil \text{vec\_len} / W_{\text{vec}} \rceil$ | 同左（16-lane 不随 `PHYS_K0` 折叠） | 读 `SRC0` + 读 `SRC1`（非标量时）+ 写 `DST` |
-| `VEC_FMA` / `VEC_CAST` | 3 级乘加 / 跨位宽取较宽类型节拍 | `FMA`: $3 + \text{rows}\cdot B_{\text{row}}$；`CAST`: $2 + \text{rows}\cdot B_{\text{row}}(\max\text{dt})$ | 同左（16-lane 满血） | `FMA` 含 `DST` 读改写（单拍行同 Bank 自动计入 R/W 争用） |
-| `VEC_REDUCE` / `VEC_SFU` | 归约树 2 级 / SFU 8-lane PWL 插值 | `REDUCE`: $3 + \text{rows}\cdot B_{\text{row}} + \text{acc\_to\_dst}$；`SFU`: $3 + \text{rows}\lceil \text{len}/8 \rceil$ | 同左（8-lane SFU 满血） | `REDUCE` 写 `S4..S255` 时强制校验 `rows == 1`；`SFU` 查 `LUT_SRAM` 零占 L1 |
+| `VEC_FMA` / `VEC_CAST` | 3 级乘加 / 跨位宽取较宽类型节拍 | `FMA`: $3 + \text{rows}\cdot B_{\text{row}}$；`CAST`: $2 + \text{rows}\cdot B_{\text{row}}(\max\text{dt})$ | 同左（16-lane 完整配置） | `FMA` 含 `DST` 读改写（单拍行同 Bank 自动计入 R/W 争用） |
+| `VEC_REDUCE` / `VEC_SFU` | 归约树 2 级 / SFU 8-lane PWL 插值 | `REDUCE`: $3 + \text{rows}\cdot B_{\text{row}} + \text{acc\_to\_dst}$；`SFU`: $3 + \text{rows}\lceil \text{len}/8 \rceil$ | 同左（8-lane SFU 完整配置） | `REDUCE` 写 `S4..S255` 时强制校验 `rows == 1`；`SFU` 查 `LUT_SRAM` 零占 L1 |
 
 ---
 
-## 第六章（专章四）：反过拟合 RTL 标定方法学、24/24 点 `< 15%` 误差预算拆解与端到端走查实例
+## 6. RTL 标定、误差预算与走查
 
-### 6.1 子问题目标与精确 I/O
+### 6.1 标定目标与误差门禁
 
-> **大白话物理直觉导读（为什么 `CA Model` 宁可保留 `3%` 实测误差，也绝不允许查表或加经验系数凑 `0%`？）**：
-> 性能模型最大的忌讳不是“差了 3%”，而是**为了报表好看在代码里塞经验修补系数（Fudge Factor）或查表硬凑 `0%`**！打个比方：如果一台体重秤为了讨好用户，对张三自动减 2 斤、对李四自动加 3 斤，测完这俩人误差看似 `0%`，但换个没见过的王五站上去立马彻底失准，更可怕的是它掩盖了硬件真正的健康问题。我们坚持**两阶段盲测标定纪律**：先只用单管道隔离微基准对照 RTL 源码状态机锁死每一个物理参数（每个数字都能指到 `.sv` 代码的某一行状态机），随后**冻结全部参数一字不改**，去盲测从未见过的真实 `.onnx` 编译整网和 `K0=8 / K0=2` 双 SKU——残留的 `3.08%` 均值误差每一分都有确切物理来源（流式取指短暂抢道、跨管道同步打拍），既保证了跨新模型、新 SKU 的泛化预测力，更通过对比 `rtl_cal` 与 `verilator` 满血预设直接照出了当前 Iter-1 RTL `2.91×–3.85×` 的真实提速矿脉（驱动 `OPT-I2-01..06` 优化闭环）。
+> **设计要点（为什么 `CA Model` 宁可保留 `3%` 实测误差，也绝不允许查表或加经验系数凑 `0%`？）**：
+> 性能模型最大的忌讳不是“差了 3%”，而是**为了报表好看在代码里塞经验修补系数（Fudge Factor）或查表硬凑 `0%`**！打个比方：如果一台体重秤为了讨好用户，对张三自动减 2 斤、对李四自动加 3 斤，测完这俩人误差看似 `0%`，但换个没见过的王五站上去立马彻底失准，更可怕的是它掩盖了硬件真正的健康问题。我们坚持**两阶段盲测标定纪律**：先只用单管道隔离微基准对照 RTL 源码状态机锁死每一个物理参数（每个数字都能指到 `.sv` 代码的某一行状态机），随后**冻结全部参数一字不改**，去盲测从未见过的真实 `.onnx` 编译整网和 `K0=8 / K0=2` 双 SKU——残留的 `3.08%` 均值误差每一分都有确切物理来源（流式取指短暂抢道、跨管道同步打拍），既保证了跨新模型、新 SKU 的泛化预测力，更通过对比 `rtl_cal` 与 `verilator` 完整配置预设直接照出了当前 Iter-1 RTL `2.91×–3.85×` 的真实提速矿脉（驱动 `OPT-I2-01..06` 优化闭环）。
 
-- **子问题目标**：建立一套防作弊、可证伪的 `CA vs. RTL` 科学标定流程，验证 `CA Model` 在未见过的真实 `.onnx → .npub` 编译产出的多尺寸网络及跨 SKU 双配置（`PHYS_K0=8` 与 `PHYS_K0=2`）上总周期误差全部 **`< 15%`**，并利用“实测 RTL vs 满血目标”的差值驱动下一代硬件与编译器 PPA 优化。
+- **子问题目标**：建立一套防作弊、可证伪的 `CA vs. RTL` 科学标定流程，验证 `CA Model` 在未见过的真实 `.onnx → .npub` 编译产出的多尺寸网络及跨 SKU 双配置（`PHYS_K0=8` 与 `PHYS_K0=2`）上总周期误差全部 **`< 15%`**，并利用“实测 RTL vs 完整配置目标”的差值驱动下一代硬件与编译器 PPA 优化。
 - **精确 I/O**：输入 `CaSimResult` 与 Verilator `SimBackend`（或 KV260 `LinuxUioBackend`）采集的 `RtlPerfSnapshot`；输出 `CalibrationReport`（含 `< 15%` 准出结论、5 管道误差分解与优化工单）。
 
 ---
 
-### 6.2 业界性能模型校准方法学对比
+### 6.2 业界模型校准方法对比
 
 **表 6-1：架构性能模拟器 RTL 校准三类方法学对比**
 
@@ -525,11 +527,11 @@ for addr, rem in spans:
 | :--- | :--- | :--- | :--- |
 | **1. 逐用例经验系数修补法（Per-Model Fudge Factor）** | 每跑一个新模型，看差多少百分比就在公式外乘一个 `0.92` 或加固定常数凑进 `<15%` | 已知测试集误差看似 `~0%`，但**严重过拟合**；换一个尾块 Shape 或切到 `KV260_K2` 立即崩盘，且掩盖了 RTL 真正的串行状态机瓶颈 | **严令禁止（红队审计一票否决）** |
 | **2. 全局黑盒线性/非线性回归法** | 用最小二乘法对几十个总周期数据反向拟合各指令拍数权重 | 当多个管道并发重叠时存在严重多重共线性，拟合出的参数可能出现违背物理常识的负延迟 | **淘汰** |
-| **3. 我方两阶段第一性原理盲测标定法** | **Stage A**：仅用单管道孤立微基准对照 `.sv` 源码 FSM 状态拍数锁定一份 `rtl_cal` 预设；**Stage B**：冻结全部参数，在真实编译 `.onnx → .npub` 整网与双配置上做 **0 改参盲测** | 每一个参数都在 RTL 源码中有确切物理状态机行号对应，盲测泛化能力强，且能直接量化 RTL 当前 FSM 与满血流水目标间的真实差距 | **正式采纳（Iter-1 24/24 点一次盲测全过）** |
+| **3. 我方两阶段第一性原理盲测标定法** | **Stage A**：仅用单管道孤立微基准对照 `.sv` 源码 FSM 状态拍数锁定一份 `rtl_cal` 预设；**Stage B**：冻结全部参数，在真实编译 `.onnx → .npub` 整网与双配置上做 **0 改参盲测** | 每一个参数都在 RTL 源码中有确切物理状态机行号对应，盲测泛化能力强，且能直接量化 RTL 当前 FSM 与全流水目标间的真实差距 | **正式采纳（Iter-1 24/24 点一次盲测全过）** |
 
 ---
 
-### 6.3 反过拟合标定纪律、24/24 点误差预算拆解与 PPA 优化闭环
+### 6.3 反过拟合纪律与误差拆解
 
 在 Iter-1 `WP-18` 3 级 `mac_pe` 同步重标定中（详见 [`iter1_ca_calibration_report.md`](iter1_ca_calibration_report.md)），我们首先通过 7 组单管道合成微基准（× 双配置 = **14 点**）将 `PRESET_ITER1_RTL_CALIBRATED` 的微架构参数与 RTL 源码逐一锁定（`ifetch_cold_start=9`、`mxu_pipe_drain_cycles=3`、`mxu_serial_acc_preload=True`、`tma_ld` 单在途串行写 L1、`tma_st` 逐行 5/7 拍、`ppu` 逐行 4/6 拍、`vec` 逐拍块 6/4 拍、`mxu` 2KB `IBUF_A` `k_t<=16` 快慢门限），其中 `MXU 16×64×16`、`PPU 64×64`、`VEC 4×64`、`TMA_LD/ST 16KB` 全部实现 **`PIPE_BUSY` 0 拍误差**（总周期误差 `-0.06% ~ -1.92%`），附加 `acc_en=1` 原地累加微基准（`16×64×64`、`64×64×64`）亦达到 **`PIPE_BUSY[2]` 0 拍误差**（总周期 `-0.09% ~ -0.50%`）。
 
@@ -545,18 +547,23 @@ for addr, rem in spans:
 | **`mlp_13x37x53_postrelu`**（三维全奇异尾块） | `(13, 37, 53)` + 独立 `VEC` ReLU | `1,239` vs `1,131` (**`-8.72%`**) | `1,547` vs `1,433` (**`-7.37%`**) | `1.249×` vs `1.267×` | `AXI_LATENCY` → `AXI_LATENCY` |
 | **`mlp_32x128x128_res`**（中等规模多微块） | `(32, 128, 128)` + Residual | `6,391` vs `6,262` (**`-2.02%`**) | `9,204` vs `9,044` (**`-1.74%`**) | `1.440×` vs `1.444×` | `AXI_LATENCY` → `AXI_LATENCY` |
 | **`mlp_64x192x192_res`**（大块跨 `IBUF_A` 门限，`n_chunks=4` 复用 `A` + 跨 Tile 乒乓） | `(64, 192, 192)` 多 Tile 乒乓流水 | `21,056` vs `20,206` (**`-4.04%`**) | `29,223` vs `28,673` (**`-1.88%`**) | `1.388×` vs `1.419×` | **`COMPUTE_BOUND` → `COMPUTE_BOUND`**（`MFU_eff` `11.40%` → `32.14%`） |
-| **全量 24 / 24 校准总计（硬门禁 `< 15%`）** | **通过率 `100% (24/24)`** | **全局平均绝对误差 = `3.08%`** | **最大绝对误差 = `9.08%`** | 缩放比最大偏差 `3.3%` | 精确捕获 `D_pipe=3`、`A` 复用与跨 Tile 乒乓 |
+| **全量 24 / 24 校准总计（强制校验 `< 15%`）** | **通过率 `100% (24/24)`** | **全局平均绝对误差 = `3.08%`** | **最大绝对误差 = `9.08%`** | 缩放比最大偏差 `3.3%` | 精确捕获 `D_pipe=3`、`A` 复用与跨 Tile 乒乓 |
 
 **残留 `-1.74% ~ -9.08%` 误差预算的三项物理归因（为何绝不强行打补丁抹平）**：
 1. **中途流式 `IFETCH` 抢占共享 AXI 读通道（贡献 `-1.5% ~ -4.0%`）**：`CA Model` 在 `t=0` 统一建模指令预取冷启动，而 RTL `core_frontend` 在指令流超过首轮预取窗口时会在运行中途发起短突发 `IFETCH`（`arid[3]=0`），与 `TMA_LD`（`arid[3]=1`）短暂交错约 40–60 拍；
 2. **跨管道 `SET_EVENT → WAIT_EVENT` 硬件触发器同步拍（小模型占 `-3.0% ~ -5.0%`，大模型稀释至 `< 0.5%`）**：RTL 信号量置位到下游管道 FSM 状态跳变存在 1–2 拍寄存器打拍延迟，在总周期仅 `1,145` 拍的极小尾块网络 `mlp_13x48x48_tail` 中累计约 50 拍（占 `~4.4%`），而在 `21,056` 拍网络中自然稀释至 `< 0.3%`；
 3. **`MXU` 换行重叠与非 32B 对齐 `TMA_ST` 尾拍（贡献 `< 1.5%`）**：在 `GEN1_4T (K0=8)` 上，`mlp_16x64x64_res` 与 `mlp_13x48x48_tail` 的 **全 5 条管道 `PIPE_BUSY` 均实现 0 拍误差**，`mlp_64x192x192_res` 的 `TMA_ST` 维持 `5,656` 拍 **0 拍误差**、`PPU` 仅差 `6` 拍（`< 0.08%`）；在 `KV260_K2` 上，`mlp_64x192x192_res` 的 `n_tile=48 B` 在 128-bit 总线上只需 3 beats/row 而 CA 保守按 2×32B Line 估算（`TMA_ST` `6,680` vs `7,704` 拍），但在跨 Tile 乒乓重叠下被 `MXU/PPU` 掩盖，总周期仅差 `-1.88%`。
 
-更重要的是，通过将同一份 `.npub` 在 `rtl_cal`（当前 Iter-1 实测 `1,799 ~ 21,056` 拍）与 `verilator`（4T 满血流水目标 `619 ~ 5,476` 拍）下直接对比，`1.4` 定量揭示出当前 Iter-1 保守串行 FSM 尚有 **`2.91× ~ 3.85×` 的确定性提速空间**，据此跟踪 `OPT-I2-01..06` 六张量化优化工单（升级 16-deep `TMA_LD` 流水、3 级 `PPU` 1-cyc/row 流水、16-beat `TMA_ST` 与双缓冲 `IBUF_A`）。
+更重要的是，通过将同一份 `.npub` 在 `rtl_cal`（当前 Iter-1 实测 `1,799 ~ 21,056` 拍）与 `verilator`（4T 全流水目标 `619 ~ 5,476` 拍）下直接对比，`1.4` 定量揭示出当前 Iter-1 保守串行 FSM 尚有 **`2.91× ~ 3.85×` 的确定性提速空间**，据此跟踪 `OPT-I2-01..06` 六张量化优化工单（升级 16-deep `TMA_LD` 流水、3 级 `PPU` 1-cyc/row 流水、16-beat `TMA_ST` 与双缓冲 `IBUF_A`）。
+
+**面向自动化算子寻优的三项进阶校准与建模纪律（Iter-2A 起生效）**：
+1. **理论 Roofline 上限计算器（`verif/ca_model/roofline.py`）**：给定目标 SKU 与任意算子/形状，自动计算 Compute-Bound 与 Memory-Bound 理论极限拍数，并对外输出 `% of Roofline` 标尺，与 `ca_model` 实测拍数联合量化当前微核距物理极限的优化空间；
+2. **共享底层原语延迟库对齐（`sw/common/hw_cost_primitives.py`）**：将单条硬件原语（`MXU / TMA / PPU / VEC`）基础耗时方程下沉为软件栈唯一真源，与 `ca_model` 保持同源参数加载，彻底消除编译器估算与周期模型的三轨漂移；
+3. **收紧 `CA vs. RTL` 校准回归门槛**：从 Iter-2A 起，全算子集周期误差基线由 `< 15%` 收紧至 **`≤ 10%`**，稳态热点算子（`GEMM / Conv2D / FlashAttention`）收紧至 **`≤ 5%`**；凡 RTL 流水深度或访存仲裁变更，必须在同轮重新标定并通过误差门禁，防止自动寻优过拟合到失真模型。
 
 ---
 
-### 6.4 端到端全链路走查实例与具象内存数据结构（`mlp_16x64x64_res`）
+### 6.4 端到端走查实例
 
 以下对 `mlp_16x64x64_res.npub`（67 条指令，两层维度均为 `(M, K, N) = (16, 64, 64)`，中间激活 `H[16, 64]` 命中片上 **L1 Cascading** 驻留 `BG2 @ 0x1000` 零 DDR 往返）在 `CA Model` 内部的端到端走查与真实内存数据结构快照做完整串接：
 
@@ -608,7 +615,7 @@ flowchart LR
 
 ---
 
-### 6.5 纯标准库单元测试与回归门禁矩阵
+### 6.5 单元测试与回归门禁
 
 每次修改 `verif/ca_model/` 或上游 SSOT 后，必须执行 `python3 -m unittest verif/ca_model/test_ca_model.py -v` 确保全部 **16 项白盒单测 + 8 项性能标定门禁** 100% 通过：
 
@@ -618,14 +625,14 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **`TC-CA-UT-01..02`** | SSOT 派生、64-bit 译码与 Doorbell 复位 | 校验 4 款 SKU 与 SHA-256；注入非零 `rsvd(0)`、写 `G0`、写 `S0..S3`、`iter1_19` 未开放 CSR 位；跨两轮仿真验 `CSR_POSTOP=0x0000_007F_FF80` | 合法指令 100% 译出；全部非法变体 100% 抛 `CaIllegalInsnError`；零跨任务状态残留 |
 | **`TC-CA-UT-03..04`** | 4 级硬件循环、`@AGU pp_xor` 与 16×4b 事件 | `cnt=0` 零次跳过、2 级循环 `@AGU` 正负步长与 `reset_on_exit`、深度 `>4` 越界；连续 16 次 `SET_EVENT` 溢出与交叉 `WAIT_EVENT` 死锁 | `cnt=0` 零执行跳过；越界抛 `CaLoopStackError`；16 次 SET 抛 `CaEventOverflowError`；死锁秒级抛 `CaDeadlockError` |
-| **`TC-CA-UT-05..09`** | 5 管道单算子闭式周期与边界负测 | `MXU` 3 级 `mac_pe`（$D_{\text{pipe}}=3$）6 组满血锚点（`26/29, 33/57, 150/174, 273/537, 570/594, 537/2073`）+ `rtl_cal` 串行预载锚点（`39/63, 188/284, 716/1100`）、`PPU` Per-Channel、`TMA` 跨 4KB/防 17-beat、`TMA_COPY_L1` 自冲突、8 条 `VEC` | 周期逐拍匹配第五章闭式方程；全部突发 `1 <= beats <= 16`；同 Bank 拷贝精确触发 `~2×` 冲突拉长 |
+| **`TC-CA-UT-05..09`** | 5 管道单算子闭式周期与边界负测 | `MXU` 3 级 `mac_pe`（$D_{\text{pipe}}=3$）6 组完整配置锚点（`26/29, 33/57, 150/174, 273/537, 570/594, 537/2073`）+ `rtl_cal` 串行预载锚点（`39/63, 188/284, 716/1100`）、`PPU` Per-Channel、`TMA` 跨 4KB/防 17-beat、`TMA_COPY_L1` 自冲突、8 条 `VEC` | 周期逐拍匹配第五章闭式方程；全部突发 `1 <= beats <= 16`；同 Bank 拷贝精确触发 `~2×` 冲突拉长 |
 | **`TC-CA-UT-10..16`** | 5 管道双缓冲并发、FIFO 反压、`.npub` 与双配置门禁 | 跨 BG 零冲突 vs 同 BG 碰撞、深度-8 FIFO 满停顿、`rows=0` 零尺寸、`0x2000/0xD000` `CaL1OobError`、篡改 `.npub` CRC32、`compare_dual_config` 8 项不变量与 `<15%` 校准门禁 | 双缓冲重叠率 `>30%` 且导出合法 Chrome Trace；8 项跨 SKU 守恒 100% 成立；单次 MLP 仿真耗时 `< 50 ms` |
 
 ---
 
-### 6.6 设计边界、显式取舍与当前已知局限（Known Limitations & Non-Goals）
+### 6.6 设计边界与已知局限
 
-为满足方案可审查完备性（Rule 11），本节显式锁定 `Iter-1` 阶段 `CA Model` 的刻意取舍与演进边界：
+本节显式锁定 `Iter-1` 阶段 `CA Model` 的刻意取舍与演进边界：
 
 **表 6-4：`CA Model` 当前阶段设计边界、已知局限与跨代演进路线表**
 

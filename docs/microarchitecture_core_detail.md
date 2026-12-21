@@ -1,0 +1,213 @@
+# 核心微架构详设：控制面、片上存储与计算引擎
+
+> **文档定位**：承接 [架构总览：4T→20T 顶层设计](architecture_rationale_4t_20t.md)，逐子系统展开控制面、片上存储与计算引擎的内部微架构、数据流位宽与定量核算。本篇与左侧「维度二 · 专项规范与性能建模」各文档双向互指，参数来源与周期公式可直接跳转核验。
+
+**表 0-1：微架构子系统与维度二专项规范双向映射**
+
+| 本篇微架构子系统 | 算法优化决策（1.1） | 参数化推导（1.2） | ISA 编码（1.3） | 周期建模（1.4） |
+| :--- | :--- | :--- | :--- | :--- |
+| **1.1–1.2 控制面（CSU / Frontend）** | [OPT-04 去标量核](algo_to_arch_optimization.md#opt-04global-csu-与去标量核) | [表 3-1 家族常量](chip_parameterized_spec.md#3-跨-sku-参数化规格总表) | [§2 寄存器与控制面](../arch/specs/npu_isa_v1.md#2-寄存器架构与编程模型) | [前端与事件状态机](../verif/ca_model/p1_ca_model_lld.md) |
+| **2.1–2.3 存储、TMA 与集群** | [OPT-03 Im2Col / OPT-05 L1 / OPT-07 KV](algo_to_arch_optimization.md#2-架构优化决策总表) | [§2.2 AXI / §2.3 L1 推导](chip_parameterized_spec.md#22-axi4-位宽与队列深度推导) | [§4–5 TMA 指令族](../arch/specs/npu_isa_v1.md#4-全量-39-条指令速查总表) | [L1 冲突与 AXI 建模](../verif/ca_model/p1_ca_model_lld.md) |
+| **3.1–3.2 MXU、IBUF 与双体 ACC** | [OPT-02 W4A8 / OPT-06 双体 ACC](algo_to_arch_optimization.md#2-架构优化决策总表) | [§2.1 分形 / §2.4 IBUF 与 ACC](chip_parameterized_spec.md#21-mxu-矩阵分形推导) | [§4–5 MXU 指令族](../arch/specs/npu_isa_v1.md#4-全量-39-条指令速查总表) | [MXU 闭式周期方程](../verif/ca_model/p1_ca_model_lld.md) |
+| **3.3–3.4 PPU 与 Vector/SFU** | [OPT-01 FlashAttention 旁路取舍](algo_to_arch_optimization.md#opt-01flashattention-旁路取舍) | [§2.4 流水级数 / 表 3-1 Lane 数](chip_parameterized_spec.md#24-ibufacc-与流水级数推导) | [§4–5 PPU/VEC 指令族](../arch/specs/npu_isa_v1.md#4-全量-39-条指令速查总表) | [PPU/VEC 周期方程](../verif/ca_model/p1_ca_model_lld.md) |
+
+## 1. 控制面与执行模型
+
+控制面按“全芯片唯一对外总控 + 核内极轻发射前端”拆为两个独立子模块，下文按子模块逐一展开设计：
+
+### 1.1 Global CSU 总控桥梁
+
+1. **痛点与反例（精确 I/O）**：输入为 Host CPU 经 32-bit AXI4-Lite 写入的 `EXT_BASE[0..7]`（48-bit 物理基址表）、动态标量与 `DOORBELL`；输出为向各核分发的指令流启动信号、多核同步汇聚响应与单路中断 `irq_out`。**反例**：若图省事把控制寄存器直接塞进每个 `NPU Core` 内部，4T 单核看似少一个外壳，但演进到 Gen-2 20T（4 核）时，Host 驱动必须同时管理 4 套 MMIO、4 路中断与软件轮询同步，多核 `BARRIER` 延迟飙升且驱动被迫全面重写。
+2. **业界对比与我方权衡**：NVIDIA NVDLA 采用 Host 经 CSB 逐层写 Ping-Pong 寄存器组（长图 Host 干预过频）；Intel NPU4 在核外放一颗固件 MCU（LeonNN）总控 6 个同构 Tile（验证了“外置单点总控”的优越性，但多出一套独立 MCU 固件栈）。我们吸收 Intel NPU4 的外置单点总控拓扑，但将其极简为纯硬件状态机 `1× Global CSU`（零固件栈）。
+3. **我方方案与精确落盘**：无论 4T 单核还是 20T 四核，Host CPU 永远仅对接唯一 `Global CSU`（`EXT_BASE[0..7]` 合计 `48 B`，原生 48-bit 寻址打破 10B 模型 `4 GB` 墙）；多核 `BARRIER` 在 `Global CSU` 内以纯硬件 `1–2` 拍汇聚完成，驱动与 Runtime 实现跨代 100% 复用。
+   - **关联专项规范**：算法取舍见 [1.1 OPT-04](algo_to_arch_optimization.md#opt-04global-csu-与去标量核)；MMIO 寄存器定义见 [1.3 ISA §2.3](../arch/specs/npu_isa_v1.md#23-global-csu-寄存器与-mmio-控制)。
+
+### 1.2 Core Frontend 轻控制面
+
+1. **痛点与反例（精确 I/O）**：输入为 `InstBuf` 预取的 64-bit 指令流与 `Global CSU` 注入的动态标量（如 `seq_pos`）；输出为向 5 条异步执行管道发射的 `118b–244b` 按值快照命令与 `16×4b` 同步令牌。
+   - **反例 A（纯静态展开撞上 Code Size 与动态 `seq_pos` 墙）**：若无核内循环机制，32 层 Transformer 约 6.4 万个 Tile 全部静态展开后指令体积膨胀至 **3.8–7.7 MB**，且每生成一个 Decode Token 都要重拼指令流。
+   - **反例 B（每核内嵌标量 CPU 撞上 4T 面积与验证墙）**：每核塞一颗 RV32IM + 私有 I-Cache + Scalar Buffer，不仅多花 `13–26 KB` 私有控制 SRAM，更带来独立 C/LLVM 标量工具链与 4 核自治 CPU 并发保序验证泥潭。
+   - **反例 C（跨管道共享 CSR 引发 WAR 冒险）**：5 条异步管道延迟各异，若前端改写全局 CSR 时前一条长延迟 `MXU` 指令尚未读走配置，会立刻发生写后读（WAR）错乱。
+2. **业界流派对比与非稻草人净账**：
+
+![图 2-1：华为昇腾 Da Vinci 模块级架构图](assets/bench_ascend_davinci.svg)
+
+**图 2-1：华为昇腾 Da Vinci 模块级架构图（有核内 SU + 5 管道显式异步 + 事件计分板）**
+
+![图 2-2：Arm Ethos-U85 模块级架构图](assets/bench_arm_ethos_u85.svg)
+
+**图 2-2：Arm Ethos-U85 模块级架构图（无核内 SU 静态命令流 + 封闭宏算子）**
+
+我们将**精简专用标量核（方案 X：RV32IM + 8–16 KB I-Cache + 4–8 KB Scalar Buffer）**与**本芯片无 SU 轻控制方案（方案 Y：含 5 管道快照 FIFO 完整面积）**做真实净账核算：
+
+**表 2-1：精简专用标量核（方案 X）vs. 本芯片无 SU 轻控制方案（方案 Y）面积与验证净账**
+
+| 评估维度 | 方案 X：精简专用标量核（12–24 KB 私有 SRAM） | 方案 Y（本芯片）：无 SU + 轻控制替代件（含快照 FIFO） | 净差值（Y 相对 X） |
+| :--- | :--- | :--- | :--- |
+| **控制逻辑 + RF + 管道 FIFO** | 精简 RV32IM（~25–45 kGE）+ 5 管道发射队列/计分板（~35–60 kGE）= **~60–105 kGE** | 4 级 HW Loop/Scoreboard（~12–18 kGE）+ `@AGU0..7`（~11–20 kGE）+ Shadow CSR（~11–14 kGE）+ `S0..S255` 1 KB RF（~10–28 kGE）+ 5 管道快照 FIFO（~24–45 kGE）= **~68–125 kGE** | 逻辑基本打平（略高 ~8–20 kGE） |
+| **控制面私有 SRAM（含 Tag）** | `13–26 KB`（~70–145 kGE） | 流式预取 `InstBuf 4–8 KB`（~25–46 kGE） | **净省 SRAM ~9–18 KB（~45–100 kGE）** |
+| **控制面等效总面积（占 4T 核）** | `0.13–0.25 MGE`（5%–9%） | **`0.09–0.17 MGE`（3.5%–6.5%）** | **4T 单核净省 ~1.5%–4.5%（~40–120 kGE）** |
+| **工具链与验证复杂度（决定性项）** | 需维护独立标量 C/LLVM 工具链 + 标量/张量保序 + 4 核自治 CPU 并发验证 | **单一 64-bit 指令流 + 单一确定性离线编译器**，全周期可静态校验 | **软硬件验证与工具链成本净降 40%–60%** |
+
+3. **我方方案与精确微架构落盘**：
+
+![图 2-3：Global CSU 与 Core Frontend 内部微架构图](assets/uarch_frontend_csu.svg)
+
+**图 2-3：`Global CSU` 与 `Core Frontend` 内部微架构图（控制面寄存器、前端缓存容量与 5 管道快照总线位宽）**
+
+- **4 级硬件循环栈（`32 B`）+ `@AGU0..7`（`217 B`）+ `Scalar RF S0..S255`（`1 KB`）**：支持 `LOOP_BEGIN/LOOP_END` 零气泡嵌套、循环次数绑定动态标量（`count == 0` 硬件整段跳过）与 `@AGU` 单拍步进/`pp_xor` 乒乓翻转。32 层 Transformer 单层指令压至 `~1–2 KB`（轻松装入 `4 KB InstBuf`），Host 仅注入 1 次 `seq_pos` 即脱离 CPU 独立跑完（算子内切 CPU 严格为 `0`）。
+- **6-bit 分组 48-bit Shadow CSR（`102 B`）+ 按值快照 FIFO（`5×8 = 875 B`）+ `16×4b` 计分板（`8 B`）**：前端发射拍将依赖的 Shadow CSR 与解引用 `@AGU` 地址打包为不可变快照压入管道 FIFO（彻底根绝跨管道 WAR）；5 条异步管道靠 `SET_EVENT / WAIT_EVENT`（单事件最多 15 个在途令牌）显式保序。
+- **控制面代价与架构拐点（Flip Condition）**：
+
+**表 2-2：无核内 SU 方案的系统代价、工程缓解手段与架构拐点阈值**
+
+| 代价维度 | 量化影响 | 工程缓解手段 | 架构拐点阈值（Flip Condition） |
+| :--- | :--- | :--- | :--- |
+| **指令流体积膨胀** | Loop Peeling + 尾块剥离致指令增 `~1.3×–2.5×`（单层 `~0.5–2 KB`） | 4 级硬件循环 + `@AGU` 防全展开；`4 KB InstBuf` 足够容纳 | 单层指令 `> 16 KB` 时强制维度解耦尾块 |
+| **Host 协同握手延迟** | 单次 `1–5 μs`；全图卸载下 Decode 每 Token 仅握手 1 次（`<0.02%`） | 编译器 Union-Find 最大无环聚合防切碎 | 单子图 `>200 μs` 开销 `<2.5%`；`<30 μs` 飙升至 `15%–30%+` |
+| **真动态控制流上限** | 无 `BEQ/JMP` 条件跳转 | 规则条件用 `VEC_CMP + VEC_SEL`；图末 Sampling/NMS 回退 CPU（`<1%–2%`） | 若 Gen-3 演进为每层动态路由的细粒度 MoE，届时评估硬件 Top-K/Gather 或 Cluster Scalar Core |
+
+- **关联专项规范**：家族常量 `HW_LOOP_DEPTH=4` / `EVENT_SYNC_BITS=16` 见 [1.2 表 3-1](chip_parameterized_spec.md#3-跨-sku-参数化规格总表)；Shadow CSR 映射见 [1.3 ISA §3.4](../arch/specs/npu_isa_v1.md#34-6-bit-分组核内-csr-映射表)；前端单发射离散推进模型见 [1.4 CA Model](../verif/ca_model/p1_ca_model_lld.md)。
+
+---
+
+## 2. 片上存储、访存与集群扩展
+
+存储与访存体系包含三个独立子模块（`统一 16-Bank L1`、`TMA_LD/ST 全双工访存与 Crossbar`、`4T→20T 核外集群扩展`），逐一递归闭环：
+
+### 2.1 统一多 Bank L1（256 KB）
+
+1. **痛点与反例（精确 I/O）**：输入/输出为核内 5 条执行管道经 9 个主端口发起的并发片上张量读写（峰值并发 `10–12 Lines/cyc`）。
+   - **反例 A（5 独立专池容量碎片死锁）**：在 `256 KB` 端侧预算下硬拆 5 个专用缓冲池，跑大卷积时向量池闲置、跑 LLM Decode 归一化时矩阵输入池空转，还凭空多出一次片内二次搬运功耗。
+   - **反例 B（行宽选错导致带宽腰斩或面积失控）**：选 `64B/Line` 时，窄宽度向量（`M=1` 切片或 16 列 INT8 块）浪费 `50%` 半行带宽；选 `16B/Line` 时，同样 `256 KB` 碎成 32 个 SRAM 宏，外围译码与 Crossbar 面积激增。
+2. **业界对比与我方权衡**：
+
+![图 3-1：高通 Hexagon HTP 模块级架构图](assets/bench_qualcomm_htp.svg)
+
+**图 3-1：高通 Hexagon HTP 模块级架构图（统一多 Bank VTCM Scratchpad 消灭专池碎片）**
+
+我们放弃华为昇腾 910A 式 5 独立大专池，吸收高通 Hexagon HTP 统一多 Bank Scratchpad 理念，将激活、权重、中间特征与向量工作区合一为统一多 Bank `L1`（仅把流量高达 `2,048 B/cyc` 的累加器独立为双体 `ACC`）。
+3. **我方方案与精确定量核算**：
+   - **带宽算账（为什么是 `32B/Line × 16 Banks`）**：`16×8×16` 矩阵引擎每拍读左矩阵 `128 B`（4 Lines）+ 读右矩阵 `128 B`（4 Lines）= `8 Lines/cyc`；叠加 `TMA_LD`（1 Line）、`TMA_ST`（1 Line）、`PPU/VEC`（2 Lines），核内峰值并发 `10–12 Lines/cyc`。因此 **16 Banks × 32B/Line（4 个 `64 KB` Bank Group，峰值聚合带宽 `512 B/cyc`）** 刚好留足并发余量且无半行浪费。
+   - **容量算账（为什么默认 `256 KB`、可配 `512 KB`）**：`128 KB` 下 YOLOv8s 双缓冲与 Qwen2.5-3B Prefill `Q/K/V` 分块装不下，被迫切细碎 Tile 致 DDR 重复读暴涨；`256 KB` 刚好稳装两类代表负载的 Ping-Pong 工作集，同时把全核 SRAM 锁在 **`301 KB`** 面积甜点（20T 单核默认配 `512 KB`）。
+   - **三级存储搬运的显式与隐式边界契约**：
+
+**表 3-1：三级存储搬运的显式与隐式微架构边界契约（`DDR ↔ L1 ↔ L0`）**
+
+| 数据流路径 | 是否需要显式指令 | 归属硬件管道 | 设计逻辑与微架构边界 |
+| :--- | :---: | :---: | :--- |
+| **DDR / L2 ↔ L1** | **需要**（`TMA_LD` / `TMA_ST`） | `TMA_LD` / `TMA_ST` | 外部存储延迟高（百拍级），必须由软件通过双缓冲与 `SET_EVENT/WAIT_EVENT` 显式编排预取与写回，实现搬运与计算完全重叠 |
+| **L1 → L0 (`IBUF_A/B`) → 阵列** | **不需要**（硬件全自动） | `MXU` 内部预取器 | `MXU_GEMM` 操作数直接填 L1 地址，由 `MXU` 内部自动按节拍填满 `IBUF_A/B`；绝不把小容量 `IBUF` 与 `PHYS_K0` 折叠暴露进 ISA，保证 `.npub` 跨配置通用 |
+| **L0 (`ACC`) → L1** | **需要**（`PPU_STORE` / `ACC_RESCALE`） | `PPU` | `ACC` 需跨多轮 K 维迭代持续累加，且出站前需单遍融合 Bias/量化/激活/残差，故必须由软件在 K 循环结束时显式触发写回 L1 |
+
+- **关联专项规范**：L1 容量与 Bank 分区推导见 [1.2 §2.3](chip_parameterized_spec.md#23-l1-容量与-bank-分区推导)；统一地址空间（`L1_LINE_BYTES=32`）见 [1.3 ISA §2.2](../arch/specs/npu_isa_v1.md#22-统一-16-bit-片上地址空间)；统一池取舍见 [1.1 OPT-05](algo_to_arch_optimization.md#2-架构优化决策总表)。
+
+### 2.2 TMA 全双工访存与 L1 Crossbar
+
+1. **痛点与反例（精确 I/O）**：片外侧为双 `256b`（KV260 `128b`）48-bit 寻址 AXI4 Master（`Outstanding=16`），核内侧对接 16-Bank L1 的 9 主端口 Crossbar。**反例**：① 单向半双工 DMA 会让权重加载与结果写回互相卡死；② 端侧特征图常出现非 32B 对齐地址或跨 AXI 4KB 页界，硬件不做拆包与字节拼接会直接挂死 ZynqMP PS 总线；③ 为视觉 Conv2D 单独做一套卷积阵列会浪费 `15%–25%` 面积死硅。
+2. **业界对比与我方权衡**：吸收昇腾双通道异步搬运与 Arm 多路 AXI4 突发设计，同时舍弃独立卷积硬件引擎，将 Conv2D 滑窗展开下沉到读通路 `TMA_LOAD_IM2COL`（额外面积仅 `~0.2%–4%`）。
+3. **我方方案与精确微架构落盘**：
+
+![图 3-2：TMA_LD/ST 全双工访存引擎与 16-Bank L1 Crossbar 内部微架构图](assets/uarch_tma_l1xbar.svg)
+
+**图 3-2：`TMA_LD/ST` 全双工访存引擎与 `16-Bank L1 Crossbar` 内部微架构图（AXI4 / L1 数据流位宽与 4-BG 容量分配）**
+
+- `TMA_LD` 与 `TMA_ST` 完全独立全双工并发，各自配备 `64 B`（2 Lines）移位拼接缓冲与硬件 4KB 边界拆包器，支持 1B 非对齐地址与随路 `Im2Col / Resize / KV_APPEND`。
+- `L1 Crossbar` 将 `256 KB` 分为 4 个 `64 KB` Bank Group（`BG0..BG3`），每 BG 并发供给 `1024b (4×32B Line, 128 B/cyc)`，配合编译器 Bank 分区规划，实现 `MXU` 双边满速读取、`TMA` 预取/写回与 `PPU/VEC` 零冲突并行。
+- **关联专项规范**：AXI4 位宽/Burst/`Outstanding=16` 的 Little's Law 推导见 [1.2 §2.2](chip_parameterized_spec.md#22-axi4-位宽与队列深度推导)；隐式 `Im2Col` 与 `KV_APPEND` 决策见 [1.1 OPT-03 / OPT-07](algo_to_arch_optimization.md#2-架构优化决策总表)；AXI4 4KB 拆包与 4-BG 冲突建模见 [1.4 CA Model](../verif/ca_model/p1_ca_model_lld.md)。
+
+### 2.3 4T→20T 核外集群扩展
+
+1. **痛点与反例**：从 Gen-1（4T）演进到 Gen-2（20T，10B LLM + 多路 ViT）时，若把单核硬放大 5× 到 `10,240` MAC，物理布线拥塞、时序崩塌且小算子利用率雪崩；若简单并排 4 核直连 DDR 而不加核外共享缓存，4 核在 Prefill/TP4 下会重复读取 4 遍相同激活/权重，立即超出 LPDDR5X 带宽。
+2. **业界对比与我方权衡**：
+
+![图 3-3：Intel NPU4 模块级架构图](assets/bench_intel_npu4.svg)
+
+**图 3-3：Intel NPU4 模块级架构图（外置单点总控 + 同构多 Tile 集群扩展）**
+
+**表 3-2：4T → 20T 三种架构演进方案对比与最终选型**
+
+| 方案 | 架构形态 | 优点 | 致命缺陷 | 结论 |
+| :--- | :--- | :--- | :--- | :---: |
+| **方案 A：单核硬放大** | 20T 硬放大 5× 到 10K MAC 单核 | 编程模型单核 | 时序/布线爆炸、小算子利用率雪崩 | **否决** |
+| **方案 B：两套独立架构** | 4T 与 20T 分开设计 | 局部微调自由 | RTL/验证/ISA/编译器成本全翻倍 | **否决** |
+| **方案 C：核内 100% 复制 + 核外 4 项升级** | 同一 `Global CSU` + 同一 `NPU Core`；20T 补齐 `Shared L2 (2–4 MB)` + 广播 NoC + 128b DDR + TP4/DP4 | 核内 RTL / ISA / 驱动 / 后端 100% 复用 | Gen-1 需提前预留 48-bit 基址与 `BARRIER` | **采纳** |
+
+3. **我方方案落盘**：Gen-1 预先锁定 **48-bit 基址 + 多核 `BARRIER` 端口 + 标准 AXI4 + 两级软件编译** 4 项前瞻契约；Gen-2 直接复制 4 份同构 `NPU Core`，核外补齐 `2–4 MB` 8-Bank `Shared L2` + 读合并/权重广播 NoC + 128-bit LPDDR5X（有效 `~100 GB/s`），支撑 10B LLM `TP4` 与多路视觉 `DP4`（拓扑见 [架构总览 §2.1](architecture_rationale_4t_20t.md#21-核心架构方案)）。
+   - **关联专项规范**：Gen-1 (`NUM_NPU_CORES=1`) 与 Gen-2 (`NUM_NPU_CORES=4`, `SHARED_L2_KB=2048~4096`) 参数矩阵见 [1.2 表 3-1](chip_parameterized_spec.md#3-跨-sku-参数化规格总表)。
+
+---
+
+## 3. 计算引擎、双体 ACC 与后处理
+
+本章涵盖核内四大核心计算与后处理子模块（`MXU + IBUF_A/B`、`双体 ACC`、`PPU`、`Vector ALU + Reduce/SFU`），下文按子模块逐一展开设计：
+
+### 3.1 MXU 矩阵引擎与 IBUF
+
+1. **痛点与反例（精确 I/O）**：输入为 L1 `Port M3 / M4` 每拍各送入的 `1024b (4×32B Line, 128 B/cyc)`；输出为以 `8,192b/cyc (1 KB/cyc)` 原地累加至双热寄存器 `acc_reg0/1` 的高宽口乘加结果。
+   - **反例 A（阵列三维形状选错）**：同样 `2,048` INT8 MAC，若做成 **`32×2×32`**，端侧小通道 CNN 与 LLM `M=1` Decode 边界 Padding 浪费极其严重，且单块 `32×32` INT32 累加器飙升至 `4 KB`（4 倍于 `16×16`）连带撑爆 `ACC` 与 `PPU`；若做成 **`8×32×8`**，每拍双边读带宽翻倍至 `512 B/cyc`，直接超出 L1 Crossbar。
+   - **反例 B（LLM `M=1` Decode 利用率崩塌）**：无折叠机制时，`M=1` 仅点亮 `16×16` 阵列的 1 行，有效算力利用率跌至 **`6.25%`（1/16）**。
+   - **反例 C（无 L0 输入缓冲遇 Bank Conflict 直接饿死阵列）**：L1 Crossbar 偶发 3–6 拍 Bank 冲突或入口做 W4A8 解包/错拍时，若 `MXU` 直连 L1 无吸收缓冲，整颗 `2,048` MAC 阵列立刻停摆出气泡。
+2. **业界对比与我方权衡**：昇腾配超大私有 `L0A/L0B (64 KB)`（在 4T 核里过重且需显式 `MTE1` 二次搬运）；Arm Ethos-U85 走纯整数宏阵列（缺 W4A8 随路分组浮点 Scale 反量化）。我们采取“**紧凑硬件透明 `IBUF_A/B` + 入口随路 W4A8 解包 + 原生 `gemv_fold_en` 折叠**”三合一方案，零额外 ISA 指令且不占 ISA 地址空间。
+3. **我方方案与精确定量核算**：
+
+![图 4-1：MXU 3D 分形矩阵引擎与双体 32 KB ACC 内部微架构图](assets/uarch_mxu_datapath.svg)
+
+**图 4-1：`MXU` 3D 分形矩阵引擎与双体 `32 KB ACC` 内部微架构图（L1→L0→MAC→ACC 全链路位宽与各级缓冲容量）**
+
+- **为什么拍板 `M0×K0×N0 = 16×8×16`（INT8 `2,048` MAC）**：① `M0=16, N0=16` 完美对齐主流 CNN 通道数（16/32/64）与 Transformer `head_dim=64/128`；② 双边读带宽 `128 + 128 = 256 B/cyc`（8 Lines/cyc）与 16-Bank L1 严丝合缝；③ `K0=8` 整除 W4A8 分组大小（`g=32/64/128`），在 LLM Decode `M=1` 时开启 `gemv_fold_en=1` 直接折叠为 `1×128×16` 吃满 2,048 MAC；④ KV260 上板通过 `PHYS_K0=2/4` 透明时分折叠，`.npub` 零修改通用。
+- **为什么 `IBUF_A / IBUF_B` 默认各定为 `2 KB`**：阵列单边每拍吃 `128 B/cyc`（INT8 对应 `16×8×16`，换算到 FP16/BF16 为 `16×4×16` 最小 MAC 分型结构，每拍单边字节带宽不变）。单边囤 **8 拍** 即可彻底吸收 L1 Crossbar 3–6 拍抖动与 W4A8 解包错拍（$8 \times 128\text{ B} = 1\text{ KB}$），叠加 Ping-Pong 双缓冲精确得出 **$2 \times 1\text{ KB} = 2\text{ KB}$**（不做到 `8 KB` 是因每拍 1024b 高宽口小存储单位面积极贵，`2 KB` 已把抖动藏净）。*注：Iter-1 阶段性裁剪偏差见 [芯片总设计](chip_design_master.md)。*
+- **关联专项规范**：`M0×K0×N0 = 16×8×16` 与 `PHYS_K0` 折叠推导见 [1.2 §2.1](chip_parameterized_spec.md#21-mxu-矩阵分形推导)；IBUF 容量与 MAC 流水级数推导见 [1.2 §2.4](chip_parameterized_spec.md#24-ibufacc-与流水级数推导)；随路 W4A8 决策见 [1.1 OPT-02](algo_to_arch_optimization.md#opt-02llm-decode-随路-w4a8)。
+
+### 3.2 双体 32 KB ACC 累加器
+
+1. **痛点与反例（精确 I/O）**：输入为 `MXU` 热寄存器 `acc_reg0/1` 后台刷入的 `512b/cyc (64 B/cyc)` INT32/FP32 累加块；输出为异 Bank 同步供给 `PPU` 的 `512b/cyc (64 B/cyc)` 累加结果。
+   - **反例 A（把累加器塞进 L1）**：`16×16` 阵列每拍读改写累加流量高达 $256 \times 4\text{ B} \times 2 = \mathbf{2,048\text{ B/cyc}}$，若走 L1 Crossbar 会瞬间锁死全核。
+   - **反例 B（单 Bank 只做 `1 KB`）**：1 块 `16×16` INT32 占 `1 KB`，若单 Bank 仅 `1 KB`，搬进来的 A 行与 B 列只复用 1 次就丢，L1/DDR 带宽立即超载。
+   - **反例 C（只做单 Bank 无双体乒乓）**：`16 KB` 算完后 `PPU` 按 `64 B/cyc` 排空需要 **$16\text{ KB} / 64\text{ B} = \mathbf{256\text{ 拍}}$**，无双 Bank 时 `MXU` 被迫干等 256 拍气泡。
+2. **业界对比与我方权衡**：
+
+![图 4-2：NVDLA 与 Gemmini 开源参考架构对比图](assets/bench_nvdla_gemmini.svg)
+
+**图 4-2：NVDLA 与 Gemmini 开源参考架构对比图（双 Bank Accumulator 与随路后处理参考）**
+
+吸收 UC Berkeley Gemmini 双 Bank Accumulator 与昇腾 `L0C` 独立累加器思想，在统一 `L1` 之外**唯一保留**双体专用 `ACC`（映射至 `0xC000 / 0xC800`）。
+3. **我方方案与精确定量核算**（结构见 `图 4-1` 右侧）：
+   - **双 `1 KB` 热寄存器（`acc_reg0/1`，对应 RTL `PREG + aux_reg`）的定位**：位于 `16×8×16` MAC 阵列与 `32 KB ACC SRAM` 之间的 **2-Slot 乒乓寄存器级暂存与原地累加缓冲**。其中 `PREG` 紧贴 `16×16` PE 内部以 `8,192b/cyc (1 KB/cyc)` 全带宽承接每拍原地累加，避免高频读改写直冲 SRAM；`aux_reg` 负责在后台将上一块已完成的 `1 KB` 微瓦片刷入 `ACC SRAM`（或提前预取历史累加值）。
+   - **为何 `L1 → IBUF_A/B` 需 `128 B/cyc`，而 `acc_reg → ACC SRAM` 仅需 `64 B/cyc`**：
+     - **输入与输出访问频次不对称（Output-Stationary 复用）**：输入端每拍都要消耗 `16×8 = 128 B`（A）与 `8×16 = 128 B`（B），低于 `128 B/cyc` 会立即饿死 2,048 MAC；而输出端 `16×16×INT32 = 1 KB` 部分和在整个 `K_t` 归约循环（`k_tiles = K_t / 8` 拍）期间始终驻留于 `PREG` 内以 `1 KB/cyc` 原地累加，仅在 `K_t` 结束时才向 `ACC SRAM` 刷出 1 次。
+     - **16 拍后台刷写隐藏阈值（`K_t ≥ 128` 零气泡）**：按 `64 B/cyc`（`512-bit/cyc`，每拍 1 行 `16×INT32`）刷完 `1 KB` 耗时 **16 拍**。依托 `PREG + aux_reg` 双 `1 KB` 乒乓，当 `PREG` 计算下一块 `16×16` 微瓦片时，`aux_reg` 在后台同步排空上一块；只要 `K_t ≥ 128`（`k_tiles ≥ 16` 拍，主流 GEMM/Conv/Attention 均满足；KV260 `PHYS_K0=4/2` 时计算拍数进一步放大至 `2×/4×`），16 拍刷写延迟被 **100% 掩盖**，MAC 阵列零停顿。
+     - **SRAM 物理宏 PPA 与 `PPU` 1:1 对齐**：`ACC SRAM` 物理组织为 `2 Bank × 256 × 512-bit`（单行 `64 B = 16×INT32`），与 `16-Lane PPU` 每拍读取 `64 B/cyc` 精确 `1:1` 对齐，免除宽口多路复用与跨行解包开销；若强行将 `acc_reg → ACC` 拉宽至 `128 B/cyc`（`1024-bit`）或 `1 KB/cyc`（`8192-bit`），将使 SRAM 端口与布线面积成倍膨胀，却对常规 `K_t ≥ 128` 算子无吞吐收益。
+   - **单 Bank 为何定 `16 KB`**：驻留 `4×4 = 16` 块（`64×64` 大输出 Tile），让输入 A 与权重 B 各复用 **4 次**、L1 读带宽需求直降 `4×`；同时恰好严丝合缝卡住 LLM FlashAttention-2 单 Head 输出块（$B_r=32 \times \text{head\_dim}=128 \times 4\text{ B} = \mathbf{16\text{ KB}}$）。
+   - **双 Bank 为何定 `2 × 16 KB = 32 KB`**：`PPU` 排空 `ACC_BANK0`（256 拍）的同时 `MXU` 立刻切到 `ACC_BANK1` 算下一大块，彻底消除写回气泡。
+   - **关联专项规范**：双体 ACC 参数推导见 [1.2 §2.4](chip_parameterized_spec.md#24-ibufacc-与流水级数推导)；双缓冲取舍见 [1.1 OPT-06](algo_to_arch_optimization.md#2-架构优化决策总表)；`MXU` 闭式周期方程与 3 级 `mac_pe` (`D_pipe=3`) 见 [1.4 CA Model](../verif/ca_model/p1_ca_model_lld.md)。
+
+### 3.3 PPU 融合后处理流水线
+
+1. **痛点与反例（精确 I/O）**：输入为 `ACC` 异 Bank 读出的 `512b/cyc (16×INT32/FP32)` 与 `2 KB` 参数缓冲；输出为经 Bias、量化重缩放、激活与残差加后的 `128b 半行 (16 B/cyc) + 32b WSTRB` 写回 L1 `BG2`。
+   - **反例 A（非融合逐算子写回）**：若 `MXU` 算完写回 L1/DDR，再分别起指令做 Bias、Requant、ReLU、Residual Add，中间张量被反复读写 3–4 遍，带宽与功耗成倍浪费。
+   - **反例 B（32-bit 定点乘缩溢出与 FlashAttention 出片重算）**：INT32 累加值乘以 32-bit 定点缩放系数若不扩展至 `INT64` 会直接溢出；若缺 `ACC_RESCALE`，FlashAttention 每块更新 `m_new` 重缩放历史输出 `O_old` 时必须把 `ACC` 倒回 L1 走 Vector 再写回。
+2. **业界对比与我方权衡**：吸收华为昇腾 310P/910B 随路后处理（FixPipe）理念，紧贴 `ACC` 出口打造独立 `PPU` 管道，单遍完成所有矩阵尾融合，无需经过通用 Vector。
+3. **我方方案与精确落盘**：
+
+![图 4-3：PPU 64-bit 融合后处理流水线与 Vector ALU / SFU 内部微架构图](assets/uarch_ppu_vec.svg)
+
+**图 4-3：`PPU` 64-bit 融合后处理流水线与 `Vector ALU / SFU` 内部微架构图（数据流位宽、参数缓冲与 `LUT_SRAM` 容量）**
+
+- **3 级 64-bit 融合流水（`PPU_STORE`）**：结合 `2 KB` 256-Ch 参数缓冲（常驻 Bias / Per-Channel Scale / Zero-Point），单遍完成 `BiasAdd → INT64 Mul/Shift + RNE/RTZ 舍入 → 激活（ReLU/Clamp/LUT）→ 残差融合`，按半行 `128b + 32b WSTRB` 精确写回 L1，杜绝非对齐尾块踩脏相邻通道。
+- **原地重缩放（`ACC_RESCALE`）**：支持在不把累加结果倒回 L1 的前提下，直接对 `ACC` 内历史块做 `exp(m_old - m_new)` 原地缩放，打通 FlashAttention 零回退闭环。
+- **关联专项规范**：为什么不建 `PPU → Vector` 硬连线旁路见 [1.1 OPT-01](algo_to_arch_optimization.md#opt-01flashattention-旁路取舍)；PPU 3 级流水线深度见 [1.2 §2.4](chip_parameterized_spec.md#24-ibufacc-与流水级数推导)。
+
+### 3.4 Vector ALU 与 SFU
+
+1. **痛点与反例（精确 I/O）**：输入为 L1 `Port M7`（`256b = 1×32B Line/cyc`）或 `Scalar RF`（`2×32b`）；输出经 `Port M8`（`256b + 32b exec_strb_c`）写回 L1 或写回标量槽 `S4..S255`。
+   - **反例 A（封闭纯整数宏算子把 LLM 切碎回退 CPU）**：面对 FlashAttention Online Softmax、RMSNorm、RoPE 与 SwiGLU，若无通用 FP16/BF16 Vector + SFU 归约与超越函数原语，32 层 Transformer 会被拦腰斩成 64+ 次 NPU↔CPU 往返切碎执行。
+   - **反例 B（单块大而全向量核拖垮时序）**：把简单逐元素加减乘和跨 Lane 浮点树形归约、多拍超越函数揉在同一个译码/执行大模块里，会导致长延迟组合路径拖累普通 SIMD 路径主频，且 Opcode 槽位迅速枯竭。
+2. **业界对比与我方权衡**：拒绝 Arm Ethos-U85 的封闭纯整数宏算子，也拒绝 Intel NPU4（SHAVE）与高通（HVX）的独立 VLIW DSP 工具链——在共享同一套 64-bit ISA 的前提下，将 Vector 内部拆为 **`Vector ALU`（`CLASS 0x8`）** 与 **`Vector Reduce/SFU`（`CLASS 0x9`）** 双子单元。
+3. **我方方案与精确定量核算**（结构见 `图 4-3` 下半部）：
+   - **双子单元解耦**：前端仅凭高 4-bit `CLASS` 1 拍直分“无跨 Lane 依赖、定拍极简的 `Vector ALU`（Add/Sub/Mul/FMA/Cmp/Sel/Cast/Quant/Perm）”与“复杂跨 Lane `Reduce/TopK/SFU`（FP32 树形归约 + 分段多项式超越函数）”；同时 DWConv 直接映射 `VEC_FMA`（`0%` 额外硬件面积）。
+   - **宽度与 `LUT_SRAM` 定量核算**：默认 **`16-Lane` FP16/INT16**（`32 B/cyc`），恰好 `1:1` 严丝合缝对齐 L1 单行 `32B/Line` 带宽（零跨行对齐开销）；**`LUT_SRAM = 4 KB`（`8 组 × 512 B`）**按每组 64 段多项式 × 8 B 系数正好 `512 B`，8 组同时常驻 `EXP / RSQRT / RECIP / LOG / SILU / GELU / SIGMOID / TANH` 或自定义表，整网推理零换表开销。
+   - **关联专项规范**：`VEC_SIMD_LANES` 与 Reduction/SFU 流水级数推导见 [1.2 §2.4 & 表 3-1](chip_parameterized_spec.md#24-ibufacc-与流水级数推导)；`CLASS 0x8/0x9` 完整指令编码见 [1.3 ISA §4](../arch/specs/npu_isa_v1.md#4-全量-39-条指令速查总表)。
+
+---
+

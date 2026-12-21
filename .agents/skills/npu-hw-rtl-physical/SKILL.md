@@ -7,7 +7,7 @@ description: >-
   rtl/, fpga/, or ppa/.
 ---
 
-# Edge-AI NPU 硬件 RTL、FPGA 物理实现与 ASIC 流片规范（v2.0）
+# Edge-AI NPU 硬件 RTL、FPGA 物理实现与 ASIC 流片规范（v2.1）
 
 ## 一、工作目标与适用范围（Goal & Scope）
 
@@ -29,18 +29,18 @@ description: >-
 - **混合精度与 SFU 终局流水**：W4A8 解包与 Group-Scale 反量化前置至 `Stage 0 / IBUF_B`；FP16/BF16 FMA 强制 4–5 级流水并按 `arch/configs/` 锁死 FTZ/NaN；`VEC_SFU + 8-Bank LUT_SRAM` 固定分拍（LUT 1 拍 → 霍纳多项式 2 拍 → 规格化 1 拍）。
 - **复位策略与 X 态隔离**：控制 FSM、握手 `valid/ready`、Event/Loop 与中断用“异步复位、同步释放”；**大规模数据通路流水寄存器强制用同步复位或无复位**，且所有无复位数据输出必须由有复位的 `valid/first_step` 门控，严禁未初始化 X 态直驱控制分支、SRAM `we`/地址或 AXI 控制线。
 
-### 2. 片上存储分层推断与反 FF 爆炸
+### 2. 片上存储分层推断与防 FF 退化
 - **大容量数组（`≥ 1 KB` 或 `≥ 8,192 bit`）禁综 FF**：`L1 / ACC / InstBuf / S0..S255 / IBUF_A / LUT_SRAM` 遵循**同步写 + 同步 1 拍读、无阵列复位**，显式标注 `(* ram_style = "block" | "ultra" | "distributed" *)`；Yosys 必达 **`0` 条 `Replacing memory ... with list of registers`**；严禁在 `always_comb` 对大容量数组多行并发随机读（确需 LUTRAM/FF 须在 LLD 单列预算并由 `2.2` 签核）。
 - **KV260 资源收敛**：明确 BRAM36 vs URAM288 映射（开 URAM `OREG` 不得破坏对外 1 拍读语义）；`K0=2` 控 `DSP ≤ 60%`，`K0=4` 优先 DSP48E2 `PCOUT→PCIN` 级联或 INT8 双打包并配套 Pblock/`PhysOpt`。
 
 ### 3. CDC、安全软复位与高并发 AXI4 物理协议
 - **CDC 统一原语与 XDC 零漏匹配**：跨时钟域统一实例化 `cdc_sync_2ff` / `async_fifo_gray`，同步触发器强制 `(* ASYNC_REG = "TRUE" *)`，FIFO 存储体标 `distributed`；Vivado XDC 禁 `get_cells -quiet` 后不检查匹配数（综合 Tcl 断言 DSP/BRAM/`ASYNC_REG` 匹配数 `> 0`）；双时钟格雷码指针强制 `set_max_delay -datapath_only`（禁 `set_false_path`），`report_cdc` **0 Critical Warning**。
-- **排空软复位与特权防越权**：`soft_rst_i` 强制执行 `Stop-Fetch → AXI-Inflight-Drain → 核内同步清零`（严禁异步清在途异步 FIFO 指针）；译码器硬拦截非特权写 `G0: CSR_EXT_BASE` 立即报 `ILLEGAL_INSN`。
+- **排空软复位与特权防越权**：`soft_rst_i` 强制执行 `Stop-Fetch → AXI-Inflight-Drain → 核内同步清零`（严禁异步清在途异步 FIFO 指针）；译码器强制拦截非特权写 `G0: CSR_EXT_BASE` 立即报 `ILLEGAL_INSN`。
 - **AXI4 `Outstanding=16/64` 协议**：`IFETCH / TMA_LD` 静态分区 `ARID` 支持跨 ID 乱序返回；禁 `AWVALID` 依赖 `WREADY` 或 `ARVALID` 依赖 `RREADY`；`SET_EVENT / BARRIER / HALT` 前必等全部在途 `BVALID` 返回（严禁 `WLAST` 提前放行）；`AxLOCK=0`，`AxCACHE/AxPROT` 经 CSR 可配。
 
 ### 4. ASIC 流片边界、Gen-2 四核物理拼装与可观测性
 - **ASIC 宏、UPF 与 DFT**：片上 SRAM 经统一包装层预留 `` `ifdef ASIC_MACRO `` 与 `SD/DSLP` 脚；时钟门控统一走 `icg_cell`（禁 `clk & en`）；明确 `Global CSU`（常开）与 `NPU Core`（可断电）UPF Isolation 钳位；复位同步器与 ICG 预留 `dft_scan_en_i / dft_test_mode_i`（功能默认接 `0`）。
-- **Gen-2 20T 四核集群**：跨核及核↔L2/CSU 通道强制双向全寄存（`fwd + bwd`）Register Slice；`bcast_en=1` 权重广播配 Per-Core 弹性 FIFO + 信用流控防单核反压饿死全集群；`BARRIER` 内置单核 `FAULT/WDT` 联锁逃生。
+- **Gen-2 20T 四核集群**：跨核及核↔L2/CSU 通道强制双向全寄存（`fwd + bwd`）Register Slice；`bcast_en=1` 权重广播配 Per-Core 弹性 FIFO + 信用流控防单核反压阻塞全集群；`BARRIER` 内置单核 `FAULT/WDT` 联锁逃生。
 - **DFD 与 PMU**：实现 First-Fault Freeze（首次 Fault/WDT 原子冻结 `FAULT_PC`/模块 ID/FSM/Scoreboard）；64-bit 防撕裂 PMU（`PMU_SNAPSHOT`）并预留 Debug Observation Bus。
 
 ### 5. Yosys + Verilator + Vivado 公共 SV 子集 6 红线
@@ -48,14 +48,14 @@ description: >-
 
 ---
 
-## 三、工作方式与完结门禁（Workflow & Done Gate）
+## 三、工作方式与完结校验（Workflow & Done Gate）
 
-1. **先详设、后编码、必联动**：改 RTL 前先更新归属模块白盒 LLD（遵循 `npu-design-doc` v2.0）；凡改动引擎流水拍数或微架构假设，必须按 `npu-arch-ppa-model` 触发四方同步与表 2-2 爆炸半径评审。
-2. **本地离线门禁（每次改 `rtl/` 必跑）**：
+1. **先详设、后编码、必联动与文件头溯源**：改 RTL 前先更新归属模块白盒 LLD（遵循 `npu-design-doc` v2.2）；**每个 `.sv/.v` 文件前 30 行必须显式标注溯源头注释**（`// Design-Doc: rtl/docs/...`、`// Sections: §...`、可选 `// Contracts: arch/configs/...`），确保与所引章节的端口、流水拍数、存储/带宽参数及异常处理 100% 一致；凡改动引擎流水拍数、仲裁优先级、DMA 突发或 SRAM 冲突规则，必须按 `npu-arch-ppa-model` v2.1 同步触发 `hw_cost_primitives.py`、`CA Model` 校准回归与表 2-2 影响范围评审。
+2. **本地离线校验（每次改 `rtl/` 必跑）**：
    ```bash
    python3 scripts/audit_rtl_depth.py --top all --phys-k0 2   # 含 npu_top、ltp 红线、0 Latch、0 Replacing memory（CI 加 --strict）
    python3 scripts/check_workflow.py --seat <seat> --base main
    ```
-3. **KV260 上板 & ASIC G3 签核门禁**：
+3. **KV260 上板 & ASIC G3 签核校验**：
    - **KV260 Vivado**：`WNS ≥ 0`、`TNS = 0`、`report_utilization` DSP 匹配（`K0=2 ≥ 512`、`K0=4 ≥ 1,024`）、`0` 条 `DSP48E2 register not absorbed`、BRAM/URAM 未退化 FF、`report_cdc` 0 严重告警、区分 Debug Build（带 ILA ≤10% BRAM）与 Release Build（冲 200 MHz）；
    - **ASIC G3**：MMMC STA（含 Recovery/Removal）+ 100% RTL-to-Netlist LEC + 带 SDF 反标真四态 GLS。

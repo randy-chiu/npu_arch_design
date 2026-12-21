@@ -100,7 +100,7 @@
   <!-- Layer 3: All Text Labels (Rendered Last -> Guaranteed Zero Occlusion) -->
   <g id="layer-text">
     <!-- Title -->
-    <text x="24" y="29" font-size="16.5" font-weight="700" fill="#0f172a">图 3-1：四团队（22 个专职席位）协同与分阶段端到端闭环甘特图</text>
+    <text x="24" y="29" font-size="16.5" font-weight="700" fill="#0f172a">四团队协同与分阶段端到端闭环甘特图</text>
     <text x="24" y="48" font-size="11.5" fill="#475569">Iter-0 契约冻结（ISA 解耦软件并行先行）→ Iter-1 最小网络闭环 + 首次 KV260 冒烟 → Iter-2A/2B 双模态 + 4T PPA → Iter-3A/3B 收敛与 20T</text>
 
     <!-- Header Labels -->

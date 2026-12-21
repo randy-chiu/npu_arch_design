@@ -24,6 +24,25 @@ class L1Slice:
         return r
 
 
+ACC_CONSUMING_OP_PREFIXES = ("gemm", "linear", "conv", "matmul")
+
+
+@dataclass(frozen=True)
+class TensorBinding:
+    """Unified single-tile tensor residency abstraction replacing per-op *_in_l1 switches."""
+
+    name: str
+    loc: str = "DDR"  # "DDR" | "L1"
+    addr: int = 0
+    already_loaded: bool = False
+    keep_in_l1: bool = False
+    bank_group: int = 0
+
+    def validate(self) -> None:
+        if self.loc not in ("DDR", "L1"):
+            raise ValueError(f"TensorBinding({self.name!r}) loc must be 'DDR' or 'L1', got {self.loc!r}")
+
+
 @dataclass(frozen=True)
 class TileSpec:
     op_kind: str
@@ -44,15 +63,26 @@ class TileSpec:
     gemv_fold_en: bool = False
     agu_slots: Tuple[int, ...] = ()
     extra: Dict[str, Any] = field(default_factory=dict)
+    tensor_bindings: Tuple[TensorBinding, ...] = ()
+
+    def uses_acc(self) -> bool:
+        """Return True iff this op consumes the 16 KB/bank MXU accumulator."""
+        if "uses_acc" in self.extra:
+            return bool(self.extra["uses_acc"])
+        low = self.op_kind.lower()
+        return low.startswith(ACC_CONSUMING_OP_PREFIXES)
 
     def validate(self, l1_max_lines: int = L1_GEN1_MAX_LINES) -> None:
         if self.acc_bank_id not in (0, 1):
             raise ValueError(f"acc_bank_id must be 0 or 1, got {self.acc_bank_id}")
-        acc_bytes = math.ceil(self.m_tile / 16) * math.ceil(self.n_tile / 16) * 16 * 16 * 4
-        if acc_bytes > ACC_BANK_BYTES:
-            raise ValueError(
-                f"ACC tile {self.m_tile}x{self.n_tile} needs {acc_bytes}B > {ACC_BANK_BYTES}B"
-            )
+        if self.uses_acc():
+            acc_bytes = math.ceil(self.m_tile / 16) * math.ceil(self.n_tile / 16) * 16 * 16 * 4
+            if acc_bytes > ACC_BANK_BYTES:
+                raise ValueError(
+                    f"ACC tile {self.m_tile}x{self.n_tile} needs {acc_bytes}B > {ACC_BANK_BYTES}B"
+                )
+        for tb in self.tensor_bindings:
+            tb.validate()
         if self.op_kind == "linear_w4a8_gemv_decode" and self.m_tile == 1 and not self.gemv_fold_en:
             raise ValueError("linear_w4a8_gemv_decode with m_tile==1 requires gemv_fold_en=True")
 

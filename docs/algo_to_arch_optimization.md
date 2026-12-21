@@ -1,13 +1,10 @@
-# 应用算法/场景分解到 NPU 芯片架构优化与微架构 Trick 演进 / Algorithm-to-Architecture Co-Design Ledger
+# 1.1 算法负载与架构优化（OPT 台账）
 
 [TOC]
 
-Status: **Living Architecture Optimization Ledger / 持续演进活文档**
-Parent Doc: [端侧 AI NPU 芯片与硬件总设计文档](chip_design_master.md) · Related: [芯片参数化规格架构与场景推导指南](chip_parameterized_spec.md) · [4T/20T 共架构分析](architecture_rationale_4t_20t.md)
+> **文档定位**：本篇为架构域「维度二」算法-架构协同决策活账本，与维度一 [架构总览：4T→20T 顶层设计](architecture_rationale_4t_20t.md) 及 [微架构详设：控制、存储与计算引擎](microarchitecture_core_detail.md) 双向互指，记录每一项微架构取舍的算法诱因、硬件代价与决策状态。
 
----
-
-## 一、 总览：为什么需要这份“算法 → 架构”活文档
+## 1. 定位与决策机制
 
 在 NPU 芯片设计中，最容易踩的两个坑是：
 1. **拍脑袋加硬件 Trick**：听说某种旁路、特殊指令或专用缓冲“看起来很酷”就加进 RTL，结果面积涨了、时序炸了、验证状态空间翻倍，真实业务模型却几乎用不上（架构臃肿）。
@@ -21,7 +18,9 @@ Parent Doc: [端侧 AI NPU 芯片与硬件总设计文档](chip_design_master.md
 
 ---
 
-## 二、 微架构 Trick 与规格决策总表（实时汇总）
+## 2. 架构优化决策总表
+
+**表 2-1：算法-架构协同优化与微架构规格决策总表**
 
 | 编号 | 业务场景 / 算法算子 | 核心瓶颈 | 架构优化 / 微架构 Trick | 硬件代价 | 决策状态 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -36,12 +35,14 @@ Parent Doc: [端侧 AI NPU 芯片与硬件总设计文档](chip_design_master.md
 
 ---
 
-## 三、 重点场景深度分解与微架构取舍 / Detailed Co-Design Analyses
+## 3. 重点场景与微架构取舍
 
-### OPT-01｜FlashAttention（MatMul + Online Softmax）到底需不需要 `PPU → Vector` 直通旁路？
+### OPT-01：FlashAttention 旁路取舍
+
+> **对应微架构设计**：[微架构详设 §3.3 PPU](microarchitecture_core_detail.md#33-ppu-融合后处理流水线) · [§3.4 Vector ALU 与 SFU](microarchitecture_core_detail.md#34-vector-alu-与-sfu)
 
 - **触发场景**：Transformer Prefill 与长上下文推理中，核心算子是 FlashAttention（$S_{ij} = Q_i K_j^T \rightarrow \text{Online Softmax}(S_{ij}) \rightarrow P_{ij} V_j$）。直觉上 MatMul 紧跟 Softmax，容易让人联想到“让 MXU 的 PPU 直接吐数据给 Vector 算 Softmax，省一次 L1 读写”。
-- **第一性原理拆解**：
+- **物理瓶颈与成因分析**：
   1. **Online Softmax 是两遍扫描（Two-Pass）算法，不是单遍流式算子**：
      - **Pass 1**：对 $S_{ij}$ 的每一行求最大值 $m_{ij} = \max(S_{ij})$，并与历史最大值合并得到 $m_{\text{new}}$；
      - **Pass 2**：必须**再次读取同一行原始的 $S_{ij}$**，计算 $\exp(S_{ij} - m_{\text{new}})$ 并求行和 $l_{ij}$。
@@ -61,7 +62,9 @@ Parent Doc: [端侧 AI NPU 芯片与硬件总设计文档](chip_design_master.md
 
 ---
 
-### OPT-02｜LLM Decode 带宽墙 → 随路 W4A8 权重量化（On-the-Fly Dequant）
+### OPT-02：LLM Decode 随路 W4A8
+
+> **对应微架构设计**：[微架构详设 §3.1 MXU 矩阵引擎与 IBUF](microarchitecture_core_detail.md#31-mxu-矩阵引擎与-ibuf)
 
 - **触发场景**：端侧 3B/10B LLM 在 Decode 阶段（Batch=1），每生成一个 Token 都要把整个模型权重从 DDR 完整读一遍，算术强度（Arithmetic Intensity）极低，**100% 受限于 DDR 带宽而非 MXU 算力**。
 - **优化设计**：权重在 DDR 和 L1 中以 **INT4（Group-wise 量化）** 紧凑存储，在 `L1 → IBUF_B` 或 `TMA → L1` 的数据流入口处做**随路在线反量化（On-the-Fly Dequant）**还原为 INT8 送入 MXU 脉动阵列。
@@ -70,7 +73,9 @@ Parent Doc: [端侧 AI NPU 芯片与硬件总设计文档](chip_design_master.md
 
 ---
 
-### OPT-03｜视觉 CNN 兼容性 → TMA 3D/4D Stride AGU 隐式 `im2col`
+### OPT-03：TMA 隐式 Im2Col
+
+> **对应微架构设计**：[微架构详设 §2.2 TMA 全双工访存与 L1 Crossbar](microarchitecture_core_detail.md#22-tma-全双工访存与-l1-crossbar)
 
 - **触发场景**：端侧仍需支撑海量视觉 CNN（检测、分割、ISP 增强），但中长期主力算力向 Transformer 迁移，绝不能为了 Conv2D 保留一套在 Transformer 场景下闲置的专用卷积阵列。
 - **优化设计**：复用 `MAT_GEMM`，仅在 TMA 的地址生成器（AGU）中增加 **3D/4D 步长（Stride/Dilation）与边界自动补零（Auto Zero-Pad）**，在数据从 DDR 搬入 L1 时实时完成隐式 `im2col` 重排；深度可分离卷积（DWConv）因复用率低、不适合大矩阵阵列，直接路由至 `Vector SIMD ALU` 执行。
@@ -79,7 +84,9 @@ Parent Doc: [端侧 AI NPU 芯片与硬件总设计文档](chip_design_master.md
 
 ---
 
-### OPT-04｜极简控制面 → `1× Global CSU` + 核内 4 级硬件 Loop（去 SU 标量微核）
+### OPT-04：Global CSU 与去标量核
+
+> **对应微架构设计**：[微架构详设 §1.1 Global CSU](microarchitecture_core_detail.md#11-global-csu-总控桥梁) · [§1.2 Core Frontend](microarchitecture_core_detail.md#12-core-frontend-轻控制面)
 
 - **触发场景**：4T 单核到 20T 四核扩展时，若每个 NPU Core内都像云端大芯片一样内置一个完整标量 CPU（SU），控制面面积、I-Cache 和功耗占比会在端侧急剧放大。
 - **优化设计**：全芯片仅保留 1 份 **`Global CSU`**（负责 Host MMIO、40/48-bit 基址表、多核分发与 `CLUSTER_BARRIER`）；每个 NPU Core 内只留极轻量的 **`Core Frontend`**（含 `512×64b` 同步取指缓冲、4 级硬件 Loop、8 槽 `@AGU`、5×8 快照 FIFO 与 `16×4b` 事件计分板），专门服务矩阵/向量的规则嵌套循环（`M/N/K/Batch`）。
@@ -88,23 +95,23 @@ Parent Doc: [端侧 AI NPU 芯片与硬件总设计文档](chip_design_master.md
 
 ---
 
-### OPT-05 ~ OPT-08 简要归档索引
+### OPT-05 ~ OPT-08 归档索引
 
-- **OPT-05（L1 统一多 Bank 池）**：拒绝硬件写死 L1A/L1B/L1C 容量比例，改为均匀多 Bank 池，由 Compiler 静态分配并错开 Bank，硬件 `Multi-Bank Crossbar` 负责极端同拍冲突的仲裁反压兜底（`Adopt`）。
-- **OPT-06（双缓冲 ACC + 轻量 IBUF_A/B Skew FIFO）**：IBUF_A/IBUF_B 仅做脉动阵列喂数所需的极薄斜置队列，避免在 L0 层堆叠大 SRAM；ACC 采用双 Bank INT32 累加区实现计算与 PPU 写回重叠（`Adopt`）。
-- **OPT-07（`DMA_KV_APPEND` 专用原语）**：针对 LLM Decode 逐 Token 追加 KV-Cache 的痛点，由 TMA 硬件直接按步长追加写回 DDR，减少 Host CPU 中断与碎片搬运（`Adopt`）。
-- **OPT-08（全模块参数化规格体系）**：MXU 分形 `M0×K0×N0`、AXI 位宽/Burst/Outstanding（Little's Law 推导）、L1 容量与 Bank Group、内部 Pipeline 级数全部抽象为可配置参数，详见 [芯片参数化规格架构与场景推导指南](chip_parameterized_spec.md)（`Adopt`）。
+- **OPT-05（L1 统一多 Bank 池）**：拒绝硬件写死 L1A/L1B/L1C 容量比例，改为均匀多 Bank 池，由 Compiler 静态分配并错开 Bank，硬件 `Multi-Bank Crossbar` 负责极端同拍冲突的仲裁反压兜底（`Adopt`，见 [微架构 §2.1](microarchitecture_core_detail.md#21-统一多-bank-l1256-kb)）。
+- **OPT-06（双缓冲 ACC + 轻量 IBUF_A/B）**：IBUF_A/IBUF_B 仅做脉动阵列喂数与解包缓冲；ACC 采用双 Bank INT32 累加区实现计算与 PPU 写回重叠（`Adopt`，见 [微架构 §3.1–3.2](microarchitecture_core_detail.md#32-双体-32-kb-acc-累加器)）。
+- **OPT-07（`TMA_KV_APPEND` 专用原语）**：针对 LLM Decode 逐 Token 追加 KV-Cache 的痛点，由 TMA 硬件直接按步长追加写回 DDR，减少 Host CPU 中断与碎片搬运（`Adopt`，见 [微架构 §2.2](microarchitecture_core_detail.md#22-tma-全双工访存与-l1-crossbar)）。
+- **OPT-08（全模块参数化规格体系）**：MXU 分形 `M0×K0×N0`、AXI 位宽/Burst/Outstanding、L1 容量与 Bank Group、内部 Pipeline 级数全部抽象为可配置参数（`Adopt`，见 [1.2 芯片参数化规格](chip_parameterized_spec.md)）。
 
 ---
 
-## 四、 后续持续更新模板（Living Doc 维护规范）
+## 4. 后续新增条目模板
 
 后续每当评估新的算法特性或端侧场景（例如 **GQA/MQA 分组查询注意力、INT4 KV-Cache、MoE 专家路由、Speculative Decoding、ViT Window Attention、结构化 2:4 稀疏** 等），请按以下固定结构直接在本文件第三节追加 `OPT-XX` 条目，并同步更新第二节汇总表：
 
 ```markdown
-### OPT-XX｜[算法/场景名称] → [候选硬件优化/Trick 名称]
+### OPT-XX：[算法/场景名称] → [候选优化]
 - **触发场景**：[具体模型、算子或端侧业务痛点]
-- **第一性原理拆解**：[瓶颈定位：算力 / DDR 带宽 / L1 带宽 / 控制延迟；纯软件能否解决]
+- **物理瓶颈与成因分析**：[瓶颈定位：算力 / DDR 带宽 / L1 带宽 / 控制延迟；纯软件能否解决]
 - **硬件代价评估**：[面积、时序、控制/ISA 复杂度、验证状态空间]
 - **量化收益或验证门槛**：[理论加速比，或需要 CA Model 验证的门槛指标]
 - **当前结论（`Adopt` / `Defer` / `Reject`）**：[明确落地版本与配置开关]

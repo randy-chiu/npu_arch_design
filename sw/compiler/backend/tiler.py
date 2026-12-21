@@ -166,12 +166,15 @@ def _choose_vec_tile(node: OpNode, op_kind: str, m: int, n: int, sku: Dict[str, 
     l1_kb = int(sku["l1_kb"])
     l1_max_lines = (l1_kb * 1024) // L1_LINE_BYTES
     bg_lines = l1_max_lines // COMMON_PARAMS["L1_BANK_GROUPS"]
-    # Frozen TileSpec.validate() applies the ACC bound ceil(m/16)*ceil(n/16) <= 16 to every op_kind,
-    # so VEC tiles are capped at n_t <= 256 and m_t <= (16 // nt) * 16.
-    n_t = min(align_up(n, N0), 256)
-    nt = n_t // N0
-    m_t = min(align_up(m, M0), (16 // nt) * M0)
-    if m_t * ceil_div(n_t, L1_LINE_BYTES) > bg_lines:
+    # ACC 16 KB check is scoped to ACC-consuming ops in TileSpec.validate(), so non-ACC VEC ops
+    # (e.g. RMSNorm/Softmax/Relu/BiasAdd) tile directly up to single-Bank-Group L1 capacity.
+    n_aligned = align_up(n, N0)
+    max_n_by_bg = (bg_lines // M0) * L1_LINE_BYTES
+    n_t = min(n_aligned, max(N0, (max_n_by_bg // N0) * N0))
+    lines_per_row = ceil_div(n_t, L1_LINE_BYTES)
+    max_m_by_bg = (bg_lines // max(1, lines_per_row) // M0) * M0
+    m_t = min(align_up(m, M0), max(M0, max_m_by_bg))
+    if m_t * lines_per_row > bg_lines:
         raise CompilerError("E_SCH_L1_OOM", "scheduler", f"VEC op {node.name!r} tile {m_t}x{n_t} exceeds one Bank Group")
     return TilePlan(
         node_name=node.name,
