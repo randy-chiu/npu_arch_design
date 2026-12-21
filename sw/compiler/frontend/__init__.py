@@ -1,3 +1,6 @@
+# Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
+# Sections: §1.0, §1.1, §2, §3
+# Contracts: sw/compiler/ir/graph_ir.py
 """3.2a Compiler Frontend: Real ONNX Protobuf decoder/encoder, importer, and acyclic partitioner."""
 from .onnx_importer import TensorDataStore, import_onnx
 from .onnx_proto import (

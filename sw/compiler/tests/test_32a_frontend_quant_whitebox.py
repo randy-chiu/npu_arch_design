@@ -1,3 +1,6 @@
+# Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
+# Sections: §2.3, §3.3, §4.3, §5.3, §5.4, §7.3, §7.4
+# Contracts: sw/compiler/ir/graph_ir.py
 """White-box unit tests for 3.2a Frontend & Quantization (onnx_proto, onnx_importer, partitioner, graph_fusion, quantizer)."""
 from __future__ import annotations
 
@@ -48,6 +51,9 @@ from sw.compiler.ir.graph_ir import GraphIR, OpNode, Subgraph, TensorDesc
 from sw.compiler.ir.npu_isa_v1 import ENUMS
 from sw.compiler.isa_spec import CompilerError, IsaSpec
 from sw.compiler.midend import (
+    PPU_EPILOGUE_CAPABILITIES,
+    MacroFusionRegistry,
+    PpuEpilogueCapability,
     QuantConfig,
     derive_fixed_point_scale,
     eval_graph_fp64,
@@ -55,6 +61,7 @@ from sw.compiler.midend import (
     fuse_graph,
     quantize_graph,
 )
+from sw.compiler.midend.graph_fusion import _fuse_subgraph
 from sw.compiler.midend.graph_interpreter import shift_round_signed
 
 
@@ -720,6 +727,52 @@ class Test32aGraphFusionWhitebox(unittest.TestCase):
             max(abs(a - b_) for a, b_ in zip(eval_graph_fp64(gir_f, ds_f, {"X": x_in})["Y"], eval_graph_fp64(fg_f, fds_f, {"X": x_in})["Y"])),
             1e-12,
         )
+
+    def test_layer_a_epilogue_capability_and_layer_b_macro_registry_priority(self) -> None:
+        # Layer A: declarative PpuEpilogueCapability table
+        for op in ("Linear", "Conv2D", "MatMul"):
+            cap = PPU_EPILOGUE_CAPABILITIES[op]
+            self.assertIsInstance(cap, PpuEpilogueCapability)
+            self.assertEqual(cap.stage_order, ("BiasAdd", "Requant", "Act", "ResidualAdd"))
+            self.assertFalse(cap.allow_post_res_act)
+
+        # Layer B: MacroFusionRegistry runs plugins in deterministic (priority, name) order
+        reg = MacroFusionRegistry()
+        order: List[str] = []
+
+        def _p_late(nodes: List[OpNode], _outs: set[str]):
+            order.append("late")
+            return nodes, False
+
+        def _p_early(nodes: List[OpNode], _outs: set[str]):
+            order.append("early")
+            return nodes, False
+
+        def _p_tie_b(nodes: List[OpNode], _outs: set[str]):
+            order.append("tie_b")
+            return nodes, False
+
+        def _p_tie_a(nodes: List[OpNode], _outs: set[str]):
+            order.append("tie_a")
+            return nodes, False
+
+        reg.register("late", _p_late, priority=200)
+        reg.register("tie_b", _p_tie_b, priority=50)
+        reg.register("tie_a", _p_tie_a, priority=50)
+        reg.register("early", _p_early, priority=10)
+        self.assertEqual(reg.list_plugins(), [(10, "early"), (50, "tie_a"), (50, "tie_b"), (200, "late")])
+
+        sg = Subgraph(
+            "sg0_npu",
+            "NPU",
+            ["X", "W"],
+            ["Y"],
+            [OpNode("conv0", "Conv2D", ("X", "W"), ("Y",), {"act_type": "NONE"}, "NPU")],
+        )
+        _fuse_subgraph(sg, {"Y"}, macro_registry=reg)
+        self.assertEqual(order, ["early", "tie_a", "tie_b", "late"])
+        reg.unregister("early")
+        self.assertEqual([n for _, n in reg.list_plugins()], ["tie_a", "tie_b", "late"])
 
 
 class Test32aQuantizerWhitebox(unittest.TestCase):

@@ -1,38 +1,107 @@
-"""3.2a Operator Fusion Pass (strictly aligned with #15 Option A PPU order: Bias -> Requant -> Act -> ResAdd)."""
+# Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
+# Sections: §4.1, §4.2, §4.3, §4.4, §7.1
+# Contracts: sw/compiler/ir/graph_ir.py
+"""3.2a Operator Fusion Pass (Layer-A PpuEpilogueCapability + Layer-B MacroFusionRegistry)."""
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Set, Tuple
+from dataclasses import dataclass
+from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from sw.compiler.frontend.onnx_importer import TensorDataStore
 from sw.compiler.ir.graph_ir import GraphIR, OpNode, Subgraph
 
-# Layer A: Capability-table-driven PPU tail fusion (Option A order: Bias -> Requant -> Act -> ResAdd)
-PPU_FUSABLE_PRODUCERS: Dict[str, Set[str]] = {
-    "Linear": {"BiasAdd", "Relu", "Clip", "ResidualAdd"},
-    "Conv2D": {"BiasAdd", "Relu", "Clip", "ResidualAdd"},
-    "MatMul": {"BiasAdd", "Relu", "Clip", "ResidualAdd"},
+
+@dataclass(frozen=True)
+class PpuEpilogueCapability:
+    """Declarative hardware PPU_STORE tail-fusion capability for a producer op."""
+
+    op_type: str
+    allowed_tails: FrozenSet[str]
+    stage_order: Tuple[str, ...] = ("BiasAdd", "Requant", "Act", "ResidualAdd")
+    allow_post_res_act: bool = False
+
+
+_STANDARD_PPU_TAILS: FrozenSet[str] = frozenset({"BiasAdd", "Relu", "Clip", "ResidualAdd"})
+
+# Layer A: Declarative capability-table-driven PPU tail fusion (Bias -> Requant -> Act -> ResAdd)
+PPU_EPILOGUE_CAPABILITIES: Dict[str, PpuEpilogueCapability] = {
+    "Linear": PpuEpilogueCapability("Linear", _STANDARD_PPU_TAILS),
+    "Conv2D": PpuEpilogueCapability("Conv2D", _STANDARD_PPU_TAILS),
+    "MatMul": PpuEpilogueCapability("MatMul", _STANDARD_PPU_TAILS),
 }
 
-# Layer B: Pluggable Macro-Pattern Fusion Registry (e.g. Conv+BN, FlashAttn, RMSNorm, SwiGLU)
+# Backward-compatible view mapping producer op_type -> allowed tail op_types
+PPU_FUSABLE_PRODUCERS: Dict[str, Set[str]] = {
+    op: set(cap.allowed_tails) for op, cap in PPU_EPILOGUE_CAPABILITIES.items()
+}
+
+# Layer B: Pluggable Macro-Pattern Fusion Registry (e.g. Conv+BN, FlashAttn, RMSNorm, RoPE, SwiGLU)
 MacroPatternFn = Callable[[List[OpNode], Set[str]], Tuple[List[OpNode], bool]]
-MACRO_PATTERN_REGISTRY: Dict[str, MacroPatternFn] = {}
 
 
-def register_macro_pattern(name: str, fn: MacroPatternFn) -> None:
+class MacroFusionRegistry:
+    """Priority-ordered registry for Layer-B mathematical macro-pattern fusion plugins."""
+
+    def __init__(self) -> None:
+        self._plugins: Dict[str, MacroPatternFn] = {}
+        self._priorities: Dict[str, int] = {}
+
+    def register(self, name: str, fn: MacroPatternFn, *, priority: int = 100) -> None:
+        """Register a macro-pattern plugin; lower priority value executes earlier."""
+        self._plugins[name] = fn
+        self._priorities[name] = int(priority)
+
+    def unregister(self, name: str) -> None:
+        self._plugins.pop(name, None)
+        self._priorities.pop(name, None)
+
+    def list_plugins(self) -> List[Tuple[int, str]]:
+        return sorted((self._priorities.get(k, 100), k) for k in self._plugins)
+
+    def run(self, nodes: List[OpNode], tensors_out: Set[str]) -> Tuple[List[OpNode], bool]:
+        any_changed = False
+        for _, name in self.list_plugins():
+            fn = self._plugins.get(name)
+            if fn is None:
+                continue
+            nodes, changed = fn(nodes, tensors_out)
+            if changed:
+                any_changed = True
+        return nodes, any_changed
+
+
+DEFAULT_MACRO_REGISTRY = MacroFusionRegistry()
+MACRO_PATTERN_REGISTRY: Dict[str, MacroPatternFn] = DEFAULT_MACRO_REGISTRY._plugins
+
+
+def register_macro_pattern(name: str, fn: MacroPatternFn, *, priority: int = 100) -> None:
     """Register a Layer-B macro-pattern fusion plugin without modifying core Layer-A logic."""
-    MACRO_PATTERN_REGISTRY[name] = fn
+    DEFAULT_MACRO_REGISTRY.register(name, fn, priority=priority)
 
 
-def _run_layer_b_macros(nodes: List[OpNode], tensors_out: Set[str]) -> Tuple[List[OpNode], bool]:
-    any_changed = False
-    for name in sorted(MACRO_PATTERN_REGISTRY.keys()):
-        nodes, changed = MACRO_PATTERN_REGISTRY[name](nodes, tensors_out)
-        if changed:
-            any_changed = True
-    return nodes, any_changed
+def _run_layer_b_macros(
+    nodes: List[OpNode],
+    tensors_out: Set[str],
+    registry: MacroFusionRegistry = DEFAULT_MACRO_REGISTRY,
+) -> Tuple[List[OpNode], bool]:
+    return registry.run(nodes, tensors_out)
 
 
-def _fuse_subgraph(sg: Subgraph, tensors_out: Set[str]) -> Subgraph:
+def _lookup_epilogue_cap(op_type: str) -> Optional[PpuEpilogueCapability]:
+    cap = PPU_EPILOGUE_CAPABILITIES.get(op_type)
+    if cap is not None:
+        return cap
+    tails = PPU_FUSABLE_PRODUCERS.get(op_type)
+    if tails:
+        return PpuEpilogueCapability(op_type, frozenset(tails))
+    return None
+
+
+def _fuse_subgraph(
+    sg: Subgraph,
+    tensors_out: Set[str],
+    macro_registry: MacroFusionRegistry = DEFAULT_MACRO_REGISTRY,
+) -> Subgraph:
     if sg.target != "NPU":
         return sg
 
@@ -40,7 +109,7 @@ def _fuse_subgraph(sg: Subgraph, tensors_out: Set[str]) -> Subgraph:
     changed = True
     while changed:
         changed = False
-        nodes, macro_changed = _run_layer_b_macros(nodes, tensors_out)
+        nodes, macro_changed = _run_layer_b_macros(nodes, tensors_out, macro_registry)
         if macro_changed:
             changed = True
             continue
@@ -55,9 +124,10 @@ def _fuse_subgraph(sg: Subgraph, tensors_out: Set[str]) -> Subgraph:
                 consumer_cnt[inp] = consumer_cnt.get(inp, 0) + 1
 
         for idx, n in enumerate(nodes):
-            allowed_tails = PPU_FUSABLE_PRODUCERS.get(n.op_type)
-            if not allowed_tails:
+            cap = _lookup_epilogue_cap(n.op_type)
+            if cap is None:
                 continue
+            allowed_tails = cap.allowed_tails
             out_t = n.outputs[0]
             if out_t in tensors_out or consumer_cnt.get(out_t, 0) != 1:
                 continue
@@ -97,10 +167,10 @@ def _fuse_subgraph(sg: Subgraph, tensors_out: Set[str]) -> Subgraph:
                 break
 
             # Pattern F2: Producer(no res_add, no act yet) + Relu/Clip -> Producer(act_type=...)
-            # CRITICAL (#15 Option A): NEVER fuse Relu/Clip AFTER res_add_en=True!
+            # CRITICAL (#15 Option A): NEVER fuse Relu/Clip AFTER res_add_en=True unless capability permits!
             if (
                 c.op_type in ("Relu", "Clip")
-                and not attrs.get("res_add_en", False)
+                and (cap.allow_post_res_act or not attrs.get("res_add_en", False))
                 and attrs.get("act_type", "NONE") == "NONE"
             ):
                 if c.op_type == "Relu":
