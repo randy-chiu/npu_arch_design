@@ -1,3 +1,6 @@
+// Design-Doc: rtl/docs/2.1b_tma_l1xbar_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §1.2, §2.4, §3.3
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // Parameterized AXI4 4KB Boundary Splitter (supports 48-bit addresses & 128b/256b data width)
 // Guarantees: 0 <= axlen <= (MAX_BEATS-1) and burst NEVER crosses a 4096-byte boundary.
 module axi4_4kb_splitter #(

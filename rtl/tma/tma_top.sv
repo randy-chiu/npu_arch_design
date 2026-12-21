@@ -1,3 +1,6 @@
+// Design-Doc: rtl/docs/2.1b_tma_l1xbar_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §1.1, §1.3, §2.4, §3.3, §3.4, §4.5, §5
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // Seat 3: TMA_LD + TMA_ST + TMA_COPY_L1 + IFETCH AXI4 Master Arbiter
 // Full-duplex concurrent Read (IFETCH + TMA_LD) and Write (TMA_ST) with 4KB splitter & exact WSTRB
 // Strictly aligned with rtl/docs/p1_mas_pinlist.md §3.3 & PM Ruling #23 (P1-5)

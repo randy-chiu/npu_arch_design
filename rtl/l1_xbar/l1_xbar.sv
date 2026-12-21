@@ -1,3 +1,6 @@
+// Design-Doc: rtl/docs/2.1b_tma_l1xbar_lld.md, rtl/docs/p1_mas_pinlist.md
+// Sections: §1.3, §2.3, §3.7, §4.3, §4.4, §5
+// Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // Seat 7: L1 Crossbar (256 KB = 16 Banks x 16 KB, Block-Partitioned 4 Bank Groups x 4 Banks)
 // Mapping (PM #15): BG = line_addr[L1_ADDR_W-1 : L1_ADDR_W-2] ([12:11] for 256KB),
 //                   bank_in_bg = line_addr[1:0], bank_id = {BG, bank_in_bg}, row = line_addr[10:2]
