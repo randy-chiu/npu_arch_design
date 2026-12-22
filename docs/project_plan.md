@@ -416,17 +416,14 @@ xychart-beta
 
 #### （5）全栈测试用例统计分析、结构占比、覆盖短板与具体用例表直达入口
 
-> **文档分工说明**：**PM 项目管理文档（本节）负责全局视角下的测试用例统计分析、维度占比、覆盖率短板诊断与反虚假测试审计**；**每一条具体测试用例的详细设计（`TC-ID`、精确测试函数名、输入边界、操作步骤与量化判据）全部维护在各测试设计文档（`verif/docs/4.1–4.4`）与模块详设（`sw/*/docs/*_lld.md`、`verif/ca_model/p1_ca_model_lld.md`、`docs/software_design_master.md`）中**，并由 `scripts/check_workflow.py --check-tc-tables` 执行双向自动强校验（保证全仓 **11/11 详设 ↔ `215/215` Python 测试函数 + `17` C++/Verilator 套件 100% 同步**，下方表 5-5 可一键直达对应详细用例表单）。
+> **文档分工与“开发白盒 vs 独立 QA”术语说明**：
+> - **文档分工**：**PM 项目管理文档（本节）负责全局视角下的测试用例统计分析、维度占比、覆盖率短板诊断与反虚假测试审计**；**具体测试用例明细全部维护在各测试设计文档（`verif/docs/4.1–4.4`）与模块详设（`sw/*/docs/*_lld.md`、`verif/ca_model/p1_ca_model_lld.md`、`docs/software_design_master.md`）中**，并由 `scripts/check_workflow.py --check-tc-tables` 执行双向自动强校验（保证全仓 **11/11 详设 ↔ `215/215` Python 测试函数 + `17` C++/Verilator 套件 100% 同步**，下方表 5-5 可一键直达）。
+> - **“白盒自测（Dev UT）” vs “独立 QA（盲测）”的区别**：**白盒自测**（归属 `3.1 / 3.2 / 3.3` 研发团队，位于 `sw/*/tests/`）由开发者本人编写，直攻内部辅助函数、算法边界和局部错误分支，反馈极快（毫秒级），但存在“同一作者理解偏差导致测与写一起错”的同源盲区；**独立 QA（盲测）**（归属 `4.1–4.4` 独立测试团队，位于 `verif/`）由不同席位仅凭冻结契约另起炉灶编写独立真值（如 `FP64 / Fraction` 黄金参考）并直打真实 Verilator RTL 与 Host C 驱动，不复用研发内部实现，专门防范共模失效与“自己测自己假绿”。
+> - **芯片测试“顶层入口数 ≠ 底层激励数”**：表 5-5 中芯片 DV 的 `8`（L1）与 `3`（L2）为 Python 回归套件入口数，而非 11 条单测——其内部实际展开为 **29 项隔离边界 × 5 种 RTL 网表（`K0=8/4/2` + `WDT512` + 互质双时钟 CDC）+ 8 初态 X 压测 + 80 组四模板随机核级种子 + 6/6 双端异常恢复**，再叠加 `4.2 / 4.3 / 4.4` 实打 Verilator RTL 的 65+ 次全栈仿真，共同支撑全片 Line `92.87%` / Branch `91.19%` 覆盖率。
 
-```mermaid
-xychart-beta
-    title "Iter-1 全仓 232 项自动化测试用例按模块分布（0 FAIL / 0 SKIP）"
-    x-axis ["编译器白盒", "编译器QA", "算子白盒", "芯片DV(L1+L2+PV)", "CA模型", "算子QA", "系统E2E", "Runtime C++"]
-    y-axis "自动化测试项数" 0 --> 95
-    bar [89, 46, 24, 19, 19, 14, 12, 9]
-```
+![Iter-1 全仓 232 项自动化测试用例按模块与验证角色分布统计图](assets/iter1_test_analytics.svg)
 
-**图 5-3：Iter-1 全仓 232 项自动化测试用例按模块与层级分布统计图**
+**图 5-3：Iter-1 全仓 232 项自动化测试用例按模块与验证角色分布统计图**
 
 **表 5-5a：Iter-1 全栈测试用例按五大验证维度统计分析与覆盖短板诊断表**
 
@@ -447,9 +444,9 @@ xychart-beta
 | **`3.3` Host Runtime 白盒**（`sw/runtime/`） | **仿真态达标 / 真板待核销**：`.npub` 加载、48b MMIO、RW1C+屏障、`seq_pos` 与 20 轮 ASan/UBSan | [p1_runtime_hal_lld.md 表 6-3 (9)](../sw/runtime/docs/p1_runtime_hal_lld.md) | **9 / 9 PASS** | C/C++ gcov **`89.01%`**（Mac 活跃 `88.54%`）；**受限透明标注**：Mac 单测使用 `mock_sim_bridge / mock_pv_worker` 覆盖协议，真实 Linux `/dev/uio0` + CMA 需待 KV260 `G2-Board` 实板核销 |
 | **`4.1` 黄金 PV Model**（`verif/pv_model/`） | **达标（无缺失）**：19 条 Iter-1 活性 ISA 位精确行为与 6 类硬件异常 | [4.1_hw_dv_lld.md 表 2-3 (8)](../verif/docs/4.1_hw_dv_lld.md) | **8 / 8 PASS** | Line **`78.70%`**（19 条 Iter-1 指令 100% 命中，未命中行为 P2/P3 预留指令桩）；**0 虚假测试** |
 | **`1.4` 周期精确 CA Model**（`verif/ca_model/`） | **达标（无缺失）**：`D_pipe=3` 24 点 RTL 校准 `<15%`、`hw_cost_primitives` 共享与 4T/20T Roofline | [p1_ca_model_lld.md 表 6-3 (19)](../verif/ca_model/p1_ca_model_lld.md) | **19 / 19 PASS** | Line **`86.67%`**；24/24 点 vs Verilator RTL 实测误差均值 `3.08%`（最大 `9.08%`）；**0 虚假测试** |
-| **`4.1` 芯片 L1 七模块 + KV260 顶层壳**（`verif/ut/`） | **达标（无缺失）**：7 模块隔离边界、`npu_kv260_top` 包装壳、双时钟 CDC 与 8 初态 X-prop | [4.1_hw_dv_lld.md 表 3-3 (29 子用例 / 8 套件)](../verif/docs/4.1_hw_dv_lld.md) | **8 / 8 PASS** | RTL 汇总 Line **`92.87%`** / Branch **`91.19%`** / Toggle **`69.31%`**（`mac_pe` 三项 100%，0 AXI 违例）；**0 虚假测试**（直驱 Verilator 真网表） |
-| **`4.1` 芯片 L2 多模板 ISG**（`verif/core_isg/`） | **达标（无缺失）**：4 模板并发 `TMA_LD\|\|MXU`、`19/19` ISA 与 `6/6` 硬件异常双端 `PV==RTL` | [4.1_hw_dv_lld.md 表 4-3 (3 套件)](../verif/docs/4.1_hw_dv_lld.md) | **3 / 3 PASS** | 19/19 ISA RTL 100% 命中，6/6 异常 + Soft-Reset 双端实打 RTL（无 PV-Only）；**0 虚假测试** |
-| **`4.2` 独立算子 QA**（`verif/kernel_qa/`） | **达标（无缺失）**：独立 FP64/`Fraction` vs `PV` vs `RTL(K0=8/2)` 56 次实测 + Contract v2 盲测 | [4.2_kernel_qa_lld.md 表 4-5 (14)](../verif/docs/4.2_kernel_qa_lld.md) | **14 / 14 PASS** | 56 次真实 Verilator `K0=8/2` 0-ULP 对拍 + 64B `0xDE` 哨兵；**0 虚假测试** |
+| **`4.1` 芯片 L1 七模块 + KV260 顶层壳**（`verif/ut/`） | **达标（无缺失）**：7 模块隔离边界、`npu_kv260_top` 包装壳、双时钟 CDC 与 8 初态 X-prop | [4.1_hw_dv_lld.md 表 3-3 (8 套件 / 29 定向子用例)](../verif/docs/4.1_hw_dv_lld.md) | **8 / 8 套件 PASS**<br>*(展开 29 子用例 × 5 网表 + 8 X-init)* | RTL 汇总 Line **`92.87%`** / Branch **`91.19%`** / Toggle **`69.31%`**（`mac_pe` 三项 100%，0 AXI 违例）；**0 虚假测试**（直驱 Verilator 真网表） |
+| **`4.1` 芯片 L2 多模板 ISG**（`verif/core_isg/`） | **达标（无缺失）**：4 模板并发 `TMA_LD\|\|MXU`、`19/19` ISA 与 `6/6` 硬件异常双端 `PV==RTL` | [4.1_hw_dv_lld.md 表 4-3 (3 套件 / 80 随机种子 + 7 故障)](../verif/docs/4.1_hw_dv_lld.md) | **3 / 3 套件 PASS**<br>*(60 `K0=8` + 20 `K0=2` + 24 X-init + 7 故障恢复)* | 19/19 ISA RTL 100% 命中，6/6 异常 + Soft-Reset 双端实打 RTL（无 PV-Only）；**0 虚假测试** |
+| **`4.2` 独立算子 QA**（`verif/kernel_qa/`） | **达标（无缺失）**：独立 FP64/`Fraction` vs `PV` vs `RTL(K0=8/2)` 56 次实测 + Contract v2 盲测 | [4.2_kernel_qa_lld.md 表 4-5 (14)](../verif/docs/4.2_kernel_qa_lld.md) | **14 / 14 PASS**<br>*(内含 56 次双折叠态真实 RTL)* | 56 次真实 Verilator `K0=8/2` 0-ULP 对拍 + 64B `0xDE` 哨兵；**0 虚假测试** |
 | **`4.3` 独立编译器 QA**（`verif/compiler_qa/`） | **达标（机制已验透）**：`23/23` 负例、6 类最优性/RTL 与 **3 类复杂切片压测** | [4.3_compiler_qa_lld.md 表 6-5 (46)](../verif/docs/4.3_compiler_qa_lld.md) | **46 / 46 PASS** | **切片 A（`16,542/19,855 cyc`）与切片 B1（`3,782/4,617 cyc`）均已通过真实 Verilator RTL `K0=8/2` + Host C Runtime `strict_cache=1` 4 路 0-ULP 对拍（0 AXI 违例）**；**受限透明标注**：切片 C 外部原型（4D Conv+Halo / 2-Pass Softmax / 微型 Attention）以合法 P1 指令体验证 `3.2b/3.2c` 零侵入协议，真实 Conv/Softmax 数值按计划在 Iter-2A/2B 落地 |
 | **`4.4` 驱动与系统 E2E QA**（`verif/e2e/`） | **仿真 E2E 达标 / 真板待核销**：真磁盘 `.onnx → npuc → .npub → libnpu_runtime(C) → PV == Sim(RTL)` | [4.4_sys_e2e_qa_lld.md 表 6-2 (12)](../verif/docs/4.4_sys_e2e_qa_lld.md) | **12 / 12 PASS** | 全栈 C Runtime + Verilator RTL `K0=8/2` 0-ULP + `strict_cache=1` 毒化；**受限透明标注**：KV260 上板脚本已过语法/打包校验，真机执行待 `G2-Board` 硬件到货 |
 | **全仓一键回归总计** | **`python3 scripts/run_all_tests.py`**（4 门禁含双向 `--check-tc-tables` + `fpga` 静态检查 + 10 套件） | **11/11 详设 1:1 双向 `TC` 总表全绿（`215/215` Python 函数全映射）** | **`232 / 232 PASS`**<br>*(0 FAIL / 0 SKIP)* | **RTL Line `92.87%` / Branch `91.19%` · SW Python `90.9%–93.7%` / C++ `89.01%` · 切片 A/B 真 RTL 0-ULP · 0 未标注虚假测试 · `5.1` 终审 `PASS`** |

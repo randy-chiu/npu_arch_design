@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 468" width="1180" height="468" font-family="'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
+    </linearGradient>
+    <linearGradient id="barDev" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="barQa" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="barModel" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#6D28D9"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Layer 1: Card Background & Frame -->
+  <rect x="8" y="8" width="1164" height="452" rx="14" fill="url(#bgGrad)" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Header Title -->
+  <text x="32" y="40" font-size="18" font-weight="700" fill="#0F172A">Iter-1 全仓 232 项自动化测试用例按模块与验证角色分布（0 FAIL / 0 SKIP）</text>
+
+  <!-- Legend Row -->
+  <g transform="translate(32, 54)">
+    <rect x="0" y="0" width="14" height="14" rx="3" fill="url(#barDev)"/>
+    <text x="20" y="12" font-size="12.5" font-weight="600" fill="#1E3A8A">开发白盒自测 Dev UT（122 项 · 52.6%）</text>
+
+    <rect x="275" y="0" width="14" height="14" rx="3" fill="url(#barQa)"/>
+    <text x="295" y="12" font-size="12.5" font-weight="600" fill="#065F46">独立盲测 QA 4.1–4.4（91 项 · 39.2%）</text>
+
+    <rect x="550" y="0" width="14" height="14" rx="3" fill="url(#barModel)"/>
+    <text x="570" y="12" font-size="12.5" font-weight="600" fill="#4C1D95">性能模型校验 1.4 CA（19 项 · 8.2%）</text>
+  </g>
+
+  <!-- Column Headers -->
+  <text x="326" y="94" font-size="12" font-weight="700" fill="#475569" text-anchor="end">模块与验证层级</text>
+  <text x="346" y="94" font-size="12" font-weight="700" fill="#475569">自动化测试入口数（0 — 95）</text>
+  <text x="836" y="94" font-size="12" font-weight="700" fill="#475569">内部真实激励规模与覆盖核心指标</text>
+  <line x1="28" y1="102" x2="1152" y2="102" stroke="#E2E8F0" stroke-width="1.2"/>
+
+  <!-- Layer 2: Vertical Gridlines (x = 346 + val * 4.5, range 0..95 => 346..773.5) -->
+  <g stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3">
+    <line x1="346" y1="106" x2="346" y2="404" stroke="#94A3B8" stroke-dasharray="none"/>
+    <line x1="436" y1="106" x2="436" y2="404"/>
+    <line x1="526" y1="106" x2="526" y2="404"/>
+    <line x1="616" y1="106" x2="616" y2="404"/>
+    <line x1="706" y1="106" x2="706" y2="404"/>
+    <line x1="774" y1="106" x2="774" y2="404"/>
+  </g>
+
+  <!-- Grid Axis Tick Labels -->
+  <g font-size="11" fill="#64748B" text-anchor="middle">
+    <text x="346" y="420">0</text>
+    <text x="436" y="420">20</text>
+    <text x="526" y="420">40</text>
+    <text x="616" y="420">60</text>
+    <text x="706" y="420">80</text>
+    <text x="774" y="420">95</text>
+  </g>
+
+  <!-- Subtle Alternating Row Stripes -->
+  <rect x="28" y="106" width="1124" height="37" rx="4" fill="#F1F5F9" fill-opacity="0.55"/>
+  <rect x="28" y="180" width="1124" height="37" rx="4" fill="#F1F5F9" fill-opacity="0.55"/>
+  <rect x="28" y="254" width="1124" height="37" rx="4" fill="#F1F5F9" fill-opacity="0.55"/>
+  <rect x="28" y="328" width="1124" height="37" rx="4" fill="#F1F5F9" fill-opacity="0.55"/>
+
+  <!-- Layer 3: Bars & Labels (8 rows, y centers: 125, 162, 199, 236, 273, 310, 347, 384) -->
+  <!-- Row 1: 89 -->
+  <text x="326" y="129" font-size="13" font-weight="600" fill="#1E293B" text-anchor="end">1.3 / 3.2 编译器白盒（IR/3.2a/b/c）</text>
+  <rect x="346" y="114" width="400.5" height="22" rx="5" fill="url(#barDev)"/>
+  <text x="755" y="129" font-size="13" font-weight="700" fill="#1D4ED8">89 项</text>
+  <text x="836" y="129" font-size="12" fill="#334155">行覆盖 90.9%–93.7% · Joint DP / 39条ISA</text>
+
+  <!-- Row 2: 46 -->
+  <text x="326" y="166" font-size="13" font-weight="600" fill="#1E293B" text-anchor="end">4.3 独立编译器 QA（盲测与切片）</text>
+  <rect x="346" y="151" width="207" height="22" rx="5" fill="url(#barQa)"/>
+  <text x="562" y="166" font-size="13" font-weight="700" fill="#047857">46 项</text>
+  <text x="836" y="166" font-size="12" fill="#334155">23/23负例 + 6类最优性 + 切片A/B真RTL</text>
+
+  <!-- Row 3: 24 -->
+  <text x="326" y="203" font-size="13" font-weight="600" fill="#1E293B" text-anchor="end">3.1 算子库白盒（4算子与契约v2）</text>
+  <rect x="346" y="188" width="108" height="22" rx="5" fill="url(#barDev)"/>
+  <text x="463" y="203" font-size="13" font-weight="700" fill="#1D4ED8">24 项</text>
+  <text x="836" y="203" font-size="12" fill="#334155">行覆盖 93.04% · TacticPool / SyncAnchor</text>
+
+  <!-- Row 4: 19 (HW DV) -->
+  <text x="326" y="240" font-size="13" font-weight="600" fill="#1E293B" text-anchor="end">4.1 芯片 DV（L1 8 + L2 3 + PV 8）</text>
+  <rect x="346" y="225" width="85.5" height="22" rx="5" fill="url(#barQa)"/>
+  <text x="441" y="240" font-size="13" font-weight="700" fill="#047857">19 项</text>
+  <text x="836" y="240" font-size="12" fill="#334155">展开 29定向×5网表 + 80随机种子 + 6/6故障</text>
+
+  <!-- Row 5: 19 (CA Model) -->
+  <text x="326" y="277" font-size="13" font-weight="600" fill="#1E293B" text-anchor="end">1.4 周期精确 CA Model（校准）</text>
+  <rect x="346" y="262" width="85.5" height="22" rx="5" fill="url(#barModel)"/>
+  <text x="441" y="277" font-size="13" font-weight="700" fill="#6D28D9">19 项</text>
+  <text x="836" y="277" font-size="12" fill="#334155">行覆盖 86.67% · 24点RTL均值误差 3.08%</text>
+
+  <!-- Row 6: 14 -->
+  <text x="326" y="314" font-size="13" font-weight="600" fill="#1E293B" text-anchor="end">4.2 独立算子 QA（FP64 对拍 RTL）</text>
+  <rect x="346" y="299" width="63" height="22" rx="5" fill="url(#barQa)"/>
+  <text x="418" y="314" font-size="13" font-weight="700" fill="#047857">14 项</text>
+  <text x="836" y="314" font-size="12" fill="#334155">实跑 56次双折叠态 Verilator RTL + 64B哨兵</text>
+
+  <!-- Row 7: 12 -->
+  <text x="326" y="351" font-size="13" font-weight="600" fill="#1E293B" text-anchor="end">4.4 系统与驱动 E2E QA（全栈）</text>
+  <rect x="346" y="336" width="54" height="22" rx="5" fill="url(#barQa)"/>
+  <text x="409" y="351" font-size="13" font-weight="700" fill="#047857">12 项</text>
+  <text x="836" y="351" font-size="12" fill="#334155">真.onnx→C驱动→RTL + 5故障自愈 + 脏Cache</text>
+
+  <!-- Row 8: 9 -->
+  <text x="326" y="388" font-size="13" font-weight="600" fill="#1E293B" text-anchor="end">3.3 Host Runtime C++ 白盒</text>
+  <rect x="346" y="373" width="40.5" height="22" rx="5" fill="url(#barDev)"/>
+  <text x="396" y="388" font-size="13" font-weight="700" fill="#1D4ED8">9 项</text>
+  <text x="836" y="388" font-size="12" fill="#334155">gcov 89.01% · 48b MMIO / 20轮 ASan+UBSan</text>
+
+  <!-- Footer Note -->
+  <line x1="28" y1="430" x2="1152" y2="430" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="32" y="449" font-size="11.5" fill="#64748B">说明：条形长度统计顶层自动化测试入口项数（合计 232 项）；芯片 DV（4.1）与独立算子 QA（4.2）单入口内部循环展开数百次 Verilator RTL 仿真激励。</text>
+</svg>
