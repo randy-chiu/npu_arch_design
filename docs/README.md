@@ -12,7 +12,7 @@
 | **1** | [架构总览：4T→20T 顶层设计](architecture_rationale_4t_20t.md) | 架构团队（`1.1 ~ 1.4`） | **维度一（系统与微架构）**：[架构总览](architecture_rationale_4t_20t.md) + [核心微架构详设](microarchitecture_core_detail.md)；**维度二（专项规范与性能建模）**：**`1.1` 算法优化 → `1.2` 参数化规格 → `1.3` ISA v1.0 规范 → `1.4` CA Model（└ Iter-1 校准报告）** |
 | **2** | [芯片与硬件总设计](chip_design_master.md) | 芯片团队（`2.1a~c`、`2.2`） | 硬件顶层边界、SRAM/3 级 `mac_pe`/CDC 物理铁律与 4T Yosys PPA 路由；下辖 **`2.1` Pinlist → `2.2` CSU/FE → `2.3` TMA/Xbar → `2.4` MXU/PPU/Vec → `2.5` SoC/PPA** |
 | **3** | [软件与编译器总设计](software_design_master.md) | 软件团队（`3.1 ~ 3.3`） | `3.1 OpFamily/TacticPool` ↔ `3.2a/b/c 编译器` ↔ `3.3 8 原语 NpuHal` 总纲与契约路由；下辖 **`3.1` 算子库 → `3.2` 编译器总览（└ `3.2a/b/c`）→ `3.3` 板端 Runtime** |
-| **4** | [全栈测试与验证总设计](test_design_master.md) | 测试团队（`4.1 ~ 4.4`） | 三层验证金字塔、四方独立真值防同源共错、C++17 Verilator Harness + `unittest` 与 `G3-RTL / G3-Tapeout` 门禁；下辖 **`4.1` HW DV → `4.2` Kernel QA → `4.3` Compiler QA → `4.4` Sys/E2E** |
+| **4** | [全栈测试与验证总设计](test_design_master.md) | 测试团队（`4.1 ~ 4.4`） | 四块验证版图与双轨参考模型；下辖 **核心参考模型（`4.0a` PV Model / `4.0b` CA Model ↗）+ 分层盲测（`4.1` HW DV → `4.2` Kernel QA → `4.3` Compiler QA → `4.4` Sys/E2E）** |
 | **5** | [FPGA 仿真与上板指南](fpga_bringup.md) | FPGA（`2.3`） | Kria KV260 选型、PS–PL 互联、4 GB DDR4 CMA 与 `1.6–6.4 GB/s` 物理带宽预算、`PHYS_K0=2/4` 折叠；下辖 **`5.1` KV260 上板详设与客户/FAE 手册** |
 
 ---
@@ -42,7 +42,8 @@
 | **3. 软件设计** | └ [3.2b 调度与 L1 规划详设](../sw/compiler/docs/3.2b_scheduler_l1_lld.md) | `3.2b` | 承接 `3.2` L1 与分形布局契约 | 6 维全局优化、Joint DP、Multi-Tile 条带级联、多消费者共享 L1 与 6 要素 Tiling SVG |
 | **3. 软件设计** | └ [3.2c 代码生成与打包详设](../sw/compiler/docs/3.2c_codegen_npub_lld.md) | `3.2c` | **含 `npuc inspect/disasm` 指南** | 类比 `ld` 静态链接器、`SyncAnchor` 缝合、形式化 0 死锁证明与唯一权威 `.npub` 容器 Schema |
 | **3. 软件设计** | **[3.3 板端 C Runtime SDK 与 HAL 详设](../sw/runtime/docs/p1_runtime_hal_lld.md)** | `3.3` | **含板端 C SDK 与 `npu_mlp_smoke` 手册** | 唯一权威 8 原语 `NpuHal` / `.npub` C 加载器、三轴语义版本与 KV260 6 项真板自检 |
-| **4. 测试设计** | **[4.1 芯片硬件验证详设 (HW DV)](../verif/docs/4.1_hw_dv_lld.md)** | `4.1` | DV 回归与覆盖率运行手册 | `PV Model` + 纯 C++17 Verilator L1/L2 + 内联 `Axi4ProtocolChecker` + Verilator 三维覆盖率 |
+| **4. 测试设计** | **[4.0a 功能黄金模型详设 (PV Model)](../verif/pv_model/p1_pv_model_lld.md)** | `4.1` | `pv_worker.py` IPC 帧协议契约 | 独立 5 管道异步按值快照 ISA 位精确模拟器、`MXU/PPU` 数学契约与 `TC-PV-01..08` |
+| **4. 测试设计** | **[4.1 芯片硬件验证详设 (HW DV)](../verif/docs/4.1_hw_dv_lld.md)** | `4.1` | DV 回归与覆盖率运行手册 | 纯 C++17 Verilator L1 UT / L2 四模板 ISG + 内联 `Axi4ProtocolChecker` + Verilator 三维覆盖率 |
 | **4. 测试设计** | **[4.2 算子独立测试详设 (Kernel QA)](../verif/docs/4.2_kernel_qa_lld.md)** | `4.2` | 算子压测与新微核准入 SOP | `FP64 + Fraction` 双轨真值、56 组 RTL 0-ULP 与 Contract v2 盲测 |
 | **4. 测试设计** | **[4.3 编译器独立测试详设 (Compiler QA)](../verif/docs/4.3_compiler_qa_lld.md)** | `4.3` | 编译器回归、最优性与错误码门禁手册 | `23/23` 负面注入、6 类调度最优性与 3 类复杂计算图切片压测 |
 | **4. 测试设计** | **[4.4 驱动与全栈 E2E 详设 (Sys/E2E)](../verif/docs/4.4_sys_e2e_qa_lld.md)** | `4.4` | 全栈 E2E 与 KV260 实板验签手册 | 磁盘 `.onnx → npuc → 板级 C Runtime → PV==RTL` 全链闭环与脏 Cache 毒化 |

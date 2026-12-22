@@ -44,6 +44,7 @@ SCAN_DIRS = [
     REPO_ROOT / "sw" / "compiler" / "docs",
     REPO_ROOT / "sw" / "runtime" / "docs",
     REPO_ROOT / "verif" / "docs",
+    REPO_ROOT / "verif" / "pv_model",
     REPO_ROOT / "verif" / "ca_model",
 ]
 EXTRA_FILES = [
@@ -1077,8 +1078,9 @@ DOC_FRIENDLY_LABELS: dict[str, str] = {
     "sw/compiler/docs/3.2b_scheduler_l1_lld.md": "└ 3.2b 调度与 L1 规划详设",
     "sw/compiler/docs/3.2c_codegen_npub_lld.md": "└ 3.2c 代码生成与打包详设",
     "sw/runtime/docs/p1_runtime_hal_lld.md": "3.3 板端 C Runtime SDK 与 HAL 详设",
-    # 4. 测试设计（父总览 → 硬件 DV → 算子 → 编译器 → 系统 E2E）
+    # 4. 测试设计（双分组：核心参考模型 PV/CA + 分层独立盲测 4.1~4.4）
     "docs/test_design_master.md": "总览 · 4. 全栈测试与验证总设计",
+    "verif/pv_model/p1_pv_model_lld.md": "4.0a 功能黄金模型详设 (PV Model)",
     "verif/docs/4.1_hw_dv_lld.md": "4.1 芯片硬件验证详设 (HW DV)",
     "verif/docs/4.2_kernel_qa_lld.md": "4.2 算子独立测试详设 (Kernel QA)",
     "verif/docs/4.3_compiler_qa_lld.md": "4.3 编译器独立测试详设 (Compiler QA)",
@@ -1092,6 +1094,14 @@ DOC_FRIENDLY_LABELS: dict[str, str] = {
 DOC_GROUP_HEADERS: dict[str, str] = {
     "docs/architecture_rationale_4t_20t.md": "维度一 · 系统与微架构设计",
     "docs/algo_to_arch_optimization.md": "维度二 · 专项规范与性能建模",
+    "verif/pv_model/p1_pv_model_lld.md": "核心参考模型与验证底座 (PV / CA)",
+    "verif/docs/4.1_hw_dv_lld.md": "分层独立盲测详设 (4.1 ~ 4.4)",
+}
+
+# Domain-specific label overrides for cross-domain sidebar shortcut entries
+DOMAIN_LABEL_OVERRIDES: dict[tuple[str, str], str] = {
+    ("docs/test_design_master.md", "verif/ca_model/p1_ca_model_lld.md"): "4.0b 周期性能模型详设 (CA Model) ↗",
+    ("docs/test_design_master.md", "verif/ca_model/iter1_ca_calibration_report.md"): "└ Iter-1 RTL 校准实测报告 ↗",
 }
 
 # Sub-child documents rendered with level-3 tree indentation beneath their parent child doc
@@ -1188,12 +1198,15 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
             _collect(
                 [
                     "docs/test_design_master.md",
+                    "verif/pv_model/p1_pv_model_lld.md",
+                    "verif/ca_model/p1_ca_model_lld.md",
+                    "verif/ca_model/iter1_ca_calibration_report.md",
                     "verif/docs/4.1_hw_dv_lld.md",
                     "verif/docs/4.2_kernel_qa_lld.md",
                     "verif/docs/4.3_compiler_qa_lld.md",
                     "verif/docs/4.4_sys_e2e_qa_lld.md",
                 ],
-                ("verif/docs/",),
+                ("verif/docs/", "verif/pv_model/"),
             ),
         ),
         (
@@ -1220,12 +1233,12 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
         if p in DOC_GROUP_HEADERS:
             side_lis.append(f'<li class="dom-group">{html.escape(DOC_GROUP_HEADERS[p])}</li>')
         href = prefix + p[:-3] + ".html"
-        label = html.escape(_friendly_label(p))
+        label = html.escape(DOMAIN_LABEL_OVERRIDES.get((master_posix, p), _friendly_label(p)))
         is_cur = p == src_posix
         if p in DOC_SUBCHILD_PATHS:
             li_cls = ' class="dom-subchild"'
-        elif p == master_posix and not has_groups:
-            li_cls = ' class="dom-root"'
+        elif p == master_posix:
+            li_cls = ' class="dom-root"' if (not has_groups or p not in DOC_GROUP_HEADERS) else ' class="dom-child"'
         else:
             li_cls = ' class="dom-child"'
         side_cls = ' class="dom-active"' if is_cur else ""

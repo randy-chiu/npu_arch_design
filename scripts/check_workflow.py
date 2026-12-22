@@ -704,7 +704,8 @@ def check_source_header_traceability(targets: set[str], errors: list[str]) -> No
 
 _TC_TABLE_DOCS: dict[str, tuple[str, ...]] = {
     "sw/compiler/docs/3.2_compiler_overview_lld.md": ("sw/compiler/ir/test_ir_contracts.py",),
-    "verif/docs/4.1_hw_dv_lld.md": ("verif/pv_model/test_pv_model.py", "verif/core_isg/test_l2_core_isg.py", "verif/ut"),
+    "verif/pv_model/p1_pv_model_lld.md": ("verif/pv_model/test_pv_model.py",),
+    "verif/docs/4.1_hw_dv_lld.md": ("verif/core_isg/test_l2_core_isg.py", "verif/ut"),
     "verif/docs/4.2_kernel_qa_lld.md": ("verif/kernel_qa/test_kernel_qa.py",),
     "verif/docs/4.3_compiler_qa_lld.md": ("verif/compiler_qa",),
     "verif/docs/4.4_sys_e2e_qa_lld.md": ("verif/e2e",),
@@ -903,7 +904,7 @@ def main() -> int:
                 print(f"- {error}")
             print("See AGENTS.md and agents/README.md.")
             return 1
-        print("PASS workflow check: clean worktree (Master Index & v2.0 LLD Gates 100% covered)")
+        print("PASS workflow check: clean worktree (Master Index & v3.0 LLD Gates 100% covered)")
         return 0
 
     arch_doc_changed = has_prefix(
