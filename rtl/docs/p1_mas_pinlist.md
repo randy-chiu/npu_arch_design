@@ -59,19 +59,19 @@
 
 ### 0.3 `rtl/` 目录源码物理落盘清单
 
-**表 0-3：`rtl/` 目录可综合源码模块清单与有效行数统计表**
+**表 0-3：`rtl/` 目录可综合源码模块清单表**
 
-| 子系统归属 | 物理路径 | 代码行数（有效 LOC） | 核心硬件实体 | 对应详设分册 |
-| :--- | :--- | :---: | :--- | :---: |
-| **公共 SSOT 与结构体** | `rtl/include/{npu_isa_v1,npu_sku_params}.svh`、`rtl/common/npu_p1_pkg.sv` | 272 | 自动生成 SSOT 常量宏、5 管道按值快照 `packed struct` | 本总览 `§2 / §3` |
-| **席位 1：`Global CSU`** | `rtl/global_csu/global_csu.sv` | 380 | AXI4-Lite Slave、MMIO、Doorbell、7 源 RW1C IRQ、WDT、PMU、排空软复位 | [`2.1a`](./2.1a_frontend_csu_lld.md) |
-| **席位 2：`Core Frontend`** | `rtl/core_frontend/{core_frontend,scalar_rf_256x32}.sv` | 1,066 | `512×64b` 同步 BRAM `inst_mem`、64b 译码、4 级 Loop、`@AGU0..7`、Shadow CSR、5×8 快照 FIFO、`16×4b` Event SB、`S0..S255` | [`2.1a`](./2.1a_frontend_csu_lld.md) |
-| **席位 3：`TMA_LD/ST`** | `rtl/tma/{tma_top,axi4_4kb_splitter}.sv` | 852 | `IFETCH` + `TMA_LOAD_2D` + `TMA_STORE_2D` + `TMA_COPY_L1`、4KB 拆包、64B 对齐移位、`SLVERR/drain` 丢弃排空 | [`2.1b`](./2.1b_tma_l1xbar_lld.md) |
-| **席位 4：`MXU & ACC`** | `rtl/mxu/{mxu_top,acc_dual_bank_32kb}.sv` | 538 | `IBUF_A/B` 4-Line 预取、`16×PHYS_K0×16` 折叠点积树、双热累加寄存器 + `32 KB` 双 Bank `512b` `ACC` | [`2.1c`](./2.1c_mxu_ppu_vec_lld.md) |
-| **席位 5：`PPU`** | `rtl/ppu/ppu_top.sv` | 408 | 16-Lane 3 级融合流水线（`INT64 Bias → 49b 缩放 → RNE/RTZ → Act → ResAdd → INT8 Sat`） | [`2.1c`](./2.1c_mxu_ppu_vec_lld.md) |
-| **席位 6：`Vector ALU`** | `rtl/vector/vector_top.sv` | 328 | 16-Lane INT8 / 8-Lane INT32 SIMD 与 `0xF000..0xF0FF` 1-Lane 标量自动退化、行广播、尾块掩码 | [`2.1c`](./2.1c_mxu_ppu_vec_lld.md) |
-| **席位 7：`L1 Crossbar`** | `rtl/l1_xbar/{l1_xbar,sp_sram_512x256}.sv` | 345 | 9 主端口 × 16 单口 SRAM Bank（`4-BG × 4-Bank`）、组读原子授权、每 Bank 独立 RR 仲裁、`L1_OOB` 硬阻断 | [`2.1b`](./2.1b_tma_l1xbar_lld.md) |
-| **`2.2` SoC 顶层封装** | `rtl/soc_top/{npu_top,npu_kv260_top,async_fifo_gray}.sv` | 865 | 7 模块单核集成、双路复位同步器、10 通道格雷码异步 CDC 桥、KV260 参数化顶层封装壳 | [`2.2`](./2.2_soc_integration_ppa_lld.md) |
+| 子系统归属 | 物理路径 | 核心硬件实体 | 对应详设分册 |
+| :--- | :--- | :--- | :---: |
+| **公共 SSOT 与结构体** | `rtl/include/{npu_isa_v1,npu_sku_params}.svh`、`rtl/common/npu_p1_pkg.sv` | 自动生成 SSOT 常量宏、5 管道按值快照 `packed struct` | 本总览 `§2 / §3` |
+| **席位 1：`Global CSU`** | `rtl/global_csu/global_csu.sv` | AXI4-Lite Slave、MMIO、Doorbell、7 源 RW1C IRQ、WDT、PMU、排空软复位 | [`2.1a`](./2.1a_frontend_csu_lld.md) |
+| **席位 2：`Core Frontend`** | `rtl/core_frontend/{core_frontend,scalar_rf_256x32}.sv` | `512×64b` 同步 BRAM `inst_mem`、64b 译码、4 级 Loop、`@AGU0..7`、Shadow CSR、5×8 快照 FIFO、`16×4b` Event SB、`S0..S255` | [`2.1a`](./2.1a_frontend_csu_lld.md) |
+| **席位 3：`TMA_LD/ST`** | `rtl/tma/{tma_top,axi4_4kb_splitter}.sv` | `IFETCH` + `TMA_LOAD_2D` + `TMA_STORE_2D` + `TMA_COPY_L1`、4KB 拆包、64B 对齐移位、`SLVERR/drain` 丢弃排空 | [`2.1b`](./2.1b_tma_l1xbar_lld.md) |
+| **席位 4：`MXU & ACC`** | `rtl/mxu/{mxu_top,mac_pe,acc_dual_bank_32kb}.sv` | `IBUF_A/B` 4-Line 预取、`16×PHYS_K0×16` 折叠点积树、3 级 DSP48E2/ASIC MAC 叶子核（`mac_pe`）、双热累加寄存器 + `32 KB` 双 Bank `512b` `ACC` | [`2.1c`](./2.1c_mxu_ppu_vec_lld.md) |
+| **席位 5：`PPU`** | `rtl/ppu/ppu_top.sv` | 16-Lane 3 级融合流水线（`INT64 Bias → 49b 缩放 → RNE/RTZ → Act → ResAdd → INT8 Sat`） | [`2.1c`](./2.1c_mxu_ppu_vec_lld.md) |
+| **席位 6：`Vector ALU`** | `rtl/vector/vector_top.sv` | 16-Lane INT8 / 8-Lane INT32 SIMD 与 `0xF000..0xF0FF` 1-Lane 标量自动退化、行广播、尾块掩码 | [`2.1c`](./2.1c_mxu_ppu_vec_lld.md) |
+| **席位 7：`L1 Crossbar`** | `rtl/l1_xbar/{l1_xbar,sp_sram_512x256}.sv` | 9 主端口 × 16 单口 SRAM Bank（`4-BG × 4-Bank`）、组读原子授权、每 Bank 独立 RR 仲裁、`L1_OOB` 硬阻断 | [`2.1b`](./2.1b_tma_l1xbar_lld.md) |
+| **`2.2` SoC 顶层封装** | `rtl/soc_top/{npu_top,npu_kv260_top,async_fifo_gray}.sv` | 7 模块单核集成、双路复位同步器、10 通道格雷码异步 CDC 桥、KV260 参数化顶层封装壳 | [`2.2`](./2.2_soc_integration_ppa_lld.md) |
 
 ---
 
@@ -289,9 +289,9 @@ flowchart TB
 ### 3.4 MXU 与双体 ACC 接口摘要
 
 - **对内接口**：占用 `l1_xbar` 两个 `1,024-bit` 4-Line 组读端口 `M3 (MXU_A)` 与 `M4 (MXU_B)`（单拍各读 `128 B`），同时向 `ppu_top` 暴露专用的双 Bank `ACC` 512-bit 同步读端口（`ppu_acc_rd_valid/ready, bank, addr[7:0], rvalid, rdata[511:0]`，单拍直供 `16 × INT32`）。
-- **全栈统一 $T_{\text{MXU}}$ 无冲突闭式周期方程**（`chip-rtl`、`3.2b CostModel` 与 `1.4 CA Model` 三方 0% 公式误差锁定真源，参数直接溯源 `arch/configs/npu_sku_params.jsonc` 之 `common.K0 = 8` 与 `skus.<sku>.phys_k0 ∈ {8, 4, 2}`）：
-  令折叠步数 $F_K = K_0 / \text{PHYS\_K0} \in \{1, 2, 4\}$，输出微块总数 $N_{\text{out}} = M_{\text{tiles}} \cdot N_{\text{tiles}} \ge 1$，单微块阵列计算拍数 $T_{\text{comp}} = K_{\text{tiles}} \cdot F_K$，后台单口 `512-bit` `ACC_BANK` 读写拍数 $T_{\text{acc\_rw}} = \text{acc\_en} \ ? \ 32 : 16$，首块启动拍数 $T_{\text{start}} = \text{acc\_en} \ ? \ 16 : 4$，末块排空与最终 16 拍刷回合计 `16 + 2 = 18` 拍，则单条 `MXU_GEMM` 总周期严格满足：
-  $$T_{\text{MXU}} = T_{\text{start}} + T_{\text{comp}} + (N_{\text{out}} - 1) \cdot \max\left(T_{\text{comp}},\; T_{\text{acc\_rw}}\right) + 16 + 2$$
+- **全栈统一 $T_{\text{MXU}}$ 无冲突闭式周期方程**（`chip-rtl`、`3.2b CostModel` 与 `1.4 CA Model` 三方 0% 公式误差锁定真源，参数直接溯源 `arch/configs/npu_sku_params.jsonc` 之 `common.K0 = 8` 与 `skus.<sku>.phys_k0 ∈ {8, 4, 2}`，代码共享原语库见 [`sw/common/hw_cost_primitives.py`](../../sw/common/hw_cost_primitives.py)）：
+  令折叠步数 $F_K = K_0 / \text{PHYS\_K0} \in \{1, 2, 4\}$，输出微块总数 $N_{\text{out}} = M_{\text{tiles}} \cdot N_{\text{tiles}} \ge 1$，单微块阵列计算拍数 $T_{\text{comp}} = K_{\text{tiles}} \cdot F_K$，3 级 `mac_pe` 流水排空深度 $D_{\text{pipe}} = 3$（`MXU_PIPE_DRAIN_CYC = 3`，对应 `MREG + PREG + aux_reg`），后台单口 `512-bit` `ACC_BANK` 读写下限 $T_{\text{acc\_rw}} = \text{acc\_en} \ ? \ (32 + D_{\text{pipe}}) : 16 = \text{acc\_en} \ ? \ 35 : 16$，首块启动拍数 $T_{\text{start}} = \text{acc\_en} \ ? \ 16 : 4$，末块流水排空、16 拍 `ACC` 最终刷回与完成握手合计 $16 + D_{\text{pipe}} + 2 = 16 + 3 + 2 = 21$ 拍，则单条 `MXU_GEMM` 总周期严格满足：
+  $$T_{\text{MXU}} = T_{\text{start}} + T_{\text{comp}} + (N_{\text{out}} - 1) \cdot \max\left(T_{\text{comp}},\; T_{\text{acc\_rw}}\right) + 16 + 3 + 2$$
 
 ### 3.5 PPU 接口契约摘要
 

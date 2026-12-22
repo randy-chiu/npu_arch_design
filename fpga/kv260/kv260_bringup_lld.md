@@ -79,7 +79,7 @@ flowchart LR
 
 | 边界维度 | 锁定契约与防越位纪律 |
 | :--- | :--- |
-| **上游输入前提** | 必须先拿到 `2.1/2.2` 合龙的 `rtl/` 以及 `4.1/4.4` 签核通过的前三道仿真门禁（Verilator 双配置 `0-ULP`、Yosys `0 Latch`、`faxi + xsim` 四态冒烟），严禁带病综合上板 |
+| **上游输入前提** | 必须先拿到 `2.1/2.2` 合龙的 `rtl/` 以及 `4.1/4.4` 签核通过的前三道仿真门禁（Verilator 双配置 `0-ULP`、Yosys `0 Latch`、内联 8 规则 `Axi4ProtocolChecker` + `xsim` 四态冒烟），严禁带病综合上板 |
 | **零分叉硬铁律** | **严禁**为迁就 FPGA 时序或面积在 `fpga/` 下复制修改任何 `rtl/` 子模块，也**严禁**改动 64-bit ISA 位域、L1 `256 KB` 容量或 `16×16` 输出块几何导致 `.npub` 二进制失配 |
 | **驱动职责边界** | 用户态 C/C++ HAL（`LinuxUioBackend`）与 `npu_mlp_smoke.cpp` 归属 `3.3 Host Runtime`；`2.3` 唯一维护底层硬件地址/中断绑定与 `dts/npu_kv260.dtsi` 设备树契约，双方通过固定地址 `0xA000_0000`、`SPI 89` 与 `udmabuf0` 对齐 |
 
@@ -148,7 +148,7 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 | :--- | :--- | :--- |
 | **`--backend <pv\|uio>`** | `uio` 或 `pv` | 选择运行后端：`uio` 走真实 KV260 PL 硬件（`LinuxUioBackend`）；`pv` 走板端 Python 黄金真值子进程（`PVBackend`）用于本地自对拍 |
 | **`--dev <path>`** | `/dev/uio0` | 指定 UIO 字符设备节点路径（默认 `/dev/uio0`） |
-| **`--probe-only`** | 无附加值 | 仅映射 MMIO 读取 `CSU_ISA_VER (0x01010000)`、`CSU_CAP_MASK_LO`（Iter-1 报 `0x1` `CAP_INT8`，Iter-3A 随全量 35 ISA 点亮 `W4A8 / FP16 / BF16` 等混合精度特性位）与 `CSU_SKU_GEOM (0x10400448)` 打印后退出，用于快速确认 PL 是否点亮 |
+| **`--probe-only`** | 无附加值 | 仅映射 MMIO 读取 `CSU_ISA_VER (0x0101_0000, ISA v1.0)`、`CSU_CAP_MASK_LO`（Iter-1 报 `0x1` `CAP_INT8`，Iter-3A 随全量 35 ISA 点亮 `W4A8 / FP16 / BF16` 等混合精度特性位）与 `CSU_SKU_GEOM (0x1040_0448)` 打印后退出，用于快速确认 PL 是否点亮 |
 | **`--bundle <dir>`** | `./mlp_iter1_bundle` | 加载统一自包含 Test Bundle 目录（自动解析 `manifest.json` 内的 `.npub`、输入与期望输出字节数） |
 | **`--verify`** | 无附加值 | 在 `--bundle` 模式下，推理完成后自动与包内 `expected_output` 做逐字节 0-ULP 校验（不一致返回非 0） |
 | **`--npub / --input / --output / --expected`** | 文件路径 | 不依赖 Bundle 目录，直接传入单个 `.npub` 模型文件、原始输入 `.bin`、输出保存路径（别名 `--out`）及可选黄金参考 `.bin` |
@@ -222,10 +222,10 @@ SMOKE_BIN=./build/sw_runtime/npu_mlp_smoke bash fpga/kv260/scripts/run_kv260_smo
 | **XCK26 全片合计占比** *(总量: 117.1K LUT / 1,248 DSP / 144 BRAM / 64 URAM)* | **`~35.5K LUT (30.3%)`**<br>**`544 DSP (43.6%)`**<br>**`90 BRAM36 (62.5%)`** / `0 URAM` | **`~55.2K LUT (47.1%)`**<br>**`1,072 DSP (85.9%, PCOUT级联)`**<br>**`92 BRAM36 (63.9%)`** / `0 URAM` | Yosys 完整 4T 配置面积基线<br>(`~2.54 MGE` + `301 KB SRAM`) | **LUT ≤ 70% · BRAM/URAM ≤ 75%**<br>**DSP：`K0=2` ≤ 60% / `K0=4` ≤ 90%** |
 
 > **小算例 —— 同一条 `(M_t, K_t, N_t) = (64, 64, 64)` `MXU_GEMM` 指令在三档 `PHYS_K0` 下的硬件折叠行为（参数溯源 `arch/configs/npu_sku_params.jsonc`）**：
-> 依据 `common.{M0=16, K0=8, N0=16}`，编译器对 `64×64 × 64×64` 矩阵乘仅发射 **1 条** 64-bit 指令 `MXU_GEMM`（微块网格 `(m_t, k_t, n_t) = (4, 8, 4)`，输出微块数 $N_{\text{out}} = 4 \times 4 = 16$，`acc_en = 0`）。代入全栈锁定的无冲突闭式周期方程 $T_{\text{MXU}}(0) = T_{\text{start}}(0) + T_{\text{comp}} + (N_{\text{out}}-1)\max(T_{\text{comp}}, 16) + 16 + 2$（其中首块 `IBUF_A` 预热 $T_{\text{start}}(0)=4$，折叠因子 $F_K = 8/\text{PHYS\_K0}$，$T_{\text{comp}} = K_{\text{tiles}} \cdot F_K = 8 F_K$，后台单口 `512b ACC` 刷写窗口为 `16` 拍，末块刷回与握手为 `16+2=18` 拍）：
-> - **`GEN1_4T (phys_k0=8, F_K=1)`**：单输出微块计算 $T_{\text{comp}} = 8 \times 1 = 8$ 拍（受后台 16 拍 `ACC` 刷写下限主导），总耗时 $4 + 8 + 15 \times \max(8, 16) + 18 = \mathbf{270\text{ cycles}}$；
-> - **`KV260_ITER3A_K4 (phys_k0=4, F_K=2)`**：`mxu_top` 状态机将每个微块拆为 2 拍累加，$T_{\text{comp}} = 8 \times 2 = 16$ 拍（恰好追平 16 拍 `ACC` 刷写窗口！），总耗时 $4 + 16 + 15 \times \max(16, 16) + 18 = \mathbf{278\text{ cycles}}$——**DSP 砍半但该算子周期仅增加 `3.0%`**！
-> - **`KV260_ITER1_K2 (phys_k0=2, F_K=4)`**：每个微块分 4 拍累加，$T_{\text{comp}} = 8 \times 4 = 32$ 拍，总耗时 $4 + 32 + 15 \times \max(32, 16) + 18 = \mathbf{534\text{ cycles}}$，写回 `ACC` 的 `16×16` 矩阵与前两者 **0-ULP 逐比特一致**。
+> 依据 `common.{M0=16, K0=8, N0=16}`，编译器对 `64×64 × 64×64` 矩阵乘仅发射 **1 条** 64-bit 指令 `MXU_GEMM`（微块网格 `(m_t, k_t, n_t) = (4, 8, 4)`，输出微块数 $N_{\text{out}} = 4 \times 4 = 16$，`acc_en = 0`）。代入 [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md#34-mxu-与双体-acc-接口摘要) 锁定的无冲突闭式周期方程（含 3 级 `mac_pe` 排空深度 $D_{\text{pipe}}=3$，首块预热 $T_{\text{start}}(0)=4$，折叠因子 $F_K = 8/\text{PHYS\_K0}$，$T_{\text{comp}} = 8 F_K$，后台单口 `512b ACC` 刷写下限为 `16` 拍，末块排空刷回与握手为 $16 + 3 + 2 = 21$ 拍）：
+> - **`GEN1_4T (phys_k0=8, F_K=1)`**：单输出微块计算 $T_{\text{comp}} = 8 \times 1 = 8$ 拍（受后台 16 拍 `ACC` 刷写下限主导），总耗时 $4 + 8 + 15 \times \max(8, 16) + 21 = \mathbf{273\text{ cycles}}$；
+> - **`KV260_ITER3A_K4 (phys_k0=4, F_K=2)`**：`mxu_top` 状态机将每个微块拆为 2 拍累加，$T_{\text{comp}} = 8 \times 2 = 16$ 拍（恰好追平 16 拍 `ACC` 刷写窗口），总耗时 $4 + 16 + 15 \times \max(16, 16) + 21 = \mathbf{281\text{ cycles}}$——**DSP 砍半但该算子周期仅增加 `2.9%`**；
+> - **`KV260_ITER1_K2 (phys_k0=2, F_K=4)`**：每个微块分 4 拍累加，$T_{\text{comp}} = 8 \times 4 = 32$ 拍，总耗时 $4 + 32 + 15 \times \max(32, 16) + 21 = \mathbf{537\text{ cycles}}$，写回 `ACC` 的 `16×16` 矩阵与前两者 **0-ULP 逐比特一致**。
 
 ---
 
@@ -385,15 +385,15 @@ sequenceDiagram
 
 **端到端实板内存布局与 MMIO 寄存器装填具象实例走查（`mlp_16x64x64_res.npub`）**：
 
-设板端加载 Overlay 后，通过 `cat /sys/class/u-dma-buf/udmabuf0/phys_addr` 读得内核在 **高 2 GB DDR4 段** 分配的连续物理池首址为 **`0x0008_1000_0000`**（完美检验 >4GB 48-bit 寻址！），运行 `mlp_16x64x64_res.npub`（67 条指令 = `536 B`，6D 分形权重段 `wgt_size = 9,216 B`，`arena_size = 0 B`，输入 `X[16, 64] = 1,024 B`，输出 `Y[16, 64] = 1,024 B`）时，内存切片与 MMIO 寄存器真实数值如下：
+设板端加载 Overlay 后，通过 `cat /sys/class/u-dma-buf/udmabuf0/phys_addr` 读得内核在 **高 2 GB DDR4 段** 分配的连续物理池首址为 **`0x0008_1000_0000`**（验证 `> 4 GB` 48-bit 寻址），运行按默认 **`--wgt-quant per_channel`** 编译的 `mlp_16x64x64_res.npub`（`66` 条指令 = `528 B`，6D 分形权重段 `wgt_bytes = 9,216 B`，`arena_size = 0 B`，输入 `X[16, 64] = 1,024 B`，输出 `Y[16, 64] = 1,024 B`；若指定 `--wgt-quant per_tensor` 则为 `56` 条指令 / `448 B`、`wgt_bytes = 8,704 B`，详见 [`3.2_compiler_overview_lld.md`](../../sw/compiler/docs/3.2_compiler_overview_lld.md)）时，内存切片与 MMIO 寄存器真实数值如下：
 
 **表 5-2：实板单次推理 `udmabuf0` 物理切片与 `Global CSU` MMIO（基址 `0xA000_0000`）快照表**
 
 | 物理切片 / 寄存器符号 | 偏移 / 64B 对齐物理地址 | 写入或读回的 32-bit 精确十六进制值 | 硬件消费方与验证意义 |
 | :--- | :---: | :---: | :--- |
-| **`CSU_ISA_VER` / `CSU_SKU_GEOM`** | `MMIO + 0x0000` / `+ 0x000C` | 只读探测：`0x0101_0000` / **`0x1040_0448`** | 确认 PL 比特流就绪（1 Core, 256KB L1, 逻辑 `16×8×16` 对 `PHYS_K0=2` 透明） |
-| **`CmdStream` 指令区** | `DMA + 0x0000` → `0x0008_1000_0000` | `CSU_CMD_BASE_LO = 0x1000_0000`<br>`CSU_CMD_BASE_HI = 0x0000_0008`<br>`CSU_CMD_LEN     = 0x0000_0218` (`536 B`) | 高 16 位 `0x0008` 原样打上 `m_axi_araddr[47:32]` 命中 `HP0_DDR_HIGH`（偏移 `0x0040..0x0048`） |
-| **`EXT_BASE_0`（静态权重包）** | `DMA + 0x0240` → `0x0008_1000_0240` | `EXT_BASE0_LO = 0x1000_0240`, `HI = 0x0008` | `536 B` 向上 64B 对齐至 `0x0240`；存放 `9,216 B` 分形 `W1/W2/Bias/Scale/ZP` |
+| **`CSU_ISA_VER` / `CSU_SKU_GEOM`** | `MMIO + 0x0000` / `+ 0x000C` | 只读探测：`0x0101_0000`（`ISA v1.0`） / **`0x1040_0448`** | 确认 PL 比特流就绪（1 Core, 256KB L1, 逻辑 `16×8×16` 对 `PHYS_K0=2` 透明） |
+| **`CmdStream` 指令区** | `DMA + 0x0000` → `0x0008_1000_0000` | `CSU_CMD_BASE_LO = 0x1000_0000`<br>`CSU_CMD_BASE_HI = 0x0000_0008`<br>`CSU_CMD_LEN     = 0x0000_0210` (`528 B`) | 高 16 位 `0x0008` 原样打上 `m_axi_araddr[47:32]` 命中 `HP0_DDR_HIGH`（偏移 `0x0040..0x0048`；`per_channel` 66 条指令） |
+| **`EXT_BASE_0`（静态权重包）** | `DMA + 0x0240` → `0x0008_1000_0240` | `EXT_BASE0_LO = 0x1000_0240`, `HI = 0x0008` | `528 B` 向上 64B 对齐至 `0x0240`；存放 `9,216 B` 分形 `W1/W2/Bias/Scale/ZP` |
 | **`EXT_BASE_4`（用户输入 `X`）** | `DMA + 0x2640` → `0x0008_1000_2640` | `EXT_BASE4_LO = 0x1000_2640`, `HI = 0x0008` | 存放 `1,024 B` 量化输入，Doorbell（`0x004C`）前完成 `64B × 16 Lines` Cache Clean |
 | **`EXT_BASE_5`（模型输出 `Y`）** | `DMA + 0x2A40` → `0x0008_1000_2A40` | `EXT_BASE5_LO = 0x1000_2A40`, `HI = 0x0008` | `ALL_DONE` 中断后先 Invalidate `1,024 B` 再拷贝比对 `pv_out.bin` |
 | **`CSU_IRQ_STATUS` / `PERF_CYCLE`** | `MMIO + 0x0010` / `+ 0x0180` | 唤醒读 `0x0000_0001 (ALL_DONE)` → 写 `0x1` RW1C；`KV260_ITER1_K2` 实测 `2,297 cyc`（`22.97 us @ 100 MHz`） | 溯源 `KV260_ITER1_K2`（`phys_k0=2, 128b=16 B/cyc`）RTL 实测 `PIPE_BUSY = (1420, 243, 324, 706, 0)`，回传 `RtlPerfSnapshot` 供 `1.4 CA Model` 校准 |
@@ -443,7 +443,7 @@ sequenceDiagram
 flowchart LR
     G1["GATE-FPGA-01: 双配置仿真\nK0=8 / K0=2 / PV 0-ULP"]
     G2["GATE-FPGA-02: Yosys 审计\n0 Latch / 0 Replacing mem"]
-    G3["GATE-FPGA-03: 协议与四态\nfaxi 0 违例 + xsim 无 X 态"]
+    G3["GATE-FPGA-03: 协议与四态\nAxi4ProtocolChecker + xsim"]
     G4["GATE-FPGA-04: 物理实现签核\n时序 / DSP / XDC / 功耗门禁"]
     BRD["准许部署 KV260 实板\n执行 TC-FPGA-01..06 验收"]
 
@@ -452,7 +452,7 @@ flowchart LR
 
 **图 6-1：KV260 比特流导出上板前四道自动化准入门禁（`GATE-FPGA-01..04`）串行签核流程图**
 
-四道门禁按执行成本从秒级仿真向分钟级布局布线逐层递进拦截：`GATE-FPGA-01` 先用秒级 Verilator 双配置仿真排除 `PHYS_K0=2` 折叠算术缺陷；`GATE-FPGA-02` 用 Yosys + `audit_rtl_depth.py` 拦截隐式 Latch、超标组合深度与伪 SRAM 触发器展开；`GATE-FPGA-03` 在随机背压下以 `faxi` 协议断言与 Vivado `xsim` 四态仿真消灭 AXI4 边界违例与 BRAM/DSP 未初始化 `X` 态传染；最后由 `GATE-FPGA-04` 在 `synth_impl.tcl` 中分两阶段快失败拦网——综合后即刻核验 XDC 零漏匹配、DSP 规模与日志零 `register not absorbed` 及防 FF 爆炸，实现后完成时序（`WNS >= 0, TNS == 0, WHS >= 0`）、CDC/Methodology 零 Critical Warning 与功耗/热预算签核，四关全通后方可导出 `.bit.bin` 部署实板。
+四道门禁按执行成本从秒级仿真向分钟级布局布线逐层递进拦截：`GATE-FPGA-01` 先用秒级 Verilator 双配置仿真排除 `PHYS_K0=2` 折叠算术缺陷；`GATE-FPGA-02` 用 Yosys + `audit_rtl_depth.py` 拦截隐式 Latch、超标组合深度与伪 SRAM 触发器展开；`GATE-FPGA-03` 在随机背压下以内联 8 规则 `Axi4ProtocolChecker`（`verif/ut/common/axi4_protocol_checker.hpp`）协议断言与 Vivado `xsim` 四态仿真消灭 AXI4 边界违例与 BRAM/DSP 未初始化 `X` 态传染；最后由 `GATE-FPGA-04` 在 `synth_impl.tcl` 中分两阶段快失败拦网——综合后即刻核验 XDC 零漏匹配、DSP 规模与日志零 `register not absorbed` 及防 FF 爆炸，实现后完成时序（`WNS >= 0, TNS == 0, WHS >= 0`）、CDC/Methodology 零 Critical Warning 与功耗/热预算签核，四关全通后方可导出 `.bit.bin` 部署实板。
 
 **表 6-3：上板前四道不可跳闸自动化准入门禁（`GATE-FPGA-01..04`）**
 
@@ -460,7 +460,7 @@ flowchart LR
 | :--- | :---: | :--- | :--- |
 | **`GATE-FPGA-01`** | `4.4` + `2.2` (`WP-17a`) | 板级 Host C Runtime 链接 Verilator `Vnpu_top`（分别编译 `PHYS_K0=8` 与 `PHYS_K0=2`）对拍 `PVBackend` | 三方推理输出 **0 字节差异（0-ULP）**，证明 `PHYS_K0=2` 折叠逻辑无功能缺陷 |
 | **`GATE-FPGA-02`** | `2.2` + `2.3` | `yosys` + `scripts/audit_rtl_depth.py --top all --phys-k0 2` 综合结构与组合深度审计 | **`0` Inferred Latch**、**`0` 条 `Replacing memory`**、`0` 组合逻辑环，关键模块 `ltp` 深度达标 |
-| **`GATE-FPGA-03`** | `4.1 HW DV` (`WP-16b`) | 随机反压下跑 AXI4 协议断言（`faxi` / AXI Checker）+ x86 Vivado `xsim` 四态（`0/1/X/Z`）冒烟 | **0 AXI4 协议违例**（无跨 4KB、无超 16-beat、无 `VALID` 撤回）；复位释放后无未知 `X` 态传染挂死状态机 |
+| **`GATE-FPGA-03`** | `4.1 HW DV` (`WP-16b`) | 随机反压下跑内联 8 规则 `Axi4ProtocolChecker`（`AMBA IHI 0022E` 协议断言）+ x86 Vivado `xsim` 四态（`0/1/X/Z`）冒烟 | **0 AXI4 协议违例**（无跨 4KB、无超 16-beat、无 `VALID` 撤回）；复位释放后无未知 `X` 态传染挂死状态机 |
 | **`GATE-FPGA-04`** | `2.3 FPGA` (`WP-13`) | `vivado -mode batch -source fpga/kv260/tcl/synth_impl.tcl` 内建综合后与实现后 4 项硬断言（详见表 6-4） | **`WNS >= 0, TNS == 0, WHS >= 0, FAILED_NETS == 0, LATCHES == 0`**，且表 6-4 全部 4 项物理断言 100% PASS |
 
 **表 6-4：`fpga/kv260/tcl/synth_impl.tcl` 综合后与实现后四项物理硬断言细则（任一不满足即 `error` 退出）**
@@ -476,7 +476,7 @@ flowchart LR
 
 | 用例编号 | 验收层级与场景 | 实板输入激励与探测动作 | 硬性通过判据 |
 | :--- | :--- | :--- | :--- |
-| **`TC-FPGA-01`** | Overlay 加载与 MMIO 自发现 | `sudo xmutil loadapp npu_kv260_iter1` 后运行 `npu_mlp_smoke --backend uio --probe-only`，并回环写读 8 槽 48-bit `CSU_EXT_BASE` | `/dev/uio0` & `/dev/udmabuf0 (64 MiB)` 存在；`ISA_VER=0x01010000`, `CAP_MASK=0x1`, `SKU_GEOM=0x10400448`，寄存器读写 100% 精确 |
+| **`TC-FPGA-01`** | Overlay 加载与 MMIO 自发现 | `sudo xmutil loadapp npu_kv260_iter1` 后运行 `npu_mlp_smoke --backend uio --probe-only`，并回环写读 8 槽 48-bit `CSU_EXT_BASE` | `/dev/uio0` & `/dev/udmabuf0 (64 MiB)` 存在；`ISA_VER=0x0101_0000 (ISA v1.0)`, `CAP_MASK=0x1`, `SKU_GEOM=0x1040_0448`，寄存器读写 100% 精确 |
 | **`TC-FPGA-02`** | 最小 `HALT` 中断与 RW1C 闭环 | 下发仅含 `NOP + HALT(notify=1, code=0x5A)` 的 16B 最小指令流 | `/dev/uio0` 阻塞 `read` 毫秒级正常唤醒；`IRQ_STATUS.ALL_DONE=1`、`COMP_CODE=0x5A`；RW1C 清灯后无虚假二次中断风暴 |
 | **`TC-FPGA-03`** | 48-bit 跨 4KB / >2GB DMA 环回 | 在 `udmabuf0` 构造起始地址紧贴 `0x0FC0` 跨 4KB 边界（及落在 `0x8_0000_0000` 高 2GB 段）的 `TMA_LOAD_2D → TMA_STORE_2D` 搬运 | HP0 零 `AXI_BUS_ERR`；开启 `strict_cache` 毒化预填下，Clean/Invalidate 后回读数据与源缓冲 100% 逐字节吻合 |
 | **`TC-FPGA-04`** | 单算子尾块 GEMM + Bias + ReLU | 下发对齐 `(32, 64, 32)` 与非 16 对齐尾块 `(13, 64, 25)` 单层 `.npub` | `LinuxUioBackend == PVBackend` 0 字节差异（0-ULP） |

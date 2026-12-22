@@ -24,9 +24,14 @@ Companion Docs: [1. 架构设计](../../docs/architecture_rationale_4t_20t.md) �
 
 | 开发阶段 | 覆盖指令数 | 核心交付里程碑 |
 | :--- | :---: | :--- |
-| **`P1`（Phase 1 — MVP 闭环）** | **23 条** | 跑通 LLM 核心计算闭环（W4A8/INT8 `MXU_GEMM`、M=1 GEMV、RMSNorm、Softmax、SiLU/GELU、4 级双缓冲 `@AGU` 循环与 5 管道同步），最快打通 RTL + PV/CA 模拟器 + 编译器全链路 |
+| **`P1`（Phase 1 — MVP 闭环）** | **23 条** *(Iter-1 硬件活性白名单 19 条)* | 跑通核心计算闭环（W4A8/INT8 `MXU_GEMM`、M=1 GEMV、RMSNorm、Softmax、SiLU/GELU、4 级双缓冲 `@AGU` 循环与 5 管道同步），最快打通 RTL + PV/CA 模拟器 + 编译器全链路 |
 | **`P2`（Phase 2 — Gen-1 4T 完整版）** | **+12 条（累计 35 条）** | 补齐动态 `CFG_SET`、FlashAttention `ACC_RESCALE`、动态 `TMA_KV_APPEND`、双模式 RoPE、CNN 随路 `TMA_LOAD_IM2COL`、`TMA_RESIZE`、`TMA_TRANSPOSE`、动态量化与 `V_MASK` 无分支选择，100% 覆盖 Vision + 3B LLM + Audio |
 | **`P3`（Phase 3 — Gen-2 20T & `CAP_MASK` 扩展）** | **+4 条（全量 39 条）** | 激活 4 核 `BARRIER` 及按需开启 `CAP_MASK` 扩展（`CSR_KV_PAGE` Paged KV、`TMA_GATHER/SCATTER`、`VEC_TOPK`、FP8、2:4 稀疏），Gen-1 二进制无需重编原生运行 |
+
+> **口径澄清：`P1` 架构分期总集（23 条） vs. `Iter-1` 硬件活性白名单（19 条）**：
+> - **`P1` 架构分期总集（23 条）** 指本 ISA 规范第四章总表中归属 `P1 / Core` 类别的全部 23 条基础指令。
+> - **`Iter-1` 硬件活性白名单（19 条）** 指首个全栈闭环迭代（RTL + `PV/CA` + 编译器 + KV260）实际实现并由硬件译码器放行的 19 条指令（完整位域与硬校验表见 [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md#21-iter-1-指令集位域与保留位检查) 表 2-2）。
+> - 其余 **4 条 `P1` 向量/超越函数指令（`VEC_FMA`、`VEC_CAST`、`VEC_REDUCE`、`VEC_SFU`）** 在 `Iter-1` 译码器中保持硬阻断（触发 `IRQ_ILLEGAL_INSN`），按项目迭代计划分别在 **`Iter-2A`（`VEC_FMA` / `VEC_CAST`）** 与 **`Iter-2B`（`VEC_REDUCE` / `VEC_SFU`）** 增量激活。
 
 ---
 
