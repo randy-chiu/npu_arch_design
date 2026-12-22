@@ -7,7 +7,7 @@ description: >-
   sw/*/docs/, or verif/.
 ---
 
-# Edge-AI NPU 工业级设计文档写作与审查规范（v2.4）
+# Edge-AI NPU 工业级设计文档写作与审查规范（v2.5）
 
 ## 一、工作目标与写作禁令（Goal & Writing Prohibitions）
 
@@ -62,7 +62,12 @@ description: >-
 3. **流程图框内极简主干（自动拦截）**：单个 `flowchart` 节点框内 **最多 2 行文字**（最多 1 个 `\n` 或 `<br/>`）、**总字数 `≤ 48` 字符**，只写阶段名与核心产物；`subgraph` 标题限单行；详细解释放图注下方要点列表。
 4. **高清 SVG 强制与优先场景（所有 SVG 存 `docs/assets/` 且须过 `scripts/audit_svgs.py` 0 遮挡/0 重叠/0 溢出校验）**：
    - **软件详设强制项——张量切分几何示意图（SVG）**：凡软件模块详设（`sw/kernels/docs/*`、`sw/compiler/docs/*` 及软件总设 Tiling 章节）涉及张量切分（Tiling）、L1 驻留策略或具体算子/策略设计，**必须**配有清晰的张量切分几何 SVG 示意图，且强制标注 6 项要素：① **原张量总尺寸**、② **沿哪根轴切分**、③ **单块分块尺寸（严格按 `M0×K0×N0` 顺序）**、④ **切分块数**、⑤ **常驻/流式搬运方向**、⑥ **对应的 L1 Bank Group / ACC 双 Bank 映射关系**。
-   - **硬件与系统图必备要素**：复杂硬件微架构白盒、逐拍 Pipeline 甘特图与 `DDR → L1 4-BG → ACC → MXU` 存储阶梯优先用高清 SVG；数据搬运微架构图的**位宽、L1 Line 数与每拍带宽必须标注在数据流箭头上**，缓冲框内仅标名称与 Byte-first 容量；板级 / SoC 顶层架构图必须显式标出**时钟源/频率域**、**复位源/复位域**与**关键供电轨/功耗预算**。
+   - **硬件与系统图必备要素**：复杂硬件微架构白盒、逐拍 Pipeline 甘特图与 `DDR → L1 4-BG → ACC → MXU` 存储阶梯优先用高清 SVG；数据搬运微架构图的**位宽、L1 Line 数与每拍带宽必须标注在数据流箭头上**，缓冲框内仅标名称与 Byte-first 容量；板级 / SoC 顶层架构图必须显式标出**时钟源/频率域**、**复位源/复位域**与**关键供电轨/功耗预算**；
+   - **多标签柱状图防挤叠**：凡横向对比类目 `≥ 6` 个（尤其含中文模块名）的统计柱状图，严禁使用固定窄宽 Mermaid `xychart-beta`，改用横向高清 SVG 并经 `scripts/audit_svgs.py` 确认 0 重叠；
+   - **新术语与内部编号自包含联动（零悬空名词/裸编号）**：
+     - 凡文档新引入架构/软件/验证核心术语（如 `TacticPool`、`TensorBinding`、`SyncAnchor`、`CA Model`、`Roofline`），必须同步登记进 `docs/glossary.md` 与 `scripts/render_docs_html.py` 的 `GLOSSARY_TERM_ALIASES`（支持普通文本及行内 `<code>` 自动悬停释义与点击跳转）；
+     - 凡引用内部决策、优化、缺陷或门禁编号（如 `DEC-*`、`OPT-*`、`UARCH-*`、`BUG-*`、`G2-Sim`），首次出现必须提供**可点击跳转链接**（直达 `docs/project_plan.md` 对应台账）并附简短中文括号释义，严禁在正文中甩无解释裸编号；
+   - **增删文档或章节后必查左侧目录**：每次改动 `## / ###` 标题或增删子文档后，必须运行 `scripts/render_docs_html.py` 核验左侧文档树归属合理性与“本页目录”简洁无折行（严格 `≤ 18` 汉字）。
 5. **Mermaid 11 零报错**：`sequenceDiagram` / `stateDiagram` 严禁出现裸分号 `;`（改用 `,`、`、` 或 `·`）；`par / and / loop / alt / else / opt` 标题严禁加双引号 `"..."`。
 
 ---

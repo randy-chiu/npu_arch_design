@@ -53,7 +53,24 @@ EXTRA_FILES = [
 
 # Ordered longest-first at runtime. Maps surface token -> (anchor_id, short_tooltip)
 GLOSSARY_TERM_ALIASES: list[tuple[str, str, str]] = [
+    ("DEC-I2-KRN-SCHED-BOUNDARY", "term-dec-krn-sched", "算子库与编译器职责边界架构决议（类比 GCC/ld ↔ libc，详见项目管理表 5-8）"),
+    ("FP64 / Fraction", "term-fp64-fraction", "不经 ISA 的纯 Python 双精度浮点与精确分数独立数学真值引擎，防 PV/RTL 同源共错"),
+    ("KernelSegment", "term-sync-anchor", "3.1 向 3.2c 交付的微核代码段（含符号指令流、已占事件槽与显式 SyncAnchor）"),
+    ("TensorBinding", "term-tensor-binding", "声明式张量驻留绑定（loc/already_loaded/keep_in_l1），驱动片上级联与共享 L1"),
+    ("Contract v2", "term-op-family", "冻结于 sw/compiler/ir/op_contract.py 的五项白盒算子契约 v2（支持 N-D/Halo/6 维预算）"),
+    ("SyncAnchor", "term-sync-anchor", "3.1 显式标注的 L1 读写起止与循环深度锚点，供 3.2c 在循环外安全缝合事件"),
+    ("TacticPool", "term-tactic-pool", "Tier-1 任意 Shape 保底 + Tier-2 热点特化两档可插拔算子策略池"),
     ("Broadcast NoC", "term-noc", "广播片上网络：支持将同一份激活数据一次广播给 4 个 NPU Core"),
+    ("OpFamily", "term-op-family", "3.1 算子库对外暴露的 5 项白盒契约基类（属性/布局打包/资源/策略/融合切分）"),
+    ("Roofline", "term-roofline", "屋顶性能上限模型：取峰值算力与有效带宽下界 T_roofline=max(T_comp,T_mem)"),
+    ("CA Model", "term-ca-model", "1.4 独立维护的周期精确性能模型（仿真 5 管道/L1/AXI 拍数并与 Verilator PMU 校准）"),
+    ("G2-Board", "term-g2-dual-gate", "Kria KV260 实体开发板上机核销门禁（UIO 硬中断/CMA/ARM D-Cache）"),
+    ("G2-Sim", "term-g2-dual-gate", "本地 Verilator RTL + C Runtime + 全仓覆盖率仿真闭环门禁"),
+    ("0-ULP", "term-0-ulp", "零最低有效位误差（定点 INT8/INT32 下等价于逐比特完全一致）"),
+    ("FP64", "term-fp64-fraction", "IEEE-754 64-bit 双精度浮点（53-bit 精确尾数，用作独立数学黄金真值）"),
+    ("PTQ", "term-ptq-qat-qdq", "Post-Training Quantization，训练后离线校准量化"),
+    ("QAT", "term-ptq-qat-qdq", "Quantization-Aware Training，训练期插入伪量化节点的量化感知训练"),
+    ("QDQ", "term-ptq-qat-qdq", "QuantizeLinear→DequantizeLinear 伪量化节点对，编译器可直通保留其锁定刻度"),
     ("Event Scoreboard", "term-event-scoreboard", "核内 16 槽 × 4-bit 硬件事件同步记分牌（SET_EVENT/WAIT_EVENT）"),
     ("Online Softmax", "term-flashattention", "FlashAttention 分块在线 Softmax，避免 O(S²) 注意力矩阵回写 DDR"),
     ("FlashAttention", "term-flashattention", "分块驻留片上 SRAM + Online Softmax 的融合注意力机制"),
@@ -153,9 +170,30 @@ def autolink_glossary_terms(body_html: str, glossary_href: str) -> str:
         tip_esc = html.escape(f"{tok}：{tip}（点击跳转附录术语表）", quote=True)
         return f'<a class="gloss-term" href="{glossary_href}#{anchor}" title="{tip_esc}">{tok}</a>'
 
-    for tok in tokens:
+    # Also auto-link exact single-term inline <code>TERM</code> spans when outside <a>/<pre>/headings
+    i = 0
+    n_toks = len(tokens)
+    while i < n_toks:
+        tok = tokens[i]
         if not tok:
+            i += 1
             continue
+        if (
+            skip_depth == 0
+            and tok == "<code>"
+            and i + 2 < n_toks
+            and tokens[i + 2] == "</code>"
+        ):
+            inner_raw = html.unescape(tokens[i + 1])
+            if inner_raw in _TERM_MAP:
+                anchor, tip = _TERM_MAP[inner_raw]
+                tip_esc = html.escape(f"{inner_raw}：{tip}（点击跳转附录术语表）", quote=True)
+                out.append(
+                    f'<a class="gloss-term" href="{glossary_href}#{anchor}" title="{tip_esc}">'
+                    f"<code>{tokens[i + 1]}</code></a>"
+                )
+                i += 3
+                continue
         if tok.startswith("<"):
             out.append(tok)
             m_open = re.match(r"^<\s*([a-zA-Z0-9]+)(?:\s[^>]*)?(?<!/)>$", tok)
@@ -172,7 +210,7 @@ def autolink_glossary_terms(body_html: str, glossary_href: str) -> str:
                 while tag_stack:
                     top_tag, top_skip = tag_stack.pop()
                     if top_skip:
-                        skip_depth = max(0, skip_depth - 1)
+                        skip_depth = max(skip_depth - 1, 0)
                     if top_tag == tname:
                         break
         else:
@@ -180,6 +218,7 @@ def autolink_glossary_terms(body_html: str, glossary_href: str) -> str:
                 out.append(_TERM_PATTERN.sub(_repl_term, tok))
             else:
                 out.append(tok)
+        i += 1
     return "".join(out)
 
 

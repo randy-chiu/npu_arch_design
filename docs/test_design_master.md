@@ -37,7 +37,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 | **L2：核级 / 集群级** | `1× Global CSU + 1× NPU Core`（4T）与 `4× Core + Shared L2`（20T） | `ISG + PV Model + Epoch 字节级 SCB + 内联 Axi4ProtocolChecker`；轰炸 39 指令组合、5 管道并发、Event 竞争、4 级循环、L1 Bank 冲突与多核 `BARRIER` | `4.1`（协同 `1.4`） |
 | **L1：内部模块级 UT** | 7 大硬件子模块独立单测 + `npu_kv260_top` 顶层壳 | 定向极端边界 + 随机五通道 AXI 反压 + 双时钟 CDC + 多随机种子 X 态初值；抓尾块、舍入饱和、FIFO 满空、AXI 跨 4KB 与复位角例 | `4.1` |
 
-### 0.2 全仓测试用例总导航（独立盲测 QA + 模块开发白盒一键跳转）
+### 0.2 全仓测试用例总导航
 
 全仓自动化测试分为两类互补资产：**独立盲测 QA**（由 `4.1–4.4` 测试团队维护于本域详设）与 **模块开发白盒自测**（由 `1.3 / 1.4 / 3.1 / 3.2a–c / 3.3` 研发团队随各自设计文档维护，避免文档与源码脱节）。下表作为全站唯一测试总入口，提供**黑盒 + 白盒全部 232 项自动化用例**的一键跳转与双向同步校验（由 `scripts/check_workflow.py --check-tc-tables` 强锁）：
 
@@ -57,7 +57,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 | **开发白盒自测** | **`3.2c` 编译器代码生成与门禁** | `sw/compiler/tests/` | [3.2c 代码生成详设 · 表 6-4a/b (32 项)](../sw/compiler/docs/3.2c_codegen_npub_lld.md) | **32 项**（行覆盖 `90.90%`，向量时钟三冒险、CSR LICM 与 39 条 ISA 编解码） |
 | **开发白盒自测** | **`3.3` Host Runtime & HAL** | `sw/runtime/tests/` | [3.3 Runtime 详设 · 表 6-3 (UT-RT-01..09 & CLI)](../sw/runtime/docs/p1_runtime_hal_lld.md) | **9 项**（gcov `89.01%`，48-bit MMIO、异常自愈与 20 轮 ASan+UBSan） |
 
-### 0.3 `PV Model` 与 `CA Model` 角色全景与双轨对拍机理
+### 0.3 PV/CA 双模型验证全景
 
 在全栈验证体系中，**`PV Model`（功能黄金参考）** 与 **`CA Model`（周期性能参考）** 分别围绕同一套冻结 64-bit `ISA v1.0` 和底层真实 **Verilator SystemVerilog RTL** 建立正交双轨闭环（`PV` 详设见 [4.1 详设 §2](../verif/docs/4.1_hw_dv_lld.md)，`CA` 详设见 [1.4 CA Model 详设](../verif/ca_model/p1_ca_model_lld.md) 与 [Iter-1 校准报告](../verif/ca_model/iter1_ca_calibration_report.md)）：
 

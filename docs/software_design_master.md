@@ -34,10 +34,10 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 > **模块独立详细设计（LLD）与已落地逐算子实现直达**：[3.1 NPU 算子微内核详设（sw/kernels/docs/p1_kernels_lld.md）](../sw/kernels/docs/p1_kernels_lld.md)  
 > - **已落地 4 大算子完整实现专节**：`gemm_int8`（第四章：`k_chunks=1/2/≥3` + K 尾块剥离 + `a_in_l1/b_in_l1` + `PPU_STORE` 融合）、`bias_add_int8` / `relu_int8` / `residual_add_int8`（第五章逐算子独立模板与事件流）。  
-> - **架构边界已实装（`DEC-I2-KRN-SCHED-BOUNDARY` · v2.2）**：确立并已在 Iter-1 4 算子实装 **类比 `GCC/ld ↔ libc` 融合架构**——`3.2` 编译器聚焦 **70% 固定通用 6 维全局优化 + 30% 前端 Macro-Pattern 插件 + 静态链接与 0 死锁证明**，`3.1` 算子库提供 **5 项白盒契约 `OpFamily` API + 两档策略池 `TacticPool` + `TensorBinding` + `hw_cost_primitives.py` + `TacticCostCache`**；同时全面遵循 [`docs/project_plan.md`](project_plan.md) **表 2-2（HW→SW 量化耦合与影响范围矩阵）** 管控硬件变更影响。
+> - **架构边界已实装（[DEC-I2-KRN-SCHED-BOUNDARY（算子库与编译器解耦架构决议）](project_plan.md#54-全栈遗留问题待拍板决策与优化项动态台账open-backlog--optimization-tracker) · v2.2）**：确立并已在 Iter-1 4 算子实装 **类比 `GCC/ld ↔ libc` 融合架构**——`3.2` 编译器聚焦 **70% 固定通用 6 维全局优化 + 30% 前端 Macro-Pattern 插件 + 静态链接与 0 死锁证明**，`3.1` 算子库提供 **5 项白盒契约 `OpFamily` API + 两档策略池 `TacticPool` + `TensorBinding` + `hw_cost_primitives.py` + `TacticCostCache`**；同时全面遵循 [`docs/project_plan.md`](project_plan.md) **表 2-2（HW→SW 量化耦合与影响范围矩阵）** 管控硬件变更影响。
 
 ### 1.1 职责与目标
-- **核心目标**：按 **`DEC-I2-KRN-SCHED-BOUNDARY`** 确立的 **5 项白盒契约 + 两档策略池（Tier-1 任意 Shape 保底 + Tier-2 热点特化 `TacticPool`）**，为视觉 CNN/ViT 与 3B–10B LLM 核心算子提供参数化、符号化的单 Tile 微核模板，实现 5 条异步管道并发、L1 Ping/Pong 双缓冲与双 Bank `ACC` 高效重叠；同时将 Tier-2 `TacticPool` 建设为未来 AI Agent 自动生成并零侵入注册高性能微核的标准插槽。
+- **核心目标**：按 [DEC-I2-KRN-SCHED-BOUNDARY（算子库与编译器边界决议）](project_plan.md#54-全栈遗留问题待拍板决策与优化项动态台账open-backlog--optimization-tracker) 确立的 **5 项白盒契约 + 两档策略池（Tier-1 任意 Shape 保底 + Tier-2 热点特化 `TacticPool`）**，为视觉 CNN/ViT 与 3B–10B LLM 核心算子提供参数化、符号化的单 Tile 微核模板，实现 5 条异步管道并发、L1 Ping/Pong 双缓冲与双 Bank `ACC` 高效重叠；同时将 Tier-2 `TacticPool` 建设为未来 AI Agent 自动生成并零侵入注册高性能微核的标准插槽。
 - **权责边界**：`sw/kernels/` 唯一 Owner；对外暴露 5 项白盒契约（几何/归约属性、Layout/Dtype 与**权重打包回调**、专属资源清单 `resources(env)`、基于共享原语库与 `ca_model` 标定缓存的 `query_tactics(env)` 报价、PPU 吸附与多核切分声明）及单 Tile 级 `emit_ops(tactic_ctx)`；**外层 `M/N` 空间循环、整图 Tiling、跨层 L1 条带级联与全局 L1 Arena 分配严格归 `3.2b`**，64-bit 机器码编码归 `3.2c`。
 
 ### 1.2 业界算子库对比与取舍

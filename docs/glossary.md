@@ -234,3 +234,40 @@ NVIDIA 开源加速器 NVDLA 中 Host CPU 用于写入硬件模块 Ping-Pong 配
 
 ### <a id="term-pyvsc"></a>PyVSC（Python Verification Stimulus and Coverage）
 开源 Python 约束随机与功能覆盖率库，为 Python 验证框架补齐类似 SystemVerilog 的多变量约束求解与 Covergroup 覆盖率统计能力。
+
+---
+
+## 九、 性能建模、软件契约与项目治理术语
+
+### <a id="term-ca-model"></a>CA Model（Cycle-Accurate Model，周期精确性能模型）
+由架构 `1.4` 席位维护的独立周期级性能模拟器（`verif/ca_model/`）。它按芯片微架构规范解码 `.npub` 指令流，仿真 5 条异步管道并发、L1 16-Bank 冲突仲裁、AXI4 4KB 拆包与 3 级 `mac_pe` 流水拍数（**不计算真实张量数值**），并通过与底层 Verilator 真实 RTL 的硬件 PMU（`CSU_PERF_CYCLE / PIPE_BUSY[0..4]`）盲测校准（Iter-1 误差均值 `3.08%`），在毫秒级支撑编译器寻优、AI 自动微核搜索与 PPA 预研。
+
+### <a id="term-roofline"></a>Roofline（屋顶性能上限模型）
+衡量芯片算子性能的物理天花板模型：以芯片峰值算力（Compute-Bound，水平屋顶）与有效片外内存带宽（Memory-Bound，斜坡屋顶）的较小值定义任意算子形状的理论最短耗时 $T_{\text{roofline}} = \max(T_{\text{comp}}, T_{\text{mem}})$，并输出实测达成率 `% of Roofline`，用于判断算子当前是受算力还是受带宽限制。
+
+### <a id="term-fp64-fraction"></a>FP64 / Fraction（独立双精度与精确有理数数学真值引擎）
+独立算子/编译器测试团队（`4.2 / 4.3 / 4.4`）在不引入任何 NPU 指令集、编译器或 `PV Model` 代码的前提下，直接用 Python 原生 64-bit 双精度浮点（`float`，53-bit 精确尾数）与标准库无限精度分数（`fractions.Fraction`，用于精确验证整数重缩放 $\frac{v \cdot s}{2^{\text{shift}}}$ 的 `RNE/RTZ` 舍入）编写的纯数学参考引擎（如 `verif/kernel_qa/fp64_golden.py`），专门用来打破“PV 与 RTL 同时把硬件规范理解错”的同源共错盲区。
+
+### <a id="term-0-ulp"></a>0-ULP（Zero Unit in the Last Place，零最低位误差）
+数值比对中最高精度的量化判据，表示两个结果在最低有效位（LSB）上误差严格为 `0`（对定点 `INT8/INT32` 等价于逐比特完全一致 Bit-Exact）。
+
+### <a id="term-op-family"></a>OpFamily / Contract v2（五项白盒算子契约 v2）
+由架构 `1.3` 席位冻结于 `sw/compiler/ir/op_contract.py` 的跨模块接口契约（连接 `3.1` 算子库与 `3.2b/3.2c` 编译器），包含 5 项白盒查询接口（几何/归约属性与 `role_specs`、Layout/Dtype 与权重打包回调、N 维资源清单与 6 维 `TacticBudget` 预算校验、基于共享原语库与 CA 缓存的策略报价、PPU 融合与多核切分声明），支持未来 4D Conv+Halo、2-Pass Online Softmax 与 Attention 零侵入接入。
+
+### <a id="term-tactic-pool"></a>TacticPool（两档算子策略池）
+`3.1` 算子库对外暴露的可插拔策略注册池，分为 **Tier-1（通用任意 Shape 保底策略，确保永不报错）** 与 **Tier-2（针对热点 Shape 的极致特化策略池）**。未来 AI Agent 可通过 `@register_tactic` 零侵入向 Tier-2 注册自动生成的高性能微核，由编译器与 `TacticCostCache` 自动择优。
+
+### <a id="term-tensor-binding"></a>TensorBinding（统一片上张量驻留绑定）
+替代早期分散布尔开关（如 `a_in_l1 / out_to_ddr`）的声明式张量位置抽象，统一描述每个算子输入/输出当前驻留在 `L1` 还是 `DDR`、是否已由上游预载（`already_loaded`）及算完是否留驻片上供下游消费（`keep_in_l1`），驱动跨层条带级联与多消费者共享 L1。
+
+### <a id="term-sync-anchor"></a>SyncAnchor / KernelSegment（显式同步锚点与微核代码段）
+`3.1` 算子库向 `3.2c` 静态链接器交付的标准代码段结构：`KernelSegment` 包含符号指令流、块内已占事件槽及显式标注的 `SyncAnchor`（写明每个 L1 缓冲读/写起止位置与循环深度 `loop_depth`），让 `3.2c` 无需反向猜代码即可在循环外安全缝合跨块同步事件。
+
+### <a id="term-ptq-qat-qdq"></a>PTQ / QAT / QDQ（训练后量化 / 量化感知训练 / 伪量化节点）
+**PTQ**（Post-Training Quantization）指模型训练完成后，离线用少量代表性校准样本（`--calib-json`）统计激活分布并定标；**QAT**（Quantization-Aware Training）指训练期即插入模拟量化节点（**QDQ**：`QuantizeLinear → DequantizeLinear`）以学习抗量化权重，编译器 `3.2a` 原生支持识别 QDQ 锁定刻度直通。
+
+### <a id="term-dec-krn-sched"></a>DEC-I2-KRN-SCHED-BOUNDARY（算子库与编译器调度边界架构决议）
+本项目记录于 [项目管理总规划 表 5-8](project_plan.md#54-全栈遗留问题待拍板决策与优化项动态台账open-backlog--optimization-tracker) 的核心架构拍板编号：正式确立 `3.1` 算子库与 `3.2` 编译器采用类比 **`GCC/ld ↔ libc`** 的解耦边界——编译器 `3.2b/3.2c` 专注通用全局调度、L1/DDR 规划与静态 0 死锁链接，算子库 `3.1` 专注通过 5 项白盒契约（`OpFamily`）与两档策略池（`TacticPool`）封装单块微核实现，已在 Iter-1 v2.2/v2.3 全量实装落地。
+
+### <a id="term-g2-dual-gate"></a>G2-Sim / G2-Board（仿真闭环与实板核销双门禁）
+为解耦本地仿真主线与开发板硬件采购周期设立的双重里程碑门禁：**`G2-Sim`** 在开发机本地用 Verilator RTL + C Runtime + 全仓自动化回归与覆盖率闭环签核；**`G2-Board`** 在 Kria KV260 实体开发板到货后并行核销真实 `/dev/uio0` 中断、CMA 内存与 ARM 硬件 Cache 一致性。
