@@ -1090,6 +1090,395 @@ class Test32bOpFamilyContractAndTensorBindingWhitebox(unittest.TestCase):
         clean_v = replace(t_v, extra={k: v for k, v in t_v.extra.items() if k not in legacy_keys})
         self.assertEqual(emit_kernel_ops(t_v), emit_kernel_ops(clean_v))
 
+    def test_graph_level_dp_joint_selection_and_zero_intrusion_op_registration(self) -> None:
+        from sw.compiler.backend.tiler import _build_tactic_env, resolve_op_kind
+        from sw.compiler.ir.op_contract import (
+            BufferDemand,
+            FusionShardingSpec,
+            LayoutDtypeSpec,
+            OpFamily,
+            OpTrait,
+            PipeCycleBreakdown,
+            TacticEnv,
+            TacticProposal,
+            TensorRoleSpec,
+            make_resource_demand,
+        )
+        from sw.kernels.registry import KERNEL_REGISTRY
+
+        # 1) Zero-intrusion external 4D OpFamily registered directly into KERNEL_REGISTRY (not in OP_TYPE_TO_KIND)
+        class _Mock4DConvFamily(OpFamily):
+            op_kind = "mock_conv2d_4d_test"
+
+            def get_trait(self, op_attrs=None):
+                return OpTrait(
+                    op_kind=self.op_kind,
+                    axis_dependencies={"H": "window", "W": "window", "C": "reduction"},
+                    splittable_axes=("H", "W"),
+                    reduction_axes=("C",),
+                    uses_acc=False,
+                    supported_ranks=(4,),
+                    cascadable_in=False,
+                    cascadable_out=False,
+                    role_specs=(
+                        TensorRoleSpec("a", "in", input_index=0, l1_bg=0),
+                        TensorRoleSpec("out", "out", input_index=0, l1_bg=2),
+                    ),
+                )
+
+            def layout_dtype(self):
+                return LayoutDtypeSpec(
+                    input_layouts={"a": "NHWC"},
+                    output_layout="NHWC",
+                    supported_dtypes=(("INT8", "INT8", "INT8"),),
+                )
+
+            def resources(self, m_tile, k_tile, n_tile, **kwargs):
+                return make_resource_demand(
+                    {"a": BufferDemand(lines=16, bank_group=0), "out": BufferDemand(lines=16, bank_group=2)},
+                    uses_acc=False,
+                    acc_banks=0,
+                    acc_bytes=0,
+                )
+
+            def fusion_sharding(self):
+                return FusionShardingSpec((), (), ("NONE",))
+
+            def query_tactics(self, env: TacticEnv, cost_cache=None, *, filter_by_budget=False):
+                demand = self.resources(8, 1, 32)
+                return [
+                    TacticProposal(
+                        op_kind=self.op_kind,
+                        tactic_id="mock_4d_tactic",
+                        tier=2,
+                        m_tile=8,
+                        k_tile=1,
+                        n_tile=32,
+                        m_chunks=1,
+                        k_chunks=1,
+                        n_chunks=1,
+                        loop_order="MN",
+                        inter_tile_pp=False,
+                        resources=demand,
+                        expected_bindings=(),
+                        pipe_cycles=PipeCycleBreakdown(10, 0, 0, 20, 10, 40),
+                        ddr_read_bytes=512,
+                        est_mfu=0.0,
+                        tile_axes={"H": 8, "W": 8, "C": 32},
+                        chunk_axes={"H": 1, "W": 1, "C": 1},
+                    )
+                ]
+
+            def emit_ops(self, spec):
+                return []
+
+        KERNEL_REGISTRY["mock_conv2d_4d_test"] = _Mock4DConvFamily()  # type: ignore[assignment]
+        try:
+            self.assertEqual(resolve_op_kind("mock_conv2d_4d_test"), "mock_conv2d_4d_test")
+            sg_4d = Subgraph(
+                "sg_4d",
+                "NPU",
+                ["X4D"],
+                ["Y4D"],
+                [OpNode("conv0", "mock_conv2d_4d_test", ("X4D",), ("Y4D",), attrs={"stride": 1})],
+            )
+            ts_4d = {
+                "X4D": TensorDesc("X4D", (1, 8, 8, 32), "INT8"),
+                "Y4D": TensorDesc("Y4D", (1, 8, 8, 32), "INT8"),
+            }
+            env_4d = _build_tactic_env(
+                sg_4d.nodes[0],
+                "mock_conv2d_4d_test",
+                ts_4d,
+                self.sku_4t,
+                "GEN1_4T",
+                consumer_count_out=2,
+                external_tile_constraints={"H": 8},
+            )
+            self.assertIn("a", env_4d.tensor_shapes)
+            self.assertEqual(env_4d.tensor_shapes["a"].shape, (1, 8, 8, 32))
+            self.assertEqual(env_4d.op_attrs["stride"], 1)
+            self.assertEqual(env_4d.consumer_count_out, 2)
+            self.assertEqual(env_4d.external_tile_constraints, {"H": 8})
+            self.assertIsNotNone(env_4d.budget)
+            plans_4d = plan_tiling(sg_4d, ts_4d, self.sku_4t, sku_name="GEN1_4T")
+            self.assertEqual(plans_4d[0].tactic_id, "mock_4d_tactic")
+        finally:
+            KERNEL_REGISTRY.pop("mock_conv2d_4d_test", None)
+
+    def test_multitile_strip_cascading_linear_relu_linear_zero_arena_and_pv_0ulp(self) -> None:
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.backend.csr_optimizer import optimize_csrs
+        from sw.compiler.backend.pipe_scheduler import schedule_tiles
+        from sw.compiler.ir.graph_ir import GraphIR
+        from sw.compiler.ir.npu_isa_v1 import CSU_CAP_BITS
+        from sw.compiler.ir.npub_format import pack_npub, unpack_npub
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+        from sw.kernels.registry import emit_kernel
+        from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
+
+        # Large M=128, K=64, N=64: exceeds single 16KB ACC bank (max 64x64) -> forces m_chunks=2, n_chunks=1
+        # Chain: Linear1 -> Relu -> Linear2 (unfused standalone Relu exercises 3-stage M-strip L1 relay!)
+        m, d = 128, 64
+        x_q = [((i * 17 + 5) % 25) - 12 for i in range(m * d)]
+        w1_q = [((i * 13 + 3) % 17) - 8 for i in range(d * d)]
+        b1_q = [((i * 11) % 61) - 30 for i in range(d)]
+        w2_q = [((i * 19 + 7) % 17) - 8 for i in range(d * d)]
+        b2_q = [((i * 7) % 61) - 30 for i in range(d)]
+
+        q_sym = QuantParam("per_tensor", (0.01,), (0,))
+        tensors = {
+            "X": TensorDesc("X", (m, d), "INT8", quant=q_sym),
+            "W1": TensorDesc("W1", (d, d), "INT8", is_const=True, quant=q_sym),
+            "B1": TensorDesc("B1", (d,), "INT32", is_const=True),
+            "H1": TensorDesc("H1", (m, d), "INT8", quant=q_sym),
+            "R1": TensorDesc("R1", (m, d), "INT8", quant=q_sym),
+            "W2": TensorDesc("W2", (d, d), "INT8", is_const=True, quant=q_sym),
+            "B2": TensorDesc("B2", (d,), "INT32", is_const=True),
+            "Y": TensorDesc("Y", (m, d), "INT8", quant=q_sym),
+        }
+        lin_attrs = {
+            "bias_en": True,
+            "act_type": "NONE",
+            "res_add_en": False,
+            "quant_gran": 0,
+            "quant_shift": 16,
+            "quant_scale_u16": 200,
+            "quant_zp_i16": 0,
+            "round_mode": 0,
+            "clamp_min_i16": -128,
+            "clamp_max_i16": 127,
+        }
+        sg = Subgraph(
+            "sg_strip",
+            "NPU",
+            ["X"],
+            ["Y"],
+            [
+                OpNode("fc1", "Linear", ("X", "W1", "B1"), ("H1",), attrs=dict(lin_attrs)),
+                OpNode("relu1", "Relu", ("H1",), ("R1",)),
+                OpNode("fc2", "Linear", ("R1", "W2", "B2"), ("Y",), attrs=dict(lin_attrs)),
+            ],
+        )
+        gir = GraphIR("strip_cascade_128x64", tensors, [sg])
+        gir.validate()
+        ds = TensorDataStore(int_tensors={"W1": w1_q, "B1": b1_q, "W2": w2_q, "B2": b2_q})
+
+        plans = plan_tiling(sg, tensors, self.sku_4t, sku_name="GEN1_4T")
+        self.assertEqual([p.cascade_strip_axis for p in plans], ["M", "M", "M"])
+        self.assertEqual([p.m_chunks for p in plans], [2, 2, 2])
+        self.assertEqual([p.n_chunks for p in plans], [1, 1, 1])
+        self.assertEqual([p.cascade_out_l1 for p in plans], [True, True, False])
+        self.assertEqual([p.cascade_in_l1 for p in plans], [False, True, True])
+
+        sched, wgt_layout, arena_size = lower_to_schedule_ir(sg, tensors, ds, sku_name="GEN1_4T", isa=self.isa)
+        self.assertEqual(arena_size, 0, "Multi-Tile M-strip cascading must eliminate all intermediate DDR arena!")
+        # Verify interleaved strip emission order: [fc1_s0, relu1_s0, fc2_s0, fc1_s1, relu1_s1, fc2_s1]
+        self.assertEqual([t.extra["node_idx"] for t in sched.tiles], [0, 1, 2, 0, 1, 2])
+
+        tile_op_lists = [emit_kernel(t) for t in sched.tiles]
+        spliced = schedule_tiles(tile_op_lists, sched.tiles, append_halt=True)
+        opt_ops = optimize_csrs(spliced, self.isa)
+        gate_rep = verify_static_gates(opt_ops, self.isa, sku_name="GEN1_4T", iter1_p1_only=True)
+        self.assertTrue(gate_rep.passed)
+
+        prog = assemble_ops(opt_ops, self.isa, subgraph_id=sg.subgraph_id, iter1_p1_only=True)
+        npub_blob = pack_npub(
+            prog.to_bytes(),
+            wgt_bytes=wgt_layout.wgt_bytes,
+            const_bytes=wgt_layout.const_bytes,
+            isa_major=self.isa.isa_version["major"],
+            isa_minor=self.isa.isa_version["minor"],
+            req_cap_mask=(1 << CSU_CAP_BITS["INT8"]),
+            arena_size=arena_size,
+            kv_size=0,
+        )
+        _, cmd, wgt, _ = unpack_npub(npub_blob)
+        y_ref = eval_graph_int8(gir, ds, {"X": x_q})["Y"]
+
+        base = 0x0001_0000_0000
+        mem = PvMemoryModel()
+        mem.write_bytes(base, cmd)
+        mem.write_bytes(base + 0x10_0000, wgt)
+        mem.write_bytes(base + 0x20_0000, bytes(64))
+        mem.write_bytes(base + 0x40_0000, bytes(v & 0xFF for v in x_q))
+        mem.write_bytes(base + 0x50_0000, bytes([0xCC] * (m * d)))
+        res = PVModel().run_job(mem, base, len(cmd), [base + 0x10_0000, base + 0x20_0000, 0, 0, base + 0x40_0000, base + 0x50_0000, 0, 0])
+        self.assertEqual(res.status, NPU_OK)
+        self.assertEqual(mem.read_bytes(base + 0x50_0000, m * d), bytes(v & 0xFF for v in y_ref))
+
+    def test_multi_consumer_shared_l1_qkv_pin_refcount_and_pv_0ulp(self) -> None:
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.backend.csr_optimizer import optimize_csrs
+        from sw.compiler.backend.pipe_scheduler import schedule_tiles
+        from sw.compiler.ir.graph_ir import GraphIR
+        from sw.compiler.ir.npu_isa_v1 import CSU_CAP_BITS
+        from sw.compiler.ir.npub_format import pack_npub, unpack_npub
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+        from sw.kernels.registry import emit_kernel
+        from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
+
+        # 1) Direct L1ArenaAllocator pin refcount unit check
+        alloc = L1ArenaAllocator(l1_kb=256, num_bank_groups=4)
+        sl = alloc.alloc_slice(64, preferred_bg=0)
+        alloc.pin_slice("X_shared", sl, refcount=2)
+        self.assertTrue(alloc.is_pinned("X_shared"))
+        self.assertEqual(alloc.pin_refcount("X_shared"), 2)
+        self.assertFalse(alloc.release_pin("X_shared"))
+        self.assertTrue(alloc.is_pinned("X_shared"))
+        self.assertEqual(alloc.pin_refcount("X_shared"), 1)
+        self.assertTrue(alloc.release_pin("X_shared"))
+        self.assertFalse(alloc.is_pinned("X_shared"))
+
+        # 2) QKV multi-consumer graph: X -> {Linear_Q, Linear_K, Linear_V} -> Add(Q,K) -> Add(QK,V) -> Y
+        m, d = 16, 64
+        x_q = [((i * 11 + 3) % 23) - 11 for i in range(m * d)]
+        wq = [((i * 7 + 1) % 15) - 7 for i in range(d * d)]
+        wk = [((i * 13 + 2) % 15) - 7 for i in range(d * d)]
+        wv = [((i * 17 + 5) % 15) - 7 for i in range(d * d)]
+        bq = [((i * 5) % 41) - 20 for i in range(d)]
+        bk = [((i * 3) % 41) - 20 for i in range(d)]
+        bv = [((i * 9) % 41) - 20 for i in range(d)]
+
+        q_sym = QuantParam("per_tensor", (0.01,), (0,))
+        tensors = {
+            "X": TensorDesc("X", (m, d), "INT8", quant=q_sym),
+            "WQ": TensorDesc("WQ", (d, d), "INT8", is_const=True, quant=q_sym),
+            "BQ": TensorDesc("BQ", (d,), "INT32", is_const=True),
+            "WK": TensorDesc("WK", (d, d), "INT8", is_const=True, quant=q_sym),
+            "BK": TensorDesc("BK", (d,), "INT32", is_const=True),
+            "WV": TensorDesc("WV", (d, d), "INT8", is_const=True, quant=q_sym),
+            "BV": TensorDesc("BV", (d,), "INT32", is_const=True),
+            "Q": TensorDesc("Q", (m, d), "INT8", quant=q_sym),
+            "K": TensorDesc("K", (m, d), "INT8", quant=q_sym),
+            "V": TensorDesc("V", (m, d), "INT8", quant=q_sym),
+            "QK": TensorDesc("QK", (m, d), "INT8", quant=q_sym),
+            "Y": TensorDesc("Y", (m, d), "INT8", quant=q_sym),
+        }
+        lin_attrs = {
+            "bias_en": True,
+            "act_type": "NONE",
+            "res_add_en": False,
+            "quant_gran": 0,
+            "quant_shift": 16,
+            "quant_scale_u16": 220,
+            "quant_zp_i16": 0,
+            "round_mode": 0,
+            "clamp_min_i16": -128,
+            "clamp_max_i16": 127,
+        }
+        sg = Subgraph(
+            "sg_qkv",
+            "NPU",
+            ["X"],
+            ["Y"],
+            [
+                OpNode("lin_q", "Linear", ("X", "WQ", "BQ"), ("Q",), attrs=dict(lin_attrs)),
+                OpNode("lin_k", "Linear", ("X", "WK", "BK"), ("K",), attrs=dict(lin_attrs)),
+                OpNode("lin_v", "Linear", ("X", "WV", "BV"), ("V",), attrs=dict(lin_attrs)),
+                OpNode("add_qk", "ResidualAdd", ("Q", "K"), ("QK",)),
+                OpNode("add_qkv", "ResidualAdd", ("QK", "V"), ("Y",)),
+            ],
+        )
+        gir = GraphIR("qkv_shared_l1", tensors, [sg])
+        gir.validate()
+        ds = TensorDataStore(int_tensors={"WQ": wq, "BQ": bq, "WK": wk, "BK": bk, "WV": wv, "BV": bv})
+
+        plans = plan_tiling(sg, tensors, self.sku_4t, sku_name="GEN1_4T")
+        self.assertTrue(plans[0].shared_l1_keep)
+        self.assertEqual(plans[0].shared_l1_refcount, 2)
+        self.assertTrue(plans[1].shared_l1_in)
+        self.assertTrue(plans[2].shared_l1_in)
+
+        sched, wgt_layout, arena_size = lower_to_schedule_ir(sg, tensors, ds, sku_name="GEN1_4T", isa=self.isa)
+        t_q, t_k, t_v = sched.tiles[0], sched.tiles[1], sched.tiles[2]
+        self.assertEqual(t_k.l1_bufs["a"], t_q.l1_bufs["a"])
+        self.assertEqual(t_v.l1_bufs["a"], t_q.l1_bufs["a"])
+        tb_k = {tb.name: tb for tb in t_k.tensor_bindings}
+        tb_v = {tb.name: tb for tb in t_v.tensor_bindings}
+        self.assertTrue(tb_k["a"].already_loaded)
+        self.assertEqual(tb_k["a"].loc, "L1")
+        self.assertTrue(tb_v["a"].already_loaded)
+        self.assertEqual(tb_v["a"].loc, "L1")
+
+        # Verify X is loaded from DDR exactly ONCE across Q, K, V
+        x_base = t_q.l1_bufs["a"].base_line
+        qkv_ops = [emit_kernel(t) for t in (t_q, t_k, t_v)]
+        x_loads = [op for ops in qkv_ops for op in ops if op.mnemonic == "TMA_LOAD_2D" and op.dst == x_base]
+        self.assertEqual(len(x_loads), 1, "Shared input X must be loaded from DDR only once across Q/K/V")
+
+        tile_op_lists = [emit_kernel(t) for t in sched.tiles]
+        spliced = schedule_tiles(tile_op_lists, sched.tiles, append_halt=True)
+        opt_ops = optimize_csrs(spliced, self.isa)
+        gate_rep = verify_static_gates(opt_ops, self.isa, sku_name="GEN1_4T", iter1_p1_only=True)
+        self.assertTrue(gate_rep.passed)
+
+        prog = assemble_ops(opt_ops, self.isa, subgraph_id=sg.subgraph_id, iter1_p1_only=True)
+        npub_blob = pack_npub(
+            prog.to_bytes(),
+            wgt_bytes=wgt_layout.wgt_bytes,
+            const_bytes=wgt_layout.const_bytes,
+            isa_major=self.isa.isa_version["major"],
+            isa_minor=self.isa.isa_version["minor"],
+            req_cap_mask=(1 << CSU_CAP_BITS["INT8"]),
+            arena_size=arena_size,
+            kv_size=0,
+        )
+        _, cmd, wgt, _ = unpack_npub(npub_blob)
+        y_ref = eval_graph_int8(gir, ds, {"X": x_q})["Y"]
+
+        base = 0x0001_0000_0000
+        mem = PvMemoryModel()
+        mem.write_bytes(base, cmd)
+        mem.write_bytes(base + 0x10_0000, wgt)
+        mem.write_bytes(base + 0x20_0000, bytes(max(64, arena_size)))
+        mem.write_bytes(base + 0x40_0000, bytes(v & 0xFF for v in x_q))
+        mem.write_bytes(base + 0x50_0000, bytes([0xBB] * (m * d)))
+        res = PVModel().run_job(mem, base, len(cmd), [base + 0x10_0000, base + 0x20_0000, 0, 0, base + 0x40_0000, base + 0x50_0000, 0, 0])
+        self.assertEqual(res.status, NPU_OK)
+        self.assertEqual(mem.read_bytes(base + 0x50_0000, m * d), bytes(v & 0xFF for v in y_ref))
+
+    def test_6dim_fits_budget_enforcement_rejects_lut_and_hw_loop_overflow(self) -> None:
+        from sw.compiler.ir.op_contract import BufferDemand, make_resource_demand
+
+        alloc = L1ArenaAllocator(l1_kb=256, num_bank_groups=4)
+        base_bufs = {"a": BufferDemand(lines=16, bank_group=0), "out": BufferDemand(lines=16, bank_group=2)}
+
+        # LUT overflow (> 4096 B) -> E_SCH_L1_OOM
+        d_lut = make_resource_demand(base_bufs, uses_acc=False, acc_banks=0, acc_bytes=0, lut_bytes=8192)
+        with self.assertRaises(CompilerError) as c_lut:
+            alloc.alloc_for_resource_demand(d_lut)
+        self.assertEqual(c_lut.exception.code, "E_SCH_L1_OOM")
+        self.assertIn("lut_bytes", str(c_lut.exception))
+
+        # HW loop depth overflow (> 4) -> E_SCH_L1_OOM
+        d_loop = make_resource_demand(base_bufs, uses_acc=False, acc_banks=0, acc_bytes=0, hw_loop_levels=5)
+        with self.assertRaises(CompilerError) as c_loop:
+            alloc.alloc_for_resource_demand(d_loop)
+        self.assertEqual(c_loop.exception.code, "E_SCH_L1_OOM")
+        self.assertIn("hw_loop_levels", str(c_loop.exception))
+
+        # AGU slots overflow (> 8) -> E_SCH_L1_OOM
+        d_agu = make_resource_demand(base_bufs, uses_acc=False, acc_banks=0, acc_bytes=0, agu_slots=9)
+        with self.assertRaises(CompilerError) as c_agu:
+            alloc.alloc_for_resource_demand(d_agu)
+        self.assertEqual(c_agu.exception.code, "E_SCH_L1_OOM")
+        self.assertIn("agu_slots", str(c_agu.exception))
+
+        # Event slot disallowed (15 not in avail_event_slots) -> E_SCH_L1_OOM
+        d_evt = make_resource_demand(base_bufs, uses_acc=False, acc_banks=0, acc_bytes=0, event_slots=(0, 15))
+        with self.assertRaises(CompilerError) as c_evt:
+            alloc.alloc_for_resource_demand(d_evt)
+        self.assertEqual(c_evt.exception.code, "E_SCH_L1_OOM")
+        self.assertIn("event_slots", str(c_evt.exception))
+
+        # ACC bank count overflow (> 2) -> E_SCH_L1_OOM
+        d_acc = make_resource_demand(base_bufs, uses_acc=True, acc_banks=3, acc_bytes=16384)
+        with self.assertRaises(CompilerError) as c_acc:
+            alloc.alloc_for_resource_demand(d_acc)
+        self.assertEqual(c_acc.exception.code, "E_SCH_L1_OOM")
+        self.assertIn("acc_banks", str(c_acc.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,9 +10,9 @@ import math
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from sw.compiler.ir.graph_ir import Subgraph, TensorDesc
+from sw.compiler.ir.op_contract import ResourceDemand, TacticBudget
 from sw.compiler.ir.schedule_ir import BufferAlloc, L1Slice
 from sw.compiler.isa_spec import CompilerError
-from sw.kernels.base import ResourceDemand
 
 from .cost_model import L1_LINE_BYTES, next_pow2
 from .tiler import TilePlan
@@ -44,7 +44,32 @@ class L1ArenaAllocator:
         self.num_bank_groups = num_bank_groups
         self.bg_lines = self.l1_max_lines // num_bank_groups
         self._pinned: Dict[str, L1Slice] = {}
+        self._pin_refcounts: Dict[str, int] = {}
         self._ephemeral: List[L1Slice] = []
+
+    def remaining_budget(
+        self,
+        *,
+        avail_acc_banks: int = 2,
+        avail_lut_bytes: int = 4096,
+        avail_agu_slots: int = 8,
+        avail_hw_loop_levels: int = 4,
+        avail_event_slots: Tuple[int, ...] = (0, 1, 2, 3, 4, 5, 13),
+    ) -> TacticBudget:
+        """Compute remaining 6-dimensional on-chip budget after deducting live pinned L1 slices."""
+        bg_avail = [self.bg_lines] * self.num_bank_groups
+        for sl in self._pinned.values():
+            used = sum(hi - lo for lo, hi in sl.ranges())
+            bg_idx = sl.bank_group % self.num_bank_groups
+            bg_avail[bg_idx] = max(0, bg_avail[bg_idx] - used)
+        return TacticBudget(
+            avail_l1_bg_lines=(bg_avail[0], bg_avail[1], bg_avail[2], bg_avail[3]),
+            avail_acc_banks=avail_acc_banks,
+            avail_lut_bytes=avail_lut_bytes,
+            avail_agu_slots=avail_agu_slots,
+            avail_hw_loop_levels=avail_hw_loop_levels,
+            avail_event_slots=avail_event_slots,
+        )
 
     def _occupied_intervals_in_bg(self, bg: int) -> List[Tuple[int, int]]:
         bg_lo = bg * self.bg_lines
@@ -101,9 +126,46 @@ class L1ArenaAllocator:
         pinned_roles: Optional[Dict[str, L1Slice]] = None,
         double_slot_roles: Sequence[str] = (),
         pair_allocator: Optional[Callable[["L1ArenaAllocator", int, int, bool], List[L1Slice]]] = None,
+        budget: Optional[TacticBudget] = None,
     ) -> Dict[str, List[L1Slice]]:
-        """Allocate 4-BG L1 slices directly from 3.1 OpFamily.resources() BufferDemand entries."""
+        """Allocate 4-BG L1 slices directly from 3.1 OpFamily.resources() after 6-dim fits_budget validation."""
         pinned = pinned_roles or {}
+        eff_budget = budget if budget is not None else self.remaining_budget()
+        pinned_role_names = tuple(pinned.keys())
+        if not demand.fits_budget(eff_budget, pinned_roles=pinned_role_names):
+            # Account for BG2 <-> BG0 conflict-free relay when 'a' is pinned in 'out's preferred BG
+            violations = demand.budget_violations(eff_budget, pinned_roles=pinned_role_names)
+            non_bg_swap_only = True
+            if "a" in pinned and "out" in demand.l1_buffers:
+                out_bd = demand.l1_buffers["out"]
+                if pinned["a"].bank_group == out_bd.bank_group:
+                    swapped_bg = 0 if out_bd.bank_group == 2 else 2
+                    adj_bg = list(demand.l1_bg_lines)
+                    eff_out = out_bd.effective_lines if out_bd.effective_lines > 0 else out_bd.lines
+                    adj_bg[out_bd.bank_group % 4] = max(0, adj_bg[out_bd.bank_group % 4] - eff_out)
+                    adj_bg[swapped_bg] += eff_out
+                    adj_demand = ResourceDemand(
+                        l1_buffers=demand.l1_buffers,
+                        l1_total_lines=demand.l1_total_lines,
+                        l1_bg_lines=(adj_bg[0], adj_bg[1], adj_bg[2], adj_bg[3]),
+                        uses_acc=demand.uses_acc,
+                        acc_banks=demand.acc_banks,
+                        acc_bytes=demand.acc_bytes,
+                        lut_bytes=demand.lut_bytes,
+                        agu_slots=demand.agu_slots,
+                        srf_regs=demand.srf_regs,
+                        event_slots=demand.event_slots,
+                        hw_loop_levels=demand.hw_loop_levels,
+                    )
+                    if adj_demand.fits_budget(eff_budget, pinned_roles=pinned_role_names):
+                        non_bg_swap_only = False
+            if non_bg_swap_only:
+                raise CompilerError(
+                    "E_SCH_L1_OOM",
+                    "scheduler",
+                    f"ResourceDemand exceeds 6-dim on-chip budget: {'; '.join(violations)}",
+                )
+
         ds_set = set(double_slot_roles)
         alloc_pair_fn = pair_allocator or _default_pair_allocator
         slots: Dict[str, List[L1Slice]] = {}
@@ -130,11 +192,29 @@ class L1ArenaAllocator:
 
         return slots
 
-    def pin_slice(self, tensor_name: str, sl: L1Slice) -> None:
+    def pin_slice(self, tensor_name: str, sl: L1Slice, refcount: int = 1) -> None:
+        """Pin an L1Slice with an explicit consumer reference count (default=1)."""
         self._pinned[tensor_name] = sl
+        self._pin_refcounts[tensor_name] = max(1, int(refcount))
+
+    def release_pin(self, tensor_name: str) -> bool:
+        """Decrement pin reference count; unpin and return True iff refcount reaches 0."""
+        if tensor_name not in self._pinned:
+            return False
+        rem = self._pin_refcounts.get(tensor_name, 1) - 1
+        if rem <= 0:
+            self._pinned.pop(tensor_name, None)
+            self._pin_refcounts.pop(tensor_name, None)
+            return True
+        self._pin_refcounts[tensor_name] = rem
+        return False
+
+    def pin_refcount(self, tensor_name: str) -> int:
+        return self._pin_refcounts.get(tensor_name, 0)
 
     def unpin_slice(self, tensor_name: str) -> None:
         self._pinned.pop(tensor_name, None)
+        self._pin_refcounts.pop(tensor_name, None)
 
     def get_pinned(self, tensor_name: str) -> L1Slice:
         return self._pinned[tensor_name]
@@ -148,6 +228,7 @@ class L1ArenaAllocator:
 
     def reset(self) -> None:
         self._pinned.clear()
+        self._pin_refcounts.clear()
         self._ephemeral.clear()
 
 
