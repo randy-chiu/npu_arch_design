@@ -49,7 +49,6 @@ FROZEN_CONTRACT_FILES: tuple[str, ...] = (
     "arch/configs/npu_sku_params.jsonc",
     "rtl/common/npu_p1_pkg.sv",
     "rtl/docs/p1_mas_pinlist.md",
-    "sw/kernels/tile_spec.py",
     "sw/compiler/ir/graph_ir.py",
     "sw/compiler/ir/schedule_ir.py",
     "sw/compiler/ir/op_contract.py",
@@ -691,57 +690,91 @@ def check_source_header_traceability(targets: set[str], errors: list[str]) -> No
 
 
 _TC_TABLE_DOCS: dict[str, tuple[str, ...]] = {
-    "verif/docs/4.1_hw_dv_lld.md": ("verif/pv_model", "verif/ut", "verif/core_isg"),
-    "verif/docs/4.2_kernel_qa_lld.md": ("verif/kernel_qa",),
+    "docs/software_design_master.md": ("sw/compiler/ir/test_ir_contracts.py",),
+    "verif/docs/4.1_hw_dv_lld.md": ("verif/pv_model/test_pv_model.py", "verif/core_isg/test_l2_core_isg.py", "verif/ut"),
+    "verif/docs/4.2_kernel_qa_lld.md": ("verif/kernel_qa/test_kernel_qa.py",),
     "verif/docs/4.3_compiler_qa_lld.md": ("verif/compiler_qa",),
     "verif/docs/4.4_sys_e2e_qa_lld.md": ("verif/e2e",),
-    "verif/ca_model/p1_ca_model_lld.md": ("verif/ca_model",),
-    "sw/kernels/docs/p1_kernels_lld.md": ("sw/kernels",),
-    "sw/compiler/docs/3.2a_frontend_quant_lld.md": ("sw/compiler",),
-    "sw/compiler/docs/3.2b_scheduler_l1_lld.md": ("sw/compiler",),
-    "sw/compiler/docs/3.2c_codegen_npub_lld.md": ("sw/compiler",),
+    "verif/ca_model/p1_ca_model_lld.md": ("verif/ca_model/test_ca_model.py",),
+    "sw/kernels/docs/p1_kernels_lld.md": ("sw/kernels/test_p1_kernels.py",),
+    "sw/compiler/docs/3.2a_frontend_quant_lld.md": ("sw/compiler/tests/test_32a_frontend_quant_whitebox.py",),
+    "sw/compiler/docs/3.2b_scheduler_l1_lld.md": ("sw/compiler/tests/test_32b_scheduler_l1_whitebox.py",),
+    "sw/compiler/docs/3.2c_codegen_npub_lld.md": ("sw/compiler/tests/test_32c_codegen_gates_whitebox.py", "sw/compiler/test_p1_compiler.py"),
     "sw/runtime/docs/p1_runtime_hal_lld.md": ("sw/runtime/tests",),
 }
 
 
+def check_fpga_static_gate(errors: list[str]) -> None:
+    """Static syntax & anti-quiet check for fpga/kv260/ scripts and XDC constraints."""
+    fpga_dir = ROOT / "fpga" / "kv260"
+    if not fpga_dir.exists():
+        return
+    for sh in sorted(fpga_dir.rglob("*.sh")):
+        res = subprocess.run(["bash", "-n", str(sh)], capture_output=True, text=True)
+        if res.returncode != 0:
+            errors.append(f"FPGA Static Gate: bash -n failed on '{sh.relative_to(ROOT)}': {res.stderr.strip()}")
+    for xdc in sorted(fpga_dir.rglob("*.xdc")):
+        for lineno, ln in enumerate(xdc.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1):
+            code = ln.split("#", 1)[0]
+            if "-quiet" in code:
+                errors.append(
+                    f"FPGA Static Gate (npu-hw-rtl-physical): '{xdc.relative_to(ROOT)}:{lineno}' forbids '-quiet' in XDC constraints."
+                )
+
+
 def check_tc_tables_gate(errors: list[str]) -> None:
-    """Verify every QA/SW LLD has a test-case matrix table and cited test_* functions exist in code."""
-    test_caption_re = re.compile(r"^\*\*表\s+\d+-\d+[a-z]?[：:].*(测试|用例|单测|矩阵|QA|UT|盲测|验签|负例)")
+    """Bidirectional check: every SW/QA LLD has a TC table, cited test_* exist, AND every Python def test_* is documented."""
+    test_caption_re = re.compile(r"^\*\*表\s+\d+-\d+[a-z]?[：:].*(测试|用例|单测|矩阵|QA|UT|盲测|验签|负例|契约)")
     func_ref_re = re.compile(r"`(test_[a-zA-Z0-9_]+)`")
-    for doc_rel, code_dirs in _TC_TABLE_DOCS.items():
+    for doc_rel, code_targets in _TC_TABLE_DOCS.items():
         dp = ROOT / doc_rel
         if not dp.is_file():
             continue
-        lines = dp.read_text(encoding="utf-8", errors="ignore").splitlines()
+        doc_text = dp.read_text(encoding="utf-8", errors="ignore")
+        lines = doc_text.splitlines()
         has_test_table = any(test_caption_re.match(ln.strip()) for ln in lines)
         if not has_test_table:
             errors.append(
                 f"TC-Table Gate (npu-design-doc v2.3): '{doc_rel}' is missing a Markdown test-case table (**表 X-Y：...测试/用例/单测...**)."
             )
             continue
-        # Collect all defined test_* function names in code_dirs (Python def + C/C++ function names)
-        defined: set[str] = set()
-        for cdir in code_dirs:
-            cp = ROOT / cdir
+        # Collect all defined test_* function names in code_targets
+        defined_py: set[str] = set()
+        defined_all: set[str] = set()
+        for ct in code_targets:
+            cp = ROOT / ct
             if not cp.exists():
                 continue
-            for sf in cp.rglob("*"):
+            files_to_scan = [cp] if cp.is_file() else sorted(cp.rglob("*"))
+            for sf in files_to_scan:
                 if sf.is_file() and sf.suffix in {".py", ".cpp", ".c"}:
                     txt = sf.read_text(encoding="utf-8", errors="ignore")
-                    defined.update(re.findall(r"\bdef\s+(test_[a-zA-Z0-9_]+)\s*\(", txt))
-                    defined.update(re.findall(r"\b(test_[a-zA-Z0-9_]+)\s*\(", txt))
-        # Verify backtick-quoted test_* function references inside table rows exist
+                    if sf.suffix == ".py" and sf.name.startswith("test_"):
+                        py_fns = re.findall(r"^\s*def\s+(test_[a-zA-Z0-9_]+)\s*\(", txt, re.M)
+                        defined_py.update(py_fns)
+                        defined_all.update(py_fns)
+                    else:
+                        defined_all.update(re.findall(r"\b(test_[a-zA-Z0-9_]+)\s*\(", txt))
+        # Direction 1: every cited `test_*` in table rows must exist in code
         for ln in lines:
             if not ln.lstrip().startswith("|"):
                 continue
             for m in func_ref_re.finditer(ln):
                 fn = m.group(1)
-                if fn.endswith("_") or fn in {"test_runtime_unit", "test_p1_compiler", "test_p1_kernels", "test_kernel_qa", "test_ca_model", "test_pv_model", "test_l2_core_isg", "test_e2e_wp17a", "test_drv_robustness", "test_wp15b_runtime_integration", "test_arch_rectifications", "test_asm_roundtrip", "test_fusion_and_quant", "test_negative_gates", "test_schedule_optimality"}:
+                if fn.endswith("_") or fn in {"test_runtime_unit", "test_p1_compiler", "test_p1_kernels", "test_kernel_qa", "test_ca_model", "test_pv_model", "test_l2_core_isg", "test_e2e_wp17a", "test_drv_robustness", "test_wp15b_runtime_integration", "test_arch_rectifications", "test_asm_roundtrip", "test_fusion_and_quant", "test_negative_gates", "test_schedule_optimality", "test_ir_contracts", "test_32a_frontend_quant_whitebox", "test_32b_scheduler_l1_whitebox", "test_32c_codegen_gates_whitebox"}:
                     continue
-                if fn not in defined:
+                if fn not in defined_all:
                     errors.append(
-                        f"TC-Table Gate (npu-design-doc v2.3): '{doc_rel}' cites '`{fn}`' in a table row, not found in {code_dirs}."
+                        f"TC-Table Gate (Doc->Code): '{doc_rel}' cites '`{fn}`' in a table row, not found in {code_targets}."
                     )
+        # Direction 2: every Python `def test_*` in code_targets must be documented in doc_rel
+        missing_in_doc = sorted(fn for fn in defined_py if fn not in doc_text)
+        if missing_in_doc:
+            sample = ", ".join(missing_in_doc[:5])
+            suffix = f" (+{len(missing_in_doc) - 5} more)" if len(missing_in_doc) > 5 else ""
+            errors.append(
+                f"TC-Table Gate (Code->Doc): '{doc_rel}' is missing {len(missing_in_doc)} test function(s) from {code_targets}: {sample}{suffix}."
+            )
 
 
 def main() -> int:
@@ -775,6 +808,7 @@ def main() -> int:
         check_source_header_traceability(files, errors)
     if args.check_tc_tables:
         check_tc_tables_gate(errors)
+    check_fpga_static_gate(errors)
 
     if not files:
         if errors:

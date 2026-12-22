@@ -13,11 +13,11 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 
 本项目目标是交付两代共架构的端侧 AI NPU：**Gen-1（4 TOPS，单核 `M0×K0×N0 = 16×8×16`，2,048 MAC @ 1.0 GHz，覆盖视觉 CNN 与 ≤3B LLM）** 与 **Gen-2（20 TOPS，4 核集群，8,192 MAC @ 1.25 GHz，覆盖多路视觉与 ≤10B LLM）**。
 
-整个工程按 **1 名项目经理（PM）+ 4 大执行团队（22 个专职 Agent 席位）+ 1 名独立红队审查** 组织运作。各团队对本领域的设计文档、代码实现和自测闭环负责；PM 负责统筹排期、跨团队协调、验收把关与每轮迭代复盘。
+整个工程按 **1 名项目经理（PM）+ 4 大业务团队 18 个物理执行席位（架构 4 + 芯片 5 + 软件 5 [Iter-2B 起 `3.1` 拆 `3.1a/3.1b` 扩至 6] + 测试 4）+ 1 名独立红队审查，合计 20 个物理执行席位（对应 18 份 `agents/` 手册）** 组织运作。各团队对本领域的设计文档、代码实现和自测闭环负责；PM 负责统筹排期、跨团队协调、验收把关与每轮迭代主动复盘自进化。
 
 ### 1.1 全栈团队编队与职责总表
 
-**表 1-1：全栈团队分工与角色总表（PM 1 名 + 4 大团队 22 个专职席位 + 独立红队 1 名）**
+**表 1-1：全栈团队分工与角色总表（当前 20 个物理执行席位 / 18 份岗位手册 · Iter-2B 起 `3.1` 拆 `3.1a/3.1b`）**
 
 | 角色 / 所属团队 | 子角色 / 席位 | 核心职责与主要产出 | 协作要点与注意边界 |
 | :--- | :--- | :--- | :--- |
@@ -29,7 +29,7 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | **2. 芯片团队**<br>（按 5 实体并行席执行） | **2.1 核内硬件 RTL（`2.1a / 2.1b / 2.1c` 三并行子席）** | 按物理耦合度拆为 3 个实体并行 Worktree 与独立详设（取代原虚设 7 席单 Agent 合班）：<br>• **`2.1a` 控制与前端**：`Global CSU` + `Core Frontend`<br>• **`2.1b` 访存与片上互联**：`TMA_LD/ST` + `L1 Crossbar`<br>• **`2.1c` 计算数据通路**：`MXU & Dual-ACC` + `PPU` + `VPU/SFU` | 先锁定跨子组 `p1_mas_pinlist.md` 握手信号，再 3 子席独立落盘详设与 RTL，彻底消除单 Agent 包办 7 模块的长尾瓶颈 |
 | | **2.2 SoC 集成 & ASIC PPA 综合** | 顶层集成 `npu_top.sv`、时钟复位与 AXI 互联、Gen-2 `Shared L2`/NoC；用 Yosys + 开源标准单元库跑 **4T 完整规格（`16×8×16`）** 面积与关键路径综合 | 专注仿真顶层和 ASIC 综合 PPA，不背 FPGA 板级时序约束 |
 | | **2.3 FPGA 物理实现与上板** | 使用同一份 RTL 源码传入折叠参数 `PHYS_K0=2`（Iter-1）/ `4`（Iter-3A），在 Vivado 中完成 KV260 工程、`.xdc` 约束、布局布线与上板调试 | 专注 KV260 板级连通与时序收敛（详见下文 1.2 节） |
-| **3. 软件团队**<br>（3 大块 · 5 个席位） | **3.1 算子库（1 席）** | 编写各算子微内核模板（GEMM、W4A8、Conv2D、FlashAttention、RMSNorm、RoPE、SwiGLU）、双缓冲流水编排与单算子 MFU 调优 | 只管单个算子块内怎么跑得快，不做全图切分和跨算子 L1 地址分配 |
+| **3. 软件团队**<br>（3 大块 · 5 席，Iter-2B 扩 6 席） | **3.1 算子库**<br>*(Iter-1/2A 1 席；Iter-2B 起拆 `3.1a` 矩阵/W4A8 + `3.1b` 向量/FlashAttn)* | 编写各算子微内核模板（GEMM、Conv2D、W4A8、FlashAttention、RMSNorm、RoPE、SwiGLU）、Contract v2 5 项白盒契约与 Tier-1/Tier-2 `TacticPool` | 只管单个算子块内微核与白盒报价，不做全图切分和跨算子 L1 地址分配；Iter-2B 拆双席防 6 大 LLM 算子上下文过载 |
 | | **3.2 编译器（3 个子 Agent 并行）** | 按 3 段流水线拆分：<br>• **前端与量化子 Agent**：`ONNX/GGUF → Graph IR`（导入、融合、INT8/W4A8 校准、4T/20T 切分）<br>• **调度与 L1 规划子 Agent**：`Graph IR → Schedule IR`（Tiling 决策、全图 L1 Arena 静态分配、Bank 错开、`@AGU`/Event 着色、死锁静态门禁）<br>• **代码生成与打包子 Agent**：`Schedule IR + 算子模板 → .npub`（64-bit 汇编/反汇编、分形权重重排打包） | 三段之间靠冻结 IR 契约单向传递，3 个子 Agent 可并行开发与单测（详见 1.2 节） |
 | | **3.3 Host CPU 侧软件（1 席）** | 覆盖运行在 CPU 上的全部软件：<br>• **驱动与 HAL**：用户态 `NpuHal`（三后端）与 KV260 UIO/CMA 设备树 `.dts`<br>• **Runtime**：`.npub` 加载、KV-Cache 池、动态 `seq_pos` 更新<br>• **未来推理框架扩展**：预留对接 `llama.cpp` / ONNX Runtime EP / vLLM 的薄适配层 | 占 Host 代码约 85–90%，通过统一 HAL 在 Mac 仿真与 KV260 真板间无缝切换 |
 | **4. 测试团队**<br>（4 个席位） | **4.1 芯片验证（HW DV）** | 独立开发 Bit-Exact **`PV Model`**（功能黄金真值）；7 模块 L1 `cocotb` UT；L2 核级 `ISG + SCB + cocotbext-axi + faxi`；Vivado `xsim` 四态抽查；维护 `SimBackend` DPI-C 外壳 | 不看 RTL 内部实现写独立参考模型和黑盒边界测试，严防同源共错 |
@@ -100,7 +100,7 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | **2. MMIO / IRQ / 48-bit DDR 地址映射** | `arch/configs/npu_isa_v1.jsonc` & `arch/specs/npu_isa_v1.md` (§2.3) | `1.2 芯片微架构 & ISA 架构师` | `2.1a Global CSU`、`2.2 SoC 集成`、`2.3 FPGA BD/.xdc`、`3.3 Host 驱动 & .dtsi`、`4.1 SimBackend`、`4.4 Sys QA` | 48-bit 高位寻址 + 中断锁存/软复位排空用例通过 |
 | **3. L1 Bank 块分区映射 & `pp_xor` 对齐规则** | `arch/configs/npu_sku_params.jsonc` & `rtl/docs/p1_mas_pinlist.md` | `1.2`（与 `2.1b L1 Crossbar` 联签） | `2.1b L1 Crossbar / 2.1a Frontend`、`3.2b l1_allocator`、`1.4 CA Model`（冲突建模）、`4.3 静态越界检查` | L1 并发无冲突测试 + `CA` 冲突率偏差达标 |
 | **4. 数值契约（定点 RNE/RTZ / 饱和 / W4A8 解包 / SFU 容差）** | `arch/specs/npu_isa_v1.md` (§3.3/§5) & `arch/configs/npu_isa_v1.jsonc` | `1.1 AI 算法分析师` + `1.2` | `2.1c MXU / PPU / VPU`、`3.1 算子库`、`3.2a 编译器量化`、`4.1 PV Model`、`4.2 Kernel QA`（FP64 交叉校验） | `PV == RTL` 0 ULP + 独立 FP64/`Fraction` 误差达标 |
-| **5. 算子 `TileSpec` 调用契约** | `sw/kernels/tile_spec.py` & `sw/compiler/ir/schedule_ir.py` | `1.3 软件与编译器架构师` | `3.1 NPU 算子库`、`3.2b/3.2c 编译器调度与代码生成`、`4.2 Kernel QA`、`4.3 Compiler QA` | 单算子模板展开与编译器集成单测通过 |
+| **5. 算子 5 项白盒契约 v2 & `TileSpec / TensorBinding`** | `sw/compiler/ir/op_contract.py` & `sw/compiler/ir/schedule_ir.py` | `1.3 软件与编译器架构师` | `3.1 NPU 算子库`、`3.2b/3.2c 编译器调度与代码生成`、`4.2 Kernel QA`、`4.3 Compiler QA` | 阶段 0 `5.1` 前置审验 + 单算子模板/复杂切片压测全绿 |
 | **6. `.npub` 二进制容器格式** | `sw/compiler/ir/npub_format.py` & `sw/runtime/include/npu_npub.h` | `1.3 软件与编译器架构师` | `3.2c 编译器打包`、`3.3 Host Runtime 加载器`、`4.4 Test Bundle 加载器` | Header/Payload 双 CRC32 与 64B 对齐自动化回归 |
 | **7. 用户态 `NpuHal` / Runtime C API / Sim 桥接 ABI** | `sw/runtime/include/npu_hal.h` & `sw/runtime/hal/npu_sim_bridge.h` | `1.3`（`4.1` 联签桥接 ABI） | `3.3 Host 驱动(3 后端)`、`4.1 HW DV (npu_sim_bridge)`、`4.4 Sys QA`、未来推理框架 Adapter | Mac 仿真包与 KV260 真机包双编译通过 |
 | **8. FPGA 折叠参数 `PHYS_K0`（`2 / 4 / 8`）** | `rtl/include/npu_sku_params.svh`（由 SSOT 派生） | `2.3 FPGA`（`1.2` 审批） | `2.1c MXU` 时分状态机、`2.2 Verilator 双配置`、`1.4 CA Model` 周期折算系数、`5. FPGA 文档台账` | `PHYS_K0=2/4/8` 仿真结果逐比特一致 |
@@ -146,8 +146,8 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | :--- | :--- | :--- | :--- | :--- |
 | **Iter-0**<br>（契约冻结 + 软件解耦先行） | 锁定全套基准网络与量化口径 | **39 条全量编码冻结** | 冻结 `ISA v1.0`、SSOT、地址映射/Bank 规则/数值容差、IR/`TileSpec`/`.npub`/HAL/DPI-C 契约与 **PPA 预算基线表**；**同期软件团队并行启动 ISA 位域解耦工作（`3.1` 算子详设、`3.3` Runtime/HAL 详设、`3.2` 前端/调度）** | **G1 签核**：五方契约 + 详设独立红队清零（仅 `Codegen`/RTL 译码严等 G1） |
 | **Iter-1**<br>（MVP 闭环 + KV260 工程就绪） | **2-Layer INT8 MLP + Bias + ReLU + Residual** | **Iter-1 活性 P1 子集（精确 19 条）**<br>*(ISA 规范 P1 共 23 条，其余 4 条 `VEC_FMA/CAST/REDUCE/SFU` 随视觉/LLM 在 Iter-2A/2B 激活)* | 7 模块实现 19 条 P1 通路并集成单核；打通磁盘 `.onnx → npuc CLI → .npub → 板级 Host C Runtime` 全栈；**拆分为两级解耦闸门**：① **`G2-Sim`（Mac 本地 100% 闭环）**：`PV == Verilator(K0=8/2)` 0-ULP + Verilator 覆盖率上墙 + Yosys 0 Latch + CA `<15%`；② **`G2-Board`（硬件到货异步闭环）**：x86 Vivado `xsim` 四态冒烟 + KV260（`PHYS_K0=2` @ 100 MHz）实板 `WP-17b` | **`G2-Sim` 已 `PASS`**（不阻塞 Iter-2A 主线启动）；KV260 到货后独立核销 **`G2-Board`** |
-| **Iter-2A**<br>（**底座全流水化 → 视觉 YOLOv8s**，*v1.5 复盘动态调整*） | **先 `mlp_64x192x192` 全流水基线，再 YOLOv8s（INT8）** | **累计 ~22 条**<br>（先优底座 19 条，再+`IM2COL`/`RESIZE`/`COPY_L1`/`VEC_FMA` + `INT32→FP16`） | **三段式动态节奏（不带串行旧债叠新功能）**：<br>① **Phase 2A-0（决策门禁）**：拍板 `DEC-I2-KRN-SCHED-BOUNDARY`；<br>② **Phase 2A-1（底座全流水化 + 面积减负）**：`1.4 + 2.1b/c + 2.2` 联合先落地 `OPT-I2-01..05`（`TMA_LD/ST` 16-Outstanding、`PPU` 3 级 `1 cyc/row`、`IBUF_A` 双缓冲 SRAM 宏省 `~90 kGE` 消 `5.5×` 悬崖、`VEC` 流水化），**Stage 1 先由 `1.4` 对拍 Pipeline 图**；<br>③ **Phase 2A-2（视觉叠加）**：补齐 `Im2Col/Resize/DWConv` 软硬全栈与 `OPT-I2-L1-XBG` 跨 BG 乒乓 | **视觉里程碑**：Phase 2A-1 先将 `mlp_64x192x192` 压至 `< 6,500` 拍；Phase 2A-2 达标 Bit-Exact + Top-1/mAP 掉点 `<1%` + 视觉 **MFU `≥55%`** + L1 冲突 `<5%` |
-| **Iter-2B**<br>（LLM 特性完备 + 4T ASIC PPA） | **Qwen2.5-3B 切片**<br>（Prefill + Multi-Step Decode） | **Gen-1 全量 35 条**<br>（+W4A8、`M=1` 折叠、`ACC_RESCALE`、`VEC_PERM`、`KV_APPEND`、`V_MASK`） | 补齐全量 P2 RTL + 异常/中途软复位 + **完整 4T（`16×8×16`）Yosys ASIC PPA 综合**；软件补齐 FlashAttn/RoPE/W4A8 全家桶；DV 完成 35 条指令万级 Seed L2（Line ≥95% / Toggle ≥90% / FSM 100%）+ `xsim` 关键模块四态回归 | **G3 签核**：双模态纯 C++ Verilator Bit-Exact；CA 误差 <15%；**Iter-2B PPA 复盘** |
+| **Iter-2A**<br>（**底座全流水化 → 视觉 YOLOv8s**，*`Phase 2A-0` 已在 Iter-1 v2.3 提前闭环*） | **Phase 2A-1：`mlp_64x192x192` 全流水基线；Phase 2A-2：YOLOv8s（INT8）** | **累计 ~22 条**<br>（先优底座 19 条，再+`IM2COL`/`RESIZE`/`COPY_L1`/`VEC_FMA` + `INT32→FP16`） | **两段式硬子闸门节奏（不带串行旧债叠新功能）**：<br>① **Phase 2A-1（底座全流水化 + 面积减负）**：`1.4 + 2.1b/c + 2.2` 联合先落地 `OPT-I2-01..05`（`TMA_LD/ST` 16-Outstanding、`PPU` 3 级 `1 cyc/row`、`IBUF_A` 双缓冲 SRAM 宏省 `~90 kGE` 消 `5.5×` 悬崖、`VEC` 流水化），**Stage 1 先由 `1.4` 对拍 Pipeline 图**；同步拉升 `vector_top` / `global_csu` / `core_frontend` 覆盖率；<br>② **Phase 2A-2（视觉叠加）**：补齐 `Im2Col/Resize/DWConv` 软硬全栈与 `OPT-I2-L1-XBG` 跨 BG 乒乓 | **Phase 2A-1 硬子闸门**：`mlp_64x192x192 < 6,500` 拍、`tma_top ltp <= 120`、`CA < 15%`；<br>**Phase 2A-2 视觉准出**：Bit-Exact + mAP 掉点 `<1%` + **MFU `≥55%`** + L1 冲突 `<5%` |
+| **Iter-2B**<br>（**两段式 LLM：0.5B 同构小模型先行 → 3B 切片与 4T PPA**） | **Phase 2B-1：`Qwen2.5-0.5B` 同构小模型（或 2L 微型 Qwen）；Phase 2B-2：`Qwen2.5-3B` 切片与整网 PV** | **Gen-1 全量 35 条**<br>（+W4A8、`M=1` 折叠、`ACC_RESCALE`、`VEC_PERM`、`KV_APPEND`、`V_MASK`） | **两段式降风险推进（`3.1` 拆为 `3.1a` 矩阵/W4A8 + `3.1b` 向量/FlashAttn）**：<br>① **Phase 2B-1（算术底座 + 0.5B 同构闭环）**：补齐 W4A8/FP16/BF16 RTL + 核心单算子（W4A8、RMSNorm、RoPE、SwiGLU）+ 在 **`Qwen2.5-0.5B` 同构小模型** 上分钟级打通 Verilator RTL Prefill + Multi-Step Decode 0-ULP；<br>② **Phase 2B-2（3B 放大 + G3 签核）**：补齐 FlashAttention-2、2K–8K 长上下文 KV-Cache、**完整 4T Yosys/OpenSTA PPA**、万级 Seed 覆盖率冲红线与 `Qwen2.5-3B` 真实权重验收 | **G3 签核**：`0.5B` + `3B` 切片纯 C++ Verilator 0-ULP、PV 36L PPL 掉点 `<0.3`、Line `≥95%` / Toggle `≥90%` / FSM `100%`、CA `<15%` |
 | **Iter-3A**<br>（KV260 时序收敛验收） | **YOLOv8s + Qwen2.5-3B 切片** | Gen-1 全量 35 条 | KV260（`PHYS_K0=4`，`16×4×16`）完成 Vivado **150–200 MHz 时序收敛**（WNS ≥ 0、CDC 零未约束路径）；同一 Test Bundle 实板双模态验收 | **G4 签核**：双模态实板零误差验收 + Gen-1 最终 PPA 闭环报告 |
 | **Iter-3B**<br>（Gen-2 20T 四核集群） | **10B LLM 切片（TP4）+ 4 路视觉（DP4）** | **激活 P3（`BARRIER` 等 4 条）** | `NPU Core` 零重构复制 4 核 + `Shared L2`（2–4 MB）+ 广播 NoC；编译器支持 TP4/DP4 切分；验证 4 核一致性与防慢核死锁 | **Gen-2 签核**：4 核线性扩展效率与 L2 广播命中率达标 |
 
@@ -198,7 +198,7 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 
 | 并行泳道 | WP 编号 | 负责 Agent | 核心交付物 | 精确前置依赖 |
 | :--- | :--- | :--- | :--- | :--- |
-| **芯片线** | **`WP-11`** | `2.1` 七模块 RTL | 先冻结 7 模块 P1 **MAS Pinlist**，再并行实现 P1（~14 条）RTL（含 `PHYS_K0` 参数） | `G1` 后 7 模块并行 |
+| **芯片线** | **`WP-11`** | `2.1a/2.1b/2.1c` 三并行 RTL | 先冻结 `p1_mas_pinlist.md`，再三并行实现 19 条 Iter-1 活性 P1 RTL（含 `PHYS_K0` 折叠与 3 级 `mac_pe`） | `G1` 后三并行 Worktree（**已完成**） |
 | **芯片线** | **`WP-12`** | `2.2` SoC 集成 | 单核 `npu_top.sv` 集成 + Verilator 构建（`PHYS_K0=8` 与 `PHYS_K0=2` 双配置）+ **时钟/复位树与 AXI 位宽转换/CDC** | 依赖 `WP-11` |
 | **芯片线** | **`WP-13`** | `2.3` FPGA 上板 | KV260（`PHYS_K0=2` @ 100 MHz）Vivado BD、**Linux 镜像 + `.xsa`/`.bit.bin` 打包** + Test Bundle 加载/超时/回读脚本 | **依赖 `WP-12` + `WP-16b` (`xsim` 冒烟) + `WP-17a` (`PV==Sim`)** |
 | **软件线** | **`WP-14`** | `3.1` 算子 + `3.2` 编译器 3 子 Agent | 4 个微内核模板（`GEMM/Bias/ReLU/Residual`）、静态小图编译、基础 L1 分配与 `.npub` 打包 | `G1` 后与芯片线完全并行（单向遵循 `TileSpec`） |
@@ -210,23 +210,21 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | **测试线** | **`WP-17b`** | `4.4` Sys & E2E QA | KV260 实板加载 Test Bundle，完成 **`LinuxUioBackend == PVBackend`**（含 UIO/CMA/IRQ/Cache 实测） | 依赖 `WP-13` + `WP-17a` → **过 G2-P1** |
 | **架构闭环** | **`WP-18`** | `1.4` PPA 守护者 | 按 `PHYS_K0=2` 与 `PHYS_K0=8` 双口径对齐 `CA Model` vs. RTL，出具 **Iter-1 差距复盘报告** | 依赖 `WP-17a` |
 
-#### Iter-2A & Iter-2B（G2-Sim → G3）：底座全流水化 → 视觉（YOLOv8s）→ LLM（Qwen2.5-3B）与 4T ASIC PPA
+#### Iter-2A & Iter-2B（G2-Sim → G3）：底座全流水化 → 视觉（YOLOv8s）→ LLM（0.5B 先行 → 3B 切片与 4T PPA）
 
-> **活文档计划动态调整说明（2026-12-19 Iter-1 PPA 复盘驱动）**：鉴于 Iter-1 实测暴露出四引擎串行 FSM 与 4T 全流水目标存在 `2.93×–3.84×` 缺口、且 `IBUF_A` 慢模式（`K_t>128` 显著变慢 `5.5×`）会直接卡死 YOLOv8s 卷积层，PM 经与用户对齐，**将原单段 `Iter-2A` 正式拆分为 `Phase 2A-0（边界拍板）→ Phase 2A-1（硬件底座全流水化 OPT-I2-01..05）→ Phase 2A-2（YOLOv8s 视觉功能叠加）`**，并强制 `1.4 PPA` 前移至 Stage 1 与 `2.1a/b/c` 联合对拍白盒 Pipeline 图后再编码！
+> **活文档计划动态调整说明（v2.4 PM 审计调偏）**：① 原 `Phase 2A-0`（5-API 契约与解耦底座）已在 **Iter-1 v2.3** 提前超额闭环（`op_contract.py` + 图级 DP + Multi-Tile 级联 + 3 类切片），正式核销；② `Iter-2A` 收敛为 **`Phase 2A-1`（硬件全流水化，设 `<6,500` 拍与 `tma_top ltp≤120` 硬子闸门）→ `Phase 2A-2`（YOLOv8s 视觉叠加）**；③ 原单段 `Iter-2B` 过于臃肿，正式拆为 **`Phase 2B-1`（W4A8/FP16 算术底座 + `Qwen2.5-0.5B` 同构小模型秒/分钟级 RTL 闭环，`3.1` 拆 `3.1a/3.1b`）→ `Phase 2B-2`（FlashAttention-2 + `Qwen2.5-3B` 真实权重切片/整网 PV + G3 覆盖率与 4T PPA）**。
 
-**表 3-5：`Iter-2A / Iter-2B`（底座全流水化 → YOLOv8s → Qwen2.5-3B）工作包分解表**
+**表 3-5：`Iter-2A / Iter-2B`（底座全流水化 → YOLOv8s → 0.5B 先行 → Qwen2.5-3B）工作包分解表**
 
 | 子代 / 阶段 | WP 编号 | 负责 Agent | 核心交付物与依赖 | 准出指标 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 2A-0** | **`WP-20`** | 用户 + PM + `1.3 / 3.1 / 3.2b` | **`DEC-I2-KRN-SCHED-BOUNDARY` 已拍板（类比 `GCC/ld ↔ libc` 两档策略池 + 5 项白盒 API + 6 维全局规划）**，本阶段执行代码薄封装落地，并冻结 Stage 1 视觉+流水化详设 | `OpContract / TacticPool` 薄封装就绪；Stage 1 白盒 Pipeline 经 `1.4` 对拍 + 红队 `PASS` |
-| **Phase 2A-1** *(底座流水化)* | **`WP-21-PIPE`** | `2.1b/c` + `2.2` + `1.4` + `4.1` | 联合攻克 **`OPT-I2-01..05`**：`TMA_LD/ST` 16-Outstanding 突发流水、`PPU` 3 级 `1 cyc/row` 真流水、`MXU IBUF_A` 2×1KB 双缓冲同步 SRAM 宏（消 `K_t>128` 悬崖并省 `~90 kGE`）、`VEC` 2 级流水；同步评估接入 `OpenSTA` 测真实主频/功耗 | `mlp_64x192x192` 实机 RTL 从 `21,032` 拍降至 **`< 6,500` 拍**；AXI 有效带宽 `≥ 20 GB/s`；0 回归 0 Latch；Yosys 面积净降 `~90 kGE` |
-| **Phase 2A-2** *(视觉叠加)* | **`WP-21a`** | `2.1a/b/c` 三并行 RTL | 在全流水底座上补齐 `IM2COL`、`RESIZE`、`COPY_L1`、`VEC_FMA`、`PPU INT32→FP16` 出站与 Per-Ch 非对称 ZP（累计 ~22 条） | P2 视觉指令集 RTL 冻结，Line 覆盖率 `≥90%` |
-| **Phase 2A-2** | **`WP-21b`** | `3.1` + `3.2a/b/c` | 补齐 Conv2D/DWConv/Resize 融合、`OPT-I2-L1-XBG` 跨 BG 乒乓消除 `BG1` 争用、视觉 INT8 PTQ/QAT 量化（可先接 `PVBackend` 并行推进） | YOLOv8s `.npub` 生成 + 静态门禁与最优性 QA 全绿 |
-| **Phase 2A-2** | **`WP-22`** | `4.1~4.4` + `1.4` PPA | 视觉 L1 UT + L2 随机回归 + L3 `SimBackend` YOLOv8s 整网（依赖 `WP-21a/21b`）+ **Iter-2A PPA 实测回填顶层总设** | Bit-Exact；Top-1/mAP 掉点 `<1%`；**MFU `≥55%`**；L1 冲突 `<5%` |
-| **Iter-2B** | **`WP-23a`** | `2.1a/b/c` 三并行 RTL | 补齐全量 35 条 P2 指令（W4A8、`M=1` 折叠、`FP16/BF16→FP32`、`ACC_RESCALE`、`VEC_QUANT`、`VEC_PERM`、`KV_APPEND`、`V_MASK`）+ 异常/中途软复位 | Gen-1 35 条 RTL 冻结 |
-| **Iter-2B** | **`WP-23b`** | `2.2` SoC & ASIC PPA | **完整 4T（`16×8×16`）Yosys + OpenSTA PPA 综合**（**依赖 `WP-23a` 完成**） | 分模块门数/SRAM/主频/功耗报告并回填顶层看板 |
-| **Iter-2B** | **`WP-24`** | `3.1` + `3.2` + `3.3` | 补齐 FlashAttn/RoPE/RMSNorm/SwiGLU/W4A8 全家桶、分组量化、动态 `seq_pos` 注入（先接 `PVBackend` 并行） | 3B Prefill + Multi-Step Decode `.npub` 全绿 |
-| **Iter-2B** | **`WP-25`** | `4.1~4.4` + `1.4` + 红队 | 万级 Seed L2 + `faxi` 零违规 + `xsim` 四态抽查 + 纯 C++ Verilator 双模态整网（依赖 `WP-23a/24`）+ PPA 复盘 | Line ≥95% / Toggle ≥90% / FSM 100%；CA 误差 `<15%`；**过 G3 闸门** |
+| **Phase 2A-0** *(已核销)* | **`WP-20`** | `1.3 / 3.1 / 3.2b / 3.2c / 4.3` | **已在 Iter-1 v2.3 提前闭环**：`op_contract.py` Contract v2 + 图级联合 DP + Multi-Tile 级联 + 多消费者 L1 共享 + 显式 `SyncAnchor` + 3 类复杂切片压测 | **已闭环（`5.1` 前置+终审双 `PASS`）** |
+| **Phase 2A-1** *(底座流水化)* | **`WP-21-PIPE`** | `2.1b/c` + `2.2` + `1.4` + `4.1` | 联合攻克 **`OPT-I2-01..05`**：`TMA_LD/ST` 16-Outstanding、`PPU` 3 级 `1 cyc/row`、`MXU IBUF_A` 2×1KB 双缓冲 SRAM 宏（消 `5.5×` 悬崖并省 `~90 kGE`）、`VEC` 2 级流水；同步评估 `OpenSTA` 并拉升 `vector_top / global_csu` 覆盖率 | **硬子闸门**：`mlp_64x192x192` RTL `< 6,500` 拍、`tma_top ltp ≤ 120`、AXI `≥ 20 GB/s`、面积净降 `~90 kGE`、0 回归 |
+| **Phase 2A-2** *(视觉叠加)* | **`WP-21a`** | `2.1a/b/c` 三并行 RTL | 在全流水底座上补齐 `IM2COL`、`RESIZE`、`COPY_L1`、`VEC_FMA`、`PPU INT32→FP16` 出站与 Per-Ch 非对称 ZP（累计 ~22 条） | P2 视觉指令集 RTL 冻结，Line 覆盖率 `≥92%` |
+| **Phase 2A-2** | **`WP-21b`** | `3.1` + `3.2a/b/c` | 补齐真实 `Conv2D / DWConv / Resize` 微核与融合、`OPT-I2-L1-XBG` 跨 BG 乒乓、视觉 INT8 PTQ/QAT；升级 `scripts/eval_kernel.py` 支持任意外部策略/子图切片 + `--write-cache`（`OPT-EVAL-AI-LOOP`） | YOLOv8s `.npub` 生成 + 静态门禁与最优性 QA 全绿 |
+| **Phase 2A-2** | **`WP-22`** | `4.1~4.4` + `1.4` PPA | 视觉 L1 UT + L2 随机回归 + L3 `SimBackend` YOLOv8s 整网 + **Iter-2A PPA 实测回填顶层总设** | Bit-Exact；mAP 掉点 `<1%`；**MFU `≥55%`**；L1 冲突 `<5%` |
+| **Phase 2B-1** *(0.5B LLM 底座)* | **`WP-23a`** | `2.1a/b/c` + `3.1a/3.1b` + `3.2` + `4.1~4.3` | 补齐 W4A8、`M=1` 折叠、FP16/BF16 MAC、`VEC_QUANT / REDUCE / SFU / PERM`；`3.1a`（W4A8/GEMV）与 `3.1b`（RMSNorm/RoPE/SwiGLU/Softmax）双席并行；在 **`Qwen2.5-0.5B` 同构小模型（或 2L 微型 Qwen）** 上先打通 Prefill + Decode RTL 0-ULP | `0.5B` 同构小模型 Verilator RTL Prefill + Multi-Step Decode **0-ULP 闭环**；CA 误差 `<15%` |
+| **Phase 2B-2** *(3B 放大 + G3)* | **`WP-23b / 24 / 25`** | `2.1a/b/c` + `2.2` + `3.1a/b` + `3.2` + `3.3` + `4.1~4.4` + `1.4` + `5.1` | 补齐 `ACC_RESCALE / KV_APPEND / V_MASK` 与 FlashAttention-2、2K–8K 长上下文动态 `seq_pos`、**完整 4T Yosys + OpenSTA PPA**、万级 Seed L2 + `xsim` 四态抽查 + **`Qwen2.5-3B` 真实权重（PV 36L 整网 PPL + Verilator 3B 切片）** | Line `≥95%` / Toggle `≥90%` / FSM `100%`；PPL 漂移 `<0.3`；CA `<15%`；**过 G3 闸门** |
 
 #### Iter-3A & Iter-3B（G3 → G4 / Gen-2）：KV260 量产级验收与 20T 四核集群 — 【双线并行】
 
@@ -551,6 +549,7 @@ xychart-beta
 | **`OPT-I2-03`** | 硬件性能 · **P1** | `2.1b TMA` + `1.4` | `TMA_ST` 逐行串行（`5 cyc/32B`，16 KB 需 `2,564` 拍）→ 16-beat 长突发流式写出 + 多在途 `BRESP`（耗时降 **`4×–5×`**） | **Iter-2A `Phase 2A-1`** | **待执行** |
 | **`OPT-I2-05`** | 硬件性能 · **P1** | `2.1c VEC` + `1.4` | `Vector ALU` 逐块 6 拍串行 → 2 级流水 `16 elems/cyc`（降 **`~5×`**，为 DWConv/Softmax 铺路） | **Iter-2A `Phase 2A-1`** | **待执行** |
 | **`OPT-I2-06` + `OPT-I2-L1-XBG`** | 编译器调度 · **P1** | `3.2b` + `4.3` | 配合 `OPT-I2-04` 消除 `K_t>128` 慢模式并探索 32B 对齐 `N_t`；在 `Aux` 轻量层将 `B_slot1` 映射至空闲 `BG3` 消除全流水态 `BG1` `8.32%` 同 BG 乒乓争用 | **Iter-2A `Phase 2A-2`** | **待执行** |
+| **`OPT-EVAL-AI-LOOP`** | 自动寻优闭环 · **P1** | `4.2` + `1.4` + `3.1` | 升级 `scripts/eval_kernel.py` 为通用 AI 迭代寻优底座：支持任意 `--tactic-module` 候选微核与 `.onnx` 子图切片、通过时 `--write-cache` 自动写回 `TacticCostCache`、失败吐出最小复现包 + 细粒度瓶颈信号 JSON（管道忙碌/L1 BG 冲突/DDR 读倍比），并挂接 Top-1 Verilator RTL 准入闸门，支撑类 OpenAI/AlphaEvolve 迭代逼近 Roofline 理论极限 | **Iter-2A `Phase 2A-2`** | **已立项** |
 | **`GAP-PPA-STA-PWR`** | 工具链盲区 · **P1** | `2.2` + `2.3` + `1.4` | 本地 Yosys 无标准单元库，当前缺真实主频 STA 与动态/静态功耗实测；拟在 `2.2` 评估引入开源 `OpenSTA` + 随 `G2-Board` 采集 Vivado 实测 STA/功耗 | **Iter-2A / 2B** | **跟踪中** |
 | **`G2-Board (WP-17b)`** | 实板门禁 · **异步** | `2.3` + `3.3` + `4.4` | 购入 **Kria KV260** 后在 x86 Vivado 出流（`PHYS_K0=2 @ 100 MHz`）并实板跑通 `run_kv260_smoke.sh` 与 `LinuxUioBackend == PVBackend` | **KV260 到货后并行核销** | **待硬件采购** |
 | **`P2-DOC-MINOR`** | 文档/Lint 微调 · **P2** | `1.2 / 4.2 / 2.1c` | ① `RT-P2-01`：`docs/chip_parameterized_spec.md:96` KV260 列补充 `KV260_ITER3A_K4 = 16`；② `verif/docs/4.2_kernel_qa_lld.md:293` 旁系 CA 均值引用与 `rtl/mxu/mxu_top.sv:202-203` 2 条 Verilator `-Wall UNUSEDSIGNAL`（`RT-P2-02` 已在 v2.3 彻底清零） | **Iter-2A 常规同步** | **非阻塞留痕（5.1 红队确认）** |
