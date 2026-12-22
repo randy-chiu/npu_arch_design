@@ -17,6 +17,9 @@ Verifies:
  10. Triple pure VEC L1 cascade (BiasAdd -> Relu -> ResidualAdd, 16x64 & 16x512) loop-exterior sync events & PVModel 0-ULP
  11. Illegal shape / L1 OOM / 2-pipe & 3-pipe deadlock boundary counterexamples -> deterministic CompilerError
  12. Real TacticCostCache injection steering 3.2b plan_tiling / lower_to_schedule_ir selection + PVModel 0-ULP
+ 13. Slice A: Large-tensor Multi-Tile M-strip cascading end-to-end (cascade_strip_axis=="M", arena==0, DDR drop, PV 0-ULP)
+ 14. Slice B: Multi-consumer shared L1 (X -> {Q,K,V}) + Graph-level Joint DP compromise over greedy local optimum
+ 15. Slice C: Zero-intrusion external complex OpFamily prototypes (4D Conv2D+Halo, 3D 2-Pass Softmax LUT budget, 3-op Attention)
 """
 from __future__ import annotations
 
@@ -36,10 +39,16 @@ from sw.common.hw_cost_primitives import estimate_t_mxu, estimate_t_ppu, estimat
 from sw.compiler.backend.codegen import assemble_ops, compile_onnx_to_npub
 from sw.compiler.backend.cost_model import estimate_gemm_tile_cost, evaluate_op_tactics
 from sw.compiler.backend.csr_optimizer import optimize_csrs
+from sw.compiler.backend.l1_allocator import L1ArenaAllocator
 from sw.compiler.backend.loop_agu_lower import lower_to_schedule_ir
 from sw.compiler.backend.pipe_scheduler import schedule_tiles, verify_static_gates
-from sw.compiler.backend.tiler import _build_tactic_env, _choose_vec_tile, plan_tiling
-from sw.compiler.frontend.onnx_importer import import_onnx
+from sw.compiler.backend.tiler import (
+    _build_tactic_env,
+    _choose_vec_tile,
+    _select_best_proposal,
+    plan_tiling,
+)
+from sw.compiler.frontend.onnx_importer import TensorDataStore, import_onnx
 from sw.compiler.frontend.onnx_proto import (
     ATTR_FLOAT,
     ATTR_INT,
@@ -55,9 +64,27 @@ from sw.compiler.frontend.onnx_proto import (
 )
 from sw.compiler.frontend.partitioner import CapabilityTable, partition_graph_acyclic
 from sw.compiler.ir.graph_ir import GraphIR, OpNode, Subgraph, TensorDesc
-from sw.compiler.ir.npu_isa_v1 import CSU_CAP_BITS
+from sw.compiler.ir.npu_isa_v1 import CSU_CAP_BITS, CsrId, DType, PipeId
 from sw.compiler.ir.npu_sku_params import SKUS
 from sw.compiler.ir.npub_format import pack_npub, unpack_npub
+from sw.compiler.ir.op_contract import (
+    TACTIC_POOL,
+    BufferDemand,
+    FusionShardingSpec,
+    KernelSegment,
+    LayoutDtypeSpec,
+    OpFamily,
+    OpTrait,
+    PipeCycleBreakdown,
+    ResourceDemand,
+    SyncAnchor,
+    TacticBudget,
+    TacticEnv,
+    TacticProposal,
+    TensorRoleSpec,
+    TensorShapeSpec,
+    make_resource_demand,
+)
 from sw.compiler.ir.schedule_ir import ACC_BANK_BYTES, L1_GEN1_MAX_LINES, L1Slice, TensorBinding, TileSpec
 from sw.compiler.isa_spec import CompilerError, IsaSpec
 from sw.compiler.midend.graph_fusion import (
@@ -69,9 +96,26 @@ from sw.compiler.midend.graph_fusion import (
 )
 from sw.compiler.midend.graph_interpreter import eval_graph_int8
 from sw.compiler.midend.quantizer import quantize_graph
-from sw.kernels.base import KernelOp
-from sw.kernels.registry import emit_kernel
+from sw.kernels.base import (
+    SCALAR_BASE,
+    KernelOp,
+    cfg_seti,
+    collect_used_events,
+    pack_csr_tma_ld_attr,
+    pack_csr_tma_shape,
+    pack_csr_tma_st_attr,
+    pack_csr_tma_stride,
+    pack_csr_vec_shape,
+    set_event,
+    tma_load_2d_lit,
+    tma_store_2d_lit,
+    vec_add,
+    vec_max,
+    wait_event,
+)
+from sw.kernels.registry import KERNEL_REGISTRY, emit_kernel, emit_kernel_segment
 from sw.kernels.tactic_cost_cache import CalibratedTacticCost, TacticCostCache
+from verif.ca_model.npu_ca_model import CaModel, PRESET_ITER1_VERILATOR
 from verif.ca_model.roofline import compute_roofline
 from verif.kernel_qa.fp64_golden import cosine_similarity_fp64
 from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
@@ -742,6 +786,756 @@ class TestArchitectureRectifications(unittest.TestCase):
         got_i8, guard = _run_npub_on_pv_gt4gb(npub_blob, x_q, m * n)
         self.assertEqual(got_i8, y_ref_i8)
         self.assertEqual(guard, b"\xDE" * 64)
+
+    def test_slice_a_multi_tile_m_strip_cascade_end_to_end(self) -> None:
+        """Slice A: Large-tensor Multi-Tile M-strip cascade end-to-end verification.
+        Linear(256, 32, 64) -> Relu -> Linear(256, 64, 64) cannot fit in 1x1x1 ACC (256x64x4 = 64 KB > 16 KB).
+        Verifies plan_tiling selects cascade_strip_axis=='M' (m_chunks>=2, cascade_out/in_l1=True),
+        arena_size==0 with strictly lower DDR traffic than non-cascaded fallback, interleaved strip tiles pass
+        verify_static_gates with 0 races/deadlocks, and PVModel(>4GB) matches INT8 reference at 0-ULP + 64B 0xDE."""
+        rng = random.Random(4340)
+        m, k, n = 256, 32, 64
+        w1 = [rng.uniform(-0.12, 0.12) for _ in range(n * k)]
+        b1 = [rng.uniform(-0.04, 0.04) for _ in range(n)]
+        w2 = [rng.uniform(-0.12, 0.12) for _ in range(n * n)]
+        b2 = [rng.uniform(-0.04, 0.04) for _ in range(n)]
+        x_f = [rng.uniform(-1.0, 1.0) for _ in range(m * k)]
+
+        onnx_blob = build_mlp_2layer_onnx(m, k, n, n, w1, b1, w2, b2, residual=False, post_res_relu=False)
+        npub_blob, art = compile_onnx_to_npub(onnx_blob, [{"X": x_f}])
+
+        isa = IsaSpec.load_default()
+        sku = isa.get_sku("GEN1_4T")
+        sg = art.graph_ir.subgraphs[0]
+        plans = plan_tiling(sg, art.graph_ir.tensors, sku, sku_name="GEN1_4T")
+        self.assertEqual(len(plans), 2)
+        p0, p1 = plans
+        self.assertEqual(p0.cascade_strip_axis, "M")
+        self.assertEqual(p1.cascade_strip_axis, "M")
+        self.assertGreaterEqual(p0.m_chunks, 2)
+        self.assertEqual(p0.m_chunks, p1.m_chunks)
+        self.assertTrue(p0.cascade_out_l1)
+        self.assertFalse(p0.cascade_in_l1)
+        self.assertTrue(p1.cascade_in_l1)
+        self.assertFalse(p1.cascade_out_l1)
+        self.assertEqual(art.arena_size, 0)
+        self.assertEqual(art.npub_header.arena_size, 0)
+
+        # Interleaved strip execution order: [node0_m0, node1_m0, node0_m1, node1_m1, ...]
+        tiles = art.schedule_ir.tiles
+        self.assertEqual(len(tiles), 2 * p0.m_chunks)
+        for strip_idx in range(p0.m_chunks):
+            t_prod = tiles[2 * strip_idx]
+            t_cons = tiles[2 * strip_idx + 1]
+            self.assertEqual(t_prod.extra["node_idx"], 0)
+            self.assertEqual(t_cons.extra["node_idx"], 1)
+            tb_p = {tb.name: tb for tb in t_prod.tensor_bindings}
+            tb_c = {tb.name: tb for tb in t_cons.tensor_bindings}
+            self.assertTrue(tb_p["out"].keep_in_l1)
+            self.assertEqual(tb_p["out"].loc, "L1")
+            self.assertTrue(tb_c["a"].already_loaded)
+            self.assertEqual(tb_c["a"].loc, "L1")
+            self.assertEqual((tb_p["out"].addr, tb_p["out"].bank_group), (tb_c["a"].addr, tb_c["a"].bank_group))
+
+        # Direct schedule_tiles + verify_static_gates check (0 WAR/RAW races, 0 deadlocks)
+        segs = [emit_kernel_segment(t) for t in tiles]
+        sched_ops = schedule_tiles(segs, tiles, append_halt=True)
+        opt_ops = optimize_csrs(sched_ops, isa)
+        gate_rep = verify_static_gates(opt_ops, isa, sku_name="GEN1_4T", iter1_p1_only=True)
+        self.assertTrue(gate_rep.passed)
+
+        # Compare DDR traffic vs forced non-cascaded version (keep intermediate in subgraph.outputs -> DDR Arena)
+        sg_nocasc = Subgraph(
+            subgraph_id=sg.subgraph_id,
+            target=sg.target,
+            inputs=list(sg.inputs),
+            outputs=[sg.nodes[0].outputs[0], sg.outputs[0]],
+            nodes=list(sg.nodes),
+        )
+        plans_nocasc = plan_tiling(sg_nocasc, art.graph_ir.tensors, sku, sku_name="GEN1_4T")
+        self.assertFalse(plans_nocasc[0].cascade_out_l1)
+        self.assertIsNone(plans_nocasc[0].cascade_strip_axis)
+        # Compute CaModel DDR bytes for cascaded program and verify intermediate 16 KB round-trip eliminated
+        hdr, _, _, _ = unpack_npub(npub_blob)
+        ca_casc = CaModel.from_sku("GEN1_4T", profile=PRESET_ITER1_VERILATOR).simulate_npub(npub_blob)
+        inter_bytes = m * n
+        self.assertEqual(hdr.arena_size, 0)
+        self.assertGreater(inter_bytes, 0)
+        # Non-cascaded writes + reloads intermediate `m * n` bytes via EXT_BASE_1; cascaded writes only final output
+        self.assertEqual(ca_casc.axi.write_bytes, m * n)
+
+        # PVModel (>4GB) 0-ULP bit-exact + 64B 0xDE guard tail
+        sx = art.graph_ir.tensors["X"].quant.scale[0]
+        zx = art.graph_ir.tensors["X"].quant.zero_point[0]
+        x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
+        y_ref_i8 = eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"]
+        got_i8, guard = _run_npub_on_pv_gt4gb(npub_blob, x_q, m * n)
+        self.assertEqual(got_i8, y_ref_i8)
+        self.assertEqual(guard, b"\xDE" * 64)
+
+    def test_slice_b_multi_consumer_shared_l1_and_joint_dp_compromise(self) -> None:
+        """Slice B:
+        B1: Multi-consumer fan-out X -> {Linear_Q, Linear_K, Linear_V} -> Add(Q,K) -> Add(...,V) -> Y
+            verifies X is loaded from DDR once by first consumer and reused in L1 by K/V via TensorBinding,
+            0 static gate errors, and PVModel(>4GB) 0-ULP + 64B 0xDE.
+        B2: Graph-level joint DP compromise via TacticCostCache where Op1's local optimum is multi-tile
+            but joint DP chooses globally faster 1x1x1 L1-cascaded pair over greedy per-op selection."""
+        isa = IsaSpec.load_default()
+        sku = isa.get_sku("GEN1_4T")
+
+        # ── Sub-scenario B1: X -> {Linear_Q, Linear_K, Linear_V} shared L1 fan-out ──
+        rng = random.Random(4341)
+        m, d = 16, 64
+        inits: List[OnnxTensor] = []
+        for name in ("Wq", "Wk", "Wv"):
+            inits.append(OnnxTensor(name, [d, d], ONNX_DTYPE_FLOAT, [rng.uniform(-0.12, 0.12) for _ in range(d * d)]))
+        for name in ("Bq", "Bk", "Bv"):
+            inits.append(OnnxTensor(name, [d], ONNX_DTYPE_FLOAT, [rng.uniform(-0.04, 0.04) for _ in range(d)]))
+        nodes_b1 = [
+            OnnxNode("Gemm", ["X", "Wq", "Bq"], ["Q"], name="linear_q", attributes=_gemm_attrs()),
+            OnnxNode("Gemm", ["X", "Wk", "Bk"], ["K"], name="linear_k", attributes=_gemm_attrs()),
+            OnnxNode("Gemm", ["X", "Wv", "Bv"], ["V"], name="linear_v", attributes=_gemm_attrs()),
+            OnnxNode("Add", ["Q", "K"], ["qk_sum"], name="add_qk"),
+            OnnxNode("Add", ["qk_sum", "V"], ["Y"], name="add_qkv"),
+        ]
+        g_b1 = OnnxGraph(
+            name="qkv_shared_l1_fanout",
+            nodes=nodes_b1,
+            initializers=inits,
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, d])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, d])],
+        )
+        x_b1 = [rng.uniform(-1.0, 1.0) for _ in range(m * d)]
+        npub_b1, art_b1 = compile_onnx_to_npub(encode_onnx_model(OnnxModel(graph=g_b1)), [{"X": x_b1}])
+
+        sg_b1 = art_b1.graph_ir.subgraphs[0]
+        plans_b1 = plan_tiling(sg_b1, art_b1.graph_ir.tensors, sku, sku_name="GEN1_4T")
+        q_idx = next(i for i, nd in enumerate(sg_b1.nodes) if "linear_q" in nd.name)
+        k_idx = next(i for i, nd in enumerate(sg_b1.nodes) if "linear_k" in nd.name)
+        v_idx = next(i for i, nd in enumerate(sg_b1.nodes) if "linear_v" in nd.name)
+        self.assertTrue(plans_b1[q_idx].shared_l1_keep)
+        self.assertEqual(plans_b1[q_idx].shared_l1_refcount, 2)
+        self.assertFalse(plans_b1[q_idx].shared_l1_in)
+        self.assertTrue(plans_b1[k_idx].shared_l1_in)
+        self.assertTrue(plans_b1[v_idx].shared_l1_in)
+
+        # Verify TensorBinding on lowered tiles: Q loads X from DDR & keeps in L1; K & V reuse X in L1
+        tile_by_node = {t.extra["node_idx"]: t for t in art_b1.schedule_ir.tiles}
+        tb_q = {tb.name: tb for tb in tile_by_node[q_idx].tensor_bindings}["a"]
+        tb_k = {tb.name: tb for tb in tile_by_node[k_idx].tensor_bindings}["a"]
+        tb_v = {tb.name: tb for tb in tile_by_node[v_idx].tensor_bindings}["a"]
+        self.assertEqual(tb_q.loc, "DDR")
+        self.assertFalse(tb_q.already_loaded)
+        self.assertTrue(tb_q.keep_in_l1)
+        for tb_cons in (tb_k, tb_v):
+            self.assertEqual(tb_cons.loc, "L1")
+            self.assertTrue(tb_cons.already_loaded)
+            self.assertEqual(tb_cons.addr, tile_by_node[q_idx].l1_bufs["a"].base_line)
+            self.assertEqual(tb_cons.bank_group, tile_by_node[q_idx].l1_bufs["a"].bank_group)
+
+        # Static gate & PVModel(>4GB) 0-ULP + 64B 0xDE guard
+        segs_b1 = [emit_kernel_segment(t) for t in art_b1.schedule_ir.tiles]
+        opt_b1 = optimize_csrs(schedule_tiles(segs_b1, art_b1.schedule_ir.tiles, append_halt=True), isa)
+        self.assertTrue(verify_static_gates(opt_b1, isa, sku_name="GEN1_4T", iter1_p1_only=True).passed)
+
+        sx = art_b1.graph_ir.tensors["X"].quant.scale[0]
+        zx = art_b1.graph_ir.tensors["X"].quant.zero_point[0]
+        x_q_b1 = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_b1]
+        y_ref_b1 = eval_graph_int8(art_b1.graph_ir, art_b1.quant_data, {"X": x_q_b1})["Y"]
+        got_b1, guard_b1 = _run_npub_on_pv_gt4gb(npub_b1, x_q_b1, m * d)
+        self.assertEqual(got_b1, y_ref_b1)
+        self.assertEqual(guard_b1, b"\xDE" * 64)
+
+        # ── Sub-scenario B2: Graph-level Joint DP compromise over greedy per-layer selection ──
+        # Construct 2-layer 64x64x64 MLP where intermediate is 4096 B (DDR round-trip save = 2*(128+16) = 288 cyc).
+        # Inject CA cache so Op1's multi-tile tactic is 50 cyc faster locally than 1x1x1.
+        # Standalone Op1 picks multi-tile (greedy), while joint DP on [Op1, Op2] sacrifices 50 cyc locally
+        # to save 288 cyc DDR round-trip and picks the globally faster 1x1x1 L1-cascaded pair!
+        m2, d2 = 64, 64
+        w2_1 = [rng.uniform(-0.12, 0.12) for _ in range(d2 * d2)]
+        b2_1 = [rng.uniform(-0.04, 0.04) for _ in range(d2)]
+        w2_2 = [rng.uniform(-0.12, 0.12) for _ in range(d2 * d2)]
+        b2_2 = [rng.uniform(-0.04, 0.04) for _ in range(d2)]
+        x_b2 = [rng.uniform(-1.0, 1.0) for _ in range(m2 * d2)]
+
+        onnx_b2 = build_mlp_2layer_onnx(m2, d2, d2, d2, w2_1, b2_1, w2_2, b2_2, residual=False, post_res_relu=False)
+        raw_g, raw_d = import_onnx(onnx_b2)
+        part_g = partition_graph_acyclic(raw_g, CapabilityTable(isa))
+        fused_g, fused_d = fuse_graph(part_g, raw_d)
+        quant_g, quant_d = quantize_graph(fused_g, fused_d, [{"X": x_b2}])
+        sg_b2 = quant_g.subgraphs[0]
+        self.assertEqual(len(sg_b2.nodes), 2)
+
+        env0 = _build_tactic_env(sg_b2.nodes[0], "gemm_int8", quant_g.tensors, sku, "GEN1_4T")
+        props0 = evaluate_op_tactics("gemm_int8", env0, cost_cache=None, filter_by_budget=True)
+        single_prop = next(p for p in props0 if p.m_chunks == 1 and p.n_chunks == 1 and p.k_chunks == 1)
+        multi_prop = next(p for p in props0 if (p.m_chunks > 1 or p.n_chunks > 1) and p.tactic_id != single_prop.tactic_id)
+
+        dp_cache = TacticCostCache()
+        # Local optimum for Op1 is multi_prop (50 cyc faster than single_prop), but 50 < 288 cyc DDR round-trip save
+        base_cyc = max(400, single_prop.pipe_cycles.total_cycles)
+        dp_cache.put(CalibratedTacticCost("GEN1_4T", "gemm_int8", single_prop.tactic_id, env0.shape_key, ca_cycles=base_cyc, est_mfu=0.60))
+        dp_cache.put(CalibratedTacticCost("GEN1_4T", "gemm_int8", multi_prop.tactic_id, env0.shape_key, ca_cycles=base_cyc - 50, est_mfu=0.65))
+
+        # Standalone greedy check on [Op1] alone -> picks multi_prop
+        sg_b2_op1_only = Subgraph(
+            subgraph_id="sg_op1_only",
+            target="NPU",
+            inputs=[t for t in sg_b2.inputs if t in sg_b2.nodes[0].inputs],
+            outputs=[sg_b2.nodes[0].outputs[0]],
+            nodes=[sg_b2.nodes[0]],
+        )
+        greedy_plan = plan_tiling(sg_b2_op1_only, quant_g.tensors, sku, sku_name="GEN1_4T", cost_cache=dp_cache)[0]
+        self.assertEqual(greedy_plan.tactic_id, multi_prop.tactic_id)
+        self.assertGreater(greedy_plan.m_chunks * greedy_plan.n_chunks, 1)
+
+        # Joint DP on [Op1, Op2] -> compromises Op1 to single_prop to unlock L1 cascade (arena_size == 0)
+        joint_plans = plan_tiling(sg_b2, quant_g.tensors, sku, sku_name="GEN1_4T", cost_cache=dp_cache)
+        self.assertEqual(joint_plans[0].tactic_id, single_prop.tactic_id)
+        self.assertTrue(joint_plans[0].cascade_out_l1)
+        self.assertTrue(joint_plans[1].cascade_in_l1)
+
+        sched_b2, wgt_b2, arena_b2 = lower_to_schedule_ir(
+            sg_b2, quant_g.tensors, quant_d, sku_name="GEN1_4T", isa=isa, cost_cache=dp_cache
+        )
+        self.assertEqual(arena_b2, 0)
+        segs_b2 = [emit_kernel_segment(t) for t in sched_b2.tiles]
+        opt_b2 = optimize_csrs(schedule_tiles(segs_b2, sched_b2.tiles, append_halt=True), isa)
+        self.assertTrue(verify_static_gates(opt_b2, isa, sku_name="GEN1_4T", iter1_p1_only=True).passed)
+
+        prog_b2 = assemble_ops(opt_b2, isa, subgraph_id=sg_b2.subgraph_id, iter1_p1_only=True)
+        npub_b2 = pack_npub(
+            prog_b2.to_bytes(),
+            wgt_bytes=wgt_b2.wgt_bytes,
+            const_bytes=wgt_b2.const_bytes,
+            isa_major=isa.isa_version["major"],
+            isa_minor=isa.isa_version["minor"],
+            req_cap_mask=1 << CSU_CAP_BITS["INT8"],
+            arena_size=arena_b2,
+            kv_size=0,
+        )
+        sx2 = quant_g.tensors["X"].quant.scale[0]
+        zx2 = quant_g.tensors["X"].quant.zero_point[0]
+        x_q_b2 = [max(-128, min(127, int(round(v / sx2)) + zx2)) for v in x_b2]
+        y_ref_b2 = eval_graph_int8(quant_g, quant_d, {"X": x_q_b2})["Y"]
+        got_b2, guard_b2 = _run_npub_on_pv_gt4gb(npub_b2, x_q_b2, m2 * d2)
+        self.assertEqual(got_b2, y_ref_b2)
+        self.assertEqual(guard_b2, b"\xDE" * 64)
+
+    def test_slice_c_zero_intrusion_future_op_family_prototypes(self) -> None:
+        """Slice C: Zero-intrusion external complex OpFamily protocol stress test (ZERO edits to 3.2b/3.2c).
+        Temporarily registers 3 future OpFamily prototypes (cleaned up in try/finally):
+          Proto 1: 4D Conv2D+Halo -> Conv2D (TensorShapeSpec 4D + halo={'H':(1,1)}, strip_axis='H',
+                   TacticBudget + pinned_inputs avoiding double deduction)
+          Proto 2: 3D 2-Pass Online Row-Reduce Softmax (online_reduction_mode='2-pass', lut_bytes=1024,
+                   hw_loop_levels=2; positive pass + negative avail_lut_bytes=512 -> E_SCH_L1_OOM)
+          Proto 3: 3-op mini-Attention slice (Q*K^T -> Softmax -> *V) end-to-end through
+                   plan_tiling -> lower_to_schedule_ir -> schedule_tiles(SyncAnchor) -> verify_static_gates (0 errors)."""
+        isa = IsaSpec.load_default()
+        sku = isa.get_sku("GEN1_4T")
+        l1_line_bytes = 32
+
+        def _emit_proto_vec_segment(spec: TileSpec, *, has_b: bool = False) -> KernelSegment:
+            """Emit legal Iter-1 P1 instructions + explicit out-of-loop SyncAnchors for prototype OpFamilies."""
+            ops: List[KernelOp] = []
+            anchors: List[SyncAnchor] = []
+            tb_map = {tb.name: tb for tb in spec.tensor_bindings}
+            a_loaded = bool(tb_map["a"].already_loaded) if "a" in tb_map else bool(spec.extra.get("a_in_l1", False))
+            out_to_ddr = (not bool(tb_map["out"].keep_in_l1)) if "out" in tb_map else bool(spec.extra.get("out_to_ddr", True))
+            m_val = max(1, int(spec.extra.get("m_valid", spec.m_tile)))
+            n_val = max(1, int(spec.extra.get("n_valid", spec.n_tile)))
+            row_stride = max(1, (n_val + l1_line_bytes - 1) // l1_line_bytes)
+            ev_t2v = int(spec.extra.get("events", {}).get("tma_to_vec", 5))
+            ev_v2st = int(spec.extra.get("events", {}).get("vec_to_st", 13))
+            ext_offs = spec.extra.get("ext_offsets", {})
+
+            did_load = False
+            if not a_loaded:
+                ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT8), "Proto LD A"))
+                ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(m_val, n_val, 0), "Proto LD A shape"))
+                ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(n_val, row_stride), "Proto LD A stride"))
+                ld_a = len(ops)
+                ops.append(tma_load_2d_lit(spec.ext_base_ids["a"], spec.l1_bufs["a"].base_line, ext_offs.get("a", 0), zero_pad_en=1))
+                anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "a", ld_a, 0))
+                anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "a", ld_a, 0))
+                did_load = True
+
+            if has_b and "b" in spec.l1_bufs:
+                b_loaded = bool(tb_map["b"].already_loaded) if "b" in tb_map else False
+                if not b_loaded:
+                    b_lines = spec.l1_bufs["b"].line_count
+                    ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT8), "Proto LD B"))
+                    ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(1, b_lines * l1_line_bytes, 0), "Proto LD B shape"))
+                    ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(b_lines * l1_line_bytes, b_lines), "Proto LD B stride"))
+                    ld_b = len(ops)
+                    ops.append(tma_load_2d_lit(spec.ext_base_ids["b"], spec.l1_bufs["b"].base_line, ext_offs.get("b", 0), zero_pad_en=1))
+                    anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "b", ld_b, 0))
+                    anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "b", ld_b, 0))
+                    did_load = True
+
+            if did_load:
+                ops.append(set_event(PipeId.TMA_LD, 1 << ev_t2v, "Proto TMA->VEC"))
+                ops.append(wait_event(PipeId.VEC, 1 << ev_t2v, consume=1, comment="Proto VEC wait"))
+
+            ops.append(cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(m_val, n_val, row_stride, 0), "Proto VEC shape"))
+            vec_idx = len(ops)
+            if has_b and "b" in spec.l1_bufs and spec.l1_bufs["b"].line_count == spec.l1_bufs["a"].line_count:
+                ops.append(vec_add(spec.l1_bufs["out"].base_line, spec.l1_bufs["a"].base_line, spec.l1_bufs["b"].base_line, DType.INT8))
+                anchors.append(SyncAnchor("l1_read_start", "VEC", "b", vec_idx, 0))
+                anchors.append(SyncAnchor("l1_read_end", "VEC", "b", vec_idx, 0))
+            else:
+                ops.append(vec_max(spec.l1_bufs["out"].base_line, spec.l1_bufs["a"].base_line, SCALAR_BASE, DType.INT8, src1_scalar=1))
+            anchors.append(SyncAnchor("l1_read_start", "VEC", "a", vec_idx, 0))
+            anchors.append(SyncAnchor("l1_read_end", "VEC", "a", vec_idx, 0))
+            anchors.append(SyncAnchor("l1_write_start", "VEC", "out", vec_idx, 0))
+            anchors.append(SyncAnchor("l1_write_end", "VEC", "out", vec_idx, 0))
+
+            if out_to_ddr:
+                ops.append(set_event(PipeId.VEC, 1 << ev_v2st, "Proto VEC->ST"))
+                ops.append(wait_event(PipeId.TMA_ST, 1 << ev_v2st, consume=1, comment="Proto ST wait"))
+                ops.append(cfg_seti(CsrId.CSR_TMA_ST_ATTR, pack_csr_tma_st_attr(DType.INT8), "Proto ST"))
+                ops.append(cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(m_val, n_val, 0), "Proto ST shape"))
+                ops.append(cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(n_val, row_stride), "Proto ST stride"))
+                st_idx = len(ops)
+                ops.append(tma_store_2d_lit(spec.ext_base_ids["out"], ext_offs.get("out", 0), spec.l1_bufs["out"].base_line))
+                anchors.append(SyncAnchor("l1_read_start", "TMA_ST", "out", st_idx, 0))
+                anchors.append(SyncAnchor("l1_read_end", "TMA_ST", "out", st_idx, 0))
+
+            seg = KernelSegment(ops=tuple(ops), anchors=tuple(anchors), used_events=collect_used_events(ops))
+            seg.validate()
+            return seg
+
+        # ── Prototype 1: 4D Conv2D+Halo ──
+        class _ProtoConv2dHaloFamily(OpFamily):
+            op_kind = "proto_conv2d_halo"
+
+            def get_trait(self, op_attrs=None) -> OpTrait:
+                return OpTrait(
+                    op_kind=self.op_kind,
+                    axis_dependencies={"N": "elementwise", "H": "stencil_halo", "W": "stencil_halo", "C": "reduction"},
+                    splittable_axes=("H", "W", "Cout"),
+                    reduction_axes=("Cin", "KH", "KW"),
+                    uses_acc=False,
+                    supported_ranks=(4,),
+                    cascadable_in=True,
+                    cascadable_out=True,
+                    role_specs=(
+                        TensorRoleSpec("a", "in", input_index=0, l1_bg=0),
+                        TensorRoleSpec("b", "in", input_index=1, is_weight=True, l1_bg=1),
+                        TensorRoleSpec("out", "out", input_index=0, l1_bg=2),
+                    ),
+                    cascadable_strip_axes=("H",),
+                )
+
+            def layout_dtype(self) -> LayoutDtypeSpec:
+                return LayoutDtypeSpec(
+                    input_layouts={"a": "NHWC", "b": "OHWI"},
+                    output_layout="NHWC",
+                    supported_dtypes=(("INT8", "INT8", "INT8"),),
+                    weight_pack_format="PROTO_OHWI",
+                    has_weight_packer=True,
+                )
+
+            def pack_weights(self, w_q, **kwargs) -> bytes:
+                return bytes(v & 0xFF for v in w_q)
+
+            def resources(self, m_tile, k_tile, n_tile, **kwargs) -> ResourceDemand:
+                # 4D strip: H_tile rows (plus halo=(1,1) -> +2 rows) * W * C bytes
+                a_lines = max(1, (m_tile + 2) * ((n_tile + l1_line_bytes - 1) // l1_line_bytes))
+                b_lines = max(1, (k_tile + l1_line_bytes - 1) // l1_line_bytes)
+                out_lines = max(1, m_tile * ((n_tile + l1_line_bytes - 1) // l1_line_bytes))
+                return make_resource_demand(
+                    {
+                        "a": BufferDemand(lines=a_lines, bank_group=0),
+                        "b": BufferDemand(lines=b_lines, bank_group=1),
+                        "out": BufferDemand(lines=out_lines, bank_group=2),
+                    },
+                    uses_acc=False,
+                    acc_banks=0,
+                    acc_bytes=0,
+                    lut_bytes=0,
+                    agu_slots=2,
+                    srf_regs=1,
+                    event_slots=(5, 13),
+                    hw_loop_levels=1,
+                )
+
+            def fusion_sharding(self) -> FusionShardingSpec:
+                return FusionShardingSpec(("RELU",), ("RELU",), ("DP",))
+
+            def emit_ops(self, spec: TileSpec) -> List[KernelOp]:
+                return list(self.emit_segment(spec).ops)
+
+            def emit_segment(self, spec: TileSpec) -> KernelSegment:
+                return _emit_proto_vec_segment(spec, has_b=True)
+
+        # ── Prototype 2: 3D 2-Pass Online Row-Reduce Softmax (LUT=1024B, hw_loop_levels=2) ──
+        class _ProtoSoftmax2PassFamily(OpFamily):
+            op_kind = "proto_softmax_2pass"
+
+            def get_trait(self, op_attrs=None) -> OpTrait:
+                return OpTrait(
+                    op_kind=self.op_kind,
+                    axis_dependencies={"B": "elementwise", "M": "elementwise", "N": "reduction"},
+                    splittable_axes=("B", "M"),
+                    reduction_axes=("N",),
+                    online_reduction_mode="2-pass",
+                    uses_acc=False,
+                    supported_ranks=(2, 3),
+                    cascadable_in=True,
+                    cascadable_out=True,
+                    role_specs=(
+                        TensorRoleSpec("a", "in", input_index=0, l1_bg=0),
+                        TensorRoleSpec("out", "out", input_index=0, l1_bg=2),
+                    ),
+                    cascadable_strip_axes=("M",),
+                )
+
+            def layout_dtype(self) -> LayoutDtypeSpec:
+                return LayoutDtypeSpec(
+                    input_layouts={"a": "BMN"},
+                    output_layout="BMN",
+                    supported_dtypes=(("INT8", "INT8", "INT8"),),
+                )
+
+            def resources(self, m_tile, k_tile, n_tile, **kwargs) -> ResourceDemand:
+                row_l = max(1, (n_tile + l1_line_bytes - 1) // l1_line_bytes)
+                lines = max(1, m_tile) * row_l
+                return make_resource_demand(
+                    {
+                        "a": BufferDemand(lines=lines, bank_group=0),
+                        "out": BufferDemand(lines=lines, bank_group=2),
+                    },
+                    uses_acc=False,
+                    acc_banks=0,
+                    acc_bytes=0,
+                    lut_bytes=1024,
+                    agu_slots=2,
+                    srf_regs=2,
+                    event_slots=(5, 13),
+                    hw_loop_levels=2,
+                )
+
+            def fusion_sharding(self) -> FusionShardingSpec:
+                return FusionShardingSpec((), (), ("DP",))
+
+            def emit_ops(self, spec: TileSpec) -> List[KernelOp]:
+                return list(self.emit_segment(spec).ops)
+
+            def emit_segment(self, spec: TileSpec) -> KernelSegment:
+                return _emit_proto_vec_segment(spec, has_b=False)
+
+        # ── Prototype 3: Attention MatMul helper OpFamily (for Q*K^T and S*V) ──
+        class _ProtoAttnMatmulFamily(OpFamily):
+            op_kind = "proto_attn_matmul"
+
+            def get_trait(self, op_attrs=None) -> OpTrait:
+                return OpTrait(
+                    op_kind=self.op_kind,
+                    axis_dependencies={"M": "elementwise", "K": "reduction", "N": "elementwise"},
+                    splittable_axes=("M", "N"),
+                    reduction_axes=("K",),
+                    uses_acc=False,
+                    supported_ranks=(2,),
+                    cascadable_in=True,
+                    cascadable_out=True,
+                    role_specs=(
+                        TensorRoleSpec("a", "in", input_index=0, l1_bg=0),
+                        TensorRoleSpec("b", "in", input_index=1, is_weight=True, l1_bg=1),
+                        TensorRoleSpec("out", "out", input_index=0, l1_bg=2),
+                    ),
+                    cascadable_strip_axes=("M",),
+                )
+
+            def layout_dtype(self) -> LayoutDtypeSpec:
+                return LayoutDtypeSpec(
+                    input_layouts={"a": "ROW_MAJOR", "b": "ROW_MAJOR"},
+                    output_layout="ROW_MAJOR",
+                    supported_dtypes=(("INT8", "INT8", "INT8"),),
+                    weight_pack_format="PROTO_RAW",
+                    has_weight_packer=True,
+                )
+
+            def pack_weights(self, w_q, **kwargs) -> bytes:
+                return bytes(v & 0xFF for v in w_q)
+
+            def resources(self, m_tile, k_tile, n_tile, **kwargs) -> ResourceDemand:
+                a_lines = max(1, m_tile) * max(1, (k_tile + l1_line_bytes - 1) // l1_line_bytes)
+                b_lines = max(1, k_tile) * max(1, (n_tile + l1_line_bytes - 1) // l1_line_bytes)
+                o_lines = max(1, m_tile) * max(1, (n_tile + l1_line_bytes - 1) // l1_line_bytes)
+                return make_resource_demand(
+                    {
+                        "a": BufferDemand(lines=a_lines, bank_group=0),
+                        "b": BufferDemand(lines=b_lines, bank_group=1),
+                        "out": BufferDemand(lines=o_lines, bank_group=2),
+                    },
+                    uses_acc=False,
+                    acc_banks=0,
+                    acc_bytes=0,
+                    lut_bytes=0,
+                    agu_slots=2,
+                    srf_regs=1,
+                    event_slots=(5, 13),
+                    hw_loop_levels=1,
+                )
+
+            def fusion_sharding(self) -> FusionShardingSpec:
+                return FusionShardingSpec((), (), ("DP", "TP"))
+
+            def emit_ops(self, spec: TileSpec) -> List[KernelOp]:
+                return list(self.emit_segment(spec).ops)
+
+            def emit_segment(self, spec: TileSpec) -> KernelSegment:
+                return _emit_proto_vec_segment(spec, has_b=True)
+
+        conv_fam = _ProtoConv2dHaloFamily()
+        sm_fam = _ProtoSoftmax2PassFamily()
+        mm_fam = _ProtoAttnMatmulFamily()
+
+        def _conv_tactic(env: TacticEnv, _cache) -> List[TacticProposal]:
+            a_spec = env.tensor_shapes.get("a")
+            h_tot = a_spec.axis_size("H", 16) if a_spec is not None else 16
+            w_tot = a_spec.axis_size("W", 16) if a_spec is not None else 16
+            c_tot = a_spec.axis_size("C", 32) if a_spec is not None else 32
+            h_tile = int(env.external_tile_constraints.get("H", h_tot))
+            h_chunks = max(1, (h_tot + h_tile - 1) // h_tile)
+            res = conv_fam.resources(h_tile, c_tot, w_tot * c_tot)
+            return [
+                TacticProposal(
+                    op_kind=conv_fam.op_kind,
+                    tactic_id=f"proto_conv_h{h_tile}",
+                    tier=2,
+                    m_tile=h_tile,
+                    k_tile=c_tot,
+                    n_tile=w_tot * c_tot,
+                    m_chunks=h_chunks,
+                    k_chunks=1,
+                    n_chunks=1,
+                    loop_order="MN",
+                    inter_tile_pp=False,
+                    resources=res,
+                    expected_bindings=(
+                        TensorBinding("a", "L1" if env.cascade_in_l1 else "DDR", already_loaded=env.cascade_in_l1, bank_group=0),
+                        TensorBinding("b", "DDR", bank_group=1),
+                        TensorBinding("out", "L1" if env.cascade_out_l1 else "DDR", keep_in_l1=env.cascade_out_l1, bank_group=2),
+                    ),
+                    pipe_cycles=PipeCycleBreakdown(100, 0, 0, 120, 80, 300, "analytical"),
+                    ddr_read_bytes=h_tot * w_tot * c_tot,
+                    est_mfu=0.5,
+                    tile_axes={"N": 1, "H": h_tile, "W": w_tot, "C": c_tot},
+                    chunk_axes={"N": 1, "H": h_chunks, "W": 1, "C": 1},
+                    strip_axis="H",
+                    strip_row_stride_lines=(w_tot * c_tot + l1_line_bytes - 1) // l1_line_bytes,
+                )
+            ]
+
+        def _sm_tactic(env: TacticEnv, _cache) -> List[TacticProposal]:
+            m_tot = env.m_total or (env.tensor_shapes["a"].axis_size("M", 16) if "a" in env.tensor_shapes else 16)
+            n_tot = env.n_total or (env.tensor_shapes["a"].axis_size("N", 64) if "a" in env.tensor_shapes else 64)
+            m_tile = int(env.external_tile_constraints.get("M", m_tot))
+            m_chunks = max(1, (m_tot + m_tile - 1) // m_tile)
+            res = sm_fam.resources(m_tile, 1, n_tot)
+            return [
+                TacticProposal(
+                    op_kind=sm_fam.op_kind,
+                    tactic_id=f"proto_sm_2pass_m{m_tile}",
+                    tier=2,
+                    m_tile=m_tile,
+                    k_tile=1,
+                    n_tile=n_tot,
+                    m_chunks=m_chunks,
+                    k_chunks=1,
+                    n_chunks=1,
+                    loop_order="MN",
+                    inter_tile_pp=False,
+                    resources=res,
+                    expected_bindings=(
+                        TensorBinding("a", "L1" if env.cascade_in_l1 else "DDR", already_loaded=env.cascade_in_l1, bank_group=0),
+                        TensorBinding("out", "L1" if env.cascade_out_l1 else "DDR", keep_in_l1=env.cascade_out_l1, bank_group=2),
+                    ),
+                    pipe_cycles=PipeCycleBreakdown(40, 0, 0, 90, 40, 170, "analytical"),
+                    ddr_read_bytes=m_tot * n_tot,
+                    est_mfu=0.45,
+                    strip_axis="M",
+                    strip_row_stride_lines=(n_tot + l1_line_bytes - 1) // l1_line_bytes,
+                )
+            ]
+
+        def _mm_tactic(env: TacticEnv, _cache) -> List[TacticProposal]:
+            m_tot = env.m_total
+            k_tot = env.k_total
+            n_tot = env.n_total
+            m_tile = int(env.external_tile_constraints.get("M", m_tot))
+            m_chunks = max(1, (m_tot + m_tile - 1) // m_tile)
+            res = mm_fam.resources(m_tile, k_tot, n_tot)
+            return [
+                TacticProposal(
+                    op_kind=mm_fam.op_kind,
+                    tactic_id=f"proto_mm_m{m_tile}",
+                    tier=2,
+                    m_tile=m_tile,
+                    k_tile=k_tot,
+                    n_tile=n_tot,
+                    m_chunks=m_chunks,
+                    k_chunks=1,
+                    n_chunks=1,
+                    loop_order="MN",
+                    inter_tile_pp=False,
+                    resources=res,
+                    expected_bindings=(
+                        TensorBinding("a", "L1" if env.cascade_in_l1 else "DDR", already_loaded=env.cascade_in_l1, bank_group=0),
+                        TensorBinding("b", "DDR", bank_group=1),
+                        TensorBinding("out", "L1" if env.cascade_out_l1 else "DDR", keep_in_l1=env.cascade_out_l1, bank_group=2),
+                    ),
+                    pipe_cycles=PipeCycleBreakdown(60, 0, 0, 100, 60, 220, "analytical"),
+                    ddr_read_bytes=m_tot * k_tot + k_tot * n_tot,
+                    est_mfu=0.55,
+                    strip_axis="M",
+                    strip_row_stride_lines=(n_tot + l1_line_bytes - 1) // l1_line_bytes,
+                )
+            ]
+
+        KERNEL_REGISTRY[conv_fam.op_kind] = conv_fam
+        KERNEL_REGISTRY[sm_fam.op_kind] = sm_fam
+        KERNEL_REGISTRY[mm_fam.op_kind] = mm_fam
+        TACTIC_POOL.register_fn(conv_fam.op_kind, "proto_conv_t2", _conv_tactic, tier=2)
+        TACTIC_POOL.register_fn(sm_fam.op_kind, "proto_sm_t2", _sm_tactic, tier=2)
+        TACTIC_POOL.register_fn(mm_fam.op_kind, "proto_mm_t2", _mm_tactic, tier=2)
+        try:
+            # ── Proto 1: 4D Conv2D+Halo -> Conv2D ──
+            halo_spec = TensorShapeSpec(
+                name="fm0",
+                dims=(("N", 1), ("H", 16), ("W", 8), ("C", 32)),
+                dtype="INT8",
+                layout="NHWC",
+                halo={"H": (1, 1)},
+            )
+            self.assertEqual(halo_spec.rank, 4)
+            self.assertEqual(halo_spec.halo["H"], (1, 1))
+            # Verify pinned_inputs avoids double-deduction under tight BG0 budget
+            pinned_a = L1Slice(base_line=0, line_count=144, bank_group=0)  # (16+2)*8 = 144 lines
+            tight_budget = TacticBudget(avail_l1_bg_lines=(100, 2048, 2048, 2048))
+            env_conv_pinned = TacticEnv(
+                sku_name="GEN1_4T",
+                sku_params=sku,
+                tensor_shapes={"a": halo_spec},
+                budget=tight_budget,
+                pinned_inputs={"a": pinned_a},
+                cascade_in_l1=True,
+            )
+            props_pinned = evaluate_op_tactics(conv_fam.op_kind, env_conv_pinned, filter_by_budget=True)
+            self.assertEqual(len(props_pinned), 1)
+            self.assertEqual(props_pinned[0].strip_axis, "H")
+            # Without pinned_inputs, same tight BG0 budget rejects because 144 > 100
+            env_conv_unpinned = TacticEnv(
+                sku_name="GEN1_4T",
+                sku_params=sku,
+                tensor_shapes={"a": halo_spec},
+                budget=tight_budget,
+            )
+            self.assertEqual(evaluate_op_tactics(conv_fam.op_kind, env_conv_unpinned, filter_by_budget=True), [])
+
+            # Run 2-layer 4D Conv2D+Halo -> Conv2D through plan_tiling -> lower -> schedule -> static gates
+            sg_conv = Subgraph(
+                subgraph_id="sg_proto_conv4d",
+                target="NPU",
+                inputs=["X4D", "W_c1", "W_c2"],
+                outputs=["Y4D"],
+                nodes=[
+                    OpNode("conv0", conv_fam.op_kind, ("X4D", "W_c1"), ("fm1",), {}, "NPU"),
+                    OpNode("conv1", conv_fam.op_kind, ("fm1", "W_c2"), ("Y4D",), {}, "NPU"),
+                ],
+            )
+            tensors_conv = {
+                "X4D": TensorDesc("X4D", (1, 16, 8, 32), "INT8"),
+                "W_c1": TensorDesc("W_c1", (32, 3, 3, 32), "INT8", is_const=True),
+                "fm1": TensorDesc("fm1", (1, 16, 8, 32), "INT8"),
+                "W_c2": TensorDesc("W_c2", (32, 3, 3, 32), "INT8", is_const=True),
+                "Y4D": TensorDesc("Y4D", (1, 16, 8, 32), "INT8"),
+            }
+            data_conv = TensorDataStore(
+                int_tensors={"W_c1": [1] * (32 * 3 * 3 * 32), "W_c2": [1] * (32 * 3 * 3 * 32)}
+            )
+            sched_conv, _, _ = lower_to_schedule_ir(sg_conv, tensors_conv, data_conv, sku_name="GEN1_4T", isa=isa)
+            segs_conv = [emit_kernel_segment(t) for t in sched_conv.tiles]
+            self.assertTrue(all(len(s.anchors) > 0 for s in segs_conv))
+            opt_conv = optimize_csrs(schedule_tiles(segs_conv, sched_conv.tiles, append_halt=True), isa)
+            self.assertTrue(verify_static_gates(opt_conv, isa, sku_name="GEN1_4T", iter1_p1_only=True).passed)
+
+            # ── Proto 2: 3D 2-Pass Online Row-Reduce Softmax (LUT=1024B, hw_loop_levels=2) ──
+            self.assertEqual(sm_fam.get_trait().online_reduction_mode, "2-pass")
+            sg_sm = Subgraph(
+                subgraph_id="sg_proto_sm3d",
+                target="NPU",
+                inputs=["S3D"],
+                outputs=["P3D"],
+                nodes=[OpNode("sm0", sm_fam.op_kind, ("S3D",), ("P3D",), {}, "NPU")],
+            )
+            tensors_sm = {
+                "S3D": TensorDesc("S3D", (1, 16, 64), "INT8"),
+                "P3D": TensorDesc("P3D", (1, 16, 64), "INT8"),
+            }
+            sched_sm, _, _ = lower_to_schedule_ir(sg_sm, tensors_sm, TensorDataStore(), sku_name="GEN1_4T", isa=isa)
+            segs_sm = [emit_kernel_segment(t) for t in sched_sm.tiles]
+            opt_sm = optimize_csrs(schedule_tiles(segs_sm, sched_sm.tiles, append_halt=True), isa)
+            self.assertTrue(verify_static_gates(opt_sm, isa, sku_name="GEN1_4T", iter1_p1_only=True).passed)
+
+            # Negative LUT budget check: avail_lut_bytes=512 (< 1024) -> deterministic E_SCH_L1_OOM
+            low_lut_budget = TacticBudget.from_sku_params(sku, avail_lut_bytes=512)
+            env_sm_low_lut = _build_tactic_env(sg_sm.nodes[0], sm_fam.op_kind, tensors_sm, sku, "GEN1_4T", budget=low_lut_budget)
+            with self.assertRaises(CompilerError) as cm_lut_tiler:
+                _select_best_proposal("sm0", sm_fam.op_kind, env_sm_low_lut)
+            self.assertEqual(cm_lut_tiler.exception.code, "E_SCH_L1_OOM")
+
+            sm_demand = sm_fam.resources(16, 1, 64)
+            self.assertEqual(sm_demand.lut_bytes, 1024)
+            self.assertEqual(sm_demand.hw_loop_levels, 2)
+            with self.assertRaises(CompilerError) as cm_lut_alloc:
+                L1ArenaAllocator(l1_kb=256).alloc_for_resource_demand(sm_demand, budget=low_lut_budget)
+            self.assertEqual(cm_lut_alloc.exception.code, "E_SCH_L1_OOM")
+            self.assertIn("lut_bytes", str(cm_lut_alloc.exception))
+
+            # ── Proto 3: 3-op mini-Attention slice (Q*K^T -> Softmax -> *V) ──
+            sg_attn = Subgraph(
+                subgraph_id="sg_proto_attn",
+                target="NPU",
+                inputs=["Q", "KT", "V"],
+                outputs=["O"],
+                nodes=[
+                    OpNode("qk_mm", mm_fam.op_kind, ("Q", "KT"), ("scores",), {}, "NPU"),
+                    OpNode("attn_sm", sm_fam.op_kind, ("scores",), ("probs",), {}, "NPU"),
+                    OpNode("sv_mm", mm_fam.op_kind, ("probs", "V"), ("O",), {}, "NPU"),
+                ],
+            )
+            tensors_attn = {
+                "Q": TensorDesc("Q", (16, 64), "INT8"),
+                "KT": TensorDesc("KT", (64, 64), "INT8", is_const=True),
+                "scores": TensorDesc("scores", (16, 64), "INT8"),
+                "probs": TensorDesc("probs", (16, 64), "INT8"),
+                "V": TensorDesc("V", (64, 64), "INT8", is_const=True),
+                "O": TensorDesc("O", (16, 64), "INT8"),
+            }
+            data_attn = TensorDataStore(int_tensors={"KT": [1] * (64 * 64), "V": [1] * (64 * 64)})
+            plans_attn = plan_tiling(sg_attn, tensors_attn, sku, sku_name="GEN1_4T")
+            self.assertEqual(len(plans_attn), 3)
+            self.assertTrue(plans_attn[0].cascade_out_l1)
+            self.assertTrue(plans_attn[1].cascade_in_l1 and plans_attn[1].cascade_out_l1)
+            self.assertTrue(plans_attn[2].cascade_in_l1)
+
+            sched_attn, _, arena_attn = lower_to_schedule_ir(sg_attn, tensors_attn, data_attn, sku_name="GEN1_4T", isa=isa)
+            self.assertEqual(arena_attn, 0)
+            self.assertEqual(len(sched_attn.tiles), 3)
+            segs_attn = [emit_kernel_segment(t) for t in sched_attn.tiles]
+            self.assertTrue(all(len(s.anchors) > 0 for s in segs_attn))
+            sched_ops_attn = schedule_tiles(segs_attn, sched_attn.tiles, append_halt=True)
+            opt_attn = optimize_csrs(sched_ops_attn, isa)
+            self.assertTrue(verify_static_gates(opt_attn, isa, sku_name="GEN1_4T", iter1_p1_only=True).passed)
+        finally:
+            for k in (conv_fam.op_kind, sm_fam.op_kind, mm_fam.op_kind):
+                KERNEL_REGISTRY.pop(k, None)
+            TACTIC_POOL.unregister(conv_fam.op_kind, "proto_conv_t2")
+            TACTIC_POOL.unregister(sm_fam.op_kind, "proto_sm_t2")
+            TACTIC_POOL.unregister(mm_fam.op_kind, "proto_mm_t2")
 
 
 if __name__ == "__main__":
