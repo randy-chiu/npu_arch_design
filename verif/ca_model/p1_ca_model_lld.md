@@ -120,13 +120,13 @@ flowchart LR
 | 配置层级 | 名称标识 | 核心硬件 / 时序特征参数 | 典型工程用途 |
 | :---: | :--- | :--- | :--- |
 | **Layer-1 SKU** | **`GEN1_4T`**（默认） | 单核 `16×8×16`（`PHYS_K0=8`, `F_K=1`），`2,048 MAC @ 1000 MHz`（4 TOPS），`256 KB L1`，`2×256-bit AXI`（`Outst=16`） | Gen-1 4T 量产 ASIC 目标规格性能评估与 Verilator `K0=8` 校准 |
-| **Layer-1 SKU** | **`KV260_ITER1_K2`** | 单核 `16×2×16`（`PHYS_K0=2`, `F_K=4`），`512 MAC @ 100 MHz`，`256 KB L1`，`1×128-bit AXI`（`Outst=8`） | Iter-1 AMD Kria KV260 首次上板冒烟规格与 Verilator `K0=2` 双配置校准 |
-| **Layer-1 SKU** | **`KV260_ITER3A_K4`** | 单核 `16×4×16`（`PHYS_K0=4`, `F_K=2`），`1,024 MAC @ 200 MHz`，`256 KB L1`，`2×128-bit AXI`（`Outst=16`） | Iter-3A KV260 时序收敛终验规格（单核 0.41 TOPS 完整配置双口 HP0+HP1） |
+| **Layer-1 SKU** | **`KV260_ITER1_K2`** | 单核 `16×2×16`（`PHYS_K0=2`, `F_K=4`），`512 MAC @ 100 MHz`，`256 KB L1`，`1×128-bit AXI`（`Outst=8`，单口物理带宽上限 **`1.6 GB/s`**） | Iter-1 AMD Kria KV260 首次上板冒烟规格与 Verilator `K0=2` 双配置校准 |
+| **Layer-1 SKU** | **`KV260_ITER3A_K4`** | 单核 `16×4×16`（`PHYS_K0=4`, `F_K=2`），`1,024 MAC @ 200 MHz`，`256 KB L1`，`2×128-bit AXI`（`Outst=16`，双口物理带宽上限 **`6.4 GB/s`**） | Iter-3A KV260 时序收敛终验规格（单核 0.41 TOPS 完整配置双口 HP0+HP1） |
 | **Layer-1 SKU** | **`GEN2_20T`** | 4 核集群（单核 `PHYS_K0=8`, `2,048 MAC @ 1250 MHz`），每核 `512 KB L1` + `32-lane VEC` + `2 MB Shared L2` | Gen-2 20 TOPS 演进规格单核切片容量与算力上限评估 |
 | **Layer-2 Preset** | **`verilator`**（默认） | `PRESET_ITER1_VERILATOR`：全流水目标（`PPU 1 cyc/row`、`16-deep Outst`）、理想低延迟虚拟 DDR（`rd=8, wr=6 cyc`），单口 AXI | 评估微架构全流水目标上线，与 `rtl_cal` 对比量化当前 RTL 待挖掘潜能 |
 | **Layer-2 Preset** | **`rtl_cal`** | `PRESET_ITER1_RTL_CALIBRATED`：1:1 映射 Iter-1 RTL 真实状态机拍数（`ifetch=9`、单在途 TMA、`PPU 4/6 cyc/row`、`IBUF_A` 快慢门限） | 与 Iter-1 Verilator RTL 对拍校准及复现当前 RTL 周期行为 |
 | **Layer-2 Preset** | **`asic`** | `PRESET_ASIC_GEN1_4T`：真实 64-bit LPDDR5-5500 延迟与带宽封顶（`rd=100 cyc, wr=40 cyc, eff_bw=32.0 GB/s`），双口 256b + `p1_full` 23 条指令 | 无板早期面向 4T ASIC 真实片外 DRAM 延迟/带宽墙的算法选型与 Shape 调优 |
-| **Layer-2 Preset** | **`kv260`** | `PRESET_KV260_BOARD`：ZynqMP `S_AXI_HP0_FPD` DDR4 实板延迟与带宽上限（`rd=20 cyc` 即 200 ns @ 100 MHz, `wr=12 cyc, eff_bw=10.0 GB/s`） | 无板早期预估模型在 Kria KV260 开发板上的真实端到端微秒级耗时 |
+| **Layer-2 Preset** | **`kv260`** | `PRESET_KV260_BOARD`：ZynqMP `S_AXI_HP0_FPD` DDR4 实板延迟（`rd=20 cyc` 即 200 ns @ 100 MHz, `wr=12 cyc`）；`axi_ddr_eff_bw_gbps=10.0 GB/s` 仅为 PS DDRC 宽松上限，**仿真实际吞吐由每口 `16 B/cyc` AXI 节拍率封顶**（真实物理端口带宽上限：`KV260_ITER1_K2` `1×128b @ 100 MHz` = **`1.6 GB/s`**，`KV260_ITER3A_K4` `2×128b @ 200 MHz` = **`6.4 GB/s`**） | 无板早期预估模型在 Kria KV260 开发板上的真实端到端微秒级耗时 |
 
 ---
 
@@ -665,6 +665,7 @@ flowchart LR
 | **`KV260_K2` 非 32B 对齐 `TMA_ST` 尾拍** | `tma_st_serial_per_line` 按整 32B L1 Line 折算，导致 `n_tile = 48 B`（128b 仅 3 beats）偏保守约 `+15%` `TMA_ST` 拍数（被 `COMPUTE_BOUND` 掩盖后整网仅差 `-1.88%`） | `OPT-I2-03` 落地 16-beat 长突发流式写出后该串行分支自然退役 |
 | **单核切片优先于 4 核 `L2/NoC` 争用** | 当前 `GEN2_20T` 配置已支持 `512 KB L1`、`32-lane VEC` 与 `1250 MHz` 单核切片评估，尚未模拟 4 核共享 `2 MB L2` 命中率、权重广播 NoC 与 `BARRIER` 慢核长尾 | `Gen-2` 多核设计冻结后，在 `engine.py` 外层扩展 4 核并发调度器与 `Shared L2 / LPDDR5X` 仲裁器 |
 | **一阶能耗模型尚未内嵌 CLI** | 当前 CLI 聚焦周期、带宽、L1 冲突与 `MFU`；系统功耗（`pJ/MAC + pJ/B_L1 + pJ/B_DDR + 静态泄漏`）目前在 `docs/architecture_rationale_4t_20t.md` 宏观核算 | `Iter-2A` 接入 28nm/KV260 实测功耗标定系数后，于 `CaSimResult` 扩展 `energy_uj / avg_power_w` 字段 |
+| **`PRESET_KV260_BOARD` 的 `10.0 GB/s` PS DDRC 宽松上限** | `sku_config.py` 中 `axi_ddr_eff_bw_gbps = 10.0 GB/s` 仅为 ZynqMP PS 端 DDR4 控制器的宽松带宽上限，并非 PL 侧物理 AXI 端口峰值；仿真实际吞吐严格受每口 `16 B/cyc`（128-bit）AXI 节拍率约束，KV260 真实物理 AXI 端口带宽上限为 `KV260_ITER1_K2`（`1×128b @ 100 MHz`）= **`1.6 GB/s`**、`KV260_ITER3A_K4`（`2×128b @ 200 MHz`）= **`6.4 GB/s`** | `WP-17b / Iter-3A` 采集 KV260 实板 PS–PL 共享 DDR4 争用带宽后，按实测系数决定是否收紧该上界 |
 
 **表 6-5：`HW→SW` 耦合等级与 `CA Model` 联动速查表（对齐 `docs/project_plan.md` 表 2-2）**
 
