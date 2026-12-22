@@ -773,14 +773,19 @@ def check_skill_version_consistency(errors: list[str]) -> None:
             continue
         txt = gp.read_text(encoding="utf-8", errors="ignore")
         for sname, expected_ver in skill_vers.items():
-            # Match `npu-xxx` followed shortly by `(vX.Y)` or `vX.Y`
-            for m in re.finditer(rf"{re.escape(sname)}[^\n|]{{0,24}}?\b(v\d+\.\d+)\b", txt):
-                cited = m.group(1)
-                if cited != expected_ver:
-                    errors.append(
-                        f"Skill Version Gate (Wave 1): '{gov_rel}' cites '{sname} {cited}', "
-                        f"but '.agents/skills/{sname}/SKILL.md' is '{expected_ver}'."
-                    )
+            # Match either `[Label vX.Y](.../{sname}/SKILL.md)` or `` `sname` (vX.Y) `` / `sname vX.Y` without crossing link delimiters
+            pats = (
+                rf"\[[^\]\n]*?\b(v\d+\.\d+)\b[^\]\n]*?\]\([^)\n]*?{re.escape(sname)}/SKILL\.md\)",
+                rf"`?{re.escape(sname)}`?\s*[（(]?\s*\b(v\d+\.\d+)\b",
+            )
+            for pat in pats:
+                for m in re.finditer(pat, txt):
+                    cited = m.group(1)
+                    if cited != expected_ver:
+                        errors.append(
+                            f"Skill Version Gate (Wave 1): '{gov_rel}' cites '{sname} {cited}', "
+                            f"but '.agents/skills/{sname}/SKILL.md' is '{expected_ver}'."
+                        )
 
 
 def check_fpga_static_gate(errors: list[str]) -> None:
