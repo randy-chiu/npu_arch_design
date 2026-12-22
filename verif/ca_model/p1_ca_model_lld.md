@@ -627,14 +627,29 @@ flowchart LR
 
 每次修改 `verif/ca_model/` 或上游 SSOT 后，必须执行 `python3 -m unittest discover -s verif/ca_model -p "test_*.py" -v` 确保全部 **19 项单测（解耦门禁 + `TC-CA-UT-01..17` + Wave 2B 24 点校准门禁）** 100% 通过：
 
-**表 6-3：`verif/ca_model/test_ca_model.py` 全量验证矩阵（`TC-CA-UT-01..17`）**
+**表 6-3：`verif/ca_model/test_ca_model.py` 全量 1-to-1 验证矩阵（19 项单测：解耦门禁 + `TC-CA-UT-01..17` + Wave 2B 校准门禁）**
 
-| 用例组 | 覆盖维度 | 核心激励与边界 / 负面注入点 | 硬断言通过标准 |
+| 用例编号 | 对应测试函数 | 覆盖维度与核心激励 / 负面注入点 | 硬断言通过标准 |
 | :--- | :--- | :--- | :--- |
-| **`TC-CA-UT-01..02`** | SSOT 派生、64-bit 译码与 Doorbell 复位 | 校验 4 款 SKU 与 SHA-256；注入非零 `rsvd(0)`、写 `G0`、写 `S0..S3`、`iter1_19` 未开放 CSR 位；跨两轮仿真验 `CSR_POSTOP=0x0000_007F_FF80` | 合法指令 100% 译出；全部非法变体 100% 抛 `CaIllegalInsnError`；零跨任务状态残留 |
-| **`TC-CA-UT-03..04`** | 4 级硬件循环、`@AGU pp_xor` 与 16×4b 事件 | `cnt=0` 零次跳过、2 级循环 `@AGU` 正负步长与 `reset_on_exit`、深度 `>4` 越界；连续 16 次 `SET_EVENT` 溢出与交叉 `WAIT_EVENT` 死锁 | `cnt=0` 零执行跳过；越界抛 `CaLoopStackError`；16 次 SET 抛 `CaEventOverflowError`；死锁秒级抛 `CaDeadlockError` |
-| **`TC-CA-UT-05..09`** | 5 管道单算子闭式周期与边界负测 | `MXU` 3 级 `mac_pe`（$D_{\text{pipe}}=3$）6 组完整配置锚点（`26/29, 33/57, 150/174, 273/537, 570/594, 537/2073`）+ `rtl_cal` 串行预载锚点（`39/63, 188/284, 716/1100`）、`PPU` Per-Channel、`TMA` 跨 4KB/防 17-beat、`TMA_COPY_L1` 自冲突、8 条 `VEC` | 周期逐拍匹配第五章闭式方程；全部突发 `1 <= beats <= 16`；同 Bank 拷贝精确触发 `~2×` 冲突拉长 |
-| **`TC-CA-UT-10..17`** | 5 管道双缓冲并发、FIFO 反压、`.npub`、双配置门禁与原语/Roofline 对齐 | 跨 BG 零冲突 vs 同 BG 碰撞、深度-8 FIFO 满停顿、`rows=0` 零尺寸、`0x2000/0xD000` `CaL1OobError`、篡改 `.npub` CRC32、`compare_dual_config` 8 项不变量、`<15%` 校准门禁、多 SKU `roofline.py` 与 `hw_cost_primitives.py` 常量/方程一致性 | 双缓冲重叠率 `>30%` 且导出合法 Chrome Trace；8 项跨 SKU 守恒 100% 成立；单次 MLP 仿真耗时 `< 50 ms`；`T_mxu` 与 `hw_cost_primitives` 0 拍偏差 |
+| **`TC-CA-DECOUPLE`** | `test_00_strict_decoupling_from_pv_model` | AST 扫描 `verif/ca_model/*.py` 全量导入语句，核验与 `verif.pv_model` 物理隔离 | 零 `pv_model` 导入引用 |
+| **`TC-CA-UT-01`** | `test_tc_ca_ut_01_ssot_loading` | 从 SSOT 加载 4 款 SKU（`GEN1_4T`、`KV260_ITER1_K2`、`KV260_ITER3A_K4`、`GEN2_20T`）及 SHA-256 | 64 位 SHA-256 合法；`k_fold_factor`、`axi_beat_bytes`、`l1_max_lines`、`macs_per_core` 等派生参数精确一致 |
+| **`TC-CA-UT-02`** | `test_tc_ca_ut_02_decoder_p0_4_and_p0_5_csr_reset` | 全 23 条 P1 指令译码；注入 13 类 `iter1_19` 非法变体（非零 `rsvd(0)`、写 `G0`/`S0`、未开放 CSR 位等）；跨两轮任务验 Doorbell 复位 | 23 条合法指令 100% 译出；13 类非法变体 100% 抛 `CaIllegalInsnError`；跨任务无 CSR 残留（`CSR_POSTOP` 复位 `0x0000_007F_FF80`，空 `PPU_STORE` 1 拍退休） |
+| **`TC-CA-UT-03`** | `test_tc_ca_ut_03_hw_loops_and_agu_pingpong` | `cnt=0` 零次跳过、2×3 嵌套硬件循环、`@AGU` `pp_xor=0x1000` 乒乓异或与 `reset_on_exit`；注入 `>4` 级嵌套溢出 | `MXU_GEMM` 精确退休 6 次；`BG0` 与 `BG2` 均命中访问；5 级嵌套抛 `CaLoopStackError` |
+| **`TC-CA-UT-04`** | `test_tc_ca_ut_04_events_overflow_and_deadlock` | `SET_EVENT → WAIT_EVENT(PIPE_ISSUE=7)` 前端挂起；连续 16 次 `SET_EVENT` 溢出；无生产者的 `WAIT_EVENT` 死锁 | 前端事件停顿 `> 20` 拍；第 16 次 `SET` 抛 `CaEventOverflowError`；死锁立即抛 `CaDeadlockError` |
+| **`TC-CA-UT-05`** | `test_tc_ca_ut_05_mxu_p1_2_closed_form_and_phys_k0_folding` | `MXU` 3 级 `mac_pe`（$D_{\text{pipe}}=3$）6 组完整配置锚点（`26/29, 33/57, 150/174, 273/537, 570/594, 537/2073`）+ `rtl_cal` 串行预载 3 组锚点（`39/63, 188/284, 716/1100`） | `GEN1_4T (K0=8)` 与 `KV260_ITER1_K2 (K0=2)` `pipe_busy[MXU]` 逐拍匹配第五章闭式方程 |
+| **`TC-CA-UT-06`** | `test_tc_ca_ut_06_ppu_store_bias_perch_res` | `PPU_STORE` 4×4 INT8 无偏置、带偏置、`Per-Channel (gran=1)` 且 `l1_zp_addr=0x0000` + `res_add=1` | `pipe_busy[PPU]` 精确等于 `259 / 267 / 275` 拍；`l1_zp_addr=0` 仍正常读入，总 L1 读行 `144` 行 |
+| **`TC-CA-UT-07`** | `test_tc_ca_ut_07_axi_4kb_split_unaligned_cap_and_outstanding` | 跨 `4 KB` 边界拆包；非对齐 `addr=0x0010, len=512B` 防 17-beat 上限；高延迟下 `outstanding=1 vs 8 vs 16` Little's Law 缩放 | 4KB 边界拆为 2 笔合法突发；非对齐拆为 `496B (16b) + 16B (1b)` 且恒满足 `1 <= beats <= 16`；`o1 > 3×o8 >= o16` |
+| **`TC-CA-UT-08`** | `test_tc_ca_ut_08_tma_copy_l1_disjoint_vs_same_bank_conflict` | `TMA_COPY_L1` 64 Lines：跨组 `BG0 → BG2`（`0x0000 → 0x1000`）vs 同组自碰撞（`0x0000 → 0x0041`） | 跨组精确 `66` 拍且 `0` 冲突；同组触发 `>50` 拍冲突停顿且 `pipe_busy[TMA_ST] > 120` 拍 |
+| **`TC-CA-UT-09`** | `test_tc_ca_ut_09_vec_all_p1_vector_and_scalar` | 8 条 P1 `VEC_*`（`INT8/INT32` 向量、自动 `row_stride_lines=0`、`row_bcast=1`、1-lane 标量模式）；注入 `VEC_REDUCE` 写 `S4` 且 `rows=2` | `VEC_ADD(INT8/INT32)` 精确 `18 / 10` 拍；标量 `2` 拍且 `0` L1 访存；`FMA+CAST+REDUCE+SFU` 合计 `63` 拍；非法归约抛 `CaIllegalInsnError` |
+| **`TC-CA-UT-10`** | `test_tc_ca_ut_10_l1_cross_pipe_isolation_vs_collision` | `MXU_GEMM (BG0+BG1)` 与 `TMA_LOAD_2D` 并发：隔离写 `BG2 (0x1000)` vs 碰撞写 `BG0 (0x0400)` | `bank_of` 映射至 `0/4/8/12`；隔离模式 `0` 冲突；碰撞模式冲突停顿 `> 0` 且总周期显著增加 |
+| **`TC-CA-UT-11`** | `test_tc_ca_ut_11_pingpong_double_buffering_and_chrome_trace` | 6 块 Ping-Pong 双缓冲循环重叠 `TMA_LD` 与 `MXU`，开启 `record_trace=True` 并导出 Chrome Trace JSON | `total_cycles < 0.75 * sum(pipe_busy)`；导出的 `trace.json` 含合法 `traceEvents` 列表 |
+| **`TC-CA-UT-12`** | `test_tc_ca_ut_12_command_fifo_full_backpressure` | 连续发射 16 条 `MXU_GEMM` 压测深度-8 管道 FIFO 满反压 | 16 条命令全部退休且 `pipe_busy[MXU] = 16 × 33`；精确触发 `frontend_fifo_stall_cycles > 0` |
+| **`TC-CA-UT-13`** | `test_tc_ca_ut_13_dual_config_invariants_and_mlp_speed` | 2-Layer MLP `.npub` 调用 `compare_dual_config`（`GEN1_4T` vs `KV260_ITER1_K2`）并计时 | 8 项跨 SKU 守恒不变量 100% 通过；`K2` 总周期 `> K8`；`0` L1 冲突；纯 stdlib 耗时 `< 50 ms` |
+| **`TC-CA-UT-14`** | `test_tc_ca_ut_14_zero_size_tail_padding_and_l1_oob` | `TMA_LOAD_2D` 零尺寸（`rows=0`）；非对齐尾块 `13×20×24` 有效 `MFU`；越界地址 `0x2000 / 0xD000` | 零尺寸 1 拍安全退休且读 `0 B`；`mfu_effective < mfu_hw_peak`；越界均抛 `CaL1OobError` |
+| **`TC-CA-UT-15`** | `test_tc_ca_ut_15_npub_integration_and_crc_corruption` | `.npub` 解包仿真与原始 `cmd_bytes` 仿真对拍；篡改末字节破坏 CRC32 | `.npub` 与 `cmd_bytes` 的 `total_cycles`、`pipe_busy` 逐拍一致；CRC 损坏抛 `CaNpubFormatError` |
+| **`TC-CA-UT-16`** | `test_tc_ca_ut_16_rtl_calibration_15pct_gate` | 构造 `8%` 误差与 `25%` 误差两组 `RtlPerfSnapshot` 校验 `calibrate_against_rtl` | `8%` 误差 `passed_15pct_gate == True`；`25%` 误差 `passed_15pct_gate == False` |
+| **`TC-PERF-CAL-01..06`** | `test_tc_perf_cal_wave2b_real_onnx_rtl_calibration` | 5 组真实 `.onnx → .npub` 编译整网 × `GEN1_4T / KV260_ITER1_K2` 对拍锁定 Verilator 3 级 `mac_pe` RTL 快照 | 全部 10 组端到端盲测通过 `< 15%` 门禁且 `l1.total_conflict_stall_cycles == 0` |
+| **`TC-CA-UT-17`** | `test_tc_ca_ut_17_roofline_and_hw_cost_primitives_parity` | 核验 `hw_cost_primitives.py` 常量与 `estimate_t_mxu` 同源一致；校验 `roofline.py` 多 SKU（`GEN1_4T`、`GEN2_20T`、`W4A8`、`FP16`）理论拐点 | 常量与 `T_mxu` 0 拍偏差；`GEN1_4T (128 Ops/B)`、`GEN2_20T (204.8 Ops/B)`、`W4A8`、`FP16 (2×)` Roofline 上限精确吻合 |
 
 ---
 
