@@ -50,9 +50,9 @@
 
 ---
 
-## 三、 硬件 SSOT、术语表、5 大领域 Skill 与角色手册
+## 三、 硬件 SSOT、术语表、6 大领域 Skill 与角色手册
 - [硬件 SSOT 配置说明](../arch/configs/README.md)（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc` 单一真源）
 - [附录：专业术语表](glossary.md)（全站 HTML 自动悬停释义与跳转锚点）
-- [仓库级 AI Agent 总纪律（AGENTS.md v2.0）](../AGENTS.md)
-- **5 大全生命周期领域 Skill（代码仓唯一真源）**：[设计文档 v2.2](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.1](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v2.1](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件全栈工程 v2.1](../.agents/skills/npu-sw-stack/SKILL.md) · [独立盲测与红队 v3.0](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
+- [仓库级 AI Agent 总纪律（AGENTS.md v2.4）](../AGENTS.md)
+- **6 大全生命周期领域 Skill（代码仓唯一真源）**：[PM 治理 v1.0](../.agents/skills/npu-pm-governance/SKILL.md) · [设计文档 v2.3](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.1](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v2.1](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件全栈工程 v2.1](../.agents/skills/npu-sw-stack/SKILL.md) · [独立盲测与红队 v3.1](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
 - [团队角色工作手册索引（agents/README.md）](../agents/README.md)（18 份岗位级 Playbook）
