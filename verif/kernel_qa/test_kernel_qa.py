@@ -3,7 +3,7 @@
 
 Design-Doc: verif/docs/4.2_kernel_qa_lld.md
 Sections: §1.1, §1.3, §2.4, §3.3, §4.3, §4.5
-Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc
+Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc
 """
 from __future__ import annotations
 
@@ -1387,6 +1387,386 @@ class TestKernelQa(unittest.TestCase):
         # 4. Illegal TensorBinding location
         with self.assertRaises(ValueError):
             TensorBinding(name="a", loc="HBM").validate()
+
+    def test_contract_v2_kernel_segment_sync_anchors_and_role_specs(self) -> None:
+        """4.2 Contract v2 QA: All 4 ops emit valid KernelSegment with loop_depth==0 SyncAnchors & matching role_specs."""
+        from sw.compiler.ir.npu_sku_params import SKUS
+        from sw.compiler.ir.op_contract import TacticEnv, VALID_SYNC_ANCHOR_KINDS
+        from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec
+        from sw.kernels.registry import emit_kernel_ops, emit_kernel_segment, get_op_family, query_op_tactics
+
+        # 1. Verify emit_kernel_segment(spec) across all 4 operators (including multi-k_chunks HW loop & L1 cascade)
+        segment_specs = [
+            (
+                "gemm_kc1_l1_cascade",
+                TileSpec(
+                    op_kind="gemm_int8",
+                    m_tile=16,
+                    n_tile=16,
+                    k_tile=16,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, bank_group=0),
+                        "b": L1Slice(0x0800, 8, bank_group=1),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"b": 0},
+                    extra={"m_valid": 16, "n_valid": 16, "k_last_valid": 16},
+                    tensor_bindings=(
+                        TensorBinding(name="a", loc="L1", addr=0x0000, already_loaded=True, bank_group=0),
+                        TensorBinding(name="b", loc="DDR", addr=0, already_loaded=False, bank_group=1),
+                        TensorBinding(name="out", loc="L1", addr=0x1000, keep_in_l1=True, bank_group=2),
+                    ),
+                ),
+            ),
+            (
+                "gemm_kc3_hw_loop",
+                TileSpec(
+                    op_kind="gemm_int8",
+                    m_tile=16,
+                    n_tile=16,
+                    k_tile=16,
+                    k_chunks=3,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, pp_xor=0x10, bank_group=0),
+                        "b": L1Slice(0x0800, 8, pp_xor=0x08, bank_group=1),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"a": 4, "b": 0, "out": 5},
+                    agu_slots=(0, 1, 2, 3, 4, 5),
+                    extra={"m_valid": 16, "n_valid": 16, "k_last_valid": 16},
+                ),
+            ),
+            (
+                "bias_add_l1_cascade",
+                TileSpec(
+                    op_kind="bias_add_int8",
+                    m_tile=16,
+                    n_tile=32,
+                    k_tile=8,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, bank_group=0),
+                        "bias": L1Slice(0x1800, 1, bank_group=3),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"bias": 0},
+                    agu_slots=(0, 1),
+                    extra={"m_valid": 16, "n_valid": 32},
+                    tensor_bindings=(
+                        TensorBinding(name="a", loc="L1", addr=0x0000, already_loaded=True, bank_group=0),
+                        TensorBinding(name="bias", loc="DDR", addr=0, already_loaded=False, bank_group=3),
+                        TensorBinding(name="out", loc="L1", addr=0x1000, keep_in_l1=True, bank_group=2),
+                    ),
+                ),
+            ),
+            (
+                "relu_l1_cascade",
+                TileSpec(
+                    op_kind="relu_int8",
+                    m_tile=16,
+                    n_tile=32,
+                    k_tile=8,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, bank_group=0),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={},
+                    extra={"m_valid": 16, "n_valid": 32, "relu_zp": 0},
+                    tensor_bindings=(
+                        TensorBinding(name="a", loc="L1", addr=0x0000, already_loaded=True, bank_group=0),
+                        TensorBinding(name="out", loc="L1", addr=0x1000, keep_in_l1=True, bank_group=2),
+                    ),
+                ),
+            ),
+            (
+                "residual_add_l1_cascade",
+                TileSpec(
+                    op_kind="residual_add_int8",
+                    m_tile=16,
+                    n_tile=32,
+                    k_tile=8,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, bank_group=0),
+                        "res": L1Slice(0x1800, 16, bank_group=3),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"res": 0},
+                    extra={"m_valid": 16, "n_valid": 32},
+                    tensor_bindings=(
+                        TensorBinding(name="a", loc="L1", addr=0x0000, already_loaded=True, bank_group=0),
+                        TensorBinding(name="res", loc="DDR", addr=0, already_loaded=False, bank_group=3),
+                        TensorBinding(name="out", loc="L1", addr=0x1000, keep_in_l1=True, bank_group=2),
+                    ),
+                ),
+            ),
+        ]
+
+        for label, spec in segment_specs:
+            with self.subTest(segment=label):
+                seg = emit_kernel_segment(spec)
+                seg.validate()
+                self.assertEqual(list(seg.ops), emit_kernel_ops(spec))
+                self.assertGreater(len(seg.anchors), 0, msg=f"{label}: expected explicit SyncAnchors")
+
+                # Compute actual loop nesting depth at each op_index to verify anchors are truly outside loops
+                depth = 0
+                op_depths: List[int] = []
+                for op in seg.ops:
+                    if op.mnemonic == "LOOP_END":
+                        depth = max(0, depth - 1)
+                    op_depths.append(depth)
+                    if op.mnemonic == "LOOP_BEGIN":
+                        depth += 1
+
+                fam = get_op_family(spec.op_kind)
+                declared_roles = {rs.role for rs in fam.get_trait().role_specs}
+                for anchor in seg.anchors:
+                    self.assertEqual(anchor.loop_depth, 0, msg=f"{label}: anchor {anchor} must have loop_depth==0")
+                    self.assertEqual(
+                        op_depths[anchor.op_index],
+                        0,
+                        msg=f"{label}: anchor {anchor} points inside LOOP_BEGIN..LOOP_END body",
+                    )
+                    self.assertIn(anchor.kind, VALID_SYNC_ANCHOR_KINDS)
+                    self.assertIn(anchor.role, declared_roles)
+
+        # 2. Verify role_specs / bind_roles consistency with expected TensorBinding across all 4 ops
+        sku_params = SKUS["GEN1_4T"]
+        role_cases = [
+            (
+                "gemm_int8",
+                ["t_act", "t_wgt", "t_bias", "t_res"],
+                ["t_out"],
+                {"a": "t_act", "b": "t_wgt", "bias": "t_bias", "res": "t_res", "out": "t_out"},
+            ),
+            ("bias_add_int8", ["t_act", "t_bias"], ["t_out"], {"a": "t_act", "bias": "t_bias", "out": "t_out"}),
+            ("relu_int8", ["t_act"], ["t_out"], {"a": "t_act", "out": "t_out"}),
+            ("residual_add_int8", ["t_act", "t_res"], ["t_out"], {"a": "t_act", "res": "t_res", "out": "t_out"}),
+        ]
+        for op_kind, node_ins, node_outs, expected_map in role_cases:
+            with self.subTest(role_binding=op_kind):
+                fam = get_op_family(op_kind)
+                trait = fam.get_trait()
+                self.assertGreater(len(trait.role_specs), 0)
+                role_by_name = {rs.role: rs for rs in trait.role_specs}
+                bound = fam.bind_roles(node_ins, node_outs)
+                self.assertEqual(bound, expected_map)
+
+                # Missing required inputs must raise ValueError
+                with self.assertRaises(ValueError):
+                    fam.bind_roles([], node_outs)
+                with self.assertRaises(ValueError):
+                    fam.bind_roles(node_ins, [])
+
+                env = TacticEnv(
+                    sku_name="GEN1_4T",
+                    sku_params=sku_params,
+                    m_total=32,
+                    k_total=32,
+                    n_total=32,
+                    bias_en=(op_kind in ("gemm_int8", "bias_add_int8")),
+                    res_add_en=(op_kind in ("gemm_int8", "residual_add_int8")),
+                    cascade_in_l1=True,
+                    cascade_out_l1=True,
+                )
+                props = query_op_tactics(op_kind, env, filter_by_budget=True)
+                self.assertGreater(len(props), 0)
+                for prop in props:
+                    for tb in prop.expected_bindings:
+                        self.assertIn(tb.name, role_by_name)
+                        self.assertEqual(tb.bank_group, role_by_name[tb.name].l1_bg)
+
+    def test_contract_v2_external_tile_constraints_budget_and_pinned_inputs(self) -> None:
+        """4.2 Contract v2 QA: external_tile_constraints M-lock, TacticBudget+pinned_inputs no double L1 deduction, ACC/loop/LUT filter."""
+        from sw.compiler.ir.npu_sku_params import SKUS
+        from sw.compiler.ir.op_contract import (
+            BufferDemand,
+            PipeCycleBreakdown,
+            TACTIC_POOL,
+            TacticBudget,
+            TacticEnv,
+            TacticProposal,
+            make_resource_demand,
+        )
+        from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding
+        from sw.kernels.registry import query_op_tactics
+
+        sku_params = SKUS["GEN1_4T"]
+
+        # 1. external_tile_constraints={"M": 16} strictly locks strip height across all 4 operators
+        for op_kind in ("gemm_int8", "bias_add_int8", "relu_int8", "residual_add_int8"):
+            with self.subTest(ext_m_lock=op_kind):
+                env_locked = TacticEnv(
+                    sku_name="GEN1_4T",
+                    sku_params=sku_params,
+                    m_total=64,
+                    k_total=64,
+                    n_total=32,
+                    external_tile_constraints={"M": 16},
+                )
+                props = query_op_tactics(op_kind, env_locked, filter_by_budget=True)
+                self.assertGreater(len(props), 0)
+                for prop in props:
+                    self.assertEqual(prop.m_tile, 16)
+                    self.assertEqual(prop.tile_axes.get("M"), 16)
+
+        # 2. TacticBudget + pinned_inputs must NOT double-deduct L1 for already-resident inputs
+        env_base = TacticEnv(
+            sku_name="GEN1_4T",
+            sku_params=sku_params,
+            m_total=32,
+            k_total=32,
+            n_total=32,
+            cascade_in_l1=True,
+            external_tile_constraints={"M": 32},
+        )
+        gemm_base = query_op_tactics("gemm_int8", env_base, filter_by_budget=True)
+        self.assertGreater(len(gemm_base), 0)
+        ref_prop = gemm_base[0]
+        a_buf = ref_prop.resources.l1_buffers["a"]
+        a_eff = a_buf.effective_lines if a_buf.effective_lines > 0 else a_buf.lines
+        bg0_after_pin = ref_prop.resources.l1_bg_lines[0] - a_eff
+        tight_budget = TacticBudget(
+            avail_l1_bg_lines=(bg0_after_pin, 2048, 2048, 2048),
+            avail_acc_banks=2,
+            avail_lut_bytes=4096,
+            avail_agu_slots=8,
+            avail_hw_loop_levels=4,
+        )
+        # Without pinned_inputs, BG0 lacks room for 'a' -> rejected by fits_budget & filter_by_budget=True
+        self.assertFalse(ref_prop.resources.fits_budget(tight_budget))
+        env_unpinned = TacticEnv(
+            sku_name="GEN1_4T",
+            sku_params=sku_params,
+            m_total=32,
+            k_total=32,
+            n_total=32,
+            cascade_in_l1=True,
+            external_tile_constraints={"M": 32},
+            budget=tight_budget,
+        )
+        unpinned_ids = {p.tactic_id for p in query_op_tactics("gemm_int8", env_unpinned, filter_by_budget=True)}
+        self.assertNotIn(ref_prop.tactic_id, unpinned_ids)
+
+        # With pinned_inputs={"a": ...}, 'a' is already accounted for in tight_budget -> NOT double-deducted!
+        self.assertTrue(ref_prop.resources.fits_budget(tight_budget, pinned_roles=("a",)))
+        env_pinned = TacticEnv(
+            sku_name="GEN1_4T",
+            sku_params=sku_params,
+            m_total=32,
+            k_total=32,
+            n_total=32,
+            cascade_in_l1=True,
+            external_tile_constraints={"M": 32},
+            budget=tight_budget,
+            pinned_inputs={"a": L1Slice(0x0000, a_buf.lines, bank_group=0)},
+        )
+        pinned_ids = {p.tactic_id for p in query_op_tactics("gemm_int8", env_pinned, filter_by_budget=True)}
+        self.assertIn(ref_prop.tactic_id, pinned_ids)
+
+        # 3. Exhaustive budget filtering: ACC=0, HW loop levels=0, and LUT overflow
+        no_acc_budget = TacticBudget.from_sku_params(sku_params, avail_acc_banks=0)
+        env_no_acc = TacticEnv(
+            sku_name="GEN1_4T", sku_params=sku_params, m_total=32, k_total=32, n_total=32, budget=no_acc_budget
+        )
+        self.assertEqual(query_op_tactics("gemm_int8", env_no_acc, filter_by_budget=True), [])
+        self.assertGreater(len(query_op_tactics("relu_int8", env_no_acc, filter_by_budget=True)), 0)
+
+        no_loop_budget = TacticBudget.from_sku_params(sku_params, avail_hw_loop_levels=0)
+        env_no_loop = TacticEnv(
+            sku_name="GEN1_4T", sku_params=sku_params, m_total=32, k_total=32, n_total=32, budget=no_loop_budget
+        )
+        # bias_add_int8 requires hw_loop_levels=1 -> filtered out; relu_int8 requires 0 -> kept
+        self.assertEqual(query_op_tactics("bias_add_int8", env_no_loop, filter_by_budget=True), [])
+        self.assertGreater(len(query_op_tactics("relu_int8", env_no_loop, filter_by_budget=True)), 0)
+
+        # LUT budget filtering via temporary Tier-2 probe requiring 2048 B LUT
+        lut_probe_id = "tier2_qa_lut_budget_probe"
+
+        def _lut_probe_gen(e: TacticEnv, _c: Any) -> List[TacticProposal]:
+            res = make_resource_demand(
+                {"a": BufferDemand(16, 0), "out": BufferDemand(16, 2)},
+                uses_acc=False,
+                acc_banks=0,
+                acc_bytes=0,
+                lut_bytes=2048,
+                agu_slots=0,
+                srf_regs=1,
+                event_slots=(0, 1),
+                hw_loop_levels=0,
+            )
+            return [
+                TacticProposal(
+                    op_kind="relu_int8",
+                    tactic_id=lut_probe_id,
+                    tier=2,
+                    m_tile=16,
+                    k_tile=8,
+                    n_tile=32,
+                    m_chunks=1,
+                    k_chunks=1,
+                    n_chunks=1,
+                    loop_order="MN",
+                    inter_tile_pp=False,
+                    resources=res,
+                    expected_bindings=(
+                        TensorBinding(name="a", loc="DDR", addr=0, bank_group=0),
+                        TensorBinding(name="out", loc="DDR", addr=0, bank_group=2),
+                    ),
+                    pipe_cycles=PipeCycleBreakdown(10, 0, 0, 10, 10, 30),
+                    ddr_read_bytes=512,
+                    est_mfu=0.0,
+                )
+            ]
+
+        try:
+            TACTIC_POOL.register_fn("relu_int8", lut_probe_id, _lut_probe_gen, tier=2)
+            env_lut_ok = TacticEnv(
+                sku_name="GEN1_4T",
+                sku_params=sku_params,
+                m_total=16,
+                k_total=8,
+                n_total=32,
+                budget=TacticBudget.from_sku_params(sku_params, avail_lut_bytes=4096),
+            )
+            ok_ids = {p.tactic_id for p in query_op_tactics("relu_int8", env_lut_ok, filter_by_budget=True)}
+            self.assertIn(lut_probe_id, ok_ids)
+
+            env_lut_tight = TacticEnv(
+                sku_name="GEN1_4T",
+                sku_params=sku_params,
+                m_total=16,
+                k_total=8,
+                n_total=32,
+                budget=TacticBudget.from_sku_params(sku_params, avail_lut_bytes=1024),
+            )
+            tight_ids = {p.tactic_id for p in query_op_tactics("relu_int8", env_lut_tight, filter_by_budget=True)}
+            self.assertNotIn(lut_probe_id, tight_ids)
+        finally:
+            TACTIC_POOL.unregister("relu_int8", lut_probe_id)
 
 
 if __name__ == "__main__":
