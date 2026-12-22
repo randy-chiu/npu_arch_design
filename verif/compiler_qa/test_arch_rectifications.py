@@ -17,8 +17,8 @@ Verifies:
  10. Triple pure VEC L1 cascade (BiasAdd -> Relu -> ResidualAdd, 16x64 & 16x512) loop-exterior sync events & PVModel 0-ULP
  11. Illegal shape / L1 OOM / 2-pipe & 3-pipe deadlock boundary counterexamples -> deterministic CompilerError
  12. Real TacticCostCache injection steering 3.2b plan_tiling / lower_to_schedule_ir selection + PVModel 0-ULP
- 13. Slice A: Large-tensor Multi-Tile M-strip cascading end-to-end (cascade_strip_axis=="M", arena==0, DDR drop, PV 0-ULP)
- 14. Slice B: Multi-consumer shared L1 (X -> {Q,K,V}) + Graph-level Joint DP compromise over greedy local optimum
+ 13. Slice A: Large-tensor Multi-Tile M-strip cascading end-to-end (cascade_strip_axis=="M", arena==0, DDR drop, PV + Verilator RTL K0=8/2 0-ULP)
+ 14. Slice B: Multi-consumer shared L1 (X -> {Q,K,V}) (PV + Verilator RTL K0=8/2 0-ULP) + Graph-level Joint DP compromise over greedy local optimum
  15. Slice C: Zero-intrusion external complex OpFamily prototypes (4D Conv2D+Halo, 3D 2-Pass Softmax LUT budget, 3-op Attention)
 """
 from __future__ import annotations
@@ -117,6 +117,8 @@ from sw.kernels.registry import KERNEL_REGISTRY, emit_kernel, emit_kernel_segmen
 from sw.kernels.tactic_cost_cache import CalibratedTacticCost, TacticCostCache
 from verif.ca_model.npu_ca_model import CaModel, PRESET_ITER1_VERILATOR
 from verif.ca_model.roofline import compute_roofline
+from verif.compiler_qa.test_schedule_optimality import _verify_verilator_rtl_0ulp
+from verif.e2e.test_wp15b_runtime_integration import build_runtime_e2e_binary
 from verif.kernel_qa.fp64_golden import cosine_similarity_fp64
 from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
 
@@ -254,6 +256,17 @@ def _build_triple_pure_vec_cascade_onnx(m: int, n: int, seed: int) -> Tuple[byte
 
 
 class TestArchitectureRectifications(unittest.TestCase):
+    _exe_k8: pathlib.Path | None = None
+    _exe_k2: pathlib.Path | None = None
+
+    @classmethod
+    def _get_verilator_exes(cls) -> Tuple[pathlib.Path, pathlib.Path]:
+        if cls._exe_k8 is None:
+            cls._exe_k8 = build_runtime_e2e_binary(phys_k0=8, axi_data_w=256)
+        if cls._exe_k2 is None:
+            cls._exe_k2 = build_runtime_e2e_binary(phys_k0=2, axi_data_w=128)
+        return cls._exe_k8, cls._exe_k2
+
     def test_vec_tile_not_blocked_by_acc_limit(self) -> None:
         """Boundary counterexample: non-ACC VEC op with n_t=512 (>256) must pass TileSpec.validate()."""
         spec = TileSpec(
@@ -792,7 +805,8 @@ class TestArchitectureRectifications(unittest.TestCase):
         Linear(256, 32, 64) -> Relu -> Linear(256, 64, 64) cannot fit in 1x1x1 ACC (256x64x4 = 64 KB > 16 KB).
         Verifies plan_tiling selects cascade_strip_axis=='M' (m_chunks>=2, cascade_out/in_l1=True),
         arena_size==0 with strictly lower DDR traffic than non-cascaded fallback, interleaved strip tiles pass
-        verify_static_gates with 0 races/deadlocks, and PVModel(>4GB) matches INT8 reference at 0-ULP + 64B 0xDE."""
+        verify_static_gates with 0 races/deadlocks, PVModel(>4GB) 0-ULP + 64B 0xDE, and live Verilator RTL
+        (PHYS_K0=8/256b & PHYS_K0=2/128b) 4-way 0-ULP with 0 AXI violations."""
         rng = random.Random(4340)
         m, k, n = 256, 32, 64
         w1 = [rng.uniform(-0.12, 0.12) for _ in range(n * k)]
@@ -873,11 +887,27 @@ class TestArchitectureRectifications(unittest.TestCase):
         self.assertEqual(got_i8, y_ref_i8)
         self.assertEqual(guard, b"\xDE" * 64)
 
+        # Live Verilator RTL (PHYS_K0=8/256b & PHYS_K0=2/128b) 4-way 0-ULP + 0 AXI violation
+        exe_k8, exe_k2 = self._get_verilator_exes()
+        rtl_k8, rtl_k2 = _verify_verilator_rtl_0ulp(
+            self,
+            tag="slice_a_m_strip_cascade_256x32x64",
+            npub_blob=npub_blob,
+            graph_ir=art.graph_ir,
+            quant_data=art.quant_data,
+            x_q=x_q,
+            exe_k8=exe_k8,
+            exe_k2=exe_k2,
+        )
+        self.assertGreater(rtl_k8, 0)
+        self.assertGreater(rtl_k2, rtl_k8)
+
     def test_slice_b_multi_consumer_shared_l1_and_joint_dp_compromise(self) -> None:
         """Slice B:
         B1: Multi-consumer fan-out X -> {Linear_Q, Linear_K, Linear_V} -> Add(Q,K) -> Add(...,V) -> Y
             verifies X is loaded from DDR once by first consumer and reused in L1 by K/V via TensorBinding,
-            0 static gate errors, and PVModel(>4GB) 0-ULP + 64B 0xDE.
+            0 static gate errors, PVModel(>4GB) 0-ULP + 64B 0xDE, and live Verilator RTL
+            (PHYS_K0=8/256b & PHYS_K0=2/128b) 4-way 0-ULP with 0 AXI violations.
         B2: Graph-level joint DP compromise via TacticCostCache where Op1's local optimum is multi-tile
             but joint DP chooses globally faster 1x1x1 L1-cascaded pair over greedy per-op selection."""
         isa = IsaSpec.load_default()
@@ -945,6 +975,21 @@ class TestArchitectureRectifications(unittest.TestCase):
         got_b1, guard_b1 = _run_npub_on_pv_gt4gb(npub_b1, x_q_b1, m * d)
         self.assertEqual(got_b1, y_ref_b1)
         self.assertEqual(guard_b1, b"\xDE" * 64)
+
+        # Live Verilator RTL (PHYS_K0=8/256b & PHYS_K0=2/128b) 4-way 0-ULP + 0 AXI violation
+        exe_k8, exe_k2 = self._get_verilator_exes()
+        rtl_b1_k8, rtl_b1_k2 = _verify_verilator_rtl_0ulp(
+            self,
+            tag="slice_b1_qkv_shared_l1_16x64",
+            npub_blob=npub_b1,
+            graph_ir=art_b1.graph_ir,
+            quant_data=art_b1.quant_data,
+            x_q=x_q_b1,
+            exe_k8=exe_k8,
+            exe_k2=exe_k2,
+        )
+        self.assertGreater(rtl_b1_k8, 0)
+        self.assertGreater(rtl_b1_k2, rtl_b1_k8)
 
         # ── Sub-scenario B2: Graph-level Joint DP compromise over greedy per-layer selection ──
         # Construct 2-layer 64x64x64 MLP where intermediate is 4096 B (DDR round-trip save = 2*(128+16) = 288 cyc).
