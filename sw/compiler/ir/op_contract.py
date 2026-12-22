@@ -1,7 +1,7 @@
 """Frozen 5-Item White-Box Operator Contract v2 (Owned by 1.3; Shared by 3.1 / 3.2b / 3.2c).
 
 Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md
-Sections: §1.3, §2.3
+Sections: §1.3, §1.4, §2.3
 Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_sku_params.jsonc
 
 Centralizes the cross-module operator contract types, generalized N-D dimension model,
@@ -101,12 +101,13 @@ class TacticBudget:
         avail_hw_loop_levels: int = 4,
         avail_event_slots: Tuple[int, ...] = (0, 1, 2, 3, 4, 5, 13),
     ) -> "TacticBudget":
-        l1_kb = int(sku_params.get("L1_KB", 256))
+        l1_kb = int(sku_params.get("l1_kb", sku_params.get("L1_KB", 256)))
         line_bytes = int(COMMON_PARAMS.get("L1_LINE_BYTES", 32))
+        num_bgs = int(COMMON_PARAMS["L1_BANK_GROUPS"])
         total_lines = (l1_kb * 1024) // line_bytes
-        per_bg = total_lines // 4
+        per_bg = total_lines // num_bgs
         return cls(
-            avail_l1_bg_lines=(per_bg, per_bg, per_bg, per_bg),
+            avail_l1_bg_lines=(per_bg,) * num_bgs,
             avail_acc_banks=avail_acc_banks,
             avail_lut_bytes=avail_lut_bytes,
             avail_agu_slots=avail_agu_slots,
@@ -194,19 +195,48 @@ class ResourceDemand:
     event_slots: Tuple[int, ...]
     hw_loop_levels: int
 
-    def budget_violations(self, budget: TacticBudget) -> Tuple[str, ...]:
-        """Return all violated budget constraints (empty tuple iff completely feasible)."""
+    def budget_violations(
+        self,
+        budget: TacticBudget,
+        pinned_roles: Sequence[str] = (),
+    ) -> Tuple[str, ...]:
+        """Return all violated budget constraints (empty tuple iff completely feasible).
+
+        Roles listed in `pinned_roles` are already resident in L1 (accounted for in the
+        remaining `budget.avail_l1_bg_lines`) and are excluded from per-BG and total L1
+        checks to avoid double deduction.
+        """
         violations: List[str] = []
-        for bg_idx, (used, avail) in enumerate(zip(self.l1_bg_lines, budget.avail_l1_bg_lines)):
+        eff_bg_lines = list(self.l1_bg_lines)
+        eff_total_lines = self.l1_total_lines
+        if pinned_roles:
+            pinned_set = set(pinned_roles)
+            num_bgs = len(eff_bg_lines)
+            for role, bd in self.l1_buffers.items():
+                if role in pinned_set:
+                    eff = (
+                        bd.effective_lines
+                        if bd.effective_lines > 0
+                        else (_pp_span(bd.lines) if bd.double_buffered else bd.lines)
+                    )
+                    bg_idx = bd.bank_group % num_bgs
+                    eff_bg_lines[bg_idx] = max(0, eff_bg_lines[bg_idx] - eff)
+                    eff_total_lines = max(0, eff_total_lines - eff)
+
+        for bg_idx, (used, avail) in enumerate(zip(eff_bg_lines, budget.avail_l1_bg_lines)):
             if used > avail:
                 violations.append(f"l1_bg{bg_idx}: {used} > {avail} lines")
-        if self.l1_total_lines > budget.avail_l1_total_lines:
+        if eff_total_lines > budget.avail_l1_total_lines:
             violations.append(
-                f"l1_total: {self.l1_total_lines} > {budget.avail_l1_total_lines} lines"
+                f"l1_total: {eff_total_lines} > {budget.avail_l1_total_lines} lines"
             )
         needed_acc_banks = max(self.acc_banks, 1 if self.uses_acc else 0)
         if needed_acc_banks > budget.avail_acc_banks:
             violations.append(f"acc_banks: {needed_acc_banks} > {budget.avail_acc_banks}")
+        if self.uses_acc:
+            max_acc_bytes = budget.avail_acc_banks * int(COMMON_PARAMS["ACC_BANK_KB"]) * 1024
+            if self.acc_bytes > max_acc_bytes:
+                violations.append(f"acc_bytes: {self.acc_bytes} > {max_acc_bytes}")
         if self.lut_bytes > budget.avail_lut_bytes:
             violations.append(f"lut_bytes: {self.lut_bytes} > {budget.avail_lut_bytes}")
         if self.agu_slots > budget.avail_agu_slots:
@@ -223,9 +253,13 @@ class ResourceDemand:
             )
         return tuple(violations)
 
-    def fits_budget(self, budget: TacticBudget) -> bool:
-        """Return True iff L1 per-BG, ACC, LUT, AGU, HW loop depth & Event slots all fit `budget`."""
-        return len(self.budget_violations(budget)) == 0
+    def fits_budget(
+        self,
+        budget: TacticBudget,
+        pinned_roles: Sequence[str] = (),
+    ) -> bool:
+        """Return True iff L1 per-BG (excluding `pinned_roles`), ACC, LUT, AGU, HW loop & Events fit."""
+        return len(self.budget_violations(budget, pinned_roles=pinned_roles)) == 0
 
 
 @dataclass(frozen=True)
@@ -371,6 +405,9 @@ class FusionShardingSpec:
 VALID_SYNC_ANCHOR_KINDS = frozenset(
     {"l1_read_start", "l1_read_end", "l1_write_start", "l1_write_end"}
 )
+VALID_SYNC_ANCHOR_PIPES = frozenset(
+    {"TMA_LD", "TMA_ST", "MXU", "PPU", "VEC", "CTRL"}
+)
 
 
 @dataclass(frozen=True)
@@ -378,7 +415,7 @@ class SyncAnchor:
     """Explicit L1 lifetime sync anchor emitted by 3.1 so 3.2c stitches events without guessing."""
 
     kind: str  # "l1_read_start" | "l1_read_end" | "l1_write_start" | "l1_write_end"
-    pipe: str  # "TMA_LD" | "TMA_ST" | "MXU" | "PPU" | "VEC"
+    pipe: str  # "TMA_LD" | "TMA_ST" | "MXU" | "PPU" | "VEC" | "CTRL"
     role: str
     op_index: int
     loop_depth: int = 0
@@ -387,6 +424,10 @@ class SyncAnchor:
         if self.kind not in VALID_SYNC_ANCHOR_KINDS:
             raise ValueError(
                 f"SyncAnchor.kind must be one of {sorted(VALID_SYNC_ANCHOR_KINDS)}, got {self.kind!r}"
+            )
+        if self.pipe not in VALID_SYNC_ANCHOR_PIPES:
+            raise ValueError(
+                f"SyncAnchor.pipe must be one of {sorted(VALID_SYNC_ANCHOR_PIPES)}, got {self.pipe!r}"
             )
         if self.op_index < 0:
             raise ValueError(f"SyncAnchor.op_index must be >= 0, got {self.op_index}")
@@ -404,12 +445,14 @@ class KernelSegment:
 
     def validate(self) -> None:
         n_ops = len(self.ops)
+        if n_ops == 0 and self.anchors:
+            raise ValueError("KernelSegment with empty ops cannot carry SyncAnchors")
         for anchor in self.anchors:
             anchor.validate()
-            if n_ops > 0 and anchor.op_index > n_ops:
+            if not (0 <= anchor.op_index < n_ops):
                 raise ValueError(
                     f"SyncAnchor({anchor.kind}, role={anchor.role!r}) op_index={anchor.op_index} "
-                    f"exceeds segment length {n_ops}"
+                    f"out of valid instruction index range [0, {n_ops})"
                 )
         max_evt = int(COMMON_PARAMS.get("EVENT_SLOTS", 16))
         for ev in self.used_events:
@@ -512,10 +555,15 @@ class TacticPool:
     ) -> List[TacticProposal]:
         bucket = self._entries.get(op_kind, {})
         proposals: List[TacticProposal] = []
+        pinned_roles = tuple(env.pinned_inputs.keys())
         # Deterministic evaluation order: Tier-1 first, then Tier-2 sorted by tactic_id
         for _tactic_id, (_tier, fn) in sorted(bucket.items(), key=lambda kv: (kv[1][0], kv[0])):
             for prop in fn(env, cost_cache):
-                if filter_by_budget and env.budget is not None and not prop.resources.fits_budget(env.budget):
+                if (
+                    filter_by_budget
+                    and env.budget is not None
+                    and not prop.resources.fits_budget(env.budget, pinned_roles=pinned_roles)
+                ):
                     continue
                 if cost_cache is not None and prop.pipe_cycles.cost_source != "ca_cache":
                     hit = cost_cache.get(env.sku_name, op_kind, prop.tactic_id, env.shape_key)
@@ -686,8 +734,15 @@ class OpFamily(ABC):
         self,
         env: TacticEnv,
         cost_cache: Optional[CostCacheProtocol] = None,
+        *,
+        filter_by_budget: bool = False,
     ) -> List[TacticProposal]:
-        return TACTIC_POOL.query(self.op_kind, env, cost_cache=cost_cache)
+        return TACTIC_POOL.query(
+            self.op_kind,
+            env,
+            cost_cache=cost_cache,
+            filter_by_budget=filter_by_budget,
+        )
 
     @abstractmethod
     def fusion_sharding(self) -> FusionShardingSpec:

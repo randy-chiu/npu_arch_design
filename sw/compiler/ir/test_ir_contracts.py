@@ -15,6 +15,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from sw.compiler.ir import (
     INSTRUCTIONS,
     SKUS,
+    TACTIC_POOL,
     BufferDemand,
     EventSlotBudget,
     FusionShardingSpec,
@@ -247,6 +248,15 @@ class TestOpContractV2(unittest.TestCase):
         self.assertIsNotNone(env.budget)
         self.assertEqual(env.budget.avail_l1_bg_lines, (2048, 2048, 2048, 2048))
 
+        # GEN2_20T SKU (l1_kb=512 -> 4096 lines/BG across 4 BGs)
+        gen2_budget = TacticBudget.from_sku_params(SKUS["GEN2_20T"])
+        self.assertEqual(gen2_budget.avail_l1_bg_lines, (4096, 4096, 4096, 4096))
+        self.assertEqual(gen2_budget.avail_l1_total_lines, 16384)
+        self.assertEqual(
+            TacticBudget.from_sku_params({"L1_KB": 512}).avail_l1_bg_lines,
+            (4096, 4096, 4096, 4096),
+        )
+
         # Declarative role binding (optional bias/res omitted cleanly)
         roles = fam.bind_roles(["x_in", "w0"], ["y_out"])
         self.assertEqual(roles, {"a": "x_in", "b": "w0", "out": "y_out"})
@@ -287,14 +297,14 @@ class TestOpContractV2(unittest.TestCase):
         self.assertEqual(x_spec.axis_size("H"), 64)
         self.assertEqual(x_spec.halo["H"], (1, 1))
 
-        # Upstream Conv1 cascades 8-row strip into Conv2 via pinned_inputs + external_tile_constraints
-        pinned_strip = L1Slice(base_line=0x0000, line_count=1024, pp_xor=0x0400, bank_group=0)
+        # Upstream Conv1 cascades 8-row strip (+2 Halo rows = 1280L) into Conv2 via pinned_inputs
+        pinned_strip = L1Slice(base_line=0x0000, line_count=1280, pp_xor=0, bank_group=0)
         env = TacticEnv(
             sku_name="GEN1_4T",
             sku_params=SKUS["GEN1_4T"],
             tensor_shapes={"x": x_spec, "w": w_spec},
             op_attrs={"stride": (1, 1), "pad": (1, 1)},
-            budget=TacticBudget(avail_l1_bg_lines=(1024, 2048, 2048, 2048)),
+            budget=TacticBudget(avail_l1_bg_lines=(768, 2048, 2048, 2048)),
             external_tile_constraints={"H": 8},
             pinned_inputs={"x": pinned_strip},
         )
@@ -303,13 +313,18 @@ class TestOpContractV2(unittest.TestCase):
 
         dem = make_resource_demand(
             {
-                "x": BufferDemand(lines=512, bank_group=0, double_buffered=False),
+                "x": BufferDemand(lines=1280, bank_group=0, double_buffered=False),
                 "w": BufferDemand(lines=1152, bank_group=1, double_buffered=False),
                 "out": BufferDemand(lines=1024, bank_group=2, double_buffered=False),
             },
             uses_acc=True, acc_banks=1, acc_bytes=16384, agu_slots=5, event_slots=(0, 1, 2, 3), hw_loop_levels=2,
         )
-        self.assertTrue(dem.fits_budget(env.budget))
+        # Without pinned_roles, x=1280L double-counts against avail_bg0=768 -> FAIL
+        self.assertFalse(dem.fits_budget(env.budget))
+        self.assertTrue(any("l1_bg0" in v for v in dem.budget_violations(env.budget)))
+        # With pinned_roles=("x",), resident x is excluded from remaining BG0/total -> PASS
+        self.assertTrue(dem.fits_budget(env.budget, pinned_roles=("x",)))
+        self.assertEqual(dem.budget_violations(env.budget, pinned_roles=("x",)), ())
 
         prop = TacticProposal(
             op_kind="conv2d_im2col", tactic_id="conv_strip_h8", tier=2,
@@ -328,6 +343,10 @@ class TestOpContractV2(unittest.TestCase):
             candidate_layouts={"x": "NHWC", "out": "NHWC"},
             supported_consumer_modes=("ddr", "strip_l1"),
         )
+        # TacticPool.query(filter_by_budget=True) automatically passes env.pinned_inputs keys
+        pool = TacticPool()
+        pool.register_fn("conv2d_im2col", "conv_strip_h8", lambda _e, _c: [prop], tier=2)
+        self.assertEqual([p.tactic_id for p in pool.query("conv2d_im2col", env, filter_by_budget=True)], ["conv_strip_h8"])
         self.assertEqual(prop.strip_axis, "H")
         self.assertEqual(prop.strip_row_stride_lines, 128)
         self.assertEqual(prop.tile_axes["H"], 8)
@@ -381,6 +400,13 @@ class TestOpContractV2(unittest.TestCase):
         with self.assertRaises(ValueError):
             SyncAnchor("invalid_kind", "VEC", "x", op_index=0).validate()
         with self.assertRaises(ValueError):
+            SyncAnchor("l1_read_start", "INVALID_PIPE", "x", op_index=0).validate()
+        SyncAnchor("l1_read_start", "CTRL", "x", op_index=0).validate()
+        with self.assertRaises(ValueError):
+            KernelSegment(ops=(), anchors=(SyncAnchor("l1_read_start", "VEC", "x", op_index=0),)).validate()
+        with self.assertRaises(ValueError):
+            KernelSegment(ops=("OP0",), anchors=(SyncAnchor("l1_read_start", "VEC", "x", op_index=1),)).validate()
+        with self.assertRaises(ValueError):
             KernelSegment(ops=("OP0",), anchors=(SyncAnchor("l1_read_start", "VEC", "x", op_index=5),)).validate()
         with self.assertRaises(ValueError):
             KernelSegment(ops=("OP0",), used_events=(16,)).validate()
@@ -432,6 +458,13 @@ class TestOpContractV2(unittest.TestCase):
         self.assertFalse(bad_acc.fits_budget(base_budget))
         self.assertTrue(any("acc_banks" in v for v in bad_acc.budget_violations(base_budget)))
 
+        # 2b. ACC bytes overflow (acc_banks=1 fits, but acc_bytes=20480 > 1 * 16KB when uses_acc=True)
+        bad_acc_bytes = make_resource_demand(
+            {"q": BufferDemand(64, 0)}, uses_acc=True, acc_banks=1, acc_bytes=20480,
+        )
+        self.assertFalse(bad_acc_bytes.fits_budget(base_budget))
+        self.assertTrue(any("acc_bytes" in v for v in bad_acc_bytes.budget_violations(base_budget)))
+
         # 3. LUT bytes overflow (4096 > 2048)
         bad_lut = make_resource_demand(
             {"x": BufferDemand(64, 0)}, uses_acc=False, acc_banks=0, acc_bytes=0, lut_bytes=4096,
@@ -474,6 +507,28 @@ class TestOpContractV2(unittest.TestCase):
         env = TacticEnv(sku_name="GEN1_4T", sku_params=SKUS["GEN1_4T"], m_total=16, k_total=16, n_total=16, budget=base_budget)
         filtered = pool.query("demo_op", env, filter_by_budget=True)
         self.assertEqual([p.tactic_id for p in filtered], ["fits"])
+
+        # 8. OpFamily.query_tactics forwards filter_by_budget to TACTIC_POOL.query
+        fam = _DummyGemmFamily()
+        TACTIC_POOL.register_fn(
+            fam.op_kind, "__test_too_big",
+            lambda e, _c: [TacticProposal(fam.op_kind, "__test_too_big", 2, 16, 16, 16, 1, 1, 1, "MN", False, bad_acc, (), PipeCycleBreakdown(1, 1, 1, 0, 0, 10), 64, 0.9)],
+        )
+        TACTIC_POOL.register_fn(
+            fam.op_kind, "__test_fits",
+            lambda e, _c: [TacticProposal(fam.op_kind, "__test_fits", 1, 16, 16, 16, 1, 1, 1, "MN", False, ok_dem, (), PipeCycleBreakdown(1, 1, 1, 0, 0, 20), 64, 0.5)],
+            tier=1,
+        )
+        try:
+            unfiltered_ids = [p.tactic_id for p in fam.query_tactics(env, filter_by_budget=False)]
+            filtered_ids = [p.tactic_id for p in fam.query_tactics(env, filter_by_budget=True)]
+            self.assertIn("__test_too_big", unfiltered_ids)
+            self.assertIn("__test_fits", unfiltered_ids)
+            self.assertNotIn("__test_too_big", filtered_ids)
+            self.assertIn("__test_fits", filtered_ids)
+        finally:
+            TACTIC_POOL.unregister(fam.op_kind, "__test_too_big")
+            TACTIC_POOL.unregister(fam.op_kind, "__test_fits")
 
 
 if __name__ == "__main__":
