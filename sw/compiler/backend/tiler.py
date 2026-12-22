@@ -1,25 +1,41 @@
-"""3.2b Contract-Driven Deterministic Tiler & L1 Cascading Planner (3.1 OpFamily + TacticPool + TacticCostCache).
+"""3.2b Contract-Driven Graph-Level Joint Tiling DP, Multi-Tile Strip Cascading & Multi-Consumer L1 Planner.
 
 Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
 Sections: §1.3, §3.3, §3.4, §4.3, §4.4
-Contracts: sw/kernels/registry.py, sw/kernels/base.py, sw/kernels/tactic_cost_cache.py, sw/compiler/ir/graph_ir.py
+Contracts: sw/compiler/ir/op_contract.py, sw/kernels/registry.py, sw/kernels/base.py, sw/kernels/tactic_cost_cache.py, sw/compiler/ir/graph_ir.py
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+import math
+from dataclasses import dataclass, replace
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sw.compiler.ir.graph_ir import OpNode, Subgraph, TensorDesc
 from sw.compiler.ir.npu_sku_params import COMMON_PARAMS, SKUS
-from sw.compiler.ir.schedule_ir import ACC_BANK_BYTES
+from sw.compiler.ir.op_contract import (
+    ResourceDemand,
+    TacticBudget,
+    TacticEnv,
+    TacticProposal,
+    TensorShapeSpec,
+)
+from sw.compiler.ir.schedule_ir import ACC_BANK_BYTES, L1Slice
 from sw.compiler.isa_spec import CompilerError
-from sw.kernels.base import TacticEnv, TacticProposal
-from sw.kernels.registry import get_op_family
+from sw.kernels.registry import KERNEL_REGISTRY, get_op_family
 from sw.kernels.tactic_cost_cache import TacticCostCache
 
-from .cost_model import K0, L1_LINE_BYTES, M0, N0, ceil_div, evaluate_op_tactics
+from .cost_model import (
+    AXI_STARTUP_CYC,
+    K0,
+    L1_LINE_BYTES,
+    M0,
+    N0,
+    ceil_div,
+    estimate_t_tma_ld,
+    evaluate_op_tactics,
+)
 
-# GraphIR op_type -> 3.1 OpFamily op_kind mapping (zero per-op hardcoded scheduling branches)
+# GraphIR op_type -> 3.1 OpFamily op_kind mapping (unknown op_types fall through to KERNEL_REGISTRY)
 OP_TYPE_TO_KIND: Dict[str, str] = {
     "Linear": "gemm_int8",
     "BiasAdd": "bias_add_int8",
@@ -27,17 +43,22 @@ OP_TYPE_TO_KIND: Dict[str, str] = {
     "ResidualAdd": "residual_add_int8",
 }
 
+_DP_TOP_K = 16
+_STRIP_M_CANDIDATES: Tuple[int, ...] = (16, 32, 48, 64, 96, 128)
+
 
 def align_up(a: int, m: int) -> int:
     return ((a + m - 1) // m) * m
 
 
 def resolve_op_kind(op_type: str) -> str:
-    """Resolve GraphIR OpNode.op_type to its registered 3.1 OpFamily op_kind."""
+    """Resolve GraphIR OpNode.op_type to its registered 3.1 OpFamily op_kind (supports zero-intrusion registration)."""
     op_kind = OP_TYPE_TO_KIND.get(op_type)
-    if op_kind is None:
-        raise CompilerError("E_FE_UNSUPPORTED_OP", "scheduler", f"Unsupported op_type={op_type!r}")
-    return op_kind
+    if op_kind is not None:
+        return op_kind
+    if op_type in KERNEL_REGISTRY:
+        return op_type
+    raise CompilerError("E_FE_UNSUPPORTED_OP", "scheduler", f"Unsupported op_type={op_type!r}")
 
 
 def _infer_sku_name(sku: Dict[str, Any], sku_name: Optional[str] = None) -> str:
@@ -67,6 +88,10 @@ class TilePlan:
     loop_order: str = "MN"
     tactic_id: str = ""
     cost_source: str = "analytical"
+    cascade_strip_axis: Optional[str] = None
+    shared_l1_in: bool = False
+    shared_l1_keep: bool = False
+    shared_l1_refcount: int = 0
 
 
 def _can_fit_single_gemm_tile(
@@ -78,9 +103,12 @@ def _can_fit_single_gemm_tile(
     bias_en: bool,
     res_en: bool,
     per_ch: bool,
+    *,
+    op_kind: Optional[str] = None,
 ) -> bool:
     """Query 3.1 OpFamily.resources() to check if a single 1x1x1 macro-tile fits in ACC & 4-BG L1."""
-    demand = get_op_family("gemm_int8").resources(
+    resolved_kind = op_kind or OP_TYPE_TO_KIND["Linear"]
+    demand = get_op_family(resolved_kind).resources(
         m_cap,
         k_cap,
         n_cap,
@@ -97,58 +125,125 @@ def _can_fit_single_gemm_tile(
     return demand.l1_total_lines <= l1_max_lines
 
 
+def _infer_tensor_dims(
+    td: TensorDesc,
+    role: str,
+    *,
+    is_weight: bool,
+    has_k_reduction: bool,
+) -> Tuple[Tuple[str, int], ...]:
+    shape = td.shape
+    rank = len(shape)
+    if rank == 2:
+        if has_k_reduction:
+            if role == "a":
+                return (("M", int(shape[0])), ("K", int(shape[1])))
+            if role == "b" or is_weight:
+                return (("K", int(shape[0])), ("N", int(shape[1])))
+        return (("M", int(shape[0])), ("N", int(shape[1])))
+    if rank == 1:
+        return (("N", int(shape[0])),)
+    if rank == 4:
+        return (("N_batch", int(shape[0])), ("H", int(shape[1])), ("W", int(shape[2])), ("C", int(shape[3])))
+    if rank == 3:
+        return (("B", int(shape[0])), ("M", int(shape[1])), ("N", int(shape[2])))
+    return tuple((f"D{idx}", int(sz)) for idx, sz in enumerate(shape))
+
+
 def _build_tactic_env(
     node: OpNode,
     op_kind: str,
     tensors: Dict[str, TensorDesc],
     sku: Dict[str, Any],
     sku_name: str,
+    *,
+    budget: Optional[TacticBudget] = None,
+    consumer_count_out: int = 1,
+    external_tile_constraints: Optional[Dict[str, int]] = None,
+    pinned_inputs: Optional[Dict[str, L1Slice]] = None,
+    cascade_in_l1: bool = False,
+    cascade_out_l1: bool = False,
 ) -> TacticEnv:
     family = get_op_family(op_kind)
     trait = family.get_trait(node.attrs)
-    if "K" in trait.reduction_axes:
-        m_total, k_total = tensors[node.inputs[0]].shape
-        _, n_total = tensors[node.inputs[1]].shape
-    else:
-        m_total, n_total = tensors[node.inputs[0]].shape
-        k_total = 1
+    layout_spec = family.layout_dtype()
+    has_k_red = "K" in trait.reduction_axes
+    role_spec_map = {rs.role: rs for rs in trait.role_specs}
+    bound_roles = family.bind_roles(node.inputs, node.outputs, node.attrs)
 
+    tensor_shapes: Dict[str, TensorShapeSpec] = {}
+    for role, t_name in bound_roles.items():
+        if t_name not in tensors:
+            continue
+        td = tensors[t_name]
+        rs = role_spec_map.get(role)
+        is_wgt = bool(rs.is_weight) if rs is not None else (role == "b")
+        dims = _infer_tensor_dims(td, role, is_weight=is_wgt, has_k_reduction=has_k_red)
+        layout = layout_spec.output_layout if (rs is not None and rs.direction == "out") else layout_spec.input_layouts.get(role, "ND")
+        tensor_shapes[role] = TensorShapeSpec(
+            name=t_name,
+            dims=dims,
+            dtype=td.dtype,
+            layout=layout,
+        )
+
+    in0_td = tensors[node.inputs[0]]
     out_td = tensors[node.outputs[0]]
+    m_total = 0
+    k_total = 1
+    n_total = 0
+    if len(in0_td.shape) == 2:
+        if has_k_red and len(node.inputs) >= 2 and len(tensors[node.inputs[1]].shape) == 2:
+            m_total, k_total = int(in0_td.shape[0]), int(in0_td.shape[1])
+            _, n_total = int(tensors[node.inputs[1]].shape[0]), int(tensors[node.inputs[1]].shape[1])
+        else:
+            m_total, n_total = int(in0_td.shape[0]), int(in0_td.shape[1])
+            k_total = 1
+    else:
+        # Generalized N-D tensor: extract M/K/N if present, else leave 0 so TensorShapeSpec governs shape_key
+        for spec in tensor_shapes.values():
+            if m_total == 0:
+                m_total = spec.axis_size("M", 0)
+            if n_total == 0:
+                n_total = spec.axis_size("N", 0)
+            if has_k_red and k_total == 1:
+                k_sz = spec.axis_size("K", 0)
+                if k_sz > 0:
+                    k_total = k_sz
+
     relu_zp = out_td.quant.zero_point[0] if out_td.quant is not None else 0
+    wgt_dtype = (
+        tensors[node.inputs[1]].dtype
+        if len(node.inputs) > 1 and has_k_red and node.inputs[1] in tensors
+        else "INT8"
+    )
+    eff_budget = budget if budget is not None else TacticBudget.from_sku_params(sku)
     return TacticEnv(
         sku_name=sku_name,
         sku_params=sku,
         m_total=m_total,
         k_total=k_total,
         n_total=n_total,
-        act_dtype=tensors[node.inputs[0]].dtype,
-        wgt_dtype=tensors[node.inputs[1]].dtype if len(node.inputs) > 1 and "K" in trait.reduction_axes else "INT8",
+        act_dtype=in0_td.dtype,
+        wgt_dtype=wgt_dtype,
         out_dtype=out_td.dtype,
         bias_en=bool(node.attrs.get("bias_en", False)),
         res_add_en=bool(node.attrs.get("res_add_en", False)),
         per_channel=int(node.attrs.get("quant_gran", 0)) == 1,
+        cascade_in_l1=cascade_in_l1,
+        cascade_out_l1=cascade_out_l1,
         relu_zp=relu_zp,
+        tensor_shapes=tensor_shapes,
+        op_attrs=dict(node.attrs),
+        budget=eff_budget,
+        external_tile_constraints=dict(external_tile_constraints or {}),
+        pinned_inputs=dict(pinned_inputs or {}),
+        consumer_count_out=consumer_count_out,
     )
 
 
-def _select_best_proposal(
-    node_name: str,
-    op_kind: str,
-    env: TacticEnv,
-    cost_cache: Optional[TacticCostCache] = None,
-) -> TacticProposal:
-    proposals = evaluate_op_tactics(op_kind, env, cost_cache=cost_cache)
-    if not proposals:
-        l1_kb = int(env.sku_params.get("l1_kb", 0))
-        raise CompilerError(
-            "E_SCH_L1_OOM",
-            "scheduler",
-            f"No feasible tactic for {node_name!r} ({op_kind}, {env.shape_key}) within L1={l1_kb}KB",
-        )
-
-    # 3.2b graph-level small-layer anti-fragmentation guard: if a 1x1x1 single-macro proposal exists,
-    # avoid fragmenting it via analytical inter-tile PP so cross-layer L1 Cascading stays eligible
-    # (unless an explicit CA-measured cache entry overrides analytical cost).
+def _apply_small_layer_guard(proposals: List[TacticProposal]) -> List[TacticProposal]:
+    """3.2b anti-fragmentation guard: preserve 1x1x1 single-macro unless explicit CA cache overrides."""
     has_single_macro = any(
         p.m_chunks == 1 and p.n_chunks == 1 and p.k_chunks == 1 for p in proposals
     )
@@ -159,8 +254,44 @@ def _select_best_proposal(
             if not (p.inter_tile_pp and p.pipe_cycles.cost_source != "ca_cache")
         ]
         if eligible:
-            return eligible[0]
-    return proposals[0]
+            return eligible
+    return proposals
+
+
+def _proposal_to_tile_plan(node: OpNode, env: TacticEnv, prop: TacticProposal) -> TilePlan:
+    return TilePlan(
+        node_name=node.name,
+        op_kind=prop.op_kind,
+        m_total=env.m_total,
+        n_total=env.n_total,
+        k_total=env.k_total,
+        m_tile=prop.m_tile,
+        n_tile=prop.n_tile,
+        k_tile=prop.k_tile,
+        m_chunks=prop.m_chunks,
+        n_chunks=prop.n_chunks,
+        k_chunks=prop.k_chunks,
+        loop_order=prop.loop_order,
+        tactic_id=prop.tactic_id,
+        cost_source=prop.pipe_cycles.cost_source,
+    )
+
+
+def _select_best_proposal(
+    node_name: str,
+    op_kind: str,
+    env: TacticEnv,
+    cost_cache: Optional[TacticCostCache] = None,
+) -> TacticProposal:
+    proposals = evaluate_op_tactics(op_kind, env, cost_cache=cost_cache, filter_by_budget=True)
+    if not proposals:
+        l1_kb = int(env.sku_params.get("l1_kb", 0))
+        raise CompilerError(
+            "E_SCH_L1_OOM",
+            "scheduler",
+            f"No feasible tactic for {node_name!r} ({op_kind}, {env.shape_key}) within L1={l1_kb}KB",
+        )
+    return _apply_small_layer_guard(proposals)[0]
 
 
 def _choose_op_tile(
@@ -171,22 +302,7 @@ def _choose_op_tile(
     cost_cache: Optional[TacticCostCache] = None,
 ) -> TilePlan:
     best = _select_best_proposal(node.name, op_kind, env, cost_cache=cost_cache)
-    return TilePlan(
-        node_name=node.name,
-        op_kind=op_kind,
-        m_total=env.m_total,
-        n_total=env.n_total,
-        k_total=env.k_total,
-        m_tile=best.m_tile,
-        n_tile=best.n_tile,
-        k_tile=best.k_tile,
-        m_chunks=best.m_chunks,
-        n_chunks=best.n_chunks,
-        k_chunks=best.k_chunks,
-        loop_order=best.loop_order,
-        tactic_id=best.tactic_id,
-        cost_source=best.pipe_cycles.cost_source,
-    )
+    return _proposal_to_tile_plan(node, env, best)
 
 
 def _choose_vec_tile(
@@ -201,7 +317,14 @@ def _choose_vec_tile(
 ) -> TilePlan:
     """Contract-driven entry point for non-ACC VEC ops (delegates to 3.1 OpFamily.query_tactics)."""
     resolved_sku = _infer_sku_name(sku, sku_name)
-    env = TacticEnv(sku_name=resolved_sku, sku_params=sku, m_total=m, k_total=1, n_total=n)
+    env = TacticEnv(
+        sku_name=resolved_sku,
+        sku_params=sku,
+        m_total=m,
+        k_total=1,
+        n_total=n,
+        budget=TacticBudget.from_sku_params(sku),
+    )
     return _choose_op_tile(node, op_kind, env, cost_cache=cost_cache)
 
 
@@ -209,6 +332,8 @@ def _l1_row_stride_lines(plan: TilePlan, node: OpNode, role: str) -> int:
     """Query 3.1 OpFamily.resources() to obtain the exact L1 row stride (lines/row) for `role`."""
     family = get_op_family(plan.op_kind)
     trait = family.get_trait(node.attrs)
+    m_val = min(plan.m_tile, plan.m_total) if plan.m_chunks > 1 else plan.m_total
+    n_val = min(plan.n_tile, plan.n_total) if plan.n_chunks > 1 else plan.n_total
     demand = family.resources(
         plan.m_tile,
         plan.k_tile,
@@ -218,11 +343,377 @@ def _l1_row_stride_lines(plan: TilePlan, node: OpNode, role: str) -> int:
         res_add_en=bool(node.attrs.get("res_add_en", False)),
         per_channel=int(node.attrs.get("quant_gran", 0)) == 1,
         double_buf=(plan.k_chunks >= 2),
-        m_valid=plan.m_total,
-        n_valid=plan.n_total,
+        m_valid=m_val,
+        n_valid=n_val,
     )
-    rows = align_up(plan.m_tile, M0) if trait.uses_acc else plan.m_total
+    rows = align_up(plan.m_tile, M0) if trait.uses_acc else max(1, m_val)
     return demand.l1_buffers[role].lines // max(1, rows)
+
+
+def _proposal_row_stride_lines(prop: TacticProposal, node: OpNode, m_total: int, n_total: int, role: str) -> int:
+    family = get_op_family(prop.op_kind)
+    trait = family.get_trait(node.attrs)
+    if trait.uses_acc:
+        rows = align_up(prop.m_tile, M0)
+    else:
+        m_val = min(prop.m_tile, m_total) if prop.m_chunks > 1 else m_total
+        rows = max(1, m_val)
+    if role == "out" and prop.strip_row_stride_lines > 0 and role not in prop.resources.l1_buffers:
+        return prop.strip_row_stride_lines
+    return prop.resources.l1_buffers[role].lines // max(1, rows)
+
+
+def _fits_cascaded_pair_budget(
+    base_budget: TacticBudget,
+    p_cur: TacticProposal,
+    p_nxt: TacticProposal,
+) -> bool:
+    """Verify p_nxt fits in remaining 6-dim on-chip budget while p_cur's output slice stays pinned in L1."""
+    out_bd = p_cur.resources.l1_buffers["out"]
+    pinned_bg = out_bd.bank_group % 4
+    pinned_lines = out_bd.effective_lines if out_bd.effective_lines > 0 else out_bd.lines
+    rem_bg = list(base_budget.avail_l1_bg_lines)
+    if rem_bg[pinned_bg] < pinned_lines:
+        return False
+    rem_bg[pinned_bg] -= pinned_lines
+    rem_budget = TacticBudget(
+        avail_l1_bg_lines=(rem_bg[0], rem_bg[1], rem_bg[2], rem_bg[3]),
+        avail_acc_banks=base_budget.avail_acc_banks,
+        avail_lut_bytes=base_budget.avail_lut_bytes,
+        avail_agu_slots=base_budget.avail_agu_slots,
+        avail_hw_loop_levels=base_budget.avail_hw_loop_levels,
+        avail_event_slots=base_budget.avail_event_slots,
+    )
+    if p_nxt.resources.fits_budget(rem_budget, pinned_roles=("a",)):
+        return True
+    # Account for BG2 <-> BG0 conflict-free output swap when 'a' is pinned in BG2
+    nxt_out = p_nxt.resources.l1_buffers.get("out")
+    if nxt_out is not None and (nxt_out.bank_group % 4) == pinned_bg:
+        swap_bg = 0 if pinned_bg == 2 else 2
+        eff_out = nxt_out.effective_lines if nxt_out.effective_lines > 0 else nxt_out.lines
+        adj_bg = list(p_nxt.resources.l1_bg_lines)
+        adj_bg[pinned_bg] = max(0, adj_bg[pinned_bg] - eff_out)
+        adj_bg[swap_bg] += eff_out
+        adj_demand = ResourceDemand(
+            l1_buffers=p_nxt.resources.l1_buffers,
+            l1_total_lines=p_nxt.resources.l1_total_lines,
+            l1_bg_lines=(adj_bg[0], adj_bg[1], adj_bg[2], adj_bg[3]),
+            uses_acc=p_nxt.resources.uses_acc,
+            acc_banks=p_nxt.resources.acc_banks,
+            acc_bytes=p_nxt.resources.acc_bytes,
+            lut_bytes=p_nxt.resources.lut_bytes,
+            agu_slots=p_nxt.resources.agu_slots,
+            srf_regs=p_nxt.resources.srf_regs,
+            event_slots=p_nxt.resources.event_slots,
+            hw_loop_levels=p_nxt.resources.hw_loop_levels,
+        )
+        return adj_demand.fits_budget(rem_budget, pinned_roles=("a",))
+    return False
+
+
+def _ddr_roundtrip_save_cycles(tensor_bytes: int, axi_bpc: int) -> int:
+    """Cycles saved by eliminating one DDR write-back + DDR reload pair: 2 * (ceil(bytes/B_axi) + 16)."""
+    return 2 * (ceil_div(tensor_bytes, axi_bpc) + AXI_STARTUP_CYC)
+
+
+def _solve_chain_mode_a_and_c(
+    chain: Sequence[int],
+    nodes: Sequence[OpNode],
+    envs: Sequence[TacticEnv],
+    top_k: Sequence[List[TacticProposal]],
+    tensors: Dict[str, TensorDesc],
+    base_budget: TacticBudget,
+    axi_bpc: int,
+) -> Tuple[int, List[TacticProposal], List[bool]]:
+    """Exact 1D DP over a cascadable chain selecting Mode A (1x1x1 L1 cascade) vs Mode C (DDR fallback).
+
+    Returns (best_total_cycles, chosen_proposals, edge_cascaded_flags).
+    """
+    length = len(chain)
+    # dp[pos][k] = min cumulative cycles up to chain[pos] ending in top_k[chain[pos]][k]
+    dp: List[List[int]] = []
+    parent: List[List[Tuple[int, bool]]] = []
+
+    idx0 = chain[0]
+    cands0 = top_k[idx0]
+    dp.append([p.pipe_cycles.total_cycles for p in cands0])
+    parent.append([(-1, False) for _ in cands0])
+
+    for pos in range(1, length):
+        i_prev = chain[pos - 1]
+        i_cur = chain[pos]
+        n_prev = nodes[i_prev]
+        n_cur = nodes[i_cur]
+        cands_prev = top_k[i_prev]
+        cands_cur = top_k[i_cur]
+        out_t = n_prev.outputs[0]
+        edge_bytes = math.prod(tensors[out_t].shape)
+        ddr_save = _ddr_roundtrip_save_cycles(edge_bytes, axi_bpc)
+
+        row_dp: List[int] = []
+        row_par: List[Tuple[int, bool]] = []
+        for k_cur, p_cur in enumerate(cands_cur):
+            best_cyc = 1 << 60
+            best_prev = 0
+            best_casc = False
+            cur_cyc = p_cur.pipe_cycles.total_cycles
+            for k_prev, p_prev in enumerate(cands_prev):
+                prev_cyc = dp[pos - 1][k_prev]
+                # Mode C: non-cascaded DDR fallback
+                cand_c = prev_cyc + cur_cyc
+                if cand_c < best_cyc:
+                    best_cyc = cand_c
+                    best_prev = k_prev
+                    best_casc = False
+
+                # Mode A: 1x1x1 single-macro full-residency L1 cascade
+                if (
+                    p_prev.m_chunks == 1
+                    and p_prev.n_chunks == 1
+                    and p_cur.m_chunks == 1
+                    and p_cur.n_chunks == 1
+                    and p_cur.k_chunks == 1
+                ):
+                    s_prev = _proposal_row_stride_lines(p_prev, n_prev, envs[i_prev].m_total, envs[i_prev].n_total, "out")
+                    s_cur = _proposal_row_stride_lines(p_cur, n_cur, envs[i_cur].m_total, envs[i_cur].n_total, "a")
+                    if s_prev == s_cur and _fits_cascaded_pair_budget(base_budget, p_prev, p_cur):
+                        cand_a = prev_cyc + cur_cyc - ddr_save
+                        if cand_a < best_cyc:
+                            best_cyc = cand_a
+                            best_prev = k_prev
+                            best_casc = True
+            row_dp.append(best_cyc)
+            row_par.append((best_prev, best_casc))
+        dp.append(row_dp)
+        parent.append(row_par)
+
+    last_best_k = min(range(len(dp[-1])), key=lambda k: dp[-1][k])
+    best_total = dp[-1][last_best_k]
+
+    chosen_idx = [0] * length
+    edge_casc = [False] * (length - 1)
+    cur_k = last_best_k
+    for pos in range(length - 1, -1, -1):
+        chosen_idx[pos] = cur_k
+        if pos > 0:
+            prev_k, is_casc = parent[pos][cur_k]
+            edge_casc[pos - 1] = is_casc
+            cur_k = prev_k
+
+    chosen_props = [top_k[chain[pos]][chosen_idx[pos]] for pos in range(length)]
+    return best_total, chosen_props, edge_casc
+
+
+def _try_solve_chain_mode_b(
+    chain: Sequence[int],
+    nodes: Sequence[OpNode],
+    op_kinds: Sequence[str],
+    envs: Sequence[TacticEnv],
+    tensors: Dict[str, TensorDesc],
+    sku: Dict[str, Any],
+    resolved_sku: str,
+    base_budget: TacticBudget,
+    axi_bpc: int,
+    consumer_cnt: Dict[str, int],
+    cost_cache: Optional[TacticCostCache],
+) -> Optional[Tuple[int, List[TacticProposal]]]:
+    """Evaluate Mode B (Multi-Tile M-Strip Cascade) over `chain`; returns (total_cycles, proposals) if feasible."""
+    if len(chain) < 2:
+        return None
+    m_total = envs[chain[0]].m_total
+    if m_total <= M0:
+        return None
+    for idx in chain:
+        trait = get_op_family(op_kinds[idx]).get_trait(nodes[idx].attrs)
+        if "M" not in trait.cascadable_strip_axes or envs[idx].m_total != m_total:
+            return None
+
+    m_cap = align_up(m_total, M0)
+    strip_cands = [ms for ms in _STRIP_M_CANDIDATES if ms < m_cap and ceil_div(m_total, ms) >= 2]
+    if not strip_cands:
+        return None
+
+    acc_node_count = sum(1 for idx in chain if get_op_family(op_kinds[idx]).get_trait(nodes[idx].attrs).uses_acc)
+    best_result: Optional[Tuple[int, List[TacticProposal]]] = None
+
+    for m_strip in strip_cands:
+        per_node_props: List[TacticProposal] = []
+        feasible = True
+        for pos, idx in enumerate(chain):
+            node = nodes[idx]
+            ok = op_kinds[idx]
+            env_strip = _build_tactic_env(
+                node,
+                ok,
+                tensors,
+                sku,
+                resolved_sku,
+                budget=base_budget,
+                consumer_count_out=consumer_cnt.get(node.outputs[0], 1),
+                external_tile_constraints={"M": m_strip},
+            )
+            props = evaluate_op_tactics(ok, env_strip, cost_cache=cost_cache, filter_by_budget=True)
+            valid = [
+                p
+                for p in props
+                if p.m_tile == m_strip
+                and p.m_chunks >= 2
+                and p.n_chunks == 1
+                and p.strip_axis == "M"
+                and (pos == 0 or p.k_chunks == 1)
+            ]
+            if not valid:
+                feasible = False
+                break
+            per_node_props.append(valid[0])
+
+        if not feasible:
+            continue
+
+        # Verify stride match and shared single-L1 budget across every adjacent pair in the strip chain
+        total_ddr_save = 0
+        for pos in range(len(chain) - 1):
+            i_cur = chain[pos]
+            i_nxt = chain[pos + 1]
+            p_cur = per_node_props[pos]
+            p_nxt = per_node_props[pos + 1]
+            if p_cur.strip_row_stride_lines != p_nxt.strip_row_stride_lines:
+                feasible = False
+                break
+            s_cur = _proposal_row_stride_lines(p_cur, nodes[i_cur], envs[i_cur].m_total, envs[i_cur].n_total, "out")
+            s_nxt = _proposal_row_stride_lines(p_nxt, nodes[i_nxt], envs[i_nxt].m_total, envs[i_nxt].n_total, "a")
+            if s_cur != s_nxt or not _fits_cascaded_pair_budget(base_budget, p_cur, p_nxt):
+                feasible = False
+                break
+            edge_bytes = math.prod(tensors[nodes[i_cur].outputs[0]].shape)
+            total_ddr_save += _ddr_roundtrip_save_cycles(edge_bytes, axi_bpc)
+
+        if not feasible:
+            continue
+
+        # Compute total Mode B cycles: node cycles + lost B-stationary reload penalty (if >=2 ACC ops interleave) - DDR save
+        mode_b_cycles = 0
+        for idx, p in zip(chain, per_node_props):
+            mode_b_cycles += p.pipe_cycles.total_cycles
+            if acc_node_count >= 2 and p.resources.uses_acc and p.loop_order == "NM" and p.m_chunks > 1:
+                b_lines = p.resources.l1_buffers["b"].lines
+                b_bytes = b_lines * L1_LINE_BYTES
+                mode_b_cycles += (p.m_chunks - 1) * estimate_t_tma_ld(b_bytes, axi_bpc)
+        mode_b_cycles -= total_ddr_save
+
+        if best_result is None or mode_b_cycles < best_result[0]:
+            best_result = (mode_b_cycles, per_node_props)
+
+    return best_result
+
+
+def _apply_multi_consumer_shared_l1(
+    subgraph: Subgraph,
+    tensors: Dict[str, TensorDesc],
+    mutable: List[TilePlan],
+    base_budget: TacticBudget,
+    bg_lines: int,
+    consumer_cnt: Dict[str, int],
+    sg_outs: set[str],
+) -> None:
+    """Pin single-copy activation tensors in L1 across >=2 primary-slot ('a') consumers when feasible."""
+    producer_of: Dict[str, int] = {}
+    a_consumers_of: Dict[str, List[int]] = {}
+    for i, node in enumerate(subgraph.nodes):
+        for o in node.outputs:
+            producer_of[o] = i
+        if node.inputs:
+            a_consumers_of.setdefault(node.inputs[0], []).append(i)
+
+    for t_name, c_indices in a_consumers_of.items():
+        if len(c_indices) < 2:
+            continue
+        td = tensors.get(t_name)
+        if td is None or td.is_const:
+            continue
+
+        # Check all primary-slot consumers are single-strip / single-K, not already cascaded, and share compute pipe
+        uses_acc_set = set()
+        strides = set()
+        a_lines_set = set()
+        eligible = True
+        for ci in c_indices:
+            p = mutable[ci]
+            node = subgraph.nodes[ci]
+            if p.cascade_in_l1 or p.cascade_strip_axis is not None or p.m_chunks != 1 or p.k_chunks != 1:
+                eligible = False
+                break
+            fam = get_op_family(p.op_kind)
+            trait = fam.get_trait(node.attrs)
+            demand = fam.resources(
+                p.m_tile,
+                p.k_tile,
+                p.n_tile,
+                k_chunks=p.k_chunks,
+                bias_en=bool(node.attrs.get("bias_en", False)),
+                res_add_en=bool(node.attrs.get("res_add_en", False)),
+                per_channel=int(node.attrs.get("quant_gran", 0)) == 1,
+                double_buf=(p.k_chunks >= 2),
+            )
+            if "a" not in demand.l1_buffers:
+                eligible = False
+                break
+            a_lines = demand.l1_buffers["a"].lines
+            if a_lines > bg_lines // 2:
+                eligible = False
+                break
+            # Check remaining budget with 'a' pinned in BG0
+            rem_bg = list(base_budget.avail_l1_bg_lines)
+            rem_bg[0] = max(0, rem_bg[0] - a_lines)
+            rem_budget = TacticBudget(
+                avail_l1_bg_lines=(rem_bg[0], rem_bg[1], rem_bg[2], rem_bg[3]),
+                avail_acc_banks=base_budget.avail_acc_banks,
+                avail_lut_bytes=base_budget.avail_lut_bytes,
+                avail_agu_slots=base_budget.avail_agu_slots,
+                avail_hw_loop_levels=base_budget.avail_hw_loop_levels,
+                avail_event_slots=base_budget.avail_event_slots,
+            )
+            if not demand.fits_budget(rem_budget, pinned_roles=("a",)):
+                eligible = False
+                break
+            uses_acc_set.add(trait.uses_acc)
+            strides.add(_l1_row_stride_lines(p, node, "a"))
+            a_lines_set.add(a_lines)
+
+        if not eligible or len(uses_acc_set) != 1 or len(strides) != 1 or len(a_lines_set) != 1:
+            continue
+
+        a_stride = next(iter(strides))
+        # Case 1: Intermediate tensor whose ONLY consumers are `c_indices` and producer is 1x1x1
+        if t_name in producer_of and t_name not in sg_outs and consumer_cnt.get(t_name, 0) == len(c_indices):
+            p_idx = producer_of[t_name]
+            p_prod = mutable[p_idx]
+            prod_trait = get_op_family(p_prod.op_kind).get_trait(subgraph.nodes[p_idx].attrs)
+            if (
+                prod_trait.cascadable_out
+                and p_prod.m_chunks == 1
+                and p_prod.n_chunks == 1
+                and p_prod.cascade_strip_axis is None
+                and _l1_row_stride_lines(p_prod, subgraph.nodes[p_idx], "out") == a_stride
+            ):
+                mutable[p_idx] = replace(
+                    p_prod,
+                    cascade_out_l1=True,
+                    shared_l1_refcount=len(c_indices),
+                )
+                for ci in c_indices:
+                    mutable[ci] = replace(mutable[ci], cascade_in_l1=True, shared_l1_in=True)
+                continue
+
+        # Case 2: Subgraph input (or tensor loaded once from DDR by first consumer, pinned for remaining consumers)
+        i0 = c_indices[0]
+        mutable[i0] = replace(
+            mutable[i0],
+            shared_l1_keep=True,
+            shared_l1_refcount=len(c_indices) - 1,
+        )
+        for ci in c_indices[1:]:
+            mutable[ci] = replace(mutable[ci], shared_l1_in=True)
 
 
 def plan_tiling(
@@ -233,47 +724,126 @@ def plan_tiling(
     sku_name: Optional[str] = None,
     cost_cache: Optional[TacticCostCache] = None,
 ) -> List[TilePlan]:
-    """Solve deterministic TilePlan per node via 3.1 OpFamily contracts and mark L1-cascaded pairs."""
+    """Solve graph-level joint Tiling DP (Mode A single-macro / Mode B M-strip cascade / Mode C DDR) + shared L1 pinning."""
     resolved_sku = _infer_sku_name(sku, sku_name)
-    plans: List[TilePlan] = []
-    for node in subgraph.nodes:
-        op_kind = resolve_op_kind(node.op_type)
-        env = _build_tactic_env(node, op_kind, tensors, sku, resolved_sku)
-        plans.append(_choose_op_tile(node, op_kind, env, cost_cache=cost_cache))
+    base_budget = TacticBudget.from_sku_params(sku)
+    axi_bpc = int(sku["axi_data_bits"]) // 8
+    l1_max_lines = (int(sku["l1_kb"]) * 1024) // L1_LINE_BYTES
+    bg_lines = l1_max_lines // COMMON_PARAMS["L1_BANK_GROUPS"]
 
-    # Determine L1 cascading opportunities using OpFamily.get_trait() + resources() row-stride match
     consumer_cnt: Dict[str, int] = {}
     for node in subgraph.nodes:
         for inp in node.inputs:
             consumer_cnt[inp] = consumer_cnt.get(inp, 0) + 1
     sg_outs = set(subgraph.outputs)
 
-    mutable = list(plans)
-    for i in range(len(subgraph.nodes) - 1):
-        n_cur = subgraph.nodes[i]
-        n_nxt = subgraph.nodes[i + 1]
-        p_cur = mutable[i]
-        p_nxt = mutable[i + 1]
-        out_t = n_cur.outputs[0]
+    op_kinds: List[str] = []
+    envs: List[TacticEnv] = []
+    top_k: List[List[TacticProposal]] = []
+    for node in subgraph.nodes:
+        ok = resolve_op_kind(node.op_type)
+        env = _build_tactic_env(
+            node,
+            ok,
+            tensors,
+            sku,
+            resolved_sku,
+            budget=base_budget,
+            consumer_count_out=consumer_cnt.get(node.outputs[0], 1),
+        )
+        props = evaluate_op_tactics(ok, env, cost_cache=cost_cache, filter_by_budget=True)
+        if not props:
+            l1_kb = int(sku.get("l1_kb", 0))
+            raise CompilerError(
+                "E_SCH_L1_OOM",
+                "scheduler",
+                f"No feasible tactic for {node.name!r} ({ok}, {env.shape_key}) within L1={l1_kb}KB",
+            )
+        guarded = _apply_small_layer_guard(props)
+        op_kinds.append(ok)
+        envs.append(env)
+        top_k.append(guarded[:_DP_TOP_K])
 
-        cur_trait = get_op_family(p_cur.op_kind).get_trait(n_cur.attrs)
-        nxt_trait = get_op_family(p_nxt.op_kind).get_trait(n_nxt.attrs)
-        if (
-            cur_trait.cascadable_out
-            and nxt_trait.cascadable_in
-            and out_t not in sg_outs
-            and consumer_cnt.get(out_t, 0) == 1
-            and n_nxt.inputs[0] == out_t
-            and p_cur.m_chunks == 1
-            and p_cur.n_chunks == 1
-            and p_nxt.m_chunks == 1
-            and p_nxt.n_chunks == 1
-            and p_nxt.k_chunks == 1
-        ):
-            cur_stride = _l1_row_stride_lines(p_cur, n_cur, "out")
-            nxt_stride = _l1_row_stride_lines(p_nxt, n_nxt, "a")
-            if cur_stride == nxt_stride:
-                mutable[i] = TilePlan(**{**p_cur.__dict__, "cascade_out_l1": True})
-                mutable[i + 1] = TilePlan(**{**p_nxt.__dict__, "cascade_in_l1": True})
+    # Partition nodes into maximal cascadable linear chains
+    n_nodes = len(subgraph.nodes)
+    mutable: List[Optional[TilePlan]] = [None] * n_nodes
+    i = 0
+    while i < n_nodes:
+        chain = [i]
+        while chain[-1] + 1 < n_nodes:
+            u = chain[-1]
+            v = u + 1
+            n_cur = subgraph.nodes[u]
+            n_nxt = subgraph.nodes[v]
+            out_t = n_cur.outputs[0]
+            cur_trait = get_op_family(op_kinds[u]).get_trait(n_cur.attrs)
+            nxt_trait = get_op_family(op_kinds[v]).get_trait(n_nxt.attrs)
+            if (
+                cur_trait.cascadable_out
+                and nxt_trait.cascadable_in
+                and out_t not in sg_outs
+                and consumer_cnt.get(out_t, 0) == 1
+                and len(n_nxt.inputs) >= 1
+                and n_nxt.inputs[0] == out_t
+            ):
+                chain.append(v)
+            else:
+                break
 
-    return mutable
+        if len(chain) == 1:
+            u = chain[0]
+            mutable[u] = _proposal_to_tile_plan(subgraph.nodes[u], envs[u], top_k[u][0])
+        else:
+            ac_cost, ac_props, ac_edges = _solve_chain_mode_a_and_c(
+                chain, subgraph.nodes, envs, top_k, tensors, base_budget, axi_bpc
+            )
+            use_mode_b = False
+            mode_b_props: List[TacticProposal] = []
+            if not all(ac_edges):
+                mb = _try_solve_chain_mode_b(
+                    chain,
+                    subgraph.nodes,
+                    op_kinds,
+                    envs,
+                    tensors,
+                    sku,
+                    resolved_sku,
+                    base_budget,
+                    axi_bpc,
+                    consumer_cnt,
+                    cost_cache,
+                )
+                if mb is not None and mb[0] < ac_cost:
+                    use_mode_b = True
+                    mode_b_props = mb[1]
+
+            if use_mode_b:
+                for pos, idx in enumerate(chain):
+                    base_plan = _proposal_to_tile_plan(subgraph.nodes[idx], envs[idx], mode_b_props[pos])
+                    mutable[idx] = replace(
+                        base_plan,
+                        cascade_in_l1=(pos > 0),
+                        cascade_out_l1=(pos < len(chain) - 1),
+                        cascade_strip_axis="M",
+                    )
+            else:
+                for pos, idx in enumerate(chain):
+                    base_plan = _proposal_to_tile_plan(subgraph.nodes[idx], envs[idx], ac_props[pos])
+                    mutable[idx] = replace(
+                        base_plan,
+                        cascade_in_l1=(pos > 0 and ac_edges[pos - 1]),
+                        cascade_out_l1=(pos < len(chain) - 1 and ac_edges[pos]),
+                    )
+        i = chain[-1] + 1
+
+    resolved_plans: List[TilePlan] = [p for p in mutable if p is not None]
+    _apply_multi_consumer_shared_l1(
+        subgraph,
+        tensors,
+        resolved_plans,
+        base_budget,
+        bg_lines,
+        consumer_cnt,
+        sg_outs,
+    )
+    return resolved_plans

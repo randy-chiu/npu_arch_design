@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
-from typing import Dict, List, Sequence
+from typing import Dict, List, Optional, Sequence
 
 from sw.compiler.frontend.onnx_importer import TensorDataStore
 from sw.compiler.ir.graph_ir import Subgraph, TensorDesc
 from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
-from sw.kernels.registry import get_op_family
+from sw.kernels.registry import KERNEL_REGISTRY, get_op_family
 
 from .tiler import TilePlan
 
@@ -37,6 +37,14 @@ class PackedWeightLayout:
     n_macro_step_bytes: Dict[str, int]
 
 
+def _default_weight_packer_op_kind() -> str:
+    """Resolve the default OpFamily providing fractal weight packing from KERNEL_REGISTRY."""
+    for kind, fam in KERNEL_REGISTRY.items():
+        if fam.layout_dtype().has_weight_packer:
+            return kind
+    raise KeyError("No OpFamily with has_weight_packer=True registered in KERNEL_REGISTRY")
+
+
 def pack_fractal_weight_int8(
     w_q: Sequence[int],
     k_total: int,
@@ -45,9 +53,11 @@ def pack_fractal_weight_int8(
     n_tile: int,
     k_chunks: int,
     n_chunks: int,
+    *,
+    op_kind: Optional[str] = None,
 ) -> bytes:
     """Delegate 6D fractal weight packing to 3.1 OpFamily.pack_weights() single source of truth."""
-    return get_op_family("gemm_int8").pack_weights(
+    return get_op_family(op_kind or _default_weight_packer_op_kind()).pack_weights(
         w_q,
         k_total=k_total,
         n_total=n_total,

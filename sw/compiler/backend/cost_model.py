@@ -28,8 +28,16 @@ from sw.common.hw_cost_primitives import (
 )
 from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
 from sw.kernels.base import TacticEnv, TacticProposal
-from sw.kernels.registry import get_op_family, query_op_tactics
+from sw.kernels.registry import KERNEL_REGISTRY, get_op_family, query_op_tactics
 from sw.kernels.tactic_cost_cache import TacticCostCache
+
+
+def _default_acc_op_kind() -> str:
+    """Resolve the default ACC-consuming OpFamily op_kind from KERNEL_REGISTRY (zero hardcoded op literal)."""
+    for kind, fam in KERNEL_REGISTRY.items():
+        if fam.get_trait().uses_acc:
+            return kind
+    raise KeyError("No ACC-consuming OpFamily registered in KERNEL_REGISTRY")
 
 
 @dataclass(frozen=True)
@@ -56,9 +64,11 @@ def evaluate_op_tactics(
     op_kind: str,
     env: TacticEnv,
     cost_cache: Optional[TacticCostCache] = None,
+    *,
+    filter_by_budget: bool = False,
 ) -> List[TacticProposal]:
     """Query 3.1 OpFamily Tier-1/Tier-2 proposals (CA-measured cache strictly overrides analytical estimates)."""
-    return query_op_tactics(op_kind, env, cost_cache=cost_cache)
+    return query_op_tactics(op_kind, env, cost_cache=cost_cache, filter_by_budget=filter_by_budget)
 
 
 def tile_cost_from_proposal(proposal: TacticProposal, sku: Dict[str, Any]) -> TileCost:
@@ -101,6 +111,7 @@ def estimate_gemm_tile_cost(
     cost_cache: Optional[TacticCostCache] = None,
     sku_name: str = "GEN1_4T",
     tactic_id: str = "",
+    op_kind: Optional[str] = None,
 ) -> TileCost:
     """Evaluate 5-pipe GEMM tile cost using 3.1 OpFamily.resources(), hw_cost_primitives & optional TacticCostCache."""
     mt = ceil_div(m_t, M0)
@@ -117,7 +128,8 @@ def estimate_gemm_tile_cost(
     bg_lines = l1_max_lines // COMMON_PARAMS["L1_BANK_GROUPS"]
 
     # Query 3.1 OpFamily Contract (3) for exact L1 buffer line demands (single source of truth)
-    family = get_op_family("gemm_int8")
+    resolved_op_kind = op_kind or _default_acc_op_kind()
+    family = get_op_family(resolved_op_kind)
     demand = family.resources(
         m_t,
         k_t,
@@ -269,10 +281,10 @@ def estimate_gemm_tile_cost(
     est_mfu = min(1.0, total_macs / max(1, total_cycles * macs))
     if cost_cache is not None and tactic_id:
         shape_key = f"{m_total}x{k_total}x{n_total}"
-        resolved_cyc, cost_source = cost_cache.resolve_cycles(sku_name, "gemm_int8", tactic_id, shape_key, total_cycles)
+        resolved_cyc, cost_source = cost_cache.resolve_cycles(sku_name, resolved_op_kind, tactic_id, shape_key, total_cycles)
         if cost_source == "ca_cache":
             total_cycles = resolved_cyc
-            hit = cost_cache.get(sku_name, "gemm_int8", tactic_id, shape_key)
+            hit = cost_cache.get(sku_name, resolved_op_kind, tactic_id, shape_key)
             if hit is not None and hit.est_mfu > 0.0:
                 est_mfu = hit.est_mfu
 
