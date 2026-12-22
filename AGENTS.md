@@ -11,11 +11,11 @@
 | Skill | 唯一细则真源 | 负责目标与核心内容（零重复抄写） |
 | :--- | :--- | :--- |
 | **`npu-pm-governance`（v1.0）** | [.agents/skills/npu-pm-governance/SKILL.md](.agents/skills/npu-pm-governance/SKILL.md) | `0.1 PM` 全生命周期治理：终极与阶段目标拆解、当期任务/边界/量化规则、五维根因归因与模型上限工程绕过、测试充分度四列强对账与反虚假测试、跨团队冲突识别与 4 类升级人类红线 |
-| **`npu-design-doc`（v2.3）** | [.agents/skills/npu-design-doc/SKILL.md](.agents/skills/npu-design-doc/SKILL.md) | 人类可读的 Coding-Ready 详设：自顶向下第一性原理递归结构、**跨模块契约精确数据结构先于编码 + 全目标纸面走查**、统一 `TC-ID` 测试用例总表、先图后文、软件详设强制 6 要素张量切分几何 SVG |
+| **`npu-design-doc`（v2.4）** | [.agents/skills/npu-design-doc/SKILL.md](.agents/skills/npu-design-doc/SKILL.md) | 人类可读的 Coding-Ready 详设：自顶向下第一性原理递归结构、**跨模块契约精确数据结构先于编码 + 全目标纸面走查**、**5 要素 Coding-Ready 单表 `TC-ID` 测试规格**、先图后文、软件详设强制 6 要素张量切分几何 SVG |
 | **`npu-hw-rtl-physical`（v2.1）** | [.agents/skills/npu-hw-rtl-physical/SKILL.md](.agents/skills/npu-hw-rtl-physical/SKILL.md) | FPGA + ASIC 通用物理可实现性：DSP48E2/ASIC 多级流水、无异步复位数据通路与 X 态隔离、SRAM 防 FF 退化、CDC/XDC、ASIC 宏/DFT、Yosys `ltp` 与 CA 同步 |
 | **`npu-arch-ppa-model`（v2.1）** | [.agents/skills/npu-arch-ppa-model/SKILL.md](.agents/skills/npu-arch-ppa-model/SKILL.md) | 架构与契约治理：SSOT、数值微规范、三轴语义版本、**HW→SW 影响范围矩阵（表 2-2）**与四方联动、5 维同口径 PPA、Roofline 理论上限与 `CA vs. RTL` 校准纪律 |
 | **`npu-sw-stack`（v2.1）** | [.agents/skills/npu-sw-stack/SKILL.md](.agents/skills/npu-sw-stack/SKILL.md) | 软件全栈工程：**`GCC/ld ↔ libc` 解耦、5 项白盒契约、Tier-1/Tier-2 `TacticPool`、`TensorBinding` 与共享原语耗时库 + CA 标定缓存**、混合精度、静态零死锁、KV260 6 项真板自检 |
-| **`npu-verif-redteam-qa`（v3.1）** | [.agents/skills/npu-verif-redteam-qa/SKILL.md](.agents/skills/npu-verif-redteam-qa/SKILL.md) | 独立盲测与两层独立审查：四维量化充分度计分卡、单命令自动评测 Harness、六大非功能检查、**第一层（Doc ↔ Code 一致性 + 反“合法化已知局限”）+ 第二层（全局四向审计 + 面向未来复杂形态的零侵入契约可扩展性原型压测）** |
+| **`npu-verif-redteam-qa`（v3.2）** | [.agents/skills/npu-verif-redteam-qa/SKILL.md](.agents/skills/npu-verif-redteam-qa/SKILL.md) | 独立盲测与两层独立审查：四维量化充分度计分卡、单命令自动评测 Harness、六大非功能检查、**第一层（Doc ↔ Code 一致性 + 5 要素测试规格 + 反“合法化已知局限”）+ 第二层（全局四向审计 + 面向未来复杂形态的零侵入契约可扩展性原型压测）** |
 
 ## 2. 启动必读顺序（任何修改前必做）
 1. 阅读本文件 + [全仓文档总索引](docs/README.md) + [项目管理总规划](docs/project_plan.md)（确认当前迭代、表 2-1/2-2 联动矩阵与准入检查）；
