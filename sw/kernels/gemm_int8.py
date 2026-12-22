@@ -1,8 +1,8 @@
-"""GemmInt8Kernel (op_kind='gemm_int8') — P1 INT8 GEMM + fused PPU_STORE + 5-item OpFamily contracts.
+"""GemmInt8Kernel (op_kind='gemm_int8') — P1 INT8 GEMM + fused PPU_STORE + 5-item OpFamily contracts v2.
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
 Sections: §1.3, §3.4, §4.1, §4.3, §4.4
-Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
 
@@ -32,14 +32,17 @@ from .base import (
     FusionShardingSpec,
     KernelExtraConfig,
     KernelOp,
+    KernelSegment,
     KernelValidationError,
     LayoutDtypeSpec,
     MicroKernelTemplate,
     OpTrait,
     PipeCycleBreakdown,
     ResourceDemand,
+    SyncAnchor,
     TacticEnv,
     TacticProposal,
+    TensorRoleSpec,
     agu_alias,
     agu_init_ext,
     agu_init_l1,
@@ -47,6 +50,7 @@ from .base import (
     align_up,
     ceil_div,
     cfg_seti,
+    collect_used_events,
     loop_begin,
     loop_end,
     make_resource_demand,
@@ -116,6 +120,9 @@ class GemmInt8Kernel(MicroKernelTemplate):
     op_kind = "gemm_int8"
 
     def get_trait(self, op_attrs: Optional[Dict[str, Any]] = None) -> OpTrait:
+        bias_present = (
+            True if (op_attrs is None or "bias_en" not in op_attrs) else bool(op_attrs["bias_en"])
+        )
         return OpTrait(
             op_kind=self.op_kind,
             axis_dependencies={"M": "elementwise", "K": "reduction", "N": "elementwise"},
@@ -126,6 +133,23 @@ class GemmInt8Kernel(MicroKernelTemplate):
             supported_ranks=(2,),
             cascadable_in=True,
             cascadable_out=True,
+            role_specs=(
+                TensorRoleSpec("a", "in", input_index=0, l1_bg=0),
+                TensorRoleSpec("b", "in", input_index=1, is_weight=True, l1_bg=1),
+                TensorRoleSpec(
+                    "bias",
+                    "in",
+                    input_index=2 if bias_present else None,
+                    is_weight=True,
+                    optional=True,
+                    l1_bg=3,
+                ),
+                TensorRoleSpec("scale", "in", input_index=None, is_weight=True, optional=True, l1_bg=3),
+                TensorRoleSpec("zp", "in", input_index=None, is_weight=True, optional=True, l1_bg=3),
+                TensorRoleSpec("res", "in", input_index=3 if bias_present else 2, optional=True, l1_bg=3),
+                TensorRoleSpec("out", "out", input_index=0, l1_bg=2),
+            ),
+            cascadable_strip_axes=("M",),
         )
 
     def layout_dtype(self) -> LayoutDtypeSpec:
@@ -357,8 +381,22 @@ class GemmInt8Kernel(MicroKernelTemplate):
             )
 
     def emit(self, spec: TileSpec) -> List[KernelOp]:
+        return list(self.emit_segment(spec).ops)
+
+    def emit_segment(self, spec: TileSpec) -> KernelSegment:
         cfg = self.validate(spec)
         ops: List[KernelOp] = []
+        first_ld_a_idx: Optional[int] = None
+        last_ld_a_idx: Optional[int] = None
+        first_ld_b_idx: Optional[int] = None
+        last_ld_b_idx: Optional[int] = None
+        first_mxu_idx: Optional[int] = None
+        last_mxu_idx: Optional[int] = None
+        ld_bias_idx: Optional[int] = None
+        ld_scale_idx: Optional[int] = None
+        ld_zp_idx: Optional[int] = None
+        ld_res_idx: Optional[int] = None
+        tma_st_idx: Optional[int] = None
 
         m_tiles = ceil_div(spec.m_tile, M0)
         n_tiles = ceil_div(spec.n_tile, N0)
@@ -410,6 +448,7 @@ class GemmInt8Kernel(MicroKernelTemplate):
         ext_stride_a = cfg.ext_strides_b.get("a", spec.k_tile * spec.k_chunks)
 
         def emit_load_ab_literal(dst_a: int, dst_b: int, off_a: int, off_b: int, k_valid_b: int) -> None:
+            nonlocal first_ld_a_idx, last_ld_a_idx, first_ld_b_idx, last_ld_b_idx
             if not cfg.a_in_l1:
                 ops.append(
                     cfg_seti(
@@ -425,9 +464,13 @@ class GemmInt8Kernel(MicroKernelTemplate):
                         f"LD_A stride ext={ext_stride_a} l1={a_l1_stride}",
                     )
                 )
+                idx_a = len(ops)
                 ops.append(
                     tma_load_2d_lit(spec.ext_base_ids["a"], dst_a, off_a, zero_pad_en=1, comment="Load A")
                 )
+                if first_ld_a_idx is None:
+                    first_ld_a_idx = idx_a
+                last_ld_a_idx = idx_a
             if not cfg.b_in_l1:
                 ops.append(
                     cfg_seti(
@@ -437,9 +480,13 @@ class GemmInt8Kernel(MicroKernelTemplate):
                     )
                 )
                 ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(128, 4), "LD_B stride"))
+                idx_b = len(ops)
                 ops.append(
                     tma_load_2d_lit(spec.ext_base_ids["b"], dst_b, off_b, zero_pad_en=0, comment="Load B")
                 )
+                if first_ld_b_idx is None:
+                    first_ld_b_idx = idx_b
+                last_ld_b_idx = idx_b
 
         # Step 2: 3-branch K-dimension double-buffered loop
         a_ping = spec.l1_bufs["a"].base_line
@@ -451,6 +498,8 @@ class GemmInt8Kernel(MicroKernelTemplate):
             emit_load_ab_literal(a_ping, b_ping, ext_off_a0, ext_off_b0, cfg.k_last_valid)
             ops.append(set_event(PipeId.TMA_LD, 1 << e_raw, "RAW C0"))
             ops.append(wait_event(PipeId.MXU, 1 << e_raw, consume=1, comment="Wait C0"))
+            first_mxu_idx = len(ops)
+            last_mxu_idx = first_mxu_idx
             ops.append(mxu_gemm(acc_addr, a_ping, b_ping, DType.INT8, acc_en=0, wgt_same_as_act=1, comment="GEMM C0"))
             ops.append(set_event(PipeId.MXU, 1 << e_m2p, "MXU done"))
 
@@ -468,8 +517,10 @@ class GemmInt8Kernel(MicroKernelTemplate):
             )
             ops.append(set_event(PipeId.TMA_LD, 1 << e_raw, "RAW C1"))
             ops.append(wait_event(PipeId.MXU, 1 << e_raw, consume=1, comment="Wait C0"))
+            first_mxu_idx = len(ops)
             ops.append(mxu_gemm(acc_addr, a_ping, b_ping, DType.INT8, acc_en=0, wgt_same_as_act=1, comment="GEMM C0"))
             ops.append(wait_event(PipeId.MXU, 1 << e_raw, consume=1, comment="Wait C1"))
+            last_mxu_idx = len(ops)
             ops.append(mxu_gemm(acc_addr, a_pong, b_pong, DType.INT8, acc_en=1, wgt_same_as_act=1, comment="GEMM C1"))
             ops.append(set_event(PipeId.MXU, 1 << e_m2p, "MXU done"))
 
@@ -508,6 +559,7 @@ class GemmInt8Kernel(MicroKernelTemplate):
             )
             ops.append(set_event(PipeId.TMA_LD, 1 << e_raw, "RAW C1"))
             ops.append(wait_event(PipeId.MXU, 1 << e_raw, consume=1, comment="Wait C0"))
+            first_mxu_idx = len(ops)
             ops.append(mxu_gemm(acc_addr, a_ping, b_ping, DType.INT8, acc_en=0, wgt_same_as_act=1, comment="GEMM C0"))
             ops.append(set_event(PipeId.MXU, 1 << e_war, "WAR C0"))
 
@@ -552,7 +604,12 @@ class GemmInt8Kernel(MicroKernelTemplate):
                 body_ops.append(set_event(PipeId.MXU, 1 << e_war, "Steady WAR"))
                 ops.append(loop_begin(lvl, steady_cnt, end_pc_off=len(body_ops) + 1, comment=f"K-loop x{steady_cnt}"))
                 ops.extend(body_ops)
+                loop_end_idx = len(ops)
                 ops.append(loop_end(lvl, agu_update_mask=agu_mask, comment="K-loop end"))
+                if not cfg.a_in_l1:
+                    last_ld_a_idx = loop_end_idx
+                if not cfg.b_in_l1:
+                    last_ld_b_idx = loop_end_idx
 
             # Peeled K-tail chunk (prevents DDR over-read on unaligned K)
             if has_k_tail:
@@ -579,6 +636,7 @@ class GemmInt8Kernel(MicroKernelTemplate):
             last_b = b_ping if ((spec.k_chunks - 1) % 2 == 0) else b_pong
             ops.append(wait_event(PipeId.TMA_LD, 1 << e_war, consume=1, comment="Drain residual WAR"))
             ops.append(wait_event(PipeId.MXU, 1 << e_raw, consume=1, comment="Wait final RAW"))
+            last_mxu_idx = len(ops)
             ops.append(mxu_gemm(acc_addr, last_a, last_b, DType.INT8, acc_en=1, wgt_same_as_act=1, comment="GEMM final"))
             ops.append(set_event(PipeId.MXU, 1 << e_m2p, "MXU done"))
 
@@ -588,6 +646,7 @@ class GemmInt8Kernel(MicroKernelTemplate):
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT32), "LD Bias INT32"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(n_tiles, 64, 0), "LD Bias shape"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(64, 2), "LD Bias stride"))
+            ld_bias_idx = len(ops)
             ops.append(
                 tma_load_2d_lit(
                     spec.ext_base_ids["bias"],
@@ -603,6 +662,7 @@ class GemmInt8Kernel(MicroKernelTemplate):
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT16), "LD Scale/ZP"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(n_tiles, 32, 0), "LD Scale/ZP shape"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1), "LD Scale/ZP stride"))
+            ld_scale_idx = len(ops)
             ops.append(
                 tma_load_2d_lit(
                     spec.ext_base_ids["scale"],
@@ -612,6 +672,7 @@ class GemmInt8Kernel(MicroKernelTemplate):
                     comment="Load PerCh Scale",
                 )
             )
+            ld_zp_idx = len(ops)
             ops.append(
                 tma_load_2d_lit(
                     spec.ext_base_ids["zp"],
@@ -628,6 +689,7 @@ class GemmInt8Kernel(MicroKernelTemplate):
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT8), "LD Res INT8"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, 0), "LD Res shape"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(ext_stride_res, out_l1_stride), "LD Res stride"))
+            ld_res_idx = len(ops)
             ops.append(
                 tma_load_2d_lit(
                     spec.ext_base_ids["res"],
@@ -648,6 +710,7 @@ class GemmInt8Kernel(MicroKernelTemplate):
 
         # Step 4: PPU_STORE
         bias_l1 = spec.l1_bufs["bias"].base_line if spec.bias_en else 0
+        ppu_store_idx = len(ops)
         ops.append(
             ppu_store(
                 dst=spec.l1_bufs["out"].base_line,
@@ -669,6 +732,7 @@ class GemmInt8Kernel(MicroKernelTemplate):
             ops.append(cfg_seti(CsrId.CSR_TMA_ST_ATTR, pack_csr_tma_st_attr(DType.INT8), "ST INT8"))
             ops.append(cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, 0), "ST shape"))
             ops.append(cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(ext_stride_out, out_l1_stride), "ST stride"))
+            tma_st_idx = len(ops)
             ops.append(
                 tma_store_2d_lit(
                     spec.ext_base_ids["out"],
@@ -678,7 +742,60 @@ class GemmInt8Kernel(MicroKernelTemplate):
                 )
             )
 
-        return ops
+        # Explicit out-of-loop SyncAnchors (all strictly loop_depth == 0)
+        anchors: List[SyncAnchor] = []
+        if first_ld_a_idx is not None and last_ld_a_idx is not None:
+            anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "a", first_ld_a_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "a", last_ld_a_idx, loop_depth=0))
+        assert first_mxu_idx is not None and last_mxu_idx is not None
+        anchors.append(SyncAnchor("l1_read_start", "MXU", "a", first_mxu_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_end", "MXU", "a", last_mxu_idx, loop_depth=0))
+
+        if first_ld_b_idx is not None and last_ld_b_idx is not None:
+            anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "b", first_ld_b_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "b", last_ld_b_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_start", "MXU", "b", first_mxu_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_end", "MXU", "b", last_mxu_idx, loop_depth=0))
+
+        if spec.bias_en:
+            if ld_bias_idx is not None:
+                anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "bias", ld_bias_idx, loop_depth=0))
+                anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "bias", ld_bias_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_read_start", "PPU", "bias", ppu_store_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_read_end", "PPU", "bias", ppu_store_idx, loop_depth=0))
+
+        if cfg.quant_cfg.gran == 1:
+            if ld_scale_idx is not None:
+                anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "scale", ld_scale_idx, loop_depth=0))
+                anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "scale", ld_scale_idx, loop_depth=0))
+            if ld_zp_idx is not None:
+                anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "zp", ld_zp_idx, loop_depth=0))
+                anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "zp", ld_zp_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_read_start", "PPU", "scale", ppu_store_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_read_end", "PPU", "scale", ppu_store_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_read_start", "PPU", "zp", ppu_store_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_read_end", "PPU", "zp", ppu_store_idx, loop_depth=0))
+
+        if spec.res_add_en:
+            if ld_res_idx is not None:
+                anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "res", ld_res_idx, loop_depth=0))
+                anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "res", ld_res_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_read_start", "PPU", "res", ppu_store_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_read_end", "PPU", "res", ppu_store_idx, loop_depth=0))
+
+        anchors.append(SyncAnchor("l1_write_start", "PPU", "out", ppu_store_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_write_end", "PPU", "out", ppu_store_idx, loop_depth=0))
+        if tma_st_idx is not None:
+            anchors.append(SyncAnchor("l1_read_start", "TMA_ST", "out", tma_st_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_read_end", "TMA_ST", "out", tma_st_idx, loop_depth=0))
+
+        seg = KernelSegment(
+            ops=tuple(ops),
+            anchors=tuple(anchors),
+            used_events=collect_used_events(ops),
+        )
+        seg.validate()
+        return seg
 
 
 # ── Built-in Tier-1 & Tier-2 TacticPool Registrations for gemm_int8 ──
@@ -887,6 +1004,12 @@ def _build_gemm_proposal(
     if env.res_add_en:
         bindings.append(TensorBinding(name="res", loc="DDR", already_loaded=False, keep_in_l1=False, bank_group=3))
 
+    candidate_layouts: Dict[str, str] = {"a": "ND", "b": "FRACTAL_6D", "out": "ND"}
+    if env.bias_en:
+        candidate_layouts["bias"] = "1D"
+    if env.res_add_en:
+        candidate_layouts["res"] = "ND"
+
     return TacticProposal(
         op_kind="gemm_int8",
         tactic_id=tactic_id,
@@ -913,6 +1036,11 @@ def _build_gemm_proposal(
         ddr_read_bytes=ddr_read_bytes,
         est_mfu=est_mfu,
         notes=notes,
+        tile_axes={"M": m_t, "K": k_t, "N": n_t},
+        chunk_axes={"M": m_chunks, "K": k_chunks, "N": n_chunks},
+        strip_axis="M",
+        strip_row_stride_lines=ceil_div(nt * N0, L1_LINE_BYTES),
+        candidate_layouts=candidate_layouts,
     )
 
 
@@ -920,11 +1048,24 @@ def _gemm_candidate_dims(env: TacticEnv) -> Tuple[List[int], List[int], List[int
     m_cap = align_up(env.m_total, M0)
     k_cap = align_up(env.k_total, K0)
     n_cap = align_up(env.n_total, N0)
-    m_cands = sorted({min(c, m_cap) for c in (16, 32, 48, 64, 96, 128, 192, 256) if min(c, m_cap) >= M0})
-    n_cands = sorted({min(c, n_cap) for c in (16, 32, 48, 64, 96, 128, 192, 256) if min(c, n_cap) >= N0})
-    k_cands = sorted(
-        {min(c, k_cap) for c in (8, 16, 32, 64, 128, 192, 256, 384, 512, 768, 1024, 2048) if min(c, k_cap) >= K0}
-    )
+    ext = env.external_tile_constraints
+    if "M" in ext:
+        m_lock = int(ext["M"])
+        m_cands = [m_lock] if m_lock > 0 else []
+    else:
+        m_cands = sorted({min(c, m_cap) for c in (16, 32, 48, 64, 96, 128, 192, 256) if min(c, m_cap) >= M0})
+    if "N" in ext:
+        n_lock = int(ext["N"])
+        n_cands = [n_lock] if n_lock > 0 else []
+    else:
+        n_cands = sorted({min(c, n_cap) for c in (16, 32, 48, 64, 96, 128, 192, 256) if min(c, n_cap) >= N0})
+    if "K" in ext:
+        k_lock = int(ext["K"])
+        k_cands = [k_lock] if k_lock > 0 else []
+    else:
+        k_cands = sorted(
+            {min(c, k_cap) for c in (8, 16, 32, 64, 128, 192, 256, 384, 512, 768, 1024, 2048) if min(c, k_cap) >= K0}
+        )
     return m_cands, k_cands, n_cands
 
 
@@ -934,9 +1075,19 @@ def _tactic_gemm_tier1_fallback(env: TacticEnv, cost_cache: Optional[TacticCostC
     m_cap = align_up(env.m_total, M0)
     k_cap = align_up(env.k_total, K0)
     n_cap = align_up(env.n_total, N0)
-    for m_t in (min(64, m_cap), min(32, m_cap), M0):
-        for n_t in (min(64, n_cap), min(32, n_cap), N0):
-            for k_t in (min(64, k_cap), min(32, k_cap), min(16, k_cap), K0):
+    ext = env.external_tile_constraints
+    m_list = [int(ext["M"])] if "M" in ext else [min(64, m_cap), min(32, m_cap), M0]
+    n_list = [int(ext["N"])] if "N" in ext else [min(64, n_cap), min(32, n_cap), N0]
+    k_list = [int(ext["K"])] if "K" in ext else [min(64, k_cap), min(32, k_cap), min(16, k_cap), K0]
+    if any(x <= 0 for x in m_list + n_list + k_list):
+        return []
+
+    pinned_roles = tuple(env.pinned_inputs.keys())
+    first_prop: Optional[TacticProposal] = None
+    budget_prop: Optional[TacticProposal] = None
+    for m_t in m_list:
+        for n_t in n_list:
+            for k_t in k_list:
                 prop = _build_gemm_proposal(
                     env,
                     tactic_id="tier1_fallback",
@@ -949,9 +1100,23 @@ def _tactic_gemm_tier1_fallback(env: TacticEnv, cost_cache: Optional[TacticCostC
                     cost_cache=cost_cache,
                     notes="Tier-1 universal fallback",
                 )
-                if prop is not None:
-                    return [prop]
-    return []
+                if prop is None:
+                    continue
+                if first_prop is None:
+                    first_prop = prop
+                if env.budget is None or prop.resources.fits_budget(env.budget, pinned_roles=pinned_roles):
+                    budget_prop = prop
+                    break
+            if budget_prop is not None:
+                break
+        if budget_prop is not None:
+            break
+
+    if first_prop is None:
+        return []
+    if budget_prop is not None and budget_prop != first_prop:
+        return [first_prop, budget_prop]
+    return [first_prop]
 
 
 @register_tactic("gemm_int8", "tier2_single_macro", tier=2)
@@ -960,13 +1125,21 @@ def _tactic_gemm_tier2_single_macro(env: TacticEnv, cost_cache: Optional[TacticC
     m_cap = align_up(env.m_total, M0)
     k_cap = align_up(env.k_total, K0)
     n_cap = align_up(env.n_total, N0)
+    ext = env.external_tile_constraints
+    m_t = int(ext["M"]) if "M" in ext else m_cap
+    k_t = int(ext["K"]) if "K" in ext else k_cap
+    n_t = int(ext["N"]) if "N" in ext else n_cap
+    if m_t <= 0 or k_t <= 0 or n_t <= 0:
+        return []
+    if ceil_div(env.m_total, m_t) != 1 or ceil_div(env.k_total, k_t) != 1 or ceil_div(env.n_total, n_t) != 1:
+        return []
     prop = _build_gemm_proposal(
         env,
         tactic_id="tier2_single_macro",
         tier=2,
-        m_t=m_cap,
-        k_t=k_cap,
-        n_t=n_cap,
+        m_t=m_t,
+        k_t=k_t,
+        n_t=n_t,
         loop_order="MN",
         inter_tile_pp=False,
         cost_cache=cost_cache,
@@ -980,6 +1153,9 @@ def _tactic_gemm_tier2_a_stationary(env: TacticEnv, cost_cache: Optional[TacticC
     """Tier-2 A-Stationary MN loop order with inter-tile ping-pong (k_chunks == 1)."""
     m_cands, _k_cands, n_cands = _gemm_candidate_dims(env)
     k_cap = align_up(env.k_total, K0)
+    k_t = int(env.external_tile_constraints["K"]) if "K" in env.external_tile_constraints else k_cap
+    if k_t <= 0 or ceil_div(env.k_total, k_t) != 1:
+        return []
     best: Optional[TacticProposal] = None
     for m_t in m_cands:
         for n_t in n_cands:
@@ -992,7 +1168,7 @@ def _tactic_gemm_tier2_a_stationary(env: TacticEnv, cost_cache: Optional[TacticC
                 tactic_id="tier2_a_stationary_mn",
                 tier=2,
                 m_t=m_t,
-                k_t=k_cap,
+                k_t=k_t,
                 n_t=n_t,
                 loop_order="MN",
                 inter_tile_pp=True,
@@ -1014,6 +1190,9 @@ def _tactic_gemm_tier2_b_stationary(env: TacticEnv, cost_cache: Optional[TacticC
     """Tier-2 B-Stationary NM loop order reusing weights/bias/scale in BG1/BG3 (k_chunks == 1)."""
     m_cands, _k_cands, n_cands = _gemm_candidate_dims(env)
     k_cap = align_up(env.k_total, K0)
+    k_t = int(env.external_tile_constraints["K"]) if "K" in env.external_tile_constraints else k_cap
+    if k_t <= 0 or ceil_div(env.k_total, k_t) != 1:
+        return []
     best: Optional[TacticProposal] = None
     for m_t in m_cands:
         if ceil_div(env.m_total, m_t) <= 1:
@@ -1024,7 +1203,7 @@ def _tactic_gemm_tier2_b_stationary(env: TacticEnv, cost_cache: Optional[TacticC
                 tactic_id="tier2_b_stationary_nm",
                 tier=2,
                 m_t=m_t,
-                k_t=k_cap,
+                k_t=k_t,
                 n_t=n_t,
                 loop_order="NM",
                 inter_tile_pp=True,

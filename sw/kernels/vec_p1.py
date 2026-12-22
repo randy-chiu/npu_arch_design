@@ -2,7 +2,7 @@
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
 Sections: §1.3, §5.1, §5.3, §5.4, §5.5, §5.6
-Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
 
@@ -26,20 +26,24 @@ from .base import (
     FusionShardingSpec,
     KernelExtraConfig,
     KernelOp,
+    KernelSegment,
     KernelValidationError,
     LayoutDtypeSpec,
     MicroKernelTemplate,
     OpTrait,
     PipeCycleBreakdown,
     ResourceDemand,
+    SyncAnchor,
     TacticEnv,
     TacticProposal,
+    TensorRoleSpec,
     agu_alias,
     agu_init_l1,
     agu_step,
     align_up,
     ceil_div,
     cfg_seti,
+    collect_used_events,
     loop_begin,
     loop_end,
     make_resource_demand,
@@ -95,6 +99,12 @@ class BiasAddInt8Kernel(MicroKernelTemplate):
             supported_ranks=(2,),
             cascadable_in=True,
             cascadable_out=True,
+            role_specs=(
+                TensorRoleSpec("a", "in", input_index=0, l1_bg=0),
+                TensorRoleSpec("bias", "in", input_index=1, is_weight=True, l1_bg=3),
+                TensorRoleSpec("out", "out", input_index=0, l1_bg=2),
+            ),
+            cascadable_strip_axes=("M",),
         )
 
     def layout_dtype(self) -> LayoutDtypeSpec:
@@ -170,16 +180,23 @@ class BiasAddInt8Kernel(MicroKernelTemplate):
             raise KernelValidationError("E_KRN_CSR_RANGE_ERR", f"vec_loop_lvl={cfg.vec_loop_lvl} out of 0..3")
 
     def emit(self, spec: TileSpec) -> List[KernelOp]:
+        return list(self.emit_segment(spec).ops)
+
+    def emit_segment(self, spec: TileSpec) -> KernelSegment:
         cfg = self.validate(spec)
         ops: List[KernelOp] = []
         row_stride = ceil_div(cfg.n_valid, L1_LINE_BYTES)
         loaded = False
+        ld_a_idx: Optional[int] = None
+        ld_bias_idx: Optional[int] = None
+        tma_st_idx: Optional[int] = None
 
         if not cfg.a_in_l1:
             ext_stride_a = cfg.ext_strides_b.get("a", cfg.n_valid)
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT8), "LD X INT8"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, 0), "LD X shape"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(ext_stride_a, row_stride), "LD X stride"))
+            ld_a_idx = len(ops)
             ops.append(
                 tma_load_2d_lit(spec.ext_base_ids["a"], spec.l1_bufs["a"].base_line, cfg.ext_offsets.get("a", 0), zero_pad_en=1, comment="Load X")
             )
@@ -189,6 +206,7 @@ class BiasAddInt8Kernel(MicroKernelTemplate):
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT8), "LD Bias INT8"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(1, cfg.n_valid, 0), "LD Bias shape"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(cfg.n_valid, row_stride), "LD Bias stride"))
+            ld_bias_idx = len(ops)
             ops.append(
                 tma_load_2d_lit(spec.ext_base_ids["bias"], spec.l1_bufs["bias"].base_line, cfg.ext_offsets.get("bias", 0), zero_pad_en=1, comment="Load Bias")
             )
@@ -208,6 +226,8 @@ class BiasAddInt8Kernel(MicroKernelTemplate):
         )
         bias_base = spec.l1_bufs["bias"].base_line
         if cfg.m_valid == 1:
+            vec_start_idx = len(ops)
+            vec_end_idx = vec_start_idx
             ops.append(
                 vec_add(
                     spec.l1_bufs["out"].base_line,
@@ -226,6 +246,7 @@ class BiasAddInt8Kernel(MicroKernelTemplate):
             ops.append(agu_init_l1(s_y, spec.l1_bufs["out"].base_line, comment="AGU bias Y"))
             ops.append(agu_step(s_x, lvl, row_stride, comment="STEP X"))
             ops.append(agu_step(s_y, lvl, row_stride, comment="STEP Y"))
+            vec_start_idx = len(ops)
             ops.append(loop_begin(lvl, cfg.m_valid, end_pc_off=2, comment=f"Bias row loop x{cfg.m_valid}"))
             ops.append(
                 vec_add(
@@ -238,6 +259,7 @@ class BiasAddInt8Kernel(MicroKernelTemplate):
                     comment="BiasAdd row",
                 )
             )
+            vec_end_idx = len(ops)
             ops.append(loop_end(lvl, agu_update_mask=(1 << s_x) | (1 << s_y), comment="Bias loop end"))
 
         if cfg.out_to_ddr:
@@ -248,10 +270,31 @@ class BiasAddInt8Kernel(MicroKernelTemplate):
             ops.append(cfg_seti(CsrId.CSR_TMA_ST_ATTR, pack_csr_tma_st_attr(DType.INT8), "ST INT8"))
             ops.append(cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, 0), "ST shape"))
             ops.append(cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(ext_stride_out, row_stride), "ST stride"))
+            tma_st_idx = len(ops)
             ops.append(
                 tma_store_2d_lit(spec.ext_base_ids["out"], cfg.ext_offsets.get("out", 0), spec.l1_bufs["out"].base_line, comment="Store Out")
             )
-        return ops
+
+        anchors: List[SyncAnchor] = []
+        if ld_a_idx is not None:
+            anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "a", ld_a_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "a", ld_a_idx, loop_depth=0))
+        if ld_bias_idx is not None:
+            anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "bias", ld_bias_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "bias", ld_bias_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_start", "VEC", "a", vec_start_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_end", "VEC", "a", vec_end_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_start", "VEC", "bias", vec_start_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_end", "VEC", "bias", vec_end_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_write_start", "VEC", "out", vec_start_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_write_end", "VEC", "out", vec_end_idx, loop_depth=0))
+        if tma_st_idx is not None:
+            anchors.append(SyncAnchor("l1_read_start", "TMA_ST", "out", tma_st_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_read_end", "TMA_ST", "out", tma_st_idx, loop_depth=0))
+
+        seg = KernelSegment(ops=tuple(ops), anchors=tuple(anchors), used_events=collect_used_events(ops))
+        seg.validate()
+        return seg
 
 
 class ReluInt8Kernel(MicroKernelTemplate):
@@ -270,6 +313,11 @@ class ReluInt8Kernel(MicroKernelTemplate):
             supported_ranks=(2,),
             cascadable_in=True,
             cascadable_out=True,
+            role_specs=(
+                TensorRoleSpec("a", "in", input_index=0, l1_bg=0),
+                TensorRoleSpec("out", "out", input_index=0, l1_bg=2),
+            ),
+            cascadable_strip_axes=("M",),
         )
 
     def layout_dtype(self) -> LayoutDtypeSpec:
@@ -331,9 +379,14 @@ class ReluInt8Kernel(MicroKernelTemplate):
             raise KernelValidationError("E_KRN_CSR_RANGE_ERR", f"relu_zp={cfg.relu_zp} out of [-128, 127]")
 
     def emit(self, spec: TileSpec) -> List[KernelOp]:
+        return list(self.emit_segment(spec).ops)
+
+    def emit_segment(self, spec: TileSpec) -> KernelSegment:
         cfg = self.validate(spec)
         ops: List[KernelOp] = []
         row_stride = ceil_div(cfg.n_valid, L1_LINE_BYTES)
+        ld_a_idx: Optional[int] = None
+        tma_st_idx: Optional[int] = None
 
         if not cfg.a_in_l1:
             e_t2v = cfg.events["tma_to_vec"]
@@ -341,6 +394,7 @@ class ReluInt8Kernel(MicroKernelTemplate):
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT8), "LD X INT8"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, 0), "LD X shape"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(ext_stride_a, row_stride), "LD X stride"))
+            ld_a_idx = len(ops)
             ops.append(
                 tma_load_2d_lit(spec.ext_base_ids["a"], spec.l1_bufs["a"].base_line, cfg.ext_offsets.get("a", 0), zero_pad_en=1, comment="Load X")
             )
@@ -360,6 +414,7 @@ class ReluInt8Kernel(MicroKernelTemplate):
                 f"VEC ReLU {cfg.m_valid}x{cfg.n_valid}",
             )
         )
+        vec_idx = len(ops)
         ops.append(
             vec_max(
                 spec.l1_bufs["out"].base_line,
@@ -379,10 +434,26 @@ class ReluInt8Kernel(MicroKernelTemplate):
             ops.append(cfg_seti(CsrId.CSR_TMA_ST_ATTR, pack_csr_tma_st_attr(DType.INT8), "ST INT8"))
             ops.append(cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, 0), "ST shape"))
             ops.append(cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(ext_stride_out, row_stride), "ST stride"))
+            tma_st_idx = len(ops)
             ops.append(
                 tma_store_2d_lit(spec.ext_base_ids["out"], cfg.ext_offsets.get("out", 0), spec.l1_bufs["out"].base_line, comment="Store Out")
             )
-        return ops
+
+        anchors: List[SyncAnchor] = []
+        if ld_a_idx is not None:
+            anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "a", ld_a_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "a", ld_a_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_start", "VEC", "a", vec_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_end", "VEC", "a", vec_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_write_start", "VEC", "out", vec_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_write_end", "VEC", "out", vec_idx, loop_depth=0))
+        if tma_st_idx is not None:
+            anchors.append(SyncAnchor("l1_read_start", "TMA_ST", "out", tma_st_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_read_end", "TMA_ST", "out", tma_st_idx, loop_depth=0))
+
+        seg = KernelSegment(ops=tuple(ops), anchors=tuple(anchors), used_events=collect_used_events(ops))
+        seg.validate()
+        return seg
 
 
 class ResidualAddInt8Kernel(MicroKernelTemplate):
@@ -401,6 +472,12 @@ class ResidualAddInt8Kernel(MicroKernelTemplate):
             supported_ranks=(2,),
             cascadable_in=True,
             cascadable_out=True,
+            role_specs=(
+                TensorRoleSpec("a", "in", input_index=0, l1_bg=0),
+                TensorRoleSpec("res", "in", input_index=1, l1_bg=3),
+                TensorRoleSpec("out", "out", input_index=0, l1_bg=2),
+            ),
+            cascadable_strip_axes=("M",),
         )
 
     def layout_dtype(self) -> LayoutDtypeSpec:
@@ -470,16 +547,23 @@ class ResidualAddInt8Kernel(MicroKernelTemplate):
             raise KernelValidationError("E_KRN_EVENT_INVALID", "TMA load requires event 'tma_to_vec'")
 
     def emit(self, spec: TileSpec) -> List[KernelOp]:
+        return list(self.emit_segment(spec).ops)
+
+    def emit_segment(self, spec: TileSpec) -> KernelSegment:
         cfg = self.validate(spec)
         ops: List[KernelOp] = []
         row_stride = ceil_div(cfg.n_valid, L1_LINE_BYTES)
         loaded = False
+        ld_a_idx: Optional[int] = None
+        ld_res_idx: Optional[int] = None
+        tma_st_idx: Optional[int] = None
 
         if not cfg.a_in_l1:
             ext_stride_a = cfg.ext_strides_b.get("a", cfg.n_valid)
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT8), "LD A INT8"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, 0), "LD A shape"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(ext_stride_a, row_stride), "LD A stride"))
+            ld_a_idx = len(ops)
             ops.append(
                 tma_load_2d_lit(spec.ext_base_ids["a"], spec.l1_bufs["a"].base_line, cfg.ext_offsets.get("a", 0), zero_pad_en=1, comment="Load A")
             )
@@ -490,6 +574,7 @@ class ResidualAddInt8Kernel(MicroKernelTemplate):
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT8), "LD Res INT8"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, 0), "LD Res shape"))
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(ext_stride_res, row_stride), "LD Res stride"))
+            ld_res_idx = len(ops)
             ops.append(
                 tma_load_2d_lit(spec.ext_base_ids["res"], spec.l1_bufs["res"].base_line, cfg.ext_offsets.get("res", 0), zero_pad_en=1, comment="Load Res")
             )
@@ -507,6 +592,7 @@ class ResidualAddInt8Kernel(MicroKernelTemplate):
                 f"VEC ResAdd {cfg.m_valid}x{cfg.n_valid}",
             )
         )
+        vec_idx = len(ops)
         ops.append(
             vec_add(
                 spec.l1_bufs["out"].base_line,
@@ -527,10 +613,31 @@ class ResidualAddInt8Kernel(MicroKernelTemplate):
             ops.append(cfg_seti(CsrId.CSR_TMA_ST_ATTR, pack_csr_tma_st_attr(DType.INT8), "ST INT8"))
             ops.append(cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, 0), "ST shape"))
             ops.append(cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(ext_stride_out, row_stride), "ST stride"))
+            tma_st_idx = len(ops)
             ops.append(
                 tma_store_2d_lit(spec.ext_base_ids["out"], cfg.ext_offsets.get("out", 0), spec.l1_bufs["out"].base_line, comment="Store Out")
             )
-        return ops
+
+        anchors: List[SyncAnchor] = []
+        if ld_a_idx is not None:
+            anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "a", ld_a_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "a", ld_a_idx, loop_depth=0))
+        if ld_res_idx is not None:
+            anchors.append(SyncAnchor("l1_write_start", "TMA_LD", "res", ld_res_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_write_end", "TMA_LD", "res", ld_res_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_start", "VEC", "a", vec_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_end", "VEC", "a", vec_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_start", "VEC", "res", vec_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_read_end", "VEC", "res", vec_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_write_start", "VEC", "out", vec_idx, loop_depth=0))
+        anchors.append(SyncAnchor("l1_write_end", "VEC", "out", vec_idx, loop_depth=0))
+        if tma_st_idx is not None:
+            anchors.append(SyncAnchor("l1_read_start", "TMA_ST", "out", tma_st_idx, loop_depth=0))
+            anchors.append(SyncAnchor("l1_read_end", "TMA_ST", "out", tma_st_idx, loop_depth=0))
+
+        seg = KernelSegment(ops=tuple(ops), anchors=tuple(anchors), used_events=collect_used_events(ops))
+        seg.validate()
+        return seg
 
 
 # ── Built-in Tier-1 & Tier-2 TacticPool Registrations for P1 VEC Ops ──
@@ -559,16 +666,27 @@ def _build_vec_proposal(
     axi_bpc = int(env.sku_params["axi_data_bits"]) // 8
 
     # Non-ACC VEC ops tile up to single Bank Group L1 capacity (no artificial ACC 16 KB / n_t <= 256 cap)
+    ext = env.external_tile_constraints
     n_aligned = align_up(env.n_total, N0)
     max_n_by_bg = (bg_lines // M0) * L1_LINE_BYTES
-    n_t = min(n_aligned, max(N0, (max_n_by_bg // N0) * N0))
+    if "N" in ext:
+        n_t = int(ext["N"])
+        if n_t <= 0:
+            return None
+    else:
+        n_t = min(n_aligned, max(N0, (max_n_by_bg // N0) * N0))
     lines_per_row = ceil_div(n_t, L1_LINE_BYTES)
     max_m_by_bg = (bg_lines // max(1, lines_per_row) // M0) * M0
-    m_t = min(align_up(env.m_total, M0), max(M0, max_m_by_bg))
+    if "M" in ext:
+        m_t = int(ext["M"])
+        if m_t <= 0:
+            return None
+    else:
+        m_t = min(align_up(env.m_total, M0), max(M0, max_m_by_bg))
 
     m_chunks = ceil_div(env.m_total, m_t)
     n_chunks = ceil_div(env.n_total, n_t)
-    if (cascade_in or cascade_out) and (m_chunks > 1 or n_chunks > 1):
+    if (cascade_in or cascade_out) and (n_chunks > 1 or (m_chunks > 1 and "M" not in ext)):
         return None
 
     kernel = _VEC_KERNELS_FOR_TACTICS[op_kind]
@@ -620,6 +738,12 @@ def _build_vec_proposal(
     elif op_kind == "residual_add_int8":
         bindings.append(TensorBinding(name="res", loc="DDR", already_loaded=False, keep_in_l1=False, bank_group=3))
 
+    candidate_layouts: Dict[str, str] = {"a": "ND", "out": "ND"}
+    if op_kind == "bias_add_int8":
+        candidate_layouts["bias"] = "1D"
+    elif op_kind == "residual_add_int8":
+        candidate_layouts["res"] = "ND"
+
     return TacticProposal(
         op_kind=op_kind,
         tactic_id=tactic_id,
@@ -646,6 +770,11 @@ def _build_vec_proposal(
         ddr_read_bytes=ddr_read_bytes,
         est_mfu=0.0,
         notes=notes,
+        tile_axes={"M": m_t, "N": n_t},
+        chunk_axes={"M": m_chunks, "N": n_chunks},
+        strip_axis="M",
+        strip_row_stride_lines=lines_per_row,
+        candidate_layouts=candidate_layouts,
     )
 
 

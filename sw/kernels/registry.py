@@ -2,7 +2,7 @@
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
 Sections: §1.2, §1.3, §2.4
-Contracts: sw/compiler/ir/schedule_ir.py
+Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py
 """
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from sw.compiler.ir.schedule_ir import TileSpec
 from .base import (
     TACTIC_POOL,
     KernelOp,
+    KernelSegment,
     KernelValidationError,
     MicroKernelTemplate,
     OpFamily,
@@ -50,9 +51,13 @@ def query_op_tactics(
     op_kind: str,
     env: TacticEnv,
     cost_cache: Optional[TacticCostCache] = None,
+    *,
+    filter_by_budget: bool = False,
 ) -> List[TacticProposal]:
     """Query Tier-1 + Tier-2 TacticPool proposals for `op_kind` under `env`."""
-    return get_op_family(op_kind).query_tactics(env, cost_cache=cost_cache)
+    return get_op_family(op_kind).query_tactics(
+        env, cost_cache=cost_cache, filter_by_budget=filter_by_budget
+    )
 
 
 def emit_kernel(spec: TileSpec) -> List[KernelOp]:
@@ -62,6 +67,11 @@ def emit_kernel(spec: TileSpec) -> List[KernelOp]:
 def emit_kernel_ops(spec: TileSpec) -> List[KernelOp]:
     """Emit symbolic KernelOp stream via OpFamily.emit_ops(spec)."""
     return get_op_family(spec.op_kind).emit_ops(spec)
+
+
+def emit_kernel_segment(spec: TileSpec) -> KernelSegment:
+    """Emit symbolic KernelSegment with explicit out-of-loop SyncAnchors."""
+    return get_op_family(spec.op_kind).emit_segment(spec)
 
 
 def list_supported_kernels() -> Tuple[str, ...]:
@@ -77,5 +87,6 @@ __all__ = [
     "register_tactic",
     "emit_kernel",
     "emit_kernel_ops",
+    "emit_kernel_segment",
     "list_supported_kernels",
 ]

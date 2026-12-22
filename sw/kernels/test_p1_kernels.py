@@ -1,8 +1,8 @@
-"""Unit & Negative-Injection Test Suite for 3.1 P1 Micro-Kernel Templates & 5-Item White-Box Contracts.
+"""Unit & Negative-Injection Test Suite for 3.1 P1 Micro-Kernel Templates & 5-Item White-Box Contracts v2.
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
 Sections: §1.3, §3.4, §3.5, §4.1, §5.1, §6.2
-Contracts: sw/compiler/ir/schedule_ir.py
+Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import unittest
 from sw.compiler.backend.codegen import assemble_ops, disassemble_u64
 from sw.compiler.backend.pipe_scheduler import verify_static_gates
 from sw.compiler.backend.weight_packer import pack_fractal_weight_int8 as compiler_pack_fractal
+from sw.compiler.ir import op_contract
 from sw.compiler.ir.npu_isa_v1 import ENUMS
 from sw.compiler.ir.npu_sku_params import SKUS
 from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec
@@ -19,13 +20,22 @@ from sw.kernels import (
     TACTIC_POOL,
     CalibratedTacticCost,
     KernelExtraConfig,
+    KernelSegment,
     KernelValidationError,
+    MicroKernelTemplate,
+    OpFamily,
+    OpTrait,
     PipeCycleBreakdown,
+    SyncAnchor,
+    TacticBudget,
     TacticCostCache,
     TacticEnv,
+    TacticPool,
     TacticProposal,
+    TensorRoleSpec,
     emit_kernel,
     emit_kernel_ops,
+    emit_kernel_segment,
     get_op_family,
     list_supported_kernels,
     query_op_tactics,
@@ -606,6 +616,280 @@ class TestP1Kernels(unittest.TestCase):
         )
         ops = emit_kernel_ops(spec) + [halt_op()]
         self.assertTrue(verify_static_gates(ops, self.isa).passed)
+
+    # ── Contract v2 Upgrade Tests (UT-KRN-13..16) ──
+
+    def test_ut_krn_13_contract_v2_reexport_and_role_specs_bind_roles(self) -> None:
+        # 1. Verify sw.kernels.base re-exports SSOT types directly from sw.compiler.ir.op_contract
+        self.assertIs(OpTrait, op_contract.OpTrait)
+        self.assertIs(TensorRoleSpec, op_contract.TensorRoleSpec)
+        self.assertIs(TacticBudget, op_contract.TacticBudget)
+        self.assertIs(TacticPool, op_contract.TacticPool)
+        self.assertIs(TACTIC_POOL, op_contract.TACTIC_POOL)
+        self.assertIs(OpFamily, op_contract.OpFamily)
+        self.assertIs(SyncAnchor, op_contract.SyncAnchor)
+        self.assertIs(KernelSegment, op_contract.KernelSegment)
+        self.assertTrue(issubclass(MicroKernelTemplate, op_contract.OpFamily))
+
+        # 2. Verify declarative role_specs & cascadable_strip_axes across all 4 operators
+        expected_roles = {
+            "gemm_int8": ("a", "b", "bias", "scale", "zp", "res", "out"),
+            "bias_add_int8": ("a", "bias", "out"),
+            "relu_int8": ("a", "out"),
+            "residual_add_int8": ("a", "res", "out"),
+        }
+        for op_kind, roles_exp in expected_roles.items():
+            fam = get_op_family(op_kind)
+            trait = fam.get_trait()
+            self.assertEqual(tuple(rs.role for rs in trait.role_specs), roles_exp)
+            self.assertEqual(trait.cascadable_strip_axes, ("M",))
+
+        # 3. Verify bind_roles() without any `if trait.uses_acc` branch
+        gemm = get_op_family("gemm_int8")
+        self.assertEqual(gemm.bind_roles(["x0", "w0"], ["y0"]), {"a": "x0", "b": "w0", "out": "y0"})
+        self.assertEqual(
+            gemm.bind_roles(["x0", "w0", "b0", "r0"], ["y0"]),
+            {"a": "x0", "b": "w0", "bias": "b0", "res": "r0", "out": "y0"},
+        )
+        self.assertEqual(
+            gemm.bind_roles(["x0", "w0", "r0"], ["y0"], {"bias_en": False, "res_add_en": True}),
+            {"a": "x0", "b": "w0", "res": "r0", "out": "y0"},
+        )
+        self.assertEqual(
+            gemm.bind_roles(["x0", "w0"], ["y0"], {"scale": "sc0", "zp": "zp0"}),
+            {"a": "x0", "b": "w0", "scale": "sc0", "zp": "zp0", "out": "y0"},
+        )
+        self.assertEqual(
+            get_op_family("bias_add_int8").bind_roles(["x0", "b0"], ["y0"]),
+            {"a": "x0", "bias": "b0", "out": "y0"},
+        )
+        self.assertEqual(
+            get_op_family("relu_int8").bind_roles(["x0"], ["y0"]),
+            {"a": "x0", "out": "y0"},
+        )
+        self.assertEqual(
+            get_op_family("residual_add_int8").bind_roles(["x0", "r0"], ["y0"]),
+            {"a": "x0", "res": "r0", "out": "y0"},
+        )
+
+    def test_ut_krn_14_external_tile_constraints_and_proposal_v2_fields(self) -> None:
+        sku = SKUS["GEN1_4T"]
+        # GEMM locked on M=16 for multi-tile strip cascading
+        env_m = TacticEnv(
+            sku_name="GEN1_4T",
+            sku_params=sku,
+            m_total=64,
+            k_total=64,
+            n_total=64,
+            bias_en=True,
+            external_tile_constraints={"M": 16},
+        )
+        gemm_props = query_op_tactics("gemm_int8", env_m)
+        self.assertGreaterEqual(len(gemm_props), 1)
+        for p in gemm_props:
+            self.assertEqual(p.m_tile, 16)
+            self.assertEqual(p.tile_axes["M"], 16)
+            self.assertEqual(p.chunk_axes["M"], 4)
+            self.assertEqual(p.strip_axis, "M")
+            self.assertGreater(p.strip_row_stride_lines, 0)
+            self.assertEqual(p.candidate_layouts.get("a"), "ND")
+            self.assertEqual(p.candidate_layouts.get("b"), "FRACTAL_6D")
+            self.assertEqual(p.candidate_layouts.get("bias"), "1D")
+            self.assertEqual(p.candidate_layouts.get("out"), "ND")
+
+        # GEMM locked on N=32
+        env_n = TacticEnv(
+            sku_name="GEN1_4T",
+            sku_params=sku,
+            m_total=64,
+            k_total=64,
+            n_total=64,
+            external_tile_constraints={"N": 32},
+        )
+        gemm_n_props = query_op_tactics("gemm_int8", env_n)
+        self.assertGreaterEqual(len(gemm_n_props), 1)
+        for p in gemm_n_props:
+            self.assertEqual(p.n_tile, 32)
+            self.assertEqual(p.tile_axes["N"], 32)
+            self.assertEqual(p.chunk_axes["N"], 2)
+
+        # VEC ops locked on M=16 with cascade_in_l1=True (multi-tile M-strip cascade)
+        for op_kind in ("bias_add_int8", "relu_int8", "residual_add_int8"):
+            env_v = TacticEnv(
+                sku_name="GEN1_4T",
+                sku_params=sku,
+                m_total=64,
+                k_total=1,
+                n_total=64,
+                cascade_in_l1=True,
+                external_tile_constraints={"M": 16},
+            )
+            props = query_op_tactics(op_kind, env_v)
+            tactic_ids = {p.tactic_id for p in props}
+            self.assertIn("tier1_vec_row_strip", tactic_ids)
+            self.assertIn("tier2_vec_l1_cascade", tactic_ids)
+            for p in props:
+                self.assertEqual(p.m_tile, 16)
+                self.assertEqual(p.m_chunks, 4)
+                self.assertEqual(p.tile_axes, {"M": 16, "N": 64})
+                self.assertEqual(p.chunk_axes, {"M": 4, "N": 1})
+                self.assertEqual(p.strip_axis, "M")
+                self.assertEqual(p.strip_row_stride_lines, 2)
+                self.assertEqual(p.candidate_layouts["a"], "ND")
+                self.assertEqual(p.candidate_layouts["out"], "ND")
+
+    def test_ut_krn_15_filter_by_budget_and_pinned_inputs_exclusion(self) -> None:
+        sku = SKUS["GEN1_4T"]
+        # Zero remaining BG0 lines: without pinned_inputs, gemm_int8 fails filter_by_budget=True
+        tight_bg0 = TacticBudget(avail_l1_bg_lines=(0, 2048, 2048, 2048))
+        env_unpinned = TacticEnv(
+            sku_name="GEN1_4T",
+            sku_params=sku,
+            m_total=32,
+            k_total=64,
+            n_total=32,
+            budget=tight_bg0,
+        )
+        self.assertGreater(len(query_op_tactics("gemm_int8", env_unpinned, filter_by_budget=False)), 0)
+        self.assertEqual(query_op_tactics("gemm_int8", env_unpinned, filter_by_budget=True), [])
+
+        # Pinning role 'a' (BG0) prevents double deduction so filter_by_budget=True succeeds
+        env_pinned = TacticEnv(
+            sku_name="GEN1_4T",
+            sku_params=sku,
+            m_total=32,
+            k_total=64,
+            n_total=32,
+            cascade_in_l1=True,
+            budget=tight_bg0,
+            pinned_inputs={"a": L1Slice(0x0000, 64, bank_group=0)},
+        )
+        pinned_props = query_op_tactics("gemm_int8", env_pinned, filter_by_budget=True)
+        self.assertGreaterEqual(len(pinned_props), 1)
+        self.assertTrue(all(p.resources.fits_budget(tight_bg0, pinned_roles=("a",)) for p in pinned_props))
+
+        # Same pinned_inputs check for VEC relu_int8
+        env_vec_unpinned = TacticEnv(
+            sku_name="GEN1_4T", sku_params=sku, m_total=16, k_total=1, n_total=64, budget=tight_bg0
+        )
+        self.assertEqual(query_op_tactics("relu_int8", env_vec_unpinned, filter_by_budget=True), [])
+        env_vec_pinned = TacticEnv(
+            sku_name="GEN1_4T",
+            sku_params=sku,
+            m_total=16,
+            k_total=1,
+            n_total=64,
+            cascade_in_l1=True,
+            budget=tight_bg0,
+            pinned_inputs={"a": L1Slice(0x0000, 32, bank_group=0)},
+        )
+        vec_pinned_props = query_op_tactics("relu_int8", env_vec_pinned, filter_by_budget=True)
+        self.assertGreaterEqual(len(vec_pinned_props), 1)
+
+        # Tier-1 fallback downgrades tile size to fit a tight symmetric L1 budget
+        tight_all = TacticBudget(avail_l1_bg_lines=(64, 64, 64, 64))
+        env_tight = TacticEnv(
+            sku_name="GEN1_4T", sku_params=sku, m_total=64, k_total=64, n_total=64, budget=tight_all
+        )
+        fit_props = query_op_tactics("gemm_int8", env_tight, filter_by_budget=True)
+        self.assertGreaterEqual(len(fit_props), 1)
+        self.assertTrue(all(p.resources.fits_budget(tight_all) for p in fit_props))
+
+    def test_ut_krn_16_emit_segment_explicit_out_of_loop_sync_anchors(self) -> None:
+        def _assert_out_of_loop_anchors(seg: KernelSegment) -> None:
+            seg.validate()
+            # Compute actual loop depth at each op index (LOOP_BEGIN / LOOP_END themselves are loop_depth 0 boundaries)
+            depth = 0
+            op_depths: list[int] = []
+            for op in seg.ops:
+                if op.mnemonic == "LOOP_END":
+                    depth -= 1
+                    op_depths.append(depth)
+                elif op.mnemonic == "LOOP_BEGIN":
+                    op_depths.append(depth)
+                    depth += 1
+                else:
+                    op_depths.append(depth)
+            self.assertEqual(depth, 0)
+            self.assertGreater(len(seg.anchors), 0)
+            for a in seg.anchors:
+                self.assertEqual(a.loop_depth, 0)
+                self.assertTrue(0 <= a.op_index < len(seg.ops))
+                self.assertEqual(op_depths[a.op_index], 0, f"Anchor {a} points inside loop body")
+
+        # 1. GEMM across k_chunks in {1, 2, 3, 5} with aux tensors & K-tail
+        for kc, klv in ((1, 64), (2, 64), (3, 64), (5, 13)):
+            spec = _make_gemm_spec(
+                m_tile=16, n_tile=32, k_tile=32 if kc >= 3 else 64, k_chunks=kc,
+                k_last_valid=klv if kc == 5 else (32 if kc >= 3 else 64),
+                bias_en=True, res_add_en=True, gran=1,
+            )
+            seg = emit_kernel_segment(spec)
+            _assert_out_of_loop_anchors(seg)
+            self.assertEqual(list(seg.ops), emit_kernel(spec))
+            self.assertEqual(len(seg.anchors_for_role("a", "l1_read_start")), 1)
+            self.assertEqual(len(seg.anchors_for_role("a", "l1_read_end")), 1)
+            self.assertEqual(len(seg.anchors_for_role("out", "l1_write_end")), 1)
+            self.assertEqual(len(seg.anchors_for_role("out", "l1_read_end")), 1)
+
+        # 2. GEMM L1-cascaded (a_in_l1=True, out_to_ddr=False) omits TMA_LD(a) & TMA_ST(out) anchors
+        spec_casc = _make_gemm_spec(k_chunks=1, a_in_l1=True, out_to_ddr=False)
+        seg_casc = emit_kernel_segment(spec_casc)
+        _assert_out_of_loop_anchors(seg_casc)
+        self.assertEqual(seg_casc.anchors_for_role("a", "l1_write_start"), ())
+        self.assertEqual(seg_casc.anchors_for_role("out", "l1_read_start"), ())
+        self.assertEqual(seg_casc.anchors_for_role("a", "l1_read_start")[0].pipe, "MXU")
+        self.assertEqual(seg_casc.anchors_for_role("out", "l1_write_end")[0].pipe, "PPU")
+
+        # 3. BiasAdd single-row (m=1) & multi-row looped (m=13) — anchors strictly outside LOOP
+        for m_val, n_val in ((1, 16), (13, 25)):
+            stride = (n_val + 31) // 32
+            spec_b = TileSpec(
+                op_kind="bias_add_int8",
+                m_tile=((m_val + 15) // 16) * 16,
+                n_tile=((n_val + 15) // 16) * 16,
+                k_tile=1, k_chunks=1, act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+                l1_bufs={
+                    "a": L1Slice(0x0000, m_val * stride, bank_group=0),
+                    "out": L1Slice(0x1000, m_val * stride, bank_group=2),
+                    "bias": L1Slice(0x1800, stride, bank_group=3),
+                },
+                acc_bank_id=0, ext_base_ids={"a": 4, "bias": 0, "out": 5},
+                agu_slots=(0, 1) if m_val > 1 else (),
+                extra={"m_valid": m_val, "n_valid": n_val},
+            )
+            seg_b = emit_kernel_segment(spec_b)
+            _assert_out_of_loop_anchors(seg_b)
+            if m_val > 1:
+                a_start = seg_b.anchors_for_role("a", "l1_read_start")[0]
+                a_end = seg_b.anchors_for_role("a", "l1_read_end")[0]
+                self.assertEqual(seg_b.ops[a_start.op_index].mnemonic, "LOOP_BEGIN")
+                self.assertEqual(seg_b.ops[a_end.op_index].mnemonic, "LOOP_END")
+
+        # 4. Relu & ResidualAdd
+        spec_r = TileSpec(
+            op_kind="relu_int8", m_tile=16, n_tile=32, k_tile=1, k_chunks=1,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0x0000, 16, bank_group=0), "out": L1Slice(0x1000, 16, bank_group=2)},
+            acc_bank_id=0, ext_base_ids={"a": 4, "out": 5}, extra={"m_valid": 16, "n_valid": 32},
+        )
+        seg_r = emit_kernel_segment(spec_r)
+        _assert_out_of_loop_anchors(seg_r)
+        self.assertEqual(seg_r.anchors_for_role("out", "l1_write_end")[0].pipe, "VEC")
+
+        spec_res = TileSpec(
+            op_kind="residual_add_int8", m_tile=16, n_tile=32, k_tile=1, k_chunks=1,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs={
+                "a": L1Slice(0x0000, 16, bank_group=0),
+                "out": L1Slice(0x1000, 16, bank_group=2),
+                "res": L1Slice(0x1800, 16, bank_group=3),
+            },
+            acc_bank_id=0, ext_base_ids={"a": 4, "res": 1, "out": 5}, extra={"m_valid": 16, "n_valid": 32},
+        )
+        seg_res = emit_kernel_segment(spec_res)
+        _assert_out_of_loop_anchors(seg_res)
+        self.assertEqual(len(seg_res.anchors_for_role("res", "l1_read_end")), 1)
 
 
 if __name__ == "__main__":
