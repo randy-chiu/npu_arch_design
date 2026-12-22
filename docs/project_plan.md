@@ -6,6 +6,8 @@ Status: **Active / Living Plan（项目管理活文档总入口 · Iter-1 `G2-Si
 Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architecture_rationale_4t_20t.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
 > **各模块详细设计（LLD / MAS）直达路径**：所有独立席位详设均按归属域就近挂接在对应头部总设文档的表 0-1 中——[1. 架构设计](architecture_rationale_4t_20t.md)（`1.4` CA 详设与校准报告）、[2. 芯片设计](chip_design_master.md)（`2.1/2.2` RTL MAS）、[3. 软件设计](software_design_master.md)（`3.1` 算子、`3.2a/3.2b/3.2c` 编译器、`3.3` Runtime/HAL）、[4. 测试设计](test_design_master.md)（`4.1–4.4` 验证详设）、[5. FPGA 上板](fpga_bringup.md)（`2.3` KV260 详设）。
+>
+> **PM 核心看板速达**：① **当前进度甘特图（含红旗位置与 `G2-Board` 待购板标记）** → [第三章 · 图 3-1](#三-分阶段端到端迭代计划与并行依赖iter-0--iter-3)；② **全栈测试用例统计分析、结构占比与 11 份具体用例表直达入口** → [第五章 · 5.2(5)](#5全栈测试用例统计分析结构占比覆盖短板与具体用例表直达入口)；③ **首个真实算法用户可玩 Demo App（`Iter-2A` 视觉检测 Web App / `Iter-2B` 本地对话 App）** → [表 3-5 `WP-22-APP / WP-25-APP`](#iter-2a--iter-2bg2-sim--g3底座全流水化--视觉yolov8s--llm05b-先行--3b-切片与-4t-ppa)；④ **实测 PPA 看板与 23 项问题五维根因复盘** → [表 5-6b / 表 5-7e](#53-四大问题域分类归档台账设计类--微架构与-ppa-类--重要编码-bug-类--管理与分工类)。
 
 ---
 
@@ -136,7 +138,7 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 
 开发不采用“先把 39 条指令全写完再联调”的大瀑布模式，而是 **先冻结全部契约，再从简单模型到复杂模型逐阶段跑通完整小系统**（MLP → 视觉 YOLOv8s → 大语言模型 Qwen2.5-3B → 20T 四核集群），每个阶段都有可运行、可测量的端到端输出和 PPA 复盘。
 
-![图 3-1：Edge-AI NPU 四团队协同与分阶段端到端闭环甘特图](assets/npu_project_roadmap_gantt.svg)
+![图 3-1：Edge-AI NPU 四团队协同、当前里程碑红旗进度与分阶段端到端闭环甘特图（当前位于 Iter-1 G2-Sim ✓ · G2-Board 待购板异步核销）](assets/npu_project_roadmap_gantt.svg)
 
 ### 3.1 各阶段目标与准出总表
 
@@ -223,8 +225,9 @@ Master Navigation: **0. 项目管理（本页）** · [1. 架构设计](architec
 | **Phase 2A-2** *(视觉叠加)* | **`WP-21a`** | `2.1a/b/c` 三并行 RTL | 在全流水底座上补齐 `IM2COL`、`RESIZE`、`COPY_L1`、`VEC_FMA`、`PPU INT32→FP16` 出站与 Per-Ch 非对称 ZP（累计 ~22 条） | P2 视觉指令集 RTL 冻结，Line 覆盖率 `≥92%` |
 | **Phase 2A-2** | **`WP-21b`** | `3.1` + `3.2a/b/c` | 补齐真实 `Conv2D / DWConv / Resize` 微核与融合、`OPT-I2-L1-XBG` 跨 BG 乒乓、视觉 INT8 PTQ/QAT；升级 `scripts/eval_kernel.py` 支持任意外部策略/子图切片 + `--write-cache`（`OPT-EVAL-AI-LOOP`） | YOLOv8s `.npub` 生成 + 静态门禁与最优性 QA 全绿 |
 | **Phase 2A-2** | **`WP-22`** | `4.1~4.4` + `1.4` PPA | 视觉 L1 UT + L2 随机回归 + L3 `SimBackend` YOLOv8s 整网 + **Iter-2A PPA 实测回填顶层总设** | Bit-Exact；mAP 掉点 `<1%`；**MFU `≥55%`**；L1 冲突 `<5%` |
+| **Phase 2A-2** *(可玩应用)* | **`WP-22-APP`** | `3.3` + `4.4` | **首个真实模型用户可玩视觉检测 Web App（`apps/yolov8_demo/`）**：面向非底层用户，支持本地上传/拖拽照片或选用内置街景样例图，一键切换 **`PVModel / Verilator RTL / KV260 实板`** 后端，真实跑通 `预处理 → yolov8s.npub → libnpu_runtime C API → NPU 推理 → NMS 画框`，同屏展示 **“FP32 黄金画框 vs 自研 NPU 画框”** 与 **芯片透视仪表盘（FPS / CA 周期 / `% of Roofline` / 5 管道忙碌度 / L1 省 DDR 流量）** | 一条命令拉起本地浏览器交互演示，非专业用户直观感知“从零搭出完整 NPU 软硬件系统跑真实视觉模型” |
 | **Phase 2B-1** *(0.5B LLM 底座)* | **`WP-23a`** | `2.1a/b/c` + `3.1a/3.1b` + `3.2` + `4.1~4.3` | 补齐 W4A8、`M=1` 折叠、FP16/BF16 MAC、`VEC_QUANT / REDUCE / SFU / PERM`；`3.1a`（W4A8/GEMV）与 `3.1b`（RMSNorm/RoPE/SwiGLU/Softmax）双席并行；在 **`Qwen2.5-0.5B` 同构小模型（或 2L 微型 Qwen）** 上先打通 Prefill + Decode RTL 0-ULP | `0.5B` 同构小模型 Verilator RTL Prefill + Multi-Step Decode **0-ULP 闭环**；CA 误差 `<15%` |
-| **Phase 2B-2** *(3B 放大 + G3)* | **`WP-23b / 24 / 25`** | `2.1a/b/c` + `2.2` + `3.1a/b` + `3.2` + `3.3` + `4.1~4.4` + `1.4` + `5.1` | 补齐 `ACC_RESCALE / KV_APPEND / V_MASK` 与 FlashAttention-2、2K–8K 长上下文动态 `seq_pos`、**完整 4T Yosys + OpenSTA PPA**、万级 Seed L2 + `xsim` 四态抽查 + **`Qwen2.5-3B` 真实权重（PV 36L 整网 PPL + Verilator 3B 切片）** | Line `≥95%` / Toggle `≥90%` / FSM `100%`；PPL 漂移 `<0.3`；CA `<15%`；**过 G3 闸门** |
+| **Phase 2B-2** *(3B 放大 + G3 + 对话 App)* | **`WP-23b / 24 / 25 / 25-APP`** | `2.1a/b/c` + `2.2` + `3.1a/b` + `3.2` + `3.3` + `4.1~4.4` + `1.4` + `5.1` | 补齐 `ACC_RESCALE / KV_APPEND / V_MASK` 与 FlashAttention-2、2K–8K 长上下文动态 `seq_pos`、**完整 4T Yosys + OpenSTA PPA**、万级 Seed L2 + `xsim` 四态抽查 + **`Qwen2.5-3B` 真实权重（PV 36L 整网 PPL + Verilator 3B 切片）**；同期由 `3.3 + 4.4` 交付 **`apps/llm_chat_demo/` 本地交互对话 Web App**（真实流式吐字 + `tokens/s` / KV-Cache / Roofline 实时遥测） | Line `≥95%` / Toggle `≥90%` / FSM `100%`；PPL 漂移 `<0.3`；CA `<15%`；交互对话 App 可直接试玩 → **过 G3 闸门** |
 
 #### Iter-3A & Iter-3B（G3 → G4 / Gen-2）：KV260 量产级验收与 20T 四核集群 — 【双线并行】
 
@@ -411,22 +414,44 @@ xychart-beta
 | Other（`sw/common/` 共享原语 + 根目录 `AGENTS.md` / `README.md`） | `Python 3 (2), Markdown (4)` | 2 | 53 | 4 | 203 |
 | **合计** | **`SystemVerilog` / `C11` / `C++17` / `Python 3` / `Tcl·XDC·DTSI` / `JSONC`** | **153** | **50,278** | **60** | **12,773** |
 
-#### （5）每轮迭代全栈测试用例统计与覆盖率实测总表（强制必报）
+#### （5）全栈测试用例统计分析、结构占比、覆盖短板与具体用例表直达入口
 
-**表 5-5：`Iter-1`（v2.4 PM 四列强对账 · 按当期目标核查文档设计数 vs 源码实跑数 vs 真实覆盖率与反虚假测试结论，证据：`build/regression_summary.txt`）**
+> **文档分工说明**：**PM 项目管理文档（本节）负责全局视角下的测试用例统计分析、维度占比、覆盖率短板诊断与反虚假测试审计**；**每一条具体测试用例的详细设计（`TC-ID`、精确测试函数名、输入边界、操作步骤与量化判据）全部维护在各测试设计文档（`verif/docs/4.1–4.4`）与模块详设（`sw/*/docs/*_lld.md`、`verif/ca_model/p1_ca_model_lld.md`、`docs/software_design_master.md`）中**，并由 `scripts/check_workflow.py --check-tc-tables` 执行双向自动强校验（保证全仓 **11/11 详设 ↔ `215/215` Python 测试函数 + `17` C++/Verilator 套件 100% 同步**，下方表 5-5 可一键直达对应详细用例表单）。
 
-| 模块 / 归属席位 | 当期 Iter-1 目标对齐与评估 | 文档设计用例数（`TC` 表） | 源码实现 / 实跑通过 | 实测覆盖率与虚假/受限测试核查结论（`5.1` 复核） |
+```mermaid
+xychart-beta
+    title "Iter-1 全仓 232 项自动化测试用例按模块分布（0 FAIL / 0 SKIP）"
+    x-axis ["编译器白盒", "编译器QA", "算子白盒", "芯片DV(L1+L2+PV)", "CA模型", "算子QA", "系统E2E", "Runtime C++"]
+    y-axis "自动化测试项数" 0 --> 95
+    bar [89, 46, 24, 19, 19, 14, 12, 9]
+```
+
+**图 5-3：Iter-1 全仓 232 项自动化测试用例按模块与层级分布统计图**
+
+**表 5-5a：Iter-1 全栈测试用例按五大验证维度统计分析与覆盖短板诊断表**
+
+| 验证维度 | 典型归属套件 | 用例项数（占比） | 核心覆盖目标与深度 | 当前短板 / 下一阶段重点补强 |
+| :--- | :--- | :---: | :--- | :--- |
+| **1. 正向功能与位精确数值（0-ULP）** | `4.1 PV/L1/L2`、`4.2`、`4.4`、`3.1/3.2` | **~76 项（32.8%）** | 19/19 Iter-1 ISA、FP64/`Fraction` 三方对拍、56 次双折叠态 Verilator RTL、真 `.onnx → C Runtime → RTL` 全链 | 已 100% 达标；Iter-2A 扩 `Conv2D/DWConv/Resize/FP16` 与 **YOLOv8s 交互视觉 Demo App** |
+| **2. 极端边界、尾块与并发硬件压力** | `4.1 L1/ISG`、`4.2`、`3.1`、`3.2b` | **~48 项（20.7%）** | 非对齐奇偶尾块 + 64B `0xDE` 哨兵、`±128` 极值、8 初态 X-prop、`100:173` 双时钟 CDC、`npu_kv260_top` 顶层壳、`>540` 指令跨窗重填 | `vector_top` Line `83.64%`、`global_csu` Toggle `42.92%`、`core_frontend` Toggle `41.93%` 待 `Iter-2A` 拉升 |
+| **3. 负面故障注入、安全门禁与异常恢复** | `4.3 neg`、`4.1 L1/ISG`、`3.3`、`4.4` | **~46 项（19.8%）** | `23/23 (100%)` 编译器错误码、`6/6` 硬件异常 + 中途软复位双端 `PV==RTL`、畸形 `.npub`、写 `G0`、双向 `strict_cache=1` 毒化 | 仿真态 100% 闭环；Linux `/dev/uio0` 真板异常注入待 KV260 到货核销 `G2-Board` |
+| **4. 性能最优性、L1 效率与 CA 校准** | `1.4 CA`、`4.3 opt`、`3.2b`、`3.3` | **~32 项（13.8%）** | 24/24 点 `CA vs RTL` 均值 `3.08%`、4T/20T Roofline、6 类大规模调度最优性与 `A/B-Stationary`、Host `seq_pos` `0.11 us < 5 us` | `eval_kernel.py` 待扩充支持外部候选策略与自动回写 `TacticCostCache`（`OPT-EVAL-AI-LOOP`） |
+| **5. 跨模块契约、复杂拓扑与零侵入扩展** | `1.3 IR`、`3.1/3.2b/3.2c`、`4.2`、`4.3 slices` | **~30 项（12.9%）** | Contract v2 6 维预算、切片 A（Multi-Tile 条带级联）& 切片 B1（`X→{Q,K,V}` 共享 L1）真 RTL 4 路 0-ULP、切片 C 0 改底座原型 | 切片 C 原型仅验调度与 `SyncAnchor` 协议，真实 Conv2D / 2-Pass Softmax 数值算子按计划在 `Iter-2A / 2B` 落地 |
+
+**表 5-5：`Iter-1`（v2.4 PM 四列强对账 · 按当期目标核查文档设计数 vs 源码实跑数 vs 真实覆盖率与反虚假测试结论，点击文档链接直达具体 `TC` 表单）**
+
+| 模块 / 归属席位 | 当期 Iter-1 目标对齐与评估 | 具体测试用例文档与设计数（点击直达） | 源码实现 / 实跑通过 | 实测覆盖率与虚假/受限测试核查结论（`5.1` 复核） |
 | :--- | :--- | :---: | :---: | :--- |
-| **`1.3 / 3.2` 编译器白盒**（`sw/compiler/`） | **达标（无缺失）**：ONNX 导入、可配量化、Contract v2、Joint DP、Multi-Tile 级联、`SyncAnchor` 与 39 条 ISA 编码 | `IR` 10 / `3.2a` 21 / `3.2b` 26 / `3.2c+主干` 32（全 89 项 1:1 落表） | **89 / 89 PASS** | Line: IR **`93.67%`** / `3.2a` **`93.41%`** / `3.2b` **`92.46%`** / `3.2c` **`90.90%`**；**0 虚假测试**（均直连真实编译管线与 `PVModel` 对拍） |
-| **`3.1` 算子库白盒**（`sw/kernels/`） | **达标（无缺失）**：4 个 P1 算子、Contract v2 5 契约、`TacticPool`、`TensorBinding` 与显式 `SyncAnchor` | `24` 项（`p1_kernels_lld` 表 6-3） | **24 / 24 PASS** | Line **`93.04%`**；**0 虚假测试**（全数经 `3.2c verify_static_gates` 与 64b 往返实校验） |
-| **`3.3` Host Runtime 白盒**（`sw/runtime/`） | **仿真态达标 / 真板待核销**：`.npub` 加载、48b MMIO、RW1C+屏障、`seq_pos` 与 20 轮 ASan/UBSan | `9` 项（`p1_runtime_hal_lld` 表 6-3） | **9 / 9 PASS** | C/C++ gcov **`89.01%`**（Mac 活跃 `88.54%`）；**受限透明标注**：Mac 单测使用 `mock_sim_bridge / mock_pv_worker` 覆盖协议，真实 Linux `/dev/uio0` + CMA 需待 KV260 `G2-Board` 实板核销 |
-| **`4.1` 黄金 PV Model**（`verif/pv_model/`） | **达标（无缺失）**：19 条 Iter-1 活性 ISA 位精确行为与 6 类硬件异常 | `8` 项（`4.1_hw_dv_lld` 表 2-3） | **8 / 8 PASS** | Line **`78.70%`**（19 条 Iter-1 指令 100% 命中，未命中行为 P2/P3 预留指令桩）；**0 虚假测试** |
-| **`1.4` 周期精确 CA Model**（`verif/ca_model/`） | **达标（无缺失）**：`D_pipe=3` 24 点 RTL 校准 `<15%`、`hw_cost_primitives` 共享与 4T/20T Roofline | `17` 组 / `19` 方法（`p1_ca_model_lld` 表 6-3） | **19 / 19 PASS** | Line **`86.67%`**；24/24 点 vs Verilator RTL 实测误差均值 `3.08%`（最大 `9.08%`）；**0 虚假测试** |
-| **`4.1` 芯片 L1 七模块 + KV260 顶层壳**（`verif/ut/`） | **达标（无缺失）**：7 模块隔离边界、`npu_kv260_top` 包装壳、双时钟 CDC 与 8 初态 X-prop | `29` 子用例归于 `8` 套件（`4.1` 表 3-3） | **8 / 8 PASS** | RTL 汇总 Line **`92.87%`** / Branch **`91.19%`** / Toggle **`69.31%`**（`mac_pe` 三项 100%，0 AXI 违例）；**0 虚假测试**（直驱 Verilator 真网表） |
-| **`4.1` 芯片 L2 多模板 ISG**（`verif/core_isg/`） | **达标（无缺失）**：4 模板并发 `TMA_LD\|\|MXU`、`19/19` ISA 与 `6/6` 硬件异常双端 `PV==RTL` | `3` 套件（`4.1_hw_dv_lld` 表 4-3） | **3 / 3 PASS** | 19/19 ISA RTL 100% 命中，6/6 异常 + Soft-Reset 双端实打 RTL（无 PV-Only）；**0 虚假测试** |
-| **`4.2` 独立算子 QA**（`verif/kernel_qa/`） | **达标（无缺失）**：独立 FP64/`Fraction` vs `PV` vs `RTL(K0=8/2)` 56 次实测 + Contract v2 盲测 | `14` 项（`4.2_kernel_qa_lld` 表 4-5） | **14 / 14 PASS** | 56 次真实 Verilator `K0=8/2` 0-ULP 对拍 + 64B `0xDE` 哨兵；**0 虚假测试** |
-| **`4.3` 独立编译器 QA**（`verif/compiler_qa/`） | **达标（机制已验透）**：`23/23` 负例、6 类最优性/RTL 与 **3 类复杂切片压测** | `46` 项 1:1 落表（`4.3_compiler_qa_lld` 表 6-5） | **46 / 46 PASS** | **切片 A（`16,542/19,855 cyc`）与切片 B1（`3,782/4,617 cyc`）均已通过真实 Verilator RTL `K0=8/2` + Host C Runtime `strict_cache=1` 4 路 0-ULP 对拍（0 AXI 违例）**；**受限透明标注**：切片 C 外部原型（4D Conv+Halo / 2-Pass Softmax / 微型 Attention）以合法 P1 指令体验证 `3.2b/3.2c` 零侵入协议，真实 Conv/Softmax 数值按计划在 Iter-2A/2B 落地 |
-| **`4.4` 驱动与系统 E2E QA**（`verif/e2e/`） | **仿真 E2E 达标 / 真板待核销**：真磁盘 `.onnx → npuc → .npub → libnpu_runtime(C) → PV == Sim(RTL)` | `12` 项（`4.4_sys_e2e_qa_lld` 表 6-2） | **12 / 12 PASS** | 全栈 C Runtime + Verilator RTL `K0=8/2` 0-ULP + `strict_cache=1` 毒化；**受限透明标注**：KV260 上板脚本已过语法/打包校验，真机执行待 `G2-Board` 硬件到货 |
+| **`1.3 / 3.2` 编译器白盒**（`sw/compiler/`） | **达标（无缺失）**：ONNX 导入、可配量化、Contract v2、Joint DP、Multi-Tile 级联、`SyncAnchor` 与 39 条 ISA 编码 | [IR 表 1-5 (10)](software_design_master.md) · [3.2a 表 7-3 (21)](../sw/compiler/docs/3.2a_frontend_quant_lld.md) · [3.2b 表 7-6 (26)](../sw/compiler/docs/3.2b_scheduler_l1_lld.md) · [3.2c 表 6-4 (32)](../sw/compiler/docs/3.2c_codegen_npub_lld.md) | **89 / 89 PASS** | Line: IR **`93.67%`** / `3.2a` **`93.41%`** / `3.2b` **`92.46%`** / `3.2c` **`90.90%`**；**0 虚假测试**（均直连真实编译管线与 `PVModel` 对拍） |
+| **`3.1` 算子库白盒**（`sw/kernels/`） | **达标（无缺失）**：4 个 P1 算子、Contract v2 5 契约、`TacticPool`、`TensorBinding` 与显式 `SyncAnchor` | [p1_kernels_lld.md 表 6-3 (24)](../sw/kernels/docs/p1_kernels_lld.md) | **24 / 24 PASS** | Line **`93.04%`**；**0 虚假测试**（全数经 `3.2c verify_static_gates` 与 64b 往返实校验） |
+| **`3.3` Host Runtime 白盒**（`sw/runtime/`） | **仿真态达标 / 真板待核销**：`.npub` 加载、48b MMIO、RW1C+屏障、`seq_pos` 与 20 轮 ASan/UBSan | [p1_runtime_hal_lld.md 表 6-3 (9)](../sw/runtime/docs/p1_runtime_hal_lld.md) | **9 / 9 PASS** | C/C++ gcov **`89.01%`**（Mac 活跃 `88.54%`）；**受限透明标注**：Mac 单测使用 `mock_sim_bridge / mock_pv_worker` 覆盖协议，真实 Linux `/dev/uio0` + CMA 需待 KV260 `G2-Board` 实板核销 |
+| **`4.1` 黄金 PV Model**（`verif/pv_model/`） | **达标（无缺失）**：19 条 Iter-1 活性 ISA 位精确行为与 6 类硬件异常 | [4.1_hw_dv_lld.md 表 2-3 (8)](../verif/docs/4.1_hw_dv_lld.md) | **8 / 8 PASS** | Line **`78.70%`**（19 条 Iter-1 指令 100% 命中，未命中行为 P2/P3 预留指令桩）；**0 虚假测试** |
+| **`1.4` 周期精确 CA Model**（`verif/ca_model/`） | **达标（无缺失）**：`D_pipe=3` 24 点 RTL 校准 `<15%`、`hw_cost_primitives` 共享与 4T/20T Roofline | [p1_ca_model_lld.md 表 6-3 (19)](../verif/ca_model/p1_ca_model_lld.md) | **19 / 19 PASS** | Line **`86.67%`**；24/24 点 vs Verilator RTL 实测误差均值 `3.08%`（最大 `9.08%`）；**0 虚假测试** |
+| **`4.1` 芯片 L1 七模块 + KV260 顶层壳**（`verif/ut/`） | **达标（无缺失）**：7 模块隔离边界、`npu_kv260_top` 包装壳、双时钟 CDC 与 8 初态 X-prop | [4.1_hw_dv_lld.md 表 3-3 (29 子用例 / 8 套件)](../verif/docs/4.1_hw_dv_lld.md) | **8 / 8 PASS** | RTL 汇总 Line **`92.87%`** / Branch **`91.19%`** / Toggle **`69.31%`**（`mac_pe` 三项 100%，0 AXI 违例）；**0 虚假测试**（直驱 Verilator 真网表） |
+| **`4.1` 芯片 L2 多模板 ISG**（`verif/core_isg/`） | **达标（无缺失）**：4 模板并发 `TMA_LD\|\|MXU`、`19/19` ISA 与 `6/6` 硬件异常双端 `PV==RTL` | [4.1_hw_dv_lld.md 表 4-3 (3 套件)](../verif/docs/4.1_hw_dv_lld.md) | **3 / 3 PASS** | 19/19 ISA RTL 100% 命中，6/6 异常 + Soft-Reset 双端实打 RTL（无 PV-Only）；**0 虚假测试** |
+| **`4.2` 独立算子 QA**（`verif/kernel_qa/`） | **达标（无缺失）**：独立 FP64/`Fraction` vs `PV` vs `RTL(K0=8/2)` 56 次实测 + Contract v2 盲测 | [4.2_kernel_qa_lld.md 表 4-5 (14)](../verif/docs/4.2_kernel_qa_lld.md) | **14 / 14 PASS** | 56 次真实 Verilator `K0=8/2` 0-ULP 对拍 + 64B `0xDE` 哨兵；**0 虚假测试** |
+| **`4.3` 独立编译器 QA**（`verif/compiler_qa/`） | **达标（机制已验透）**：`23/23` 负例、6 类最优性/RTL 与 **3 类复杂切片压测** | [4.3_compiler_qa_lld.md 表 6-5 (46)](../verif/docs/4.3_compiler_qa_lld.md) | **46 / 46 PASS** | **切片 A（`16,542/19,855 cyc`）与切片 B1（`3,782/4,617 cyc`）均已通过真实 Verilator RTL `K0=8/2` + Host C Runtime `strict_cache=1` 4 路 0-ULP 对拍（0 AXI 违例）**；**受限透明标注**：切片 C 外部原型（4D Conv+Halo / 2-Pass Softmax / 微型 Attention）以合法 P1 指令体验证 `3.2b/3.2c` 零侵入协议，真实 Conv/Softmax 数值按计划在 Iter-2A/2B 落地 |
+| **`4.4` 驱动与系统 E2E QA**（`verif/e2e/`） | **仿真 E2E 达标 / 真板待核销**：真磁盘 `.onnx → npuc → .npub → libnpu_runtime(C) → PV == Sim(RTL)` | [4.4_sys_e2e_qa_lld.md 表 6-2 (12)](../verif/docs/4.4_sys_e2e_qa_lld.md) | **12 / 12 PASS** | 全栈 C Runtime + Verilator RTL `K0=8/2` 0-ULP + `strict_cache=1` 毒化；**受限透明标注**：KV260 上板脚本已过语法/打包校验，真机执行待 `G2-Board` 硬件到货 |
 | **全仓一键回归总计** | **`python3 scripts/run_all_tests.py`**（4 门禁含双向 `--check-tc-tables` + `fpga` 静态检查 + 10 套件） | **11/11 详设 1:1 双向 `TC` 总表全绿（`215/215` Python 函数全映射）** | **`232 / 232 PASS`**<br>*(0 FAIL / 0 SKIP)* | **RTL Line `92.87%` / Branch `91.19%` · SW Python `90.9%–93.7%` / C++ `89.01%` · 切片 A/B 真 RTL 0-ULP · 0 未标注虚假测试 · `5.1` 终审 `PASS`** |
 
 **表 5-6：`Iter-1`（v2.1 开启 `--coverage-branch` 与 `FE/TMA` 深度定向激励后）Verilator 三维实测 RTL 覆盖率计分卡（`verif/ut/run_coverage.py --seeds 60 --k2-seeds 20`）**
