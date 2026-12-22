@@ -20,7 +20,32 @@ from .npu_isa_v1 import (
 )
 from .npu_sku_params import COMMON_PARAMS, DEFAULT_SKU, SKUS, SKU_SHA256
 from .graph_ir import GraphIR, OpNode, QuantParam, Subgraph, TensorDesc
-from .schedule_ir import AguSpec, BufferAlloc, L1Slice, LoopSpec, ScheduleIR, TileSpec
+from .schedule_ir import AguSpec, BufferAlloc, L1Slice, LoopSpec, ScheduleIR, TensorBinding, TileSpec
+from .op_contract import (
+    TACTIC_POOL,
+    VALID_ROLE_DIRECTIONS,
+    VALID_SYNC_ANCHOR_KINDS,
+    BufferDemand,
+    CostCacheProtocol,
+    FusionShardingSpec,
+    KernelSegment,
+    KernelValidationError,
+    LayoutDtypeSpec,
+    OpFamily,
+    OpTrait,
+    PipeCycleBreakdown,
+    ResourceDemand,
+    SyncAnchor,
+    TacticBudget,
+    TacticEnv,
+    TacticGenerator,
+    TacticPool,
+    TacticProposal,
+    TensorRoleSpec,
+    TensorShapeSpec,
+    make_resource_demand,
+    register_tactic,
+)
 from .machine_ir import EventSlotBudget, MachineInsn, MachineProgram
 from .npub_format import NPUB_HEADER_SIZE, NPUB_MAGIC, NpubHeader, pack_npub, unpack_npub
 
@@ -29,7 +54,13 @@ __all__ = [
     "INSTRUCTIONS", "ONCHIP_ADDR_MAP", "CSU_IRQ_BITS", "CSU_CAP_BITS", "ENUMS",
     "ISA_VERSION", "ISA_SHA256", "COMMON_PARAMS", "DEFAULT_SKU", "SKUS", "SKU_SHA256",
     "TensorDesc", "QuantParam", "OpNode", "Subgraph", "GraphIR",
-    "L1Slice", "TileSpec", "BufferAlloc", "LoopSpec", "AguSpec", "ScheduleIR",
+    "L1Slice", "TensorBinding", "TileSpec", "BufferAlloc", "LoopSpec", "AguSpec", "ScheduleIR",
+    "KernelValidationError", "CostCacheProtocol", "TensorShapeSpec", "TacticBudget",
+    "VALID_ROLE_DIRECTIONS", "TensorRoleSpec", "OpTrait", "LayoutDtypeSpec",
+    "BufferDemand", "ResourceDemand", "TacticEnv", "PipeCycleBreakdown",
+    "TacticProposal", "FusionShardingSpec", "VALID_SYNC_ANCHOR_KINDS", "SyncAnchor",
+    "KernelSegment", "TacticGenerator", "TacticPool", "TACTIC_POOL", "OpFamily",
+    "make_resource_demand", "register_tactic",
     "MachineInsn", "EventSlotBudget", "MachineProgram",
     "NPUB_MAGIC", "NPUB_HEADER_SIZE", "NpubHeader", "pack_npub", "unpack_npub",
 ]

@@ -199,7 +199,52 @@ class TileSpec:
 | **LLM 注意力与非线性** | `flash_attn_online_softmax` / `rmsnorm` / `rope` / `swiglu` | `ACC_RESCALE` + `VEC_REDUCE` + `VEC_SFU` + `VEC_PERM` + `TMA_KV_APPEND` | `Iter-2B` | 符合 `npu_isa_v1.md` / `npu_isa_v1.jsonc` 数值容差 | `待 Iter-2B 填充` |
 | **20T 集群通信** | `l2_allreduce_tp4` | `TMA_STORE/LOAD(L2)` + `BARRIER` + `VEC_ADD` | `Iter-3B` | 4 核与单核参考 Bit-Exact 一致 | `待 Iter-3B 填充` |
 
-### 1.4 演进计划
+### 1.4 跨模块白盒契约 v2 与复杂形态走查
+
+为消除早期 2D `(M, K, N)` 维度锁死、单向资源上报漏查非 L1 稀缺资源、角色绑定二分硬编码及后端反猜同步点等机制短板，架构席位 `1.3` 在 `sw/compiler/ir/op_contract.py` 冻结 **5 项白盒契约 v2**（`sw/kernels/base.py` 保留向后兼容重导出），由 `3.1 / 3.2b / 3.2c` 共同遵循：
+
+```mermaid
+flowchart LR
+    B["3.2b 调度器<br/>下传 TacticEnv + TacticBudget"] --> K["3.1 算子库 OpFamily<br/>查询策略与资源报价"]
+    K --> P["TacticProposal + Demand<br/>fits_budget() 全维校验"]
+    P --> L["3.2b 规划器<br/>bind_roles() + L1/Loop 下沉"]
+    L --> E["3.1 emit_segment()<br/>KernelSegment + SyncAnchor"]
+    E --> C["3.2c 静态链接器<br/>按锚点精确缝合跨段事件"]
+```
+
+**图 1-1：跨模块白盒契约 v2 双向参数流与跨段同步闭环**
+
+#### （1）Contract v2 精确数据结构字段与双向参数流
+
+**表 1-3：跨模块白盒契约 v2 核心数据结构字段与双向流定义（`sw/compiler/ir/op_contract.py`）**
+
+| 数据结构 | 参数流向 | 核心字段与精确类型原型 | 架构职责与硬约束 |
+| :--- | :---: | :--- | :--- |
+| **`TensorShapeSpec`** | `3.2b → 3.1` | `name: str`, `dims: Tuple[Tuple[str, int], ...]`, `dtype: str = "INT8"`, `layout: str = "ND"`, `halo: Dict[str, Tuple[int, int]]` | 泛化 N 维张量表达（支持 2D/3D/4D 与滑窗 Halo 边界），消除 2D `(M, K, N)` 锁死 |
+| **`TacticBudget`** | `3.2b → 3.1` | `avail_l1_bg_lines: Tuple[int, int, int, int]`, `avail_acc_banks: int = 2`, `avail_lut_bytes: int = 4096`, `avail_agu_slots: int = 8`, `avail_hw_loop_levels: int = 4`, `avail_event_slots: Tuple[int, ...] = (0,1,2,3,4,5,13)` | 下传当前剩余片上预算；配合 `ResourceDemand.fits_budget(budget)` 统一拦截 L1 分 BG、ACC、LUT、AGU、循环深度与 Event 越界 |
+| **`TacticEnv`** | `3.2b → 3.1` | `sku_name`, `sku_params`, `tensor_shapes: Dict[str, TensorShapeSpec]`, `op_attrs: Dict[str, Any]`, `budget: TacticBudget`, `external_tile_constraints: Dict[str, int]`, `pinned_inputs: Dict[str, L1Slice]`, `consumer_count_out: int = 1`（保留 `m/k/n_total` 兼容） | 双向调度上下文：既下传剩余预算与上游已驻留 `L1Slice`，又通知多消费者扇出数 `consumer_count_out` |
+| **`TacticProposal`** | `3.1 → 3.2b` | `tile_axes: Dict[str, int]`, `chunk_axes: Dict[str, int]`, `strip_axis: Optional[str]`, `strip_row_stride_lines: int`, `candidate_layouts: Dict[str, str]`, `supported_consumer_modes: Tuple[str, ...] = ("ddr","single_l1","strip_l1")`（保留 `m/k/n_tile`、`resources`、`pipe_cycles` 兼容） | 泛化分块报价、条带级联步长与多消费者模式声明，支撑跨层 Multi-Tile 条带级联与 Layout 协同 |
+| **`TensorRoleSpec`** | `3.1 → 3.2b` | `role: str`, `direction: "in"|"out"|"scratch"`, `input_index: Optional[int]`, `is_weight: bool = False`, `optional: bool = False`, `l1_bg: int = 0` | 挂载于 `OpTrait.role_specs`，配合 `OpFamily.bind_roles()` 彻底替代 `if trait.uses_acc` 二分硬编码 |
+| **`OpTrait` & `OpFamily`** | `3.1 ↔ 3.2b` | `OpTrait` 新增 `role_specs`、`cascadable_strip_axes: Tuple[str, ...]`；`OpFamily` 新增 `bind_roles(...)`、`resources_for_axes(tile_axes, chunk_axes, env)`、`emit_segment(spec)` | 100% 向后兼容 2D 算子（默认回落旧 `resources()`），同时支持任意多输入/N 维算子零侵入注册 |
+| **`SyncAnchor`** | `3.1 → 3.2c` | `kind: "l1_read_start"|"l1_read_end"|"l1_write_start"|"l1_write_end"`, `pipe: str`, `role: str`, `op_index: int`, `loop_depth: int = 0` | 显式标注单段指令对 L1 缓冲的读/写起止锚点与循环嵌套层数，消除 `3.2c` 反向猜测复杂循环体 |
+| **`KernelSegment`** | `3.1 → 3.2c` | `ops: Tuple[Any, ...]`, `anchors: Tuple[SyncAnchor, ...]`, `used_events: Tuple[int, ...]` | 携带符号指令流、同步锚点与块内已占事件槽，供 `3.2c` 静态链接器无冲突分配 `EVT[6..14]` |
+
+#### （2）全目标复杂算子纸面实例化走查（验证零修改契约签名）
+
+以下 3 组代表性未来复杂形态均基于 `GEN1_4T`（`L1 = 256 KB = 8,192 Lines`，4-BG 每组 `2,048 Lines`，双 Bank `ACC = 32 KB`，`LUT = 4 KB`，`AGU = 8`，`HW Loop = 4`）完成契约字段级实例化，验证无需改动任何契约签名即可完整表达：
+
+**表 1-4：3 组未来复杂算子的 Contract v2 纸面实例化走查表**
+
+| 走查维度 | ① `4D Conv2D(1,64,64,64)+Halo(1,1) → Conv2D` 条带级联 | ② `3D 2-Pass Online Softmax(1,2048,4096)` 切归约轴 | ③ `Q×K^T → Softmax → ×V` Attention + `X → {Q,K,V}` 共享 L1 |
+| :--- | :--- | :--- | :--- |
+| **`TensorShapeSpec`** | `x: (("N",1),("H",64),("W",64),("C_in",64))` `INT8/NHWC`, `halo={"H":(1,1),"W":(1,1)}`; `w: (3,3,64,64)` | `x: (("B",1),("S",2048),("D",4096))` `FP16/ND`（整行 `8 KB`，全张量 `16 MB >> 256 KB L1`） | 上游 `X: (("M",64),("K",128))` `INT8`；Attention `q/k/v: (("B",1),("H",4),("S",64),("D",64))` `FP16/BHSD` |
+| **`OpTrait` 与 `role_specs`** | `supported_ranks=(4,)`, `uses_acc=True`, `cascadable_strip_axes=("H",)`; `role_specs`: `x(in,0,BG0)`, `w(in,1,wgt,BG1)`, `bias(in,2,opt,BG2)`, `out(out,0,BG2)` | `online_reduction_mode="2-pass"`, `reduction_axes=("D",)`, `uses_acc=False`, `supported_ranks=(2,3)`; `role_specs`: `x(in,0,BG0)`, `scratch_ml(scratch,BG2)`, `out(out,0,BG2)` | `uses_acc=True`, `online_reduction_mode="1-pass"`, `cascadable_strip_axes=("S_q",)`; `role_specs`: `q(in,0,BG0)`, `k(in,1,BG1)`, `v(in,2,BG3)`, `mask(in,3,opt,BG2)`, `scratch_s(scratch,BG2)`, `out(out,0,BG2)` |
+| **`TacticEnv` & `TacticBudget`** | `Conv2` 接收 `external_tile_constraints={"H":8}`, `pinned_inputs={"x": L1Slice(0x0000,1280,BG0)}`, `avail_l1_bg_lines=(768,2048,2048,2048)` | `avail_l1_bg_lines=(2048,2048,2048,2048)`, `avail_lut_bytes=4096`, `avail_event_slots=(5,13)` | `X` 投影接收 `consumer_count_out=3`，`X` 常驻 BG0 (`256 Lines`) 后向 `Q/K/V` 传递 `pinned_inputs` 与扣减后的 `avail_l1_bg_lines=(1792,2048,2048,2048)`；Attention 需 `avail_acc_banks=2` |
+| **`TacticProposal` 分块与级联** | `tile_axes={"H":8,"W":64,"C_in":64,"C_out":64}`, `chunk_axes={"H":8,"W":1,"C_in":1,"C_out":1}`, `strip_axis="H"`, `strip_row_stride_lines=128`, `supported_consumer_modes=("ddr","strip_l1")` | `tile_axes={"B":1,"S":16,"D":512}`, `chunk_axes={"B":1,"S":128,"D":8}`, `loop_order="S_D_2PASS"`, `supported_consumer_modes=("ddr","strip_l1")` | `X` 投影输出 `keep_in_l1=True` 省去 `2×` 重复 DDR 读；Attention `tile_axes={"S_q":16,"S_kv":64,"D":64}`, `chunk_axes={"S_q":4,"S_kv":1}` |
+| **`ResourceDemand` & `fits_budget()`** | `x=1,280L(40 KB)`（含 Halo `8+2` 行）、`w=1,152L(36 KB)`、`out=1,024L(32 KB)`，合计 `108 KB ≤ 256 KB`；`acc_banks=1(16 KB)`、`agu=5`、`loop=2` → **PASS** | `x_pp=1,024L(32 KB)`、`scratch_ml=4L(128 B)`、`out=512L(16 KB)`；`uses_acc=False (acc_bytes=0)` 不受 `16 KB` ACC 限制；`lut=1,024 B`、`agu=4`、`loop=2` → **PASS** | `q/k_pp/v_pp/out` 分置 4-BG；`acc_banks=2(32 KB: Bank0=S_j, Bank1=O)`、`lut=1,024 B`、`agu=6`、`loop=2`；若 `avail_acc_banks=1` 则 `fits_budget()` 自动拒绝防冲突 → **PASS** |
+| **`KernelSegment` & `SyncAnchor`** | `Conv1` 标 `l1_write_end(PPU,"out",depth=1)`，`Conv2` 标 `l1_read_start(TMA_LD,"x",depth=1)` 与 `l1_read_end(MXU,"x",depth=1)`；`3.2c` 用 `EVT[6..7]` 精确缝合条带 RAW/WAR | 标 `l1_read_start/end(VEC,"x",depth=1)` 与 `l1_write_end(VEC,"out",depth=1)`，`used_events=(5,13)`，`3.2c` 零猜测识别 2-Pass 循环边界 | `Q/K/V` 投影共享 `X` 读锚点（3 消费者均结束后释放 `X`）；Attention 在 `loop_depth=1`（KV 循环）标 `q/k/v/out` 锚点，`3.2c` 准确在循环外插跨段事件 |
+
+### 1.5 演进计划
 - **`Iter-0`（当前）**：已通过红队专项审查并完成 P0/P1 修复；与 `1.3`、`3.2` 联合签核冻结 `sw/kernels/tile_spec.py` 与 `base.py`。
 - **`Iter-1`**：交付 `gemm_int8`（含 `K=1/2/≥3` 与非 16 对齐尾块）及 Bias/ReLU/Residual 融合模板，通过 `4.2 Kernel QA` FP64 交叉验证与边界压测。
 - **`Iter-2A / 2B / 3B`**：依次补齐视觉、LLM 全家桶与 20T L2 All-Reduce 模板并填报表 1-2 实测 MFU。
@@ -246,9 +291,10 @@ class TileSpec:
 sw/compiler/
 ├── cli.py                     # CLI 入口: npuc compile model.onnx --sku gen1_4t -o model.npub
 ├── isa_spec.py                # 读取 arch/configs/npu_isa_v1.jsonc（唯一硬件真源加载器 + CSR 所有权表）
-├── ir/                        # [3.2 代码生成子 Agent 维护 · 1.3 冻结契约]
+├── ir/                        # [1.3 冻结契约 · 3.2c 同步消费]
 │   ├── graph_ir.py            # TensorDesc, OpNode, Subgraph, GraphIR
-│   ├── schedule_ir.py         # L1BufferAlloc, AguBinding, PipeOp, AguOp, EventOp, CsrWriteOp, LoopRegion
+│   ├── schedule_ir.py         # L1Slice, TensorBinding, TileSpec, BufferAlloc, LoopSpec, AguSpec, ScheduleIR
+│   ├── op_contract.py         # Contract v2: TensorShapeSpec, TacticBudget, TacticEnv, TacticProposal, TensorRoleSpec, SyncAnchor, KernelSegment, OpFamily, TacticPool
 │   └── npub_format.py         # .npub 128B Header / EntryTable / IoTensorDesc / SegmentTable 与 CRC32C
 ├── frontend/                  # [3.2 前端与量化子 Agent]
 │   ├── onnx_importer.py       # ONNX 解析、Shape Inference、常量折叠、算子规范化
