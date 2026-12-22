@@ -1,4 +1,4 @@
-# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v2.2）
+# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v2.3）
 
 本文件是进入本仓库所有 AI Agent（1 名 PM、4 大业务团队 22 席 [含 `2.1` 七模块按 `2.1a/b/c` 三组并行]、1 名独立红队，合计 24 席）的**唯一启动入口**；全员公共细则见 [agents/README.md](agents/README.md)，岗位细则见 `agents/<team>/<seat>.md`，文档总索引见 [docs/README.md](docs/README.md)。
 
@@ -10,11 +10,11 @@
 
 | Skill | 唯一细则真源 | 负责目标与核心内容（零重复抄写） |
 | :--- | :--- | :--- |
-| **`npu-design-doc`（v2.2）** | [.agents/skills/npu-design-doc/SKILL.md](.agents/skills/npu-design-doc/SKILL.md) | 人类可读的 Coding-Ready 详设：**自顶向下第一性原理递归四步法**、严禁局部补丁与代码直译、先图后文、软件详设强制张量切分几何 SVG、工程术语规范 |
+| **`npu-design-doc`（v2.3）** | [.agents/skills/npu-design-doc/SKILL.md](.agents/skills/npu-design-doc/SKILL.md) | 人类可读的 Coding-Ready 详设：自顶向下第一性原理递归结构、**跨模块契约精确数据结构先于编码 + 全目标纸面走查**、统一 `TC-ID` 测试用例总表、先图后文、软件详设强制 6 要素张量切分几何 SVG |
 | **`npu-hw-rtl-physical`（v2.1）** | [.agents/skills/npu-hw-rtl-physical/SKILL.md](.agents/skills/npu-hw-rtl-physical/SKILL.md) | FPGA + ASIC 通用物理可实现性：DSP48E2/ASIC 多级流水、无异步复位数据通路与 X 态隔离、SRAM 防 FF 退化、CDC/XDC、ASIC 宏/DFT、Yosys `ltp` 与 CA 同步 |
 | **`npu-arch-ppa-model`（v2.1）** | [.agents/skills/npu-arch-ppa-model/SKILL.md](.agents/skills/npu-arch-ppa-model/SKILL.md) | 架构与契约治理：SSOT、数值微规范、三轴语义版本、**HW→SW 影响范围矩阵（表 2-2）**与四方联动、5 维同口径 PPA、Roofline 理论上限与 `CA vs. RTL` 校准纪律 |
 | **`npu-sw-stack`（v2.1）** | [.agents/skills/npu-sw-stack/SKILL.md](.agents/skills/npu-sw-stack/SKILL.md) | 软件全栈工程：**`GCC/ld ↔ libc` 解耦、5 项白盒契约、Tier-1/Tier-2 `TacticPool`、`TensorBinding` 与共享原语耗时库 + CA 标定缓存**、混合精度、静态零死锁、KV260 6 项真板自检 |
-| **`npu-verif-redteam-qa`（v3.0）** | [.agents/skills/npu-verif-redteam-qa/SKILL.md](.agents/skills/npu-verif-redteam-qa/SKILL.md) | 独立盲测与两层独立审查：四维量化充分度计分卡、单命令自动评测 Harness、六大非功能检查、**第一层（模块级 Doc ↔ Code 一致性）+ 第二层（全局四向跨边界审计）** |
+| **`npu-verif-redteam-qa`（v3.1）** | [.agents/skills/npu-verif-redteam-qa/SKILL.md](.agents/skills/npu-verif-redteam-qa/SKILL.md) | 独立盲测与两层独立审查：四维量化充分度计分卡、单命令自动评测 Harness、六大非功能检查、**第一层（Doc ↔ Code 一致性 + 反“合法化已知局限”）+ 第二层（全局四向审计 + 面向未来复杂形态的零侵入契约可扩展性原型压测）** |
 
 ## 2. 启动必读顺序（任何修改前必做）
 1. 阅读本文件 + [全仓文档总索引](docs/README.md) + [项目管理总规划](docs/project_plan.md)（确认当前迭代、表 2-1/2-2 联动矩阵与准入检查）；
@@ -24,7 +24,7 @@
 
 ## 3. 七条全局团队铁律
 1. **角色隔离与 Worktree 并行**：PM（`0.1`）仅改治理/规范/总索引/脚本（`AGENTS.md`、`README.md`、`agents/`、`.agents/`、`docs/project_plan.md`、`docs/README.md`、`docs/*_master.md`、`docs/assets/`、`scripts/`），**绝不代写业务代码/LLD 或自扮红队**；业务团队必须在独立 Worktree 并行并严守目录白名单；红队与架构审计（`5.1`）严格只读。遇工具权限阻塞无法派独立 Agent 时，PM 立即停下汇报用户。
-2. **先详设、后编码，代码头部显式溯源并与文档精准匹配**：所有详设严格执行 `npu-design-doc` v2.2，先以第一性原理写透方案、边界、图示与已知局限并通过评审，再动代码；**所有源码与测试代码文件（`.sv/.v/.py/.c/.h/.cpp/.hpp`，空 `__init__.py` 除外）必须在文件前 30 行内显式标注设计文档溯源头注释**（`Design-Doc: <文档相对路径>`、`Sections: §<章节号>`、可选 `Contracts: <冻结契约路径>`）；编码与测试实现必须与所引章节逐项对齐，严禁偏离文档私自实现未声明开关或截断逻辑，亦不允许文档写虚导致无法直接支撑代码与测试编写。
+2. **先冻契约与详设、经红队前置审验后再编码，代码头部显式溯源**：所有详设严格执行 `npu-design-doc` v2.3；**凡涉及跨模块/跨席位接口（如 `3.1 ↔ 3.2b ↔ 3.2c`），必须先由架构师（`1.2/1.3`）在文档与契约中冻结精确的数据结构字段表、双向参数流与未来复杂形态（4D Conv/Halo、2-Pass 归约、Attention、多消费者分支）纸面走查，并经 `5.1` 前置审验无返工隐患后，方准派发编码**；所有源码与测试代码文件（`.sv/.v/.py/.c/.h/.cpp/.hpp`，空 `__init__.py` 除外）必须在文件前 35 行内显式标注设计文档溯源头注释（`Design-Doc`、`Sections`、可选 `Contracts`），且测试设计/模块 LLD 必须维护完整的 `TC-ID ↔ 测试函数 ↔ 判据` 映射总表；编码发现文档未写清或契约不足时，必须先反向推动修订文档与契约，严禁在代码中临场发明简化签名或硬编码妥协。
 3. **分级决策升级链与禁止代码静默妥协（Agent → PM → 人类）**：凡涉及算法策略选型、可配置开关范围、架构边界或关键取舍拿不准，或编码时发现上游冻结契约与本模块需求冲突，**严禁在代码中通过注释妥协绕过**；必须立即停下上报 PM，无冻结基线时由 PM 整理备选方案请人类拍板并触发契约修订。
 4. **单一真源（SSOT）**：39 条 ISA、CSR、SKU 参数、基础硬件原语耗时参数与 `.npub` Schema 均仅维护唯一真源并自动派生或共享调用，严禁各层硬编码魔数或维护多套独立漂移的周期公式。
 5. **Dev / QA 盲测并行与两层独立审查**：`4.1–4.4` 仅凭冻结契约在 `verif/` 盲测并交付四维充分度计分卡；每次模块设计与编码交付必须通过**第一层（模块级 Doc ↔ Code 一致性审查）**，契约修订与里程碑收口必须通过**第二层（全局跨边界四向架构审计 + 跨模块边界反例验证）**；架构雷达提案仅在 `Iter Gate` 统一评审。

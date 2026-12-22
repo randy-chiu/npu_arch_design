@@ -52,6 +52,7 @@ FROZEN_CONTRACT_FILES: tuple[str, ...] = (
     "sw/kernels/tile_spec.py",
     "sw/compiler/ir/graph_ir.py",
     "sw/compiler/ir/schedule_ir.py",
+    "sw/compiler/ir/op_contract.py",
     "sw/compiler/ir/npub_format.py",
     "sw/runtime/include/npu_hal.h",
     "sw/runtime/include/npu_npub.h",
@@ -689,10 +690,65 @@ def check_source_header_traceability(targets: set[str], errors: list[str]) -> No
                     )
 
 
+_TC_TABLE_DOCS: dict[str, tuple[str, ...]] = {
+    "verif/docs/4.1_hw_dv_lld.md": ("verif/pv_model", "verif/ut", "verif/core_isg"),
+    "verif/docs/4.2_kernel_qa_lld.md": ("verif/kernel_qa",),
+    "verif/docs/4.3_compiler_qa_lld.md": ("verif/compiler_qa",),
+    "verif/docs/4.4_sys_e2e_qa_lld.md": ("verif/e2e",),
+    "verif/ca_model/p1_ca_model_lld.md": ("verif/ca_model",),
+    "sw/kernels/docs/p1_kernels_lld.md": ("sw/kernels",),
+    "sw/compiler/docs/3.2a_frontend_quant_lld.md": ("sw/compiler",),
+    "sw/compiler/docs/3.2b_scheduler_l1_lld.md": ("sw/compiler",),
+    "sw/compiler/docs/3.2c_codegen_npub_lld.md": ("sw/compiler",),
+    "sw/runtime/docs/p1_runtime_hal_lld.md": ("sw/runtime/tests",),
+}
+
+
+def check_tc_tables_gate(errors: list[str]) -> None:
+    """Verify every QA/SW LLD has a test-case matrix table and cited test_* functions exist in code."""
+    test_caption_re = re.compile(r"^\*\*表\s+\d+-\d+[a-z]?[：:].*(测试|用例|单测|矩阵|QA|UT|盲测|验签|负例)")
+    func_ref_re = re.compile(r"`(test_[a-zA-Z0-9_]+)`")
+    for doc_rel, code_dirs in _TC_TABLE_DOCS.items():
+        dp = ROOT / doc_rel
+        if not dp.is_file():
+            continue
+        lines = dp.read_text(encoding="utf-8", errors="ignore").splitlines()
+        has_test_table = any(test_caption_re.match(ln.strip()) for ln in lines)
+        if not has_test_table:
+            errors.append(
+                f"TC-Table Gate (npu-design-doc v2.3): '{doc_rel}' is missing a Markdown test-case table (**表 X-Y：...测试/用例/单测...**)."
+            )
+            continue
+        # Collect all defined test_* function names in code_dirs (Python def + C/C++ function names)
+        defined: set[str] = set()
+        for cdir in code_dirs:
+            cp = ROOT / cdir
+            if not cp.exists():
+                continue
+            for sf in cp.rglob("*"):
+                if sf.is_file() and sf.suffix in {".py", ".cpp", ".c"}:
+                    txt = sf.read_text(encoding="utf-8", errors="ignore")
+                    defined.update(re.findall(r"\bdef\s+(test_[a-zA-Z0-9_]+)\s*\(", txt))
+                    defined.update(re.findall(r"\b(test_[a-zA-Z0-9_]+)\s*\(", txt))
+        # Verify backtick-quoted test_* function references inside table rows exist
+        for ln in lines:
+            if not ln.lstrip().startswith("|"):
+                continue
+            for m in func_ref_re.finditer(ln):
+                fn = m.group(1)
+                if fn.endswith("_") or fn in {"test_runtime_unit", "test_p1_compiler", "test_p1_kernels", "test_kernel_qa", "test_ca_model", "test_pv_model", "test_l2_core_isg", "test_e2e_wp17a", "test_drv_robustness", "test_wp15b_runtime_integration", "test_arch_rectifications", "test_asm_roundtrip", "test_fusion_and_quant", "test_negative_gates", "test_schedule_optimality"}:
+                    continue
+                if fn not in defined:
+                    errors.append(
+                        f"TC-Table Gate (npu-design-doc v2.3): '{doc_rel}' cites '`{fn}`' in a table row, not found in {code_dirs}."
+                    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Edge-AI NPU workflow, LLD & Worktree boundary gate.")
     parser.add_argument("--all-llds", action="store_true", help="Run Mermaid, SVG & LLD checks across all active LLDs.")
     parser.add_argument("--check-headers", action="store_true", help="Enforce Design-Doc/Sections header traceability on ALL active source/test files.")
+    parser.add_argument("--check-tc-tables", action="store_true", help="Enforce TC-ID test-case tables & cited test function existence across SW/QA LLDs.")
     parser.add_argument("--seat", type=str, default=None, help="Enforce seat directory allowlist (e.g. 2.1, 3.2b, 4.1, 5.1).")
     parser.add_argument("--base", type=str, default=None, help="Git base ref for --seat diff (e.g. main).")
     parser.add_argument("--allow-contract-sync", action="store_true", help="Downgrade CONTRACT_TOUCHED to warning after PM sync approval.")
@@ -717,6 +773,8 @@ def main() -> int:
         check_source_header_traceability(all_active_source_files(), errors)
     elif args.seat:
         check_source_header_traceability(files, errors)
+    if args.check_tc_tables:
+        check_tc_tables_gate(errors)
 
     if not files:
         if errors:
