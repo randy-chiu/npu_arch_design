@@ -471,13 +471,13 @@ $$\text{ValidSection}(off, sz, N) \iff (off \bmod 64 = 0) \;\land\; (128 \le off
 
 $$\text{REG\_LO} = \text{uint32\_t}(\text{paddr} \mathbin{\&} \text{0xFFFF\_FFFF}), \qquad \text{REG\_HI} = \text{uint32\_t}((\text{paddr} \gg 32) \mathbin{\&} \text{0x0000\_FFFF})$$
 
-以加载 `verif/e2e/fixtures/mlp2_16x64x64_res.npub`（2 层残差 INT8 MLP：两层矩阵乘维度均为 `(M, K, N) = (16, 64, 64)`，层间中间激活 `H[16, 64]` 在片上 `L1[0x1000]` 直接常驻级联故 `arena_size = 0 B`；`cmd_size = 52 × 8 B = 416 B` 按 64B 向上圆整分配 `(416 + 63) & ~63 = 448 B`；`wgt_size = 2 × (4,096 B 分形权重 + 256 B INT32 Bias) = 8,704 B` 恰好 `136 × 64 B` 对齐；输入 `X[16, 64] = 1,024 B`，输出 `Y[16, 64] = 1,024 B`）并分配在 `> 4 GiB` 高位物理基址 `0x000F_1234_0000` 为例，加载后 8 槽重定位精确拆分值如下：
+以加载 `verif/e2e/fixtures/mlp2_16x64x64_res.npub`（采用 **`--wgt-quant per_tensor`** 编译的 2 层残差 INT8 MLP：两层矩阵乘维度均为 `(M, K, N) = (16, 64, 64)`，层间中间激活 `H[16, 64]` 在片上 `L1[0x1000]` 直接常驻级联故 `arena_size = 0 B`；`cmd_size = 56 × 8 B = 448 B` 天然 `7 × 64 B` 对齐直接分配 `448 B`，`wgt_offset = 128 + 448 = 576`；`wgt_size = 2 × (4,096 B 分形权重 + 256 B INT32 Bias) = 8,704 B` 恰好 `136 × 64 B` 对齐，`const_offset = 9,280`，`.npub` 总长 `9,280 B`；输入 `X[16, 64] = 1,024 B`，输出 `Y[16, 64] = 1,024 B`；注：CLI 默认 `--wgt-quant per_channel` 模式下为 `66` 条指令 / `cmd_size = 528 B` / `wgt_offset = 704` / `wgt_size = 9,216 B` / 总长 `9,920 B`，权威双模式对照见 [`3.2` 编译器总体架构 §4.6 表 4-8](../../compiler/docs/3.2_compiler_overview_lld.md)）并分配在 `> 4 GiB` 高位物理基址 `0x000F_1234_0000` 为例，加载后 8 槽重定位精确拆分值如下：
 
 **表 3-4：`EXT_BASE_0..7` 跨团队槽位 ABI、生命周期与 `> 4 GiB` 高位地址重定位手算实例**
 
 | 槽位 / 寄存器组 | MMIO 偏移 (`LO / HI`) | 生命周期与 NPU 权限 | 来源数据段与示例字节大小 | 分配的 48-bit 物理地址 (`dma_paddr`) | 写入 `LO` (`32-bit`) | 写入 `HI` (`16-bit`) |
 | :--- | :---: | :--- | :--- | :---: | :---: | :---: |
-| **`CORE0_CMD_BASE`** | `0x0040 / 0x0044` | 模型常驻（NPU 取指 RO） | `model->cmd_buf`（`416 B` → 分配 `448 B`） | `0x000F_1234_0000` | `0x1234_0000` | `0x0000_000F` |
+| **`CORE0_CMD_BASE`** | `0x0040 / 0x0044` | 模型常驻（NPU 取指 RO） | `model->cmd_buf`（`--wgt-quant per_tensor`：`56` 条指令，`448 B` 天然 64B 对齐） | `0x000F_1234_0000` | `0x1234_0000` | `0x0000_000F` |
 | **`EXT_BASE_0`** | `0x0100 / 0x0104` | 模型常驻（NPU RO） | `model->wgt_buf`（分形权重+Bias，`8,704 B`） | `0x000F_1234_2000` | `0x1234_2000` | `0x0000_000F` |
 | **`EXT_BASE_1`** | `0x0108 / 0x010C` | 模型常驻（NPU RW） | `model->arena_buf`（全 L1 级联，`0 B` 跳过分配） | `0x0000_0000_0000` | `0x0000_0000` | `0x0000_0000` |
 | **`EXT_BASE_2`** | `0x0110 / 0x0114` | 会话常驻（NPU RW） | `model->kv_buf`（MLP 无 KV，`0 B` 跳过分配） | `0x0000_0000_0000` | `0x0000_0000` | `0x0000_0000` |
@@ -711,25 +711,25 @@ if (wait_rc == NPU_ERR_TIMEOUT || (irq_st & 0x7Eu) != 0u) {
 
 ### 5.5 2-Layer MLP 推理端到端走查
 
-对照图 5-1 的 11 步时序与第三章表 3-4 的真实模型实例 `mlp2_16x64x64_res.npub`（两层矩阵乘维度均为 `(M, K, N) = (16, 64, 64)`，共 52 条 64-bit 指令即 `cmd_len_bytes = 416 B = 0x1A0`，分配于 `> 4 GiB` 高位物理基址 `0x000F_1234_0000` 起），追踪业务线程调用 `npu_session_run(model, &in_buf, &out_buf, /*seq_pos=*/7, &res)` 时各阶段的真实 C 结构体内存实例与 MMIO 寄存器序列：
+对照图 5-1 的 11 步时序与第三章表 3-4 的真实模型实例 `mlp2_16x64x64_res.npub`（`--wgt-quant per_tensor` 模式，两层矩阵乘维度均为 `(M, K, N) = (16, 64, 64)`，共 `56` 条 64-bit 指令即 `cmd_len_bytes = 448 B = 0x1C0`，总长 `9,280 B`；CLI 默认 `--wgt-quant per_channel` 为 `66` 条指令 / `528 B` / 总长 `9,920 B`，双模式对照见 [`3.2` 编译器总体架构 §4.6 表 4-8](../../compiler/docs/3.2_compiler_overview_lld.md)；分配于 `> 4 GiB` 高位物理基址 `0x000F_1234_0000` 起），追踪业务线程调用 `npu_session_run(model, &in_buf, &out_buf, /*seq_pos=*/7, &res)` 时各阶段的真实 C 结构体内存实例与 MMIO 寄存器序列：
 
 1. **阶段 0（加载就绪：`npub_loader.c` → `npu_model_load` 内存实例）**：
-   - 解析并双 CRC-32 验真后的 `npub_header_t` 实例：`{magic="NPUB", isa_major=1, isa_minor=0, req_cap_mask=0x1, cmd_offset=128, cmd_size=416, wgt_offset=576, wgt_size=8704, const_offset=9280, const_size=0, arena_size=0, kv_size=0}`；
+   - 解析并双 CRC-32 验真后的 `npub_header_t` 实例：`{magic="NPUB", isa_major=1, isa_minor=0, req_cap_mask=0x1, cmd_offset=128, cmd_size=448, wgt_offset=576, wgt_size=8704, const_offset=9280, const_size=0, arena_size=0, kv_size=0}`；
    - 常驻分配并完成加载期 `NPU_CACHE_CLEAN` 后的 `npu_model_t` 实例：`{has_cmd=true, cmd_buf={dma_paddr=0x000F_1234_0000, size_bytes=448}, has_wgt=true, wgt_buf={dma_paddr=0x000F_1234_2000, size_bytes=8704}, has_arena=false, has_kv=false, has_ctrl_slot=true, ctrl_slot_buf={dma_paddr=0x000F_1234_6000, size_bytes=64}, has_const=false}`。
 2. **阶段 A（对应图 5-1 步骤 1–2：`npu_runtime.c` Host 控制槽更新、Cache 准备与 `npu_job_desc_t` 组装，`t = 0.0 ~ 1.4 us`）**：
    - 加锁 `submit_lock`；向 `model->ctrl_slot_buf.cpu_vaddr`（物理地址 `0x000F_1234_6000`）写入 64B `npu_ctrl_slot_t` 实例：`{seq_pos=7, max_seq_len=0, kv_page_tbl_paddr=0x0, reserved={0}}`（前 16 字节十六进制为 `07 00 00 00  00 00 00 00  00 00 00 00 00 00 00 00`）；
    - 依次执行 `sync_cache(ctrl_slot_buf, NPU_CACHE_CLEAN)`（刷 1 条 64B Cache Line）与 `sync_cache(in_buf, NPU_CACHE_CLEAN)`（刷 `1,024 B = 16` 条 Cache Line）；
-   - 组装下发给 `NpuHal` 的 `npu_job_desc_t` 实例：`{core_mask=0x1, cmd_paddr=0x000F_1234_0000, cmd_len_bytes=416, ext_base={0x000F_1234_2000, 0, 0, 0x000F_1234_6000, 0x000F_1234_8000, 0x000F_1234_A000, 0, 0}, timeout_ms=5000}`。
+   - 组装下发给 `NpuHal` 的 `npu_job_desc_t` 实例：`{core_mask=0x1, cmd_paddr=0x000F_1234_0000, cmd_len_bytes=448, ext_base={0x000F_1234_2000, 0, 0, 0x000F_1234_6000, 0x000F_1234_8000, 0x000F_1234_A000, 0, 0}, timeout_ms=5000}`。
 3. **阶段 B（对应图 5-1 步骤 3–6：`csu_mmio_helper.c` MMIO 序列下发与门铃点火，`t = 1.4 ~ 3.2 us`）**：
    - 加锁 `hw_lock`；向 `0x0100..0x013C` 连续写入 16 个 32-bit 字（如 `MMIO[0x0100]=0x12342000, MMIO[0x0104]=0x0000000F` ... `MMIO[0x0128]=0x1234A000, MMIO[0x012C]=0x0000000F`，未用槽 `1/2/6/7` 写 `0`）；
-   - 向 Core 0 命令寄存器写入：`MMIO[0x0040] = 0x12340000`（`CMD_BASE_LO`）、`MMIO[0x0044] = 0x0000000F`（`CMD_BASE_HI`）、`MMIO[0x0048] = 0x000001A0`（`CMD_LEN = 416 B`）；
+   - 向 Core 0 命令寄存器写入：`MMIO[0x0040] = 0x12340000`（`CMD_BASE_LO`）、`MMIO[0x0044] = 0x0000000F`（`CMD_BASE_HI`）、`MMIO[0x0048] = 0x000001C0`（`CMD_LEN = 448 B`）；
    - 读 `MMIO[0x0010]` 得 `0x0`（无残灯）→ 写 `MMIO[0x0014] = 0x0000007F`（全开 7 类中断）→ `write(uio_fd, &1, 4)` 预开 GIC SPI 89 → 执行 ARM64 **`dsb sy`** → 写 `MMIO[0x004C] = 0x00000001` 按响门铃。
 4. **阶段 C1（对应图 5-1 步骤 7–9, 10b–11：正常完成与 `PHYS_K0=8 vs 2` 实测 SSOT 周期溯源）**：
-   - 硬件执行完第 51 号指令 `HALT(notify_host=1, code=0)` 拉高 `irq_out`，`poll(/dev/uio0)` 唤醒并 `read` 消费中断计数；
+   - 硬件执行完第 55 号指令 `HALT(notify_host=1, code=0)` 拉高 `irq_out`，`poll(/dev/uio0)` 唤醒并 `read` 消费中断计数；
    - 溯源 `arch/configs/npu_sku_params.jsonc` 物理规格（`CSU_SKU_GEOM = 0x1040_0448`）：`GEN1_4T` 配备 `axi_data_bits = 256`（`32 B/cyc`）与 `phys_k0 = 8`（折叠比 $F_K = K_0/\text{phys\_k0} = 1$），而 `KV260_ITER1_K2` 配备 `axi_data_bits = 128`（`16 B/cyc`）与 `phys_k0 = 2`（折叠比 $F_K = 8/2 = 4$）。本模型两层 `(16, 64, 64)` 经片上 `L1[0x1000]` 级联省去中间激活 `2,048 B` DDR 往返后，总计读取 `1,024 B (X) + 8,704 B (W1,B1,W2,B2) + 1,024 B (X_res) = 10,752 B`（对应 `GEN1_4T` `336` 拍 256b 数据节拍 vs `KV260` `672` 拍 128b 节拍），写出 `1,024 B (Y)`（`32` 拍 vs `64` 拍）；
    - 驱动一次性读出快照寄存器，产出最终 `npu_job_result_t` 内存实例：
-     - 在 **`SimBackend(PHYS_K0=8)`** 上：`res = {total_cycles=612, pipe_busy={152, 68, 128, 134, 0}, comp_code=0x0000, irq_status=0x01, fault_pc=51}`；
-     - 在 **`SimBackend(PHYS_K0=2)` / KV260 实板** 上：`res = {total_cycles=1496, pipe_busy={152, 68, 512, 134, 0}, comp_code=0x0000, irq_status=0x01, fault_pc=51}`——其中两层共 `2 × (1×8×4) = 64` 个 `16×8×16` 微块的 `pipe_busy[2]`（`MXU` 活跃拍）随 $F_K = 4$ 从 $64 \times 2 = 128$ 线性扩展至 $64 \times 8 = 512$ 拍（叠加 128-bit AXI 带宽折半使总周期从 `612` 增至 `1,496` 拍），而 **`out_buf` 1,024 字节输出张量与 `PHYS_K0=8` 及 `PVBackend` 100% 逐字节（0-ULP）相等**；
+     - 在 **`SimBackend(PHYS_K0=8)`** 上：`res = {total_cycles=612, pipe_busy={152, 68, 128, 134, 0}, comp_code=0x0000, irq_status=0x01, fault_pc=55}`；
+     - 在 **`SimBackend(PHYS_K0=2)` / KV260 实板** 上：`res = {total_cycles=1496, pipe_busy={152, 68, 512, 134, 0}, comp_code=0x0000, irq_status=0x01, fault_pc=55}`——其中两层共 `2 × (1×8×4) = 64` 个 `16×8×16` 微块的 `pipe_busy[2]`（`MXU` 活跃拍）随 $F_K = 4$ 从 $64 \times 2 = 128$ 线性扩展至 $64 \times 8 = 512$ 拍（叠加 128-bit AXI 带宽折半使总周期从 `612` 增至 `1,496` 拍），而 **`out_buf` 1,024 字节输出张量与 `PHYS_K0=8` 及 `PVBackend` 100% 逐字节（0-ULP）相等**；
    - 驱动写 `MMIO[0x0010] = 0x00000001` 完成唯一 RW1C 清灯 → 释放 `hw_lock` → 执行 `sync_cache(out_buf, NPU_CACHE_INVALIDATE)`（刷 `1,024 + 64 = 1,088 B`）→ 释放 `submit_lock` 返回 `NPU_OK(0)`。
 5. **阶段 C2（对应图 5-1 步骤 8–9, 10a：故障分支——若第 12 条指令被注入非法 Opcode）**：
    - Core Frontend 在 `PC = 12` 捕获译码错误并立即拉高 `irq_out`；

@@ -20,7 +20,7 @@
 
 **全代际目标架构定义（Full-Target `Gen-1 / Gen-2` · 已拍板 `DEC-I2-KRN-SCHED-BOUNDARY`）**：`3.1` NPU 算子库（`sw/kernels/`）是面向全系列 Edge-AI NPU（`GEN1_4T / KV260_* / GEN2_20T`）的**类比 `libc / cuBLASLt` 的两档算子策略库与自定义算子扩展层**——每个算子家族（`OpFamily`）对外暴露 **5 项白盒契约 API**，对内提供 **Tier-1 任意 Shape 保底策略（归约算子内置 2-Pass Online 永不 OOM，天然兜底动态 Shape）+ Tier-2 热点 Shape 极致特化策略池（性能优先不迁就复用，含 `FlashAttention-2` 等专家超级核）**，全目标覆盖混合精度矩阵乘（`INT8 / UINT8 / W4A8 / FP16 / BF16`）、视觉卷积与缩放（`Conv2D Im2Col / DWConv / Resize`）、大语言模型片上融合核（`M=1 GEMV-Fold / FlashAttention-2 / RMSNorm / RoPE / SwiGLU`）以及 Gen-2 四核集群片上归约（`L2 AllReduce TP4`）。
 
-**分阶段实施范围显式标注**：当前 **`Iter-1`** 已按单向只读 `TileSpec` 契约落盘 `4` 个核心 P1 模板并完成 `PV == Verilator RTL (K0=8/2)` 0-ULP 全栈闭环；**`Iter-2A Phase 2A-0`** 将在不破坏既有算子功能与测试的前提下，通过零回归薄封装把 `TileSpec` 9 开关收口演进为 `OpFamily / TacticPool` 与 5 项白盒契约 API（详见 §1.3 表 1-7）：
+**分阶段实施范围显式标注**：当前 **`Iter-1`** 已全面落地 Contract v2 **`OpFamily / TacticPool`、5 项白盒契约 API 与统一 `TensorBinding`**，落盘 `4` 个核心 P1 模板并完成 `PV == Verilator RTL (K0=8/2)` 0-ULP 全栈闭环（仅在 `tensor_bindings` 为空时保留历史 `TileSpec.extra` 9 开关的向后兼容回退，详见 §1.3 表 1-7 与表 1-8）：
 
 **表 1-1：`3.1` 算子微内核库全代际目标与分阶段实施范围总表**
 
@@ -34,7 +34,7 @@
 在全栈离线编译流水线中，各子模块按职责正交拆分为四棒单向接力，本模块 **`3.1` 算子微内核库** 承担承上启下的 **第 3 棒**：
 
 1. **第 1 棒（`3.2a` 前端与量化）**：导入 `.onnx`、执行无环子图切分与硬件级序感知融合，完成全目标混合精度（`INT8/UINT8/W4A8 + FP16/BF16/FP32`）定型与边界量化/反量化求解（`Iter-1` 先落地 `INT8/INT32` 路径），输出与片上地址无关的 `GraphIR`；
-2. **第 2 棒（`3.2b` 调度与 L1 规划）**：统筹全局跨层视野，基于 5 管道闭式 Roofline 模型切分矩阵乘 `(M, K, N)` 宏块、决策外层空间循环序（`"MN"` vs `"NM"`）与跨输出块奇偶双槽乒乓、离线完成 6D 分形权重重排、规划 4-BG `L1` Arena 地址与跨层 Cascading 驻留策略，向本模块签发只读的 **`TileSpec`** 派工单；
+2. **第 2 棒（`3.2b` 调度与 L1 规划）**：统筹全局跨层视野，基于 5 管道闭式 Roofline 模型切分矩阵乘 `(M, K, N)` 宏块、决策外层空间循环序（`"MN"` vs `"NM"`）与跨输出块奇偶双槽乒乓、通过 `sw/compiler/backend/weight_packer.py` 委托调用 `3.1 OpFamily.pack_weights()` 回调完成 6D 分形权重打包与 64B 对齐拼接、规划 4-BG `L1` Arena 地址与跨层 Cascading 驻留策略，向本模块签发只读的 **`TileSpec`** 派工单；
 3. **第 3 棒（本模块 `3.1` 算子微内核库）**：严格只读消费单张 `TileSpec`，专注**单个宏块时空边界内部**的极致指令编排——执行 6 条出厂合法性门禁、将 L1 宏块映射至硬件 `M0×K0×N0 = 16×8×16` 原子分形微块网格、编排 `k_chunks = 1 / 2 / >=3` 三分支双缓冲与 `@AGU` 乒乓翻转、精确裁切非 `16/8` 对齐尾块，产出块内事件 100% 净零守恒的符号指令序列 **`List[KernelOp]`**；
 4. **第 4 棒（`3.2c` 代码生成与打包）**：拼接全图所有 Tile 的 `List[KernelOp]`，基于行级读写记录反向注入跨 Tile / 跨层同步事件（`EVT[6..12, 14]`），消去冗余 Shadow CSR 写，运行 5 管道向量时钟静态死锁与数据竞争门禁，最后按硬件 SSOT 编码为 64-bit 机器码并封装 `.npub`。
 
@@ -179,23 +179,23 @@ flowchart LR
 
 **契约单一真源与重导出架构（Contract v2）**：上述 `OpTrait / TensorRoleSpec / TacticBudget / TensorShapeSpec / TacticEnv / TacticProposal / SyncAnchor / KernelSegment / TacticPool / OpFamily` 全部集中冻结于 **`sw/compiler/ir/op_contract.py`**（消除循环依赖）；`sw/kernels/base.py` 不再重复定义契约数据类，而是统一从 `sw.compiler.ir.op_contract` 导入并重导出，`MicroKernelTemplate` 直接继承自 `op_contract.OpFamily`，保持所有历史 `from sw.kernels.base import ...` 调用 100% 向后兼容。
 
-#### （4）第四步 · 分阶段演进路线（Iter-1 当前 `TileSpec` 基线 → `Phase 2A-0` 薄封装）与现行基线契约表
+#### （4）第四步 · 分阶段演进路线（Iter-1 Contract v2 已落地基线 → Iter-2A/2B/3B 增量扩展）与兼容回退映射表
 
 **我们绝不推倒重来浪费 Iter-1 已 100% 通过 RTL 0-ULP 验证的 4 个微核代码**，而是按以下平滑路线完成零回归演进：
 
-**表 1-7：`3.1` 算子库从 Iter-1 `TileSpec` 基线到两档策略池的分阶段演进路线图**
+**表 1-7：`3.1` 算子库从 Iter-1 Contract v2 基线到全代际算子家族的分阶段演进路线图**
 
 | 演进阶段 | 契约与接口形态 | `3.1` 内部实现状态 | 对上游 `3.2b` 与下游 `3.2c` 的影响 |
 | :---: | :--- | :--- | :--- |
-| **`Iter-1`（当前已落地）** | **`OpFamily` 5 项白盒契约 + `TacticPool` + 统一 `TensorBinding`**（保留 `extra` 开关为空 `tensor_bindings` 时的过渡回退） | 4 个 P1 算子均已实现 `get_trait / layout_dtype / pack_weights / resources / query_tactics / fusion_sharding / emit_ops`，并注册 Tier-1 保底与 Tier-2 策略 | `3.2b` 可直接调 `get_op_family / query_op_tactics` 择优并通过 `TensorBinding` 驱动发射；旧单测零回归 |
+| **`Iter-1`（当前已落地）** | **`OpFamily` 5 项白盒契约 + `TacticPool` + 统一 `TensorBinding`**（保留 `extra` 开关为空 `tensor_bindings` 时的过渡回退） | 4 个 P1 算子均已实现 `get_trait / layout_dtype / pack_weights / resources / query_tactics / fusion_sharding / emit_ops / emit_segment`，并注册 Tier-1 保底与 Tier-2 策略 | `3.2b` 可直接调 `get_op_family / query_op_tactics` 择优并通过 `TensorBinding` 驱动发射；旧单测零回归 |
 | **`Iter-2A Phase 2A-2`**<br>*(视觉 YOLOv8s)* | 沿用 5 项白盒契约 API（0 契约变动） | 新增 `Conv2dOpFamily`（`Im2Col 3×3 / 1×1 GEMM`）、`DwConvOpFamily`（`VEC_FMA`）、`ResizeOpFamily` 及 `UINT8 / PPU FP16` 策略 | `3.2b` **0 行调度底座代码改动**即可纳入视觉新策略并叠加跨 BG 乒乓 `OPT-I2-L1-XBG` |
 | **`Iter-2B / Iter-3B`**<br>*(LLM 3B & Gen-2 20T)* | 沿用 5 项白盒契约 API（激活多核切分声明字段） | 补齐 `W4A8 Prefill / M=1 Decode Fold`、`Softmax/RMSNorm`（Tier-1 2-Pass Online 永不 OOM + Tier-2 1-Pass 驻留）、`FlashAttention-2` 专家核及 `L2 AllReduce TP4` | `3.2b` 通用支持 LLM 动态 `seq_pos` 与 Gen-2 4 核 `TP4/DP4` 切分，策略池自由演进 |
 
-为保障开发者对照**当前 Iter-1 已落盘源码（`sw/kernels/*.py`）**精确核对，下表完整记录 Iter-1 基线的 9 项 `TileSpec` 耦合开关及 **`Phase 2A-0` 向通用 `TensorBinding` / `TacticContext` 收口的精确映射清单**（其中 `a_in_l1 / b_in_l1 / bias_in_l1 / res_in_l1 / quant_l1_loaded` 统一收口为 `TensorBinding.already_loaded`，`out_to_ddr` 统一收口为 `TensorBinding.keep_in_l1`）：
+为保障开发者对照**当前 Iter-1 已落盘源码（`sw/kernels/*.py`）**精确核对，下表完整记录历史 9 项 `TileSpec.extra` 耦合开关向已落地 **`TensorBinding` / `OpFamily` Contract v2 收口的精确映射清单**（`spec.tensor_bindings` 严格优先；仅当 `tensor_bindings` 未显式覆盖某角色时回退读取旧 `extra` 开关，其中 `a_in_l1 / b_in_l1 / bias_in_l1 / res_in_l1 / quant_l1_loaded` 已统一收口为 `TensorBinding.already_loaded`，`out_to_ddr` 已统一收口为 `TensorBinding.keep_in_l1`）：
 
-**表 1-8：Iter-1 当前基线 `3.1 ↔ 3.2b` `TileSpec` 9 项耦合开关向 `TensorBinding` 收口映射表**
+**表 1-8：历史 `3.1 ↔ 3.2b` `TileSpec` 9 项耦合开关向 Contract v2 `TensorBinding` 收口映射表**
 
-| 序号 | 耦合开关名与路径 | Iter-1 签发方 (`3.2b`) 写入时机 | Iter-1 消费方 (`3.1`) 精确控制流响应 | 跨模块硬约束与校验错误码（`Phase 2A-0` 归属） |
+| 序号 | 耦合开关名与路径 | 签发方 (`3.2b`) 写入时机 | 消费方 (`3.1`) 精确控制流响应 | 跨模块硬约束与校验错误码（Contract v2 归属） |
 | :---: | :--- | :--- | :--- | :--- |
 | **1** | **`k_chunks`**<br>(`TileSpec.k_chunks`) | 按 $\lceil K / K_t \rceil$ 计算沿归约维 $K$ 的宏块段数 | 直接路由 `gemm_int8` 进入 **`Branch A (1)` / `Branch B (2)` / `Branch C (>=3)`** 三条流水模板 | `>= 1`；`>= 2` 强制 `pp_xor > 0`（`E_KRN_PP_REQUIRED`）；`>= 3` 强制 `>= 6` 个 `@AGU` 槽 → *收口为 `SingleMacro` vs `KSplitDoubleBuf` 策略* |
 | **2** | **`a_in_l1`**<br>(`extra["a_in_l1"]`) | ① 跨层 `L1 Cascading` 消费上游驻留激活；② `"MN"` 遍历序下 `n_idx > 0` 复用 `BG0` 常驻 `A` | 置 `True` 时跳过 `LD_A`；向量核若所有源均在 L1 则一并省略 `EVT[5]` | `gemm_int8` 下 `a_in_l1=True` 强制 **`k_chunks == 1`**（`E_KRN_SHAPE_INVALID`）→ *收口为 `A-Stat` / 级联输入绑定* |
@@ -394,8 +394,8 @@ KERNEL_REGISTRY: Dict[str, MicroKernelTemplate] = {
 
 基于上述对比与端侧 4T/20T 芯片物理约束，我方做出三项有明确量化收益的架构决策：
 
-1. **全局 L1 规划权归 `3.2b`、块内五管道编排权归 `3.1`，Iter-1 以只读 `TileSpec` 落地并在 `Phase 2A-0` 收口为 5 项白盒契约（详见 §1.3 表 1-5～1-8）**：  
-   由 `3.2b` 站在全图视角分配 4-BG `L1Slice` 并决定外层 `MN/NM` 遍历序与跨层 Cascading（例如 2-Layer MLP 中间激活 `H[16, 64]` 直接驻留 `BG2: 0x1000`，使运行时片外激活池 **`arena_size = 0 B`**，省去 100% 中间层 DDR 读写往返）；`3.1` 只读消费给定的地址、分块尺寸与资源绑定，专注把单块内的 `TMA_LD / MXU / PPU / VEC / TMA_ST` 编排到零气泡。当出现性能问题时，**DDR 带宽与 L1 容量问题找 `3.2b`，单算子 MFU 与指令气泡找 `3.1`**，权责边界一目了然（`DEC-I2-KRN-SCHED-BOUNDARY` 已拍板定型为类比 `GCC/ld ↔ libc` 的两档算子策略库，表 1-8 中的 9 项开关将在 `Iter-2A Phase 2A-0` 通过薄封装收口至 `OpFamily` 策略池内，见 §1.3）。
+1. **全局 L1 规划权归 `3.2b`、块内五管道编排权归 `3.1`，Iter-1 已落地 Contract v2 `OpFamily` 5 项白盒契约与统一 `TensorBinding`（详见 §1.3 表 1-5～1-8）**：  
+   由 `3.2b` 站在全图视角分配 4-BG `L1Slice` 并决定外层 `MN/NM` 遍历序与跨层 Cascading（例如 2-Layer MLP 中间激活 `H[16, 64]` 直接驻留 `BG2: 0x1000`，使运行时片外激活池 **`arena_size = 0 B`**，省去 100% 中间层 DDR 读写往返）；`3.1` 只读消费给定的地址、分块尺寸与资源绑定，专注把单块内的 `TMA_LD / MXU / PPU / VEC / TMA_ST` 编排到零气泡。当出现性能问题时，**DDR 带宽与 L1 容量问题找 `3.2b`，单算子 MFU 与指令气泡找 `3.1`**，权责边界一目了然（`DEC-I2-KRN-SCHED-BOUNDARY` 已在 Iter-1 以类比 `GCC/ld ↔ libc` 的两档算子策略库落地，表 1-8 中的 9 项历史 `extra` 开关已收口至 `TensorBinding` 并仅保留空绑定回退，见 §1.3）。
 2. **零侵入扩展冻结契约（`KernelExtraConfig.from_tile_spec`）+ 符号化 `KernelOp` 输出**：  
    不向冻结的 `sw/compiler/ir/schedule_ir.py` 塞入数十个算子特化可选字段，而是在 `sw/kernels/base.py` 将 `spec.extra` 一次性解析为不可变 `@dataclass(frozen=True)` 对象 `KernelExtraConfig`——既保持跨团队冻结 IR **0 行修改**，又在微核入口获得 100% 静态类型与值域检查。同时微核只输出符号化 `KernelOp`，交由 `3.2c` 查 `npu_isa_v1.jsonc` 编码并统一消除跨块冗余 Shadow CSR 写。
 3. **“融合主干 + 独立正交向量微核”双轨并存（基于 `npu_sku_params.jsonc` 的量化周期核算）**：  
@@ -478,7 +478,7 @@ KERNEL_REGISTRY: Dict[str, MicroKernelTemplate] = {
 
 #### （4）5 项白盒契约（`OpFamily`）、`TacticPool` 与 `TensorBinding` 核心数据原型
 
-为让下游 `3.2b` 全局调度器在不感知算子内部实现细节的前提下完成策略择优与统一驻留绑定，`sw/kernels/base.py` 与 `sw/kernels/registry.py` 冻结了 5 项白盒契约数据结构与 `OpFamily / TacticPool` 接口原型：
+为让下游 `3.2b` 全局调度器在不感知算子内部实现细节的前提下完成策略择优与统一驻留绑定，`sw/compiler/ir/op_contract.py` 冻结了 Contract v2 的 5 项白盒契约数据结构与 `OpFamily / TacticPool` 接口原型（`sw/kernels/base.py` 与 `sw/kernels/registry.py` 统一重导出）：
 
 ```python
 @dataclass(frozen=True)
@@ -492,6 +492,8 @@ class OpTrait:
     supported_ranks: Tuple[int, ...] = (2,)
     cascadable_in: bool = True
     cascadable_out: bool = True
+    role_specs: Tuple[TensorRoleSpec, ...] = ()
+    cascadable_strip_axes: Tuple[str, ...] = ()
 
 @dataclass(frozen=True)
 class LayoutDtypeSpec:
@@ -540,6 +542,13 @@ class TacticProposal:
     pipe_cycles: PipeCycleBreakdown
     ddr_read_bytes: int
     est_mfu: float
+    notes: str = ""
+    tile_axes: Dict[str, int] = field(default_factory=dict)
+    chunk_axes: Dict[str, int] = field(default_factory=dict)
+    strip_axis: Optional[str] = None
+    strip_row_stride_lines: int = 0
+    candidate_layouts: Dict[str, str] = field(default_factory=dict)
+    supported_consumer_modes: Tuple[str, ...] = ("ddr", "single_l1", "strip_l1")
 ```
 
 ```python
@@ -551,17 +560,22 @@ class OpFamily(ABC):
     def resources(self, m_tile: int, k_tile: int, n_tile: int, *, k_chunks: int = 1,
                   bias_en: bool = False, res_add_en: bool = False,
                   per_channel: bool = False, double_buf: bool = False) -> ResourceDemand: ...
-    def query_tactics(self, env: TacticEnv,
-                      cost_cache: Optional[TacticCostCache] = None) -> List[TacticProposal]: ...
+    def resources_for_axes(self, tile_axes: Dict[str, int], chunk_axes: Dict[str, int],
+                           env: TacticEnv) -> ResourceDemand: ...
+    def bind_roles(self, node_inputs: Sequence[str], node_outputs: Sequence[str],
+                   node_attrs: Optional[Dict[str, Any]] = None) -> Dict[str, str]: ...
+    def query_tactics(self, env: TacticEnv, cost_cache: Optional[CostCacheProtocol] = None,
+                      *, filter_by_budget: bool = False) -> List[TacticProposal]: ...
     def fusion_sharding(self) -> FusionShardingSpec: ...
-    def emit_ops(self, spec: TileSpec) -> List[KernelOp]: ...
+    def emit_ops(self, spec: TileSpec) -> List[Any]: ...
+    def emit_segment(self, spec: TileSpec) -> KernelSegment: ...
 ```
 
 **表 3-5：5 项白盒契约、`TacticPool`、统一 `TensorBinding` 与两级代价模型协同映射表**
 
 | 组件与入口 | 所在模块 | 核心语义与运行期裁决规则 |
 | :--- | :--- | :--- |
-| **`OpFamily` 5 项白盒契约**<br>(`get_op_family(op_kind)`) | `sw/kernels/base.py`<br>`sw/kernels/registry.py` | 全部 4 个 Iter-1 算子均继承 `MicroKernelTemplate(OpFamily)`：`gemm_int8` 声明 `uses_acc=True`、6D 分形 `pack_weights()` 回调与 PPU 尾融合；3 个 VEC 算子声明 `uses_acc=False`（`acc_bytes=0`），解除大维度 VEC 的 ACC `16 KB` 误拦截。 |
+| **`OpFamily` 5 项白盒契约**<br>(`get_op_family(op_kind)`) | `sw/compiler/ir/op_contract.py`<br>`sw/kernels/base.py`<br>`sw/kernels/registry.py` | 全部 4 个 Iter-1 算子均继承 `MicroKernelTemplate(OpFamily)`：`gemm_int8` 声明 `uses_acc=True`、6D 分形 `pack_weights()` 回调（`sw/kernels/gemm_int8.py::pack_fractal_weight_int8` 单源实现，由 `3.2b` `sw/compiler/backend/weight_packer.py` 委托调用并封装 64B 对齐）与 PPU 尾融合；3 个 VEC 算子声明 `uses_acc=False`（`acc_bytes=0`），解除大维度 VEC 的 ACC `16 KB` 误拦截。 |
 | **`TacticPool` 两档策略池**<br>(`@register_tactic` / `query_op_tactics`) | `sw/kernels/base.py`<br>`sw/kernels/gemm_int8.py`<br>`sw/kernels/vec_p1.py` | Tier-1 覆盖 100% 合法形状保底（`tier1_fallback` / `tier1_vec_row_strip`）；Tier-2 挂载特化策略（`tier2_single_macro` / `tier2_a_stationary_mn` / `tier2_b_stationary_nm` / `tier2_ksplit_doublebuf` / `tier2_vec_l1_cascade`），支持零侵入装饰器扩展。 |
 | **统一 `TensorBinding` 解析**<br>(`KernelExtraConfig.from_tile_spec`) | `sw/compiler/ir/schedule_ir.py`<br>`sw/kernels/base.py` | 优先解析 `spec.tensor_bindings`：输入 `a/b/bias/res/scale/zp` 由 `already_loaded` 决定是否跳过 `TMA_LOAD_2D`，输出 `out` 由 `keep_in_l1` 决定是否跳过 `TMA_STORE_2D`；仅当某张量不在 `tensor_bindings` 中时回退读取旧 `extra` 开关。 |
 | **两级代价估算**<br>(`hw_cost_primitives` + `TacticCostCache`) | `sw/common/hw_cost_primitives.py`<br>`sw/kernels/tactic_cost_cache.py` | Level-1 调用共享原语库计算 5 管道解析周期（`cost_source="analytical"`）；Level-2 查询 `TacticCostCache`，命中 `(sku, op_kind, tactic_id, shape_key)` 时以 `ca_model` 实测周期严格覆盖解析估算（`cost_source="ca_cache"`）。 |
@@ -635,7 +649,7 @@ flowchart LR
   `GemmInt8Kernel` 通过 `CSR_MXU_SHAPE` 将软件 L1 宏块 `(M_t, K_t, N_t)` 无缝桥接至硬件 `16×8×16` 微块流式状态机：
   1. **片上规范数据排布（4-BG 物理隔离零冲突供数）**：记微块网格数 $M_{\text{tiles}} = \lceil M_t / 16 \rceil$、$K_{\text{tiles}} = \lceil K_t / 8 \rceil$、$N_{\text{tiles}} = \lceil N_t / 16 \rceil$。
      - **左矩阵激活 `A`（驻 `BG0`）**：保持自然 2D 行主序 `[M_tiles * 16, K_tiles * 8]` INT8，L1 行步长 $\text{a\_l1\_stride} = \lceil (K_{\text{tiles}} \times 8) / 32 \rceil$ Lines；
-     - **右矩阵权重 `B`（驻 `BG1`）**：由 `3.2b` 离线重排为微块分形序 `(k_t, n_t, k0=8, n0=16)` INT8（`0 <= k_t < K_tiles`, `0 <= n_t < N_tiles`）。每个 `8×16` 分形砖占 `128 B = 4` 个连续 32B Line，整个 `(K_t, N_t)` 权重块在 DDR `EXT_BASE_0` 中严格物理连续，单条 `TMA_LOAD_2D` 以 `rows = K_tiles * N_tiles, row_bytes = 128, ext_stride_b = 128, l1_stride_lines = 4` 全速长突发搬入；`MXU` 每拍同时从 `BG0` 与 `BG1` 各取 `128 B/cyc`（4 条 32B Line），物理 Bank 集合正交、零仲裁停顿；
+     - **右矩阵权重 `B`（驻 `BG1`）**：由 `3.2b` `sw/compiler/backend/weight_packer.py` 委托调用 `3.1 GemmInt8Kernel.pack_weights()`（`pack_fractal_weight_int8`）离线重排为微块分形序 `(k_t, n_t, k0=8, n0=16)` INT8（`0 <= k_t < K_tiles`, `0 <= n_t < N_tiles`）。每个 `8×16` 分形砖占 `128 B = 4` 个连续 32B Line，整个 `(K_t, N_t)` 权重块在 DDR `EXT_BASE_0` 中严格物理连续，单条 `TMA_LOAD_2D` 以 `rows = K_tiles * N_tiles, row_bytes = 128, ext_stride_b = 128, l1_stride_lines = 4` 全速长突发搬入；`MXU` 每拍同时从 `BG0` 与 `BG1` 各取 `128 B/cyc`（4 条 32B Line），物理 Bank 集合正交、零仲裁停顿；
      - **累加器 `ACC`（`0xC000` 或 `0xC800`）**：Tile-Major 排布，微块 `(m_t, n_t)` 位于 `acc_base + (m_t * N_tiles + n_t) * 32`，块内为 `16×16` 行主序 INT32（`32` Lines = `1,024 B`，单 Bank 上限 `16 KB`）。
   2. **单指令驱动微块流与跨 SKU 折叠透明性**：微核将 `(M_tiles, K_tiles, N_tiles)` 写入 `CSR_MXU_SHAPE` 后，**每个 K-Chunk 仅发射 1 条 `MXU_GEMM`**（首块 `acc_en=0` 清零覆写，后续块 `acc_en=1` 原地累加）。硬件 `MXU` 状态机自动遍历全部 $M_{\text{tiles}} \times K_{\text{tiles}} \times N_{\text{tiles}}$ 个 `16×8×16` 微块；在 KV260 `PHYS_K0=2` 折叠网表上，硬件自动把每个微块拆为 $8/2 = 4$ 拍时分复用完成，微核指令一字不改。
   3. **`PPU_STORE` 五级位精确算术流水（锁定 Option A）**：当全部 `k_chunks` 累加完成后，单条 `PPU_STORE` 从 `ACC` 流式读出 INT32，并发从 `BG3` 读取 `INT32 Bias`、可选逐通道（`gran == 1`）`Scale/ZP` 与残差 `Res`，在 64-bit 中间位宽下一次性完成（其中权重 $W$、偏置 $B$ 为**编译期静态常量**，`scale / zp` 为**离线校准统计先验**，而输入激活 $X$ 为**运行期随机动态输入**，由第 ⑤ 级硬件饱和钳位做越界防翻转兜底）：
@@ -1147,7 +1161,7 @@ flowchart LR
 | **`UT-KRN-05`** | `test_ut_krn_05_bias_add_single_and_multi_row` | `(M=1, N=16)` 免循环分支；`(M=13, N=25)` `LOOP + 2×@AGU` 逐行步进分支 | `M=1` 断言 `LOOP_BEGIN == 0`；`M=13` 断言 `LOOP_BEGIN == 1` 且固定 `src1=l1_bias` 静态门禁全绿（**PASS**） |
 | **`UT-KRN-06`** | `test_ut_krn_06_relu_sym_and_asym` | `(M=13, N=33)`，`relu_zp = 0` vs `relu_zp = -12` | `zp=0` 断言 `MOVI == 0`（复用 `0xF000`）；`zp=-12` 断言 `MOVI == 1`（写 `0xF004`）（**PASS**） |
 | **`UT-KRN-07`** | `test_ut_krn_07_residual_add` | `(M=7, N=19)` 双输入 `EXT_BASE_4 + EXT_BASE_1 → EXT_BASE_5` | `VEC_ADD(sat_en=1)` 静态门禁、事件守恒与反汇编往返通过（**PASS**） |
-| **`UT-KRN-08`** | `test_ut_krn_08_five_whitebox_contracts_all_four_ops` | `gemm_int8 / bias_add_int8 / relu_int8 / residual_add_int8` 逐一验证 5 项契约与 `pack_weights()` | `gemm_int8` 6D 打包逐字节对齐 `weight_packer`；VEC 声明 `uses_acc=False, acc_bytes=0`（**PASS**） |
+| **`UT-KRN-08`** | `test_ut_krn_08_five_whitebox_contracts_all_four_ops` | `gemm_int8 / bias_add_int8 / relu_int8 / residual_add_int8` 逐一验证 5 项契约与 `pack_weights()` | `gemm_int8.pack_weights()` 与 `sw/compiler/backend/weight_packer.py` 委托入口逐字节一致；VEC 声明 `uses_acc=False, acc_bytes=0`（**PASS**） |
 | **`UT-KRN-09`** | `test_ut_krn_09_tensor_binding_driven_emission_zero_bool_switches` | `extra` 中剔除全部 `*_in_l1 / out_to_ddr`，纯由 `tensor_bindings` 驱动 `gemm_int8` 与 `relu_int8` | 精确按 `already_loaded / keep_in_l1` 跳过搬运与写回，`verify_static_gates` 全绿（**PASS**） |
 | **`UT-KRN-10`** | `test_ut_krn_10_tactic_pool_zero_intrusion_decorator` | `@register_tactic("relu_int8", "tier2_ut_custom_fast", tier=2)` 动态注册并卸载 | 新策略即时进入 `query_op_tactics()` 择优排序并可无副作用卸载（**PASS**） |
 | **`UT-KRN-11`** | `test_ut_krn_11_tactic_cost_cache_overrides_analytical` | `(64, 192, 192)` `gemm_int8` 注入 `CalibratedTacticCost(ca_cycles=123)` | `cost_source == "ca_cache"` 覆盖解析周期并改变最优策略排序（**PASS**） |
