@@ -1,0 +1,120 @@
+# 0.1 工程历史台账：里程碑战报、问题复盘、LOC 与覆盖率实测档案
+
+[TOC]
+
+Status: **Historical Engineering Ledger（静态归档台账 · 承接 `docs/project_plan.md` 动静分离后的历史记录）**
+Back to: [0. 项目管理活看板](project_plan.md) · [全仓文档总索引](README.md) · [4. 测试设计总览](test_design_master.md)
+
+---
+
+## 1. 历史迭代完成战报（Iter-0 → Iter-1 `G2-Sim` 收口）
+
+**表 1-1：历史里程碑完成战报与关键协调记录**
+
+| 节点日期 | 里程碑与涉及团队 | 核心交付成果与质量签核结论 |
+| :--- | :--- | :--- |
+| **`2026-12` (G0)** | 架构团队 + PM + 红队 | 完成 4T/20T 顶层架构、7 大竞品剖析、Roofline 推导与 39 条 `ISA v1.0` 草案；统一 `M0×K0×N0 = 16×8×16` 与 `PHYS_K0=2/4` 折叠方案；历史 `v0` 原型只读归档至 `archive/v0_legacy/` |
+| **`2026-12-17` (G1)** | `1.1–1.4` + PM + 红队 | 冻结 `arch/configs/npu_isa_v1.jsonc`（39 条 ISA）与 `npu_sku_params.jsonc`（301 KB 精确 SRAM / 2,535 kGE 预算）；落地 `scripts/gen_ssot_headers.py` 三语自动派生（`.svh / .h / .py`） |
+| **`2026-12-18` (Iter-1 Stage 1–3)** | 全业务独立 Worktree + `5.1` 红队 | • 5 团队并行冻结首版编码级详设，红队前置拦下 6 P0 + 6 P1；<br>• 全栈首次合龙实现 0 跨栈业务 Bug，打通真磁盘 `.onnx → npuc → .npub → libnpu_runtime(C) → PVBackend == SimBackend(K0=8/2)` 0-ULP；<br>• 补测挖出并闭环 7 个隐藏缺陷（含 2 个 P0 RTL AXI 死锁 `BUG-RTL-01/02` 与 `inst_mem` 32K FF 展开 `-73.1%` 瘦身） |
+| **`2026-12-19` (v1.4–v1.5)** | `3.1 / 3.2 / 2.1 / 1.4 / 4.3` + `5.1` | 落地 `npuc` 可配置量化 CLI（`--wgt-quant / --act-quant / --calib-method` + QAT QDQ）；`3.2b` 调度放开 `K_t` 上限 + `A/B-Stationary` + 跨块乒乓（`256×512×256` 周期 `-45.5%`、MFU `37.1% → 68.1%`）；补齐硬件白盒 SVG 与 `3.1` 逐算子专章 |
+| **`2026-12-21` (v1.6–v2.2)** | 14 独立 Worktree + `5.1` | 抽出 3 级 DSP48E2/ASIC 通用 `mac_pe.sv`（`mxu_top ltp 119 → 57`，零吞吐退化）；补齐 `npu_kv260_top` 顶层壳冒烟与 Verilator `--coverage-branch`（Line `92.87%` / Branch `91.19%`）；全仓 124 受管源码/测试文件补齐头部 `Design-Doc / Sections` 溯源；固化唯一一键回归 `scripts/run_all_tests.py` |
+| **`2026-12-22` (v2.3–v2.4 · Iter-1 终局收口)** | `1.3 / 3.1 / 3.2b / 3.2c / 4.1–4.3` + `5.1` | 落地 Contract v2（`sw/compiler/ir/op_contract.py`）、图级联合 DP、Multi-Tile 条带级联、`X→{Q,K,V}` 多消费者共享 L1 与显式 `SyncAnchor`；`4.3` 完成 3 类复杂切片（含切片 A/B 真 RTL 0-ULP 与 0 改调度底座原型）；全仓 **`232/232 PASS`（0 FAIL / 0 SKIP）**，11/11 详设 `TC-ID` 双向校验全绿，`5.1` 终审 **`PASS`** |
+
+---
+
+## 2. Iter-1 实测 PPA、覆盖率与测试四列对账快照
+
+### 2.1 Iter-1 实测 PPA 健康度快照
+
+**表 2-1：`Iter-1`（v1.6–v2.4）实测 PPA 与质量总览快照**
+
+| 评估维度 | 目标预算 / 红线 | Iter-1 实测结果（3 级 `mac_pe` 后） | 达成度与收敛排期 |
+| :--- | :--- | :--- | :--- |
+| **逻辑面积（Yosys 4T `K0=8`）** | `2,535 kGE`（`2.22–2.85 MGE`） | `2,712,194` 原语 ≈ **`~1,821 kGE`**（71.8%，`CDC=1 ~1,839 kGE`）；`0 $_DLATCH` / `0 Warn` | 健康（余量 `~714 kGE`）；`OPT-I2-04` 将再省 `~90 kGE` |
+| **片上存储宏（`$mem_v2`）** | `301 KB` | **`20` 块同步 `$mem_v2` = `293 KB`**（`L1 256 + ACC 32 + InstBuf 4 + RF 1 KB`），`0` 退化 | 闭合（余 `8 KB` 为 Iter-2A/2B `IBUF 4 KB + LUT 4 KB`） |
+| **组合逻辑深度（`ltp -noff`）** | `mac_pe ≤ 75` · `mxu_top ≤ 90` | **`mac_pe = 37 (K2) / 62 (K8)`**、**`mxu_top = 57 (K2) / 62 (K8)`**（较旧 119 降 `-52.1%`）；`tma_top = 248` / `l1_xbar = 128` | MXU 已收敛；`tma_top / ppu / vec / xbar` 排入 `Phase 2A-1` |
+| **实测性能与 CA 校准** | `CA < 15%`；4T 目标 MFU `≥ 55%` | `CA` 24/24 点均值误差 **`3.08%`**（最大 `9.08%`）；`mlp_64x192x192` 实机 `21,056 / 29,223` 拍 | 3 级流水零吞吐退化；四引擎串行底座排入 `Phase 2A-1` |
+| **全仓回归与覆盖率** | `0 FAIL / 0 SKIP` | **`232/232 PASS`**；RTL Line **`92.87%`** / Branch **`91.19%`** / Toggle **`69.31%`**；SW Python **`90.9%–93.7%`** / C++ **`89.01%`** | `G2-Sim` 达标；`G2-Board` 待 KV260 到货核销 |
+
+### 2.2 全栈测试用例四列强对账与分布快照
+
+![图 2-1：Iter-1 全仓 232 项自动化测试用例按模块与验证角色分布统计图](assets/iter1_test_analytics.svg)
+
+**表 2-2：`Iter-1`（v2.4）模块级测试用例四列强对账与覆盖率快照**
+
+| 模块 / 席位 | 文档设计 `TC` 总表 | 源码实跑通过 | 实测覆盖率与受限测试透明标注（`5.1` 复核） |
+| :--- | :---: | :---: | :--- |
+| **`1.3 / 3.2` 编译器白盒** | `IR(10) + 3.2a(21) + 3.2b(26) + 3.2c(32)` | **89 / 89 PASS** | Line: IR `93.67%` / 3.2a `93.41%` / 3.2b `92.46%` / 3.2c `90.90%`；0 虚假测试 |
+| **`3.1` 算子库白盒** | `p1_kernels_lld (24)` | **24 / 24 PASS** | Line `93.04%`；0 虚假测试 |
+| **`3.3` Host Runtime 白盒** | `p1_runtime_hal_lld (9)` | **9 / 9 PASS** | C/C++ gcov `89.01%`；Mac 单测使用 mock 桥接，真实 Linux `/dev/uio0` 待 `G2-Board` 核销 |
+| **`4.1` PV + L1 + L2 HW DV** | `4.1_hw_dv_lld (19 套件)` | **19 / 19 PASS** *(展开 41 定向×5 网表 + 80 种子 + 7 故障)* | PV `78.70%`（19/19 Iter-1 ISA 100%）；RTL Line **`92.87%`** / Branch **`91.19%`** / Toggle **`69.31%`**（`core_frontend 97.59%`、`tma_top 90.14%`、`mac_pe 100%`） |
+| **`1.4` 周期精确 CA Model** | `p1_ca_model_lld (19)` | **19 / 19 PASS** | Line `86.67%`；24/24 点 vs Verilator RTL 误差均值 `3.08%` |
+| **`4.2` 独立算子 QA** | `4.2_kernel_qa_lld (14)` | **14 / 14 PASS** *(含 56 次 RTL 0-ULP)* | 独立 FP64/`Fraction` 三方对拍 + `K0=8/2` 56 次实测 + 64B `0xDE` 哨兵 |
+| **`4.3` 独立编译器 QA** | `4.3_compiler_qa_lld (46)` | **46 / 46 PASS** | `23/23` 负例 + 6 类最优性 + 切片 A/B 真 RTL 0-ULP；切片 C 原型以 P1 指令验零侵入协议 |
+| **`4.4` 驱动与系统 E2E QA** | `4.4_sys_e2e_qa_lld (12)` | **12 / 12 PASS** | 真 `.onnx → npuc → C Runtime → PV == RTL(K0=8/2)` 0-ULP；实板待 `G2-Board` |
+| **合计（`run_all_tests.py`）** | **11/11 详设 1:1 同步** | **`232 / 232 PASS`** | **0 FAIL / 0 SKIP / 0 未标注虚假测试** |
+
+---
+
+## 3. Iter-1 源码 LOC 盘点快照（v2.3 实测）
+
+![图 3-1：Edge-AI NPU Iter-1（v2.3）软硬件逻辑模块有效代码量架构分布总览](assets/iter1_loc_architecture_breakdown.svg)
+
+**表 3-1：`Iter-1`（v2.3 · `scripts/count_loc.py --arch`）软硬件四大逻辑架构域代码量快照**
+
+| 逻辑架构域 | 主要编程语言 | 代码文件数 | 有效代码行 (LOC) | 占比 |
+| :--- | :--- | :---: | :---: | :---: |
+| **硬件芯片与 FPGA（RTL + Bring-up）** | `SystemVerilog / Tcl / XDC / DTSI / Shell` | 24 | 5,854 | **11.6%** |
+| **软件全栈（算子 + 编译器 + Runtime/HAL）** | `Python 3 / C11 / C++17 / Makefile` | 60 | 20,148 | **40.1%** |
+| **独立验证与周期建模（PV + CA + L1/L2/L3 QA）** | `Python 3 / C++17 / SystemVerilog / Shell` | 52 | 19,211 | **38.2%** |
+| **架构 SSOT 与工程门禁脚手架（arch + scripts）** | `Python 3 / JSONC / Shell / Makefile` | 17 | 5,065 | **10.1%** |
+| **总计** | **多语言全栈（7 类）** | **153** | **50,278** | **100.0%** |
+
+---
+
+## 4. Iter-1 23 项已归档问题与五维根因复盘档案
+
+### 4.1 四大问题域历史台账（`DES / UARCH / BUG / MGT`）
+
+**表 4-1：`Iter-1` 已归档 23 项典型问题（设计 4 + 微架构 5 + 重要 Bug 5 + 管理 9）汇总**
+
+| 类别与编号 | 关键问题现象与根因 | 解决措施与防复发门禁 | 状态 |
+| :---: | :--- | :--- | :---: |
+| **`DES-01..04`** | 量化算法未开放开关、将 Iter-1 子集写成永久定义、详设深度不足、3.1↔3.2 `TileSpec` 耦合张力 | 开放 `npuc` 量化 CLI、沉淀 `npu-design-doc` 规范、冻结 `op_contract.py`（`DEC-I2-KRN-SCHED-BOUNDARY`） | **已闭环** |
+| **`UARCH-01 / 05`** | `inst_mem` 异步读展成 32K FF；旧 `mxu_top` 单拍组合乘法树（`ltp=119`）+ 异步复位阻断 DSP `PREG` 吸收 | `inst_mem` 改同步 BRAM（`-73.1%`）；抽出 3 级 `mac_pe.sv`（`ltp 119→57`）+ `audit_rtl_depth.py` | **已闭环** |
+| **`UARCH-02 / 03 / 04`** | 四引擎串行 FSM（慢 3.84×）、`IBUF_A` FF 阵列（`K_t>128` 悬崖 5.5×）、全流水态 BG1 同组争用 `8.32%` | 建档为 `OPT-I2-01..05`（`Phase 2A-1` 最高优）与 `OPT-I2-L1-XBG`（`Phase 2A-2`） | **已排入 Iter-2A** |
+| **`BUG-RTL-01 / 02`** *(P0)* | `CSU_SOFT_RESET` 漏封 `tma_top` 新 `AR/AW` 致孤儿事务死锁；多拍 `SLVERR` 未进丢弃态永久拉低 `rready` | 新增 `drain_req_i` 排空与 `ld_discard_mode` 至 `RLAST`（`a26e002` + `CSU-05 / TMA-04b` 永久防回归） | **已闭环** |
+| **`BUG-COMP-01..04`** *(P1/P2)* | `onnx_importer` CPU 回退漏注册张量；非对称量化纯正区间漏包 `0.0`；`csr_optimizer` LICM/出口失效；`isa_spec` 缺 20 条 P2/P3 位域 | 全量修复（`5f520b3`）并纳入 `3.2a / 3.2c` 白盒回归 | **已闭环** |
+| **`BUG-COMP-05`** *(P0)* | `pipe_scheduler.py` 跨层事件落入 `BiasAdd(M>1)` 硬件循环体内破坏 `end_pc_off`（`5.1` 红队反例 1 捕获） | 新增 `_compute_outermost_loops()` 与显式 `SyncAnchor`（`3891b5b / d5fedeb`） | **已闭环** |
+| **`MGT-01..09`** | `2.1` 合班瓶颈、假绿幻觉、实板与仿真耦合、局部单测替全仓回归致口径漂移、跨模块契约缺精确原型与“合法化已知局限” | 物理拆分 `2.1a/b/c`、双门禁 `G2-Sim/G2-Board`、唯一回归 `run_all_tests.py`、阶段 0 契约前置 + 6 大领域 Skill | **已闭环** |
+
+### 4.2 五维根因归因统计（遵循 `npu-pm-governance`）
+
+**表 4-2：Iter-1 全部 23 项问题五维根因归因统计**
+
+| 五维根因分类 | 数量（占比） | 核心诊断结论 | 固化改进措施 |
+| :--- | :---: | :--- | :--- |
+| **1. Skill / 规则缺口** | **9 项（39.1%）** | 最大根因：早期缺物理可实现性、契约前置与跨层文档零重定义规范 | 建成全仓 **6 大仓库级 Skill** 并完成 Wave 1 `v3.0` 去八股化升级 |
+| **2. 自动化门禁缺失** | **6 项（26.1%）** | 仅靠口头约定防不住口径漂移与跨文档断链 | 固化 `run_all_tests.py`、`check_workflow.py`（`--seat/--check-headers/--check-tc-tables`/链接/版本号）、`audit_rtl_depth.py` |
+| **3. 团队分工与契约归属** | **4 项（17.4%）** | 早期单席过载、契约误放实现目录、实板卡仿真 | 拆分 `2.1a/b/c`、归口 `op_contract.py`、拆 `G2-Sim/G2-Board` 与低摩擦合署 |
+| **4. 派单粒度与上下文过载** | **2 项（8.7%）** | 单轮混杂功能与深优致硬件暂选串行 FSM | `Iter-2A` 聚焦拆为 `Phase 2A-1`（纯流水化）→ `Phase 2A-2`（视觉） |
+| **5. 真实模型推理上限** | **2 项（8.7%）** | 多管道并发竞态靠纯脑算难以穷举 | 窄任务 + 强确定性外部校验器（向量时钟门禁 + 60-seed 复位 + `Axi4ProtocolChecker` + `SyncAnchor`） |
+
+---
+
+## 5. 跨团队 SSOT 唯一真源 Owner 清单（10 项基线）
+
+**表 5-1：全仓 10 类跨团队共享协议与 SSOT Owner 归档表**
+
+| 编号 | 共享协议 / 接口 / 参数 | 唯一真源（SSOT） | Owner | 联动下游 |
+| :---: | :--- | :--- | :---: | :--- |
+| **1** | `ISA v1.0` 39 条编码与位域 | `arch/configs/npu_isa_v1.jsonc` | `1.2` | `2.1a-c / 2.2 / 3.1 / 3.2 / 4.1 / 4.3 / 1.4` |
+| **2** | MMIO / IRQ / 48-bit DDR Map | `arch/configs/npu_isa_v1.jsonc` & `npu_isa_v1.md` | `1.2` | `2.1a / 2.2 / 2.3 / 3.3 / 4.1 / 4.4` |
+| **3** | L1 4-BG 与 `pp_xor` 规则 | `arch/configs/npu_sku_params.jsonc` & `p1_mas_pinlist.md` | `1.2` | `2.1a-b / 3.2b / 1.4 / 4.3` |
+| **4** | 定点/W4A8/SFU 数值契约 | `arch/specs/npu_isa_v1.md` & `npu_isa_v1.jsonc` | `1.1+1.2` | `2.1c / 3.1 / 3.2a / 4.1 / 4.2` |
+| **5** | Contract v2 5 项白盒契约 | `sw/compiler/ir/op_contract.py` & `schedule_ir.py` | `1.3` | `3.1 / 3.2b / 3.2c / 4.2 / 4.3` |
+| **6** | `.npub` 128B 双 CRC32 容器 | `sw/compiler/ir/npub_format.py` & `npu_npub.h` | `1.3` | `3.2c / 3.3 / 4.4` |
+| **7** | 8 原语 `NpuHal` & `npu_sim_bridge` ABI | `sw/runtime/include/npu_hal.h` & `npu_sim_bridge.h` | `1.3+4.1` | `3.3 / 4.1 / 4.4` |
+| **8** | FPGA 折叠参数 `PHYS_K0 (2/4/8)` | `rtl/include/npu_sku_params.svh` | `2.3+1.2` | `2.1c / 2.2 / 1.4` |
+| **9** | Gen-2 Shared L2 & `BARRIER` | `arch/specs/npu_isa_v1.md` & `npu_sku_params.jsonc` | `1.2` | `2.1a / 2.2 / 3.2 / 3.3 / 4.1` |
+| **10** | 引擎流水深度与原语耗时公式 | `sw/common/hw_cost_primitives.py` & `p1_mas_pinlist.md` | `2.1+1.4` | `2.1 / 1.4 / 3.1 / 3.2b / 4.1 / 4.3` |

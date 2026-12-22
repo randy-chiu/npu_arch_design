@@ -8,11 +8,11 @@ description: >-
   verif/ca_model/, or ppa/.
 ---
 
-# Edge-AI NPU 架构演进、SSOT 治理与 PPA/CA 建模规范（v2.1）
+# Edge-AI NPU 架构演进、SSOT 治理与 PPA/CA 建模规范（v2.2）
 
 ## 一、工作目标与适用范围（Goal & Scope）
 
-- **适用席位与目录**：`1.1–1.4` 架构团队（`arch/`、`docs/architecture_rationale_4t_20t.md`、`docs/algo_to_arch_optimization.md`、`docs/chip_parameterized_spec.md`、`verif/ca_model/`、`sw/common/hw_cost_primitives.py`、`ppa/`）。
+- **适用席位与目录**：`1.1–1.4` 架构团队（日常迭代中 `1.1 + 1.2 + 1.3` 可低摩擦合署为**架构契约联席**，仅在 SSOT/ISA/IR 契约变更与 `Iter Gate` 时唤醒；`1.4` 持续守护 PPA/CA）。归属目录：`arch/`、`docs/architecture_rationale_4t_20t.md`、`docs/microarchitecture_core_detail.md`、`docs/algo_to_arch_optimization.md`、`docs/chip_parameterized_spec.md`、`verif/ca_model/`、`sw/common/hw_cost_primitives.py`、`ppa/`。
 - **最终目标**：统治跨代统一架构——从 **Gen-1（4 TOPS 单核 @ 1.0 GHz，1–2W，YOLOv8s + ≤3B LLM）** 平滑演进至 **Gen-2（20 TOPS 4 核集群 + Shared L2 + 广播 NoC @ 1.25 GHz，5–8W，多路视觉 + ≤10B LLM）** 及前沿格式（MXFP8），保证契约唯一、二进制跨代兼容、PPA 全维量化受控，并为自动化算子寻优提供精准的 Roofline 理论上限标尺与经 RTL 校准的 `CA Model`。
 
 ---
@@ -26,15 +26,15 @@ description: >-
 
 ### 2. HW→SW 影响范围量化治理与四方联动
 - **影响范围必附评审**：任何基于 PPA 发起的微架构优化或 `G1.5 ECO` 提案，必须先对照 `docs/project_plan.md` **表 2-2（HW→SW Blast Radius Matrix）** 标明耦合等级——**`L0`（纯 SSOT 参数，0 行软件代码改动）** / **`L1`（共享原语参数或单算子 Tactic 表）** / **`L2`（ISA/PPU 融合/契约跨全栈高影响范围）**——并核算全栈改造成本后方可评审。
-- **流水拍数四方联动**：凡硬件引擎流水深或排空拍数变动，按 `project_plan.md` 表 2-1 强制同步 **`2.1 RTL` → `1.4 CA & hw_cost_primitives.py` → `3.1/3.2b 标定缓存失效` → `4.1 DV`**。
-- **双轨不插队**：友商竞分与架构雷达提案（`ALGO-* / COMP-*`）须溯源一手资料并给 kGE/SRAM/验证成本净核算，仅在 `Iter Gate` 评审入 `G1.5 / Gen-2 / Gen-3`，严禁迭代中途插队。
+- **流水拍数四方联动**：凡硬件引擎流水深或排空拍数变动，按 `project_plan.md` 表 2-1 强制同步 **`2.1 RTL` → `1.4 CA & hw_cost_primitives.py` → `3.1/3.2b 标定缓存失效` → `4.1 DV & 4.3 QA`**。
+- **双轨不插队**：友商竞分集中收敛在 L1 `docs/architecture_rationale_4t_20t.md`（遵循 `npu-design-doc` v3.0），架构雷达提案须溯源一手资料并给 kGE/SRAM/验证成本净核算，仅在 `Iter Gate` 评审入 `G1.5 / Gen-2 / Gen-3`，严禁迭代中途插队。
 
 ### 3. 四大终局负载与 Gen-2 系统架构契约
 - **全谱负载定量核算**：持续追踪 ① 视觉 CNN（YOLOv8s 真实 mAP）；② ViT/多模态（MHA/LN/GELU）；③ 端侧 LLM（Qwen2.5-3B/10B Prefill TTFT + Decode TPOT `512→8K` KV 带宽漂移）；④ Gen-2 集群（TP4 权重广播 + DP4 多并发）。
 - **Gen-2 架构与信任域契约**：向软硬件下传明确规格——`CSR_EXT_AXI_ATTR`（DDR/L2$/L2S）、`BARRIER(fence_axi_bresp, fence_l2_vis)` 内存序与单核 Fault 联锁逃生、特权 vs 用户 CSR 分界（禁非特权写 `G0`）、48-bit DMA 越界与多进程片上清零边界、First-Fault Freeze 与细粒度 PMU 架构事件。
 
 ### 4. 五维同口径 PPA、理论 Roofline 标尺与 `CA Model` 校准纪律
-- **五维同口径 PPA（严禁缺功耗与混口径）**：每轮核销 **① 面积**（Yosys 完整 4T 配置 kGE + SRAM 宏 KB，严禁用折叠态面积替代完整 4T 配置）、**② 性能**（实机 RTL 周期/MFU/有效 DDR 带宽）、**③ 时序深度**（Yosys `ltp` + Vivado/OpenSTA 主频）、**④ 功耗能效**（一阶能耗模型 `pJ/MAC + pJ/B_L1/L2/DDR + 泄漏` → `W / TOPS/W / mJ/token`）、**⑤ 验证充分度**；系统端到端拆解强制 `T_total = T_npu + T_ddr + T_host_fallback + T_submit_irq_sync`。
+- **五维同口径 PPA（严禁缺功耗与混口径）**：每轮核销 **① 面积**（Yosys 完整 4T 配置 kGE + SRAM 宏 KB，严禁用折叠态面积替代完整 4T 配置）、**② 性能**（实机 RTL 周期/MFU/有效 DDR 带宽）、**③ 时序深度**（Yosys `ltp` + Vivado/OpenSTA 主频，区分 `G3-RTL` 与 `G3-Tapeout` 签核边界）、**④ 功耗能效**（一阶能耗模型 `pJ/MAC + pJ/B_L1/L2/DDR + 泄漏` → `W / TOPS/W / mJ/token`）、**⑤ 验证充分度**；系统端到端拆解强制 `T_total = T_npu + T_ddr + T_host_fallback + T_submit_irq_sync`。
 - **理论 Roofline 性能上限计算器（`verif/ca_model/roofline.py`）**：给定任意目标 SKU 与算子/形状描述符，自动计算 Compute-Bound 与 Memory-Bound 理论极限拍数、算术强度与拐点，输出 **`% of Roofline`（物理极限达成率）**与瓶颈分类，作为编译器调度与自动算子寻优的统一标尺。
 - **唯一共享原语与 `CA Model` 校准纪律**：
   - 基础硬件原语耗时参数统一维护在 `sw/common/hw_cost_primitives.py`，与 `verif/ca_model/` 保持单源一致；
@@ -45,5 +45,5 @@ description: >-
 
 ## 三、工作方式与完结校验（Workflow & Done Gate）
 
-1. **前置会签**：每轮 Stage 1 详设评审由 `1.1–1.4` 前置把关（含 `1.4` 对着白盒 Pipeline 图签核拍数与面积预算），避免迭代末尾返工。
-2. **迭代收口**：每轮同步回填 `docs/architecture_rationale_4t_20t.md`（表 4-3）、`docs/chip_design_master.md`（表 2-1）与 `docs/project_plan.md` PPA/遗留优化台账，并运行 `ca_model` 全量校准测试与 `scripts/check_workflow.py --seat <1.x> --base main`。
+1. **前置会签**：每轮 Stage 1 详设评审由架构契约联席（`1.1–1.3`）与 `1.4` 前置把关（含 `1.4` 对着白盒 Pipeline 图签核拍数与面积预算），遵循 `npu-design-doc` v3.0 保留双维度架构目录树与双向互指。
+2. **迭代收口**：每轮同步回填 `docs/architecture_rationale_4t_20t.md`、`docs/chip_design_master.md` 与 `docs/engineering_ledger.md` PPA 实测台账，并运行 `ca_model` 全量校准测试与 `scripts/check_workflow.py --seat <1.x> --base main`。

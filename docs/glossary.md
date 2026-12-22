@@ -159,7 +159,7 @@ AXI4 协议中从设备（DDR/L2 控制器）返回给主设备（`TMA_ST`）的
 针对软件流水线（Prologue 预取 + Steady-State 稳态重叠 + Epilogue 排空）或非整除尾块，将循环首尾迭代单独剥离出来生成的编译技术，是在无条件跳转指令下消除循环体内分支判断的关键手段。
 
 ### <a id="term-npub"></a>.npub（NPU Binary，离线编译二进制产物）
-本芯片离线编译器输出的可执行模型包格式，包含 128B 文件头、子图入口表（`EntryTable`）、IO 张量描述符（`IoTensorDesc`）、离线分形打包后的权重段（`.rodata`）及各核 64-bit 指令流段（`.text`）。
+本芯片离线编译器输出的可执行模型包格式（唯一权威 Schema 冻结于 `sw/compiler/ir/npub_format.py` 与 `sw/runtime/include/npu_npub.h`）。当前版本由 **128B 固定文件头（`NpubHeader`：`magic="NPUB"`、`isa_major/minor`、`req_cap_mask`、各段偏移与长度、`arena_size/kv_size`、`header_crc32`、`payload_crc32` 及 `reserved[40]` 供未来 Multi-Entry 扩展）** 紧接 **64B 对齐的三大载荷段（`CmdStream` 64-bit 指令流、`WeightBlob` 分形打包权重、`ConstBlob` 常量）** 构成，经 Header 与 Payload 双 CRC32 验真加载。
 
 ### <a id="term-nd-nz"></a>ND / NZ（自然格式 / 分形重排权重布局）
 **ND** 为常规行主序多维张量布局；**NZ**（Fractal Z-order / Macro-Tile 分形布局）是在离线编译阶段按 `MXU` 硬件阵列的 `[K_tile, N_tile]` 消费顺序预先重排好的权重存储格式，使运行期 `TMA_LD` 可用连续大突发（Burst）零转置直接喂给矩阵阵列。
@@ -218,10 +218,10 @@ NVIDIA 开源加速器 NVDLA 中 Host CPU 用于写入硬件模块 Ping-Pong 配
 芯片验证中的自动裁判与乱序销账比对器：接收 Golden 参考模型的预期结果与 Monitor 从 DUT 引脚抓取的实际输出，按 `(addr, size)` 或事务 ID 逐 bit 核对，并在仿真结束时检查是否存在漏写、多写或挂起事务。
 
 ### <a id="term-uvm"></a>UVM（Universal Verification Methodology，通用验证方法学）
-运行在 SystemVerilog 之上的行业标准硬件验证框架（类库），统一定义了 Driver、Monitor、Scoreboard、Sequencer 等验证组件接口，广泛用于大厂商业 EDA 验证平台。
+*行业对比参考术语（本仓实际采用纯 C++17 Verilator Harness + Python 3 标准库 `unittest`，不引入 UVM）*。运行在 SystemVerilog 之上的行业标准硬件验证框架，统一定义了 Driver、Monitor、Scoreboard、Sequencer 等组件接口，广泛用于大厂商业 EDA 验证平台。
 
 ### <a id="term-cocotb"></a>cocotb（Coroutine-based Cosimulation Testbench）
-开源 Python 硬件验证框架，基于 Python `async/await` 协程驱动与监听底层 Verilog 仿真器（如 Verilator），让团队无需编写厚重的 SystemVerilog/UVM 测试代码即可直接复用 PyTorch/NumPy 与 Python 参考模型。
+*行业对比参考术语（本仓实际采用纯 C++17 Verilator Harness `npu_sim_bridge.cpp` + Python 标准库 `unittest`，以规避跨 VPI 性能税，不依赖 cocotb）*。开源 Python 协程硬件验证框架，常用于轻量 RTL 协同仿真。
 
 ### <a id="term-verilator"></a>Verilator
 开源高速 Verilog/SystemVerilog 仿真器，将可综合 RTL 代码静态编译为高度优化的本地 C++ 程序执行，仿真速度比解释型免费仿真器快数十至上百倍。
@@ -233,7 +233,7 @@ NVIDIA 开源加速器 NVDLA 中 Host CPU 用于写入硬件模块 Ping-Pong 配
 脱离电路连线与时钟周期、严格按 ISA 规范用纯 Python 实现的 Bit-Exact 行为级模拟器，既用于预检 ISG 指令流合法性，又作为 SCB 核对 RTL 仿真输出的标准答案（Golden）。
 
 ### <a id="term-pyvsc"></a>PyVSC（Python Verification Stimulus and Coverage）
-开源 Python 约束随机与功能覆盖率库，为 Python 验证框架补齐类似 SystemVerilog 的多变量约束求解与 Covergroup 覆盖率统计能力。
+*行业对比参考术语（本仓实际采用纯 Python 确定性状态账本 `npu_isg.py` + `verilator_coverage` 采集真实覆盖率，不依赖 PyVSC）*。开源 Python 约束随机与功能覆盖率库。
 
 ---
 
@@ -267,7 +267,7 @@ NVIDIA 开源加速器 NVDLA 中 Host CPU 用于写入硬件模块 Ping-Pong 配
 **PTQ**（Post-Training Quantization）指模型训练完成后，离线用少量代表性校准样本（`--calib-json`）统计激活分布并定标；**QAT**（Quantization-Aware Training）指训练期即插入模拟量化节点（**QDQ**：`QuantizeLinear → DequantizeLinear`）以学习抗量化权重，编译器 `3.2a` 原生支持识别 QDQ 锁定刻度直通。
 
 ### <a id="term-dec-krn-sched"></a>DEC-I2-KRN-SCHED-BOUNDARY（算子库与编译器调度边界架构决议）
-本项目记录于 [项目管理总规划 表 5-8](project_plan.md#54-全栈遗留问题待拍板决策与优化项动态台账open-backlog--optimization-tracker) 的核心架构拍板编号：正式确立 `3.1` 算子库与 `3.2` 编译器采用类比 **`GCC/ld ↔ libc`** 的解耦边界——编译器 `3.2b/3.2c` 专注通用全局调度、L1/DDR 规划与静态 0 死锁链接，算子库 `3.1` 专注通过 5 项白盒契约（`OpFamily`）与两档策略池（`TacticPool`）封装单块微核实现，已在 Iter-1 v2.2/v2.3 全量实装落地。
+本项目记录于 [项目管理活看板 · Open Backlog](project_plan.md#5-活跃迭代与-open-backlog) 的核心架构拍板编号：正式确立 `3.1` 算子库与 `3.2` 编译器采用类比 **`GCC/ld ↔ libc`** 的解耦边界——编译器 `3.2b/3.2c` 专注通用全局调度、L1/DDR 规划与静态 0 死锁链接，算子库 `3.1` 专注通过 5 项白盒契约（`OpFamily`）与两档策略池（`TacticPool`）封装单块微核实现，已在 Iter-1 v2.2/v2.3 全量实装落地。
 
 ### <a id="term-g2-dual-gate"></a>G2-Sim / G2-Board（仿真闭环与实板核销双门禁）
 为解耦本地仿真主线与开发板硬件采购周期设立的双重里程碑门禁：**`G2-Sim`** 在开发机本地用 Verilator RTL + C Runtime + 全仓自动化回归与覆盖率闭环签核；**`G2-Board`** 在 Kria KV260 实体开发板到货后并行核销真实 `/dev/uio0` 中断、CMA 内存与 ARM 硬件 Cache 一致性。

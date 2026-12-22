@@ -53,7 +53,7 @@ EXTRA_FILES = [
 
 # Ordered longest-first at runtime. Maps surface token -> (anchor_id, short_tooltip)
 GLOSSARY_TERM_ALIASES: list[tuple[str, str, str]] = [
-    ("DEC-I2-KRN-SCHED-BOUNDARY", "term-dec-krn-sched", "算子库与编译器职责边界架构决议（类比 GCC/ld ↔ libc，详见项目管理表 5-8）"),
+    ("DEC-I2-KRN-SCHED-BOUNDARY", "term-dec-krn-sched", "算子库与编译器职责边界架构决议（类比 GCC/ld ↔ libc，详见项目管理 Open Backlog）"),
     ("FP64 / Fraction", "term-fp64-fraction", "不经 ISA 的纯 Python 双精度浮点与精确分数独立数学真值引擎，防 PV/RTL 同源共错"),
     ("KernelSegment", "term-sync-anchor", "3.1 向 3.2c 交付的微核代码段（含符号指令流、已占事件槽与显式 SyncAnchor）"),
     ("TensorBinding", "term-tensor-binding", "声明式张量驻留绑定（loc/already_loaded/keep_in_l1），驱动片上级联与共享 L1"),
@@ -134,14 +134,14 @@ GLOSSARY_TERM_ALIASES: list[tuple[str, str, str]] = [
     ("DP4", "term-tp-dp", "4 路数据并行（4 核各独立处理 1 路视觉视频流）"),
     ("SU", "term-su", "Scalar Unit，核内通用标量微核（本芯片主动舍弃以省面积与验证税）"),
     ("L1", "term-l1", "核内统一多 Bank 片上高速暂存器（256–512 KB，32B/Line）"),
-    (".npub", "term-npub", "本芯片离线编译器输出的 NPU 可执行二进制模型包格式"),
+    (".npub", "term-npub", "128B Header + 64B 对齐 CmdStream/WeightBlob/ConstBlob 双 CRC32 模型包格式"),
     ("Verilator", "term-verilator", "开源高速 Verilog→C++ 静态编译型 RTL 仿真器"),
     ("PV Model", "term-pv-model", "纯 Python 编写的 Bit-Exact 行为级黄金参考模型"),
-    ("cocotb", "term-cocotb", "开源 Python 协程硬件验证框架，替代厚重 SV+UVM"),
-    ("PyVSC", "term-pyvsc", "开源 Python 约束随机求解与功能覆盖率统计库"),
+    ("cocotb", "term-cocotb", "行业对比参考术语（本仓采用纯 C++17 Verilator Harness + Python unittest）"),
+    ("PyVSC", "term-pyvsc", "行业对比参考术语（本仓采用纯 Python 状态账本 npu_isg + verilator_coverage）"),
     ("ISG", "term-isg", "Instruction Stream Generator，带虚拟账本约束的统一随机指令与激励生成器"),
     ("SCB", "term-scb", "Scoreboard，芯片验证自动裁判与乱序销账比对器"),
-    ("UVM", "term-uvm", "Universal Verification Methodology，SystemVerilog 行业标准验证框架"),
+    ("UVM", "term-uvm", "行业对比参考术语（本仓采用纯 C++17 Verilator Harness + Python unittest）"),
     ("VPI", "term-vpi", "Verilog Procedural Interface，仿真器与外部语言间的标准 C 信号交互接口"),
     ("DUT", "term-dut", "Device Under Test，被测硬件 RTL 电路设计"),
 ]
@@ -1051,6 +1051,9 @@ var.math-block {
 
 
 DOC_FRIENDLY_LABELS: dict[str, str] = {
+    # 0. 项目管理（活看板 + 工程历史台账）
+    "docs/project_plan.md": "总览 · 0. 项目管理活看板",
+    "docs/engineering_ledger.md": "0.1 工程历史台账（战报/LOC/覆盖率/复盘）",
     # 1. 架构设计（双维度分组：系统与微架构设计 / 专项规范与性能建模）
     "docs/architecture_rationale_4t_20t.md": "架构总览：4T→20T 顶层设计",
     "docs/microarchitecture_core_detail.md": "微架构详设：控制、存储与计算引擎",
@@ -1121,6 +1124,17 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
         return out
 
     domains: list[tuple[str, str, list[str]]] = [
+        (
+            "docs/project_plan.md",
+            "0. 项目管理 · 文档树",
+            _collect(
+                [
+                    "docs/project_plan.md",
+                    "docs/engineering_ledger.md",
+                ],
+                (),
+            ),
+        ),
         (
             "docs/architecture_rationale_4t_20t.md",
             "1. 架构设计 · 文档树",

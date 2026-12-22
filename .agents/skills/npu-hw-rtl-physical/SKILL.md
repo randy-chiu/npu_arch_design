@@ -7,7 +7,7 @@ description: >-
   rtl/, fpga/, or ppa/.
 ---
 
-# Edge-AI NPU 硬件 RTL、FPGA 物理实现与 ASIC 流片规范（v2.1）
+# Edge-AI NPU 硬件 RTL、FPGA 物理实现与 ASIC 流片规范（v2.2）
 
 ## 一、工作目标与适用范围（Goal & Scope）
 
@@ -48,14 +48,21 @@ description: >-
 
 ---
 
-## 三、工作方式与完结校验（Workflow & Done Gate）
+## 三、工作方式与双阶 G3 完结校验（Workflow & Done Gate）
 
-1. **先详设、后编码、必联动与文件头溯源**：改 RTL 前先更新归属模块白盒 LLD（遵循 `npu-design-doc` v2.2）；**每个 `.sv/.v` 文件前 30 行必须显式标注溯源头注释**（`// Design-Doc: rtl/docs/...`、`// Sections: §...`、可选 `// Contracts: arch/configs/...`），确保与所引章节的端口、流水拍数、存储/带宽参数及异常处理 100% 一致；凡改动引擎流水拍数、仲裁优先级、DMA 突发或 SRAM 冲突规则，必须按 `npu-arch-ppa-model` v2.1 同步触发 `hw_cost_primitives.py`、`CA Model` 校准回归与表 2-2 影响范围评审。
+1. **先详设、后编码、必联动与文件头溯源**：改 RTL 前先更新归属模块白盒 LLD（遵循 `npu-design-doc` v3.0）；**每个 `.sv/.v` 文件前 35 行必须显式标注溯源头注释**（`// Design-Doc: rtl/docs/...`、`// Sections: §...`、可选 `// Contracts: arch/configs/...`），确保与所引章节的端口、流水拍数、存储/带宽参数及异常处理 100% 一致；凡改动引擎流水拍数、仲裁优先级、DMA 突发或 SRAM 冲突规则，必须按 `npu-arch-ppa-model` v2.2 同步触发 `hw_cost_primitives.py`、`CA Model` 校准回归与表 2-2 影响范围评审。
 2. **本地离线校验（每次改 `rtl/` 必跑）**：
    ```bash
    python3 scripts/audit_rtl_depth.py --top all --phys-k0 2   # 含 npu_top、ltp 红线、0 Latch、0 Replacing memory（CI 加 --strict）
    python3 scripts/check_workflow.py --seat <seat> --base main
    ```
-3. **KV260 上板 & ASIC G3 签核校验**：
-   - **KV260 Vivado**：`WNS ≥ 0`、`TNS = 0`、`report_utilization` DSP 匹配（`K0=2 ≥ 512`、`K0=4 ≥ 1,024`）、`0` 条 `DSP48E2 register not absorbed`、BRAM/URAM 未退化 FF、`report_cdc` 0 严重告警、区分 Debug Build（带 ILA ≤10% BRAM）与 Release Build（冲 200 MHz）；
-   - **ASIC G3**：MMMC STA（含 Recovery/Removal）+ 100% RTL-to-Netlist LEC + 带 SDF 反标真四态 GLS。
+3. **双阶 `G3` 物理签核门禁（实事求是区分开源工具链 vs 商业流片 EDA）**：
+   - **`G3-RTL`（开源工具链 + KV260 100% 实测闭环门禁）**：
+     - Verilator Line/Branch/Toggle 覆盖率达标 + 多随机种子 `--x-initial unique --x-assign unique` 脏初态 0 污染；
+     - `ASYNC_AXI_CDC=1` 互质双时钟压测 + 内联 8 规则 `Axi4ProtocolChecker` 0 违例；
+     - Yosys `0 $_DLATCH / 0 Replacing memory / ltp` 达标；
+     - KV260 Vivado `WNS ≥ 0`、`TNS = 0`、`report_utilization` DSP 匹配（`K0=2 ≥ 512`、`K0=4 ≥ 1,024`）、`0` 条 `DSP48E2 register not absorbed`、BRAM/URAM 未退化 FF、`report_cdc` 0 严重告警与实板 `0-ULP`（区分 Debug Build 与 Release Build）。
+   - **`G3-Tapeout`（接入 Foundry PDK 与商业 EDA 后的流片后端门禁）**：
+     - DC/Genus 综合 + PrimeTime MMMC STA（含 Recovery/Removal）；
+     - UPF 多电源域隔离验证 + DFT Scan/MBIST 插桩签核；
+     - 100% RTL-to-Netlist LEC + 带 SDF（Min/Max）反标的真四态门级仿真（GLS）。

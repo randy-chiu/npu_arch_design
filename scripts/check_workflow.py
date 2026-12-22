@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Seat-level directory allowlists for automated Worktree boundary enforcement (G1)
 SEAT_ALLOWLISTS: dict[str, tuple[str, ...]] = {
-    "0.1": ("AGENTS.md", "README.md", "agents/", ".agents/", "docs/project_plan.md", "docs/README.md",
+    "0.1": ("AGENTS.md", "README.md", "agents/", ".agents/", "docs/project_plan.md", "docs/engineering_ledger.md",
+            "docs/README.md", "docs/glossary.md", "docs/chip_parameterized_spec.md",
             "docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md",
             "docs/chip_design_master.md",
             "docs/software_design_master.md", "docs/test_design_master.md", "docs/fpga_bringup.md",
@@ -228,8 +229,20 @@ def check_master_index_coverage(errors: list[str]) -> None:
             )
 
 
+def _is_frozen_schema_block(code_lines: list[str]) -> bool:
+    """Return True if a code fence is a compact frozen interface/schema declaration (exempt under npu-design-doc v3.0)."""
+    non_empty = [ln.strip() for ln in code_lines if ln.strip() and not ln.strip().startswith(("#", "//", "/*", "*"))]
+    if not non_empty:
+        return True
+    schema_markers = ("@dataclass", "Protocol", "typedef struct", "struct ", "enum ", "class ", "def ")
+    has_schema_hdr = any(any(m in ln for m in schema_markers) for ln in non_empty[:5])
+    impl_markers = ("for ", "while ", "if ", "elif ", "else:", "return ", "raise ", "always_ff", "always_comb")
+    has_impl_body = any(ln.startswith(impl_markers) for ln in non_empty)
+    return has_schema_hdr and not has_impl_body
+
+
 def check_human_first_lld_quality(targets: set[str], errors: list[str]) -> None:
-    """Enforce npu-design-doc v2.0 Anti-Code-Dump, zero condescending wording, and strict (M, K, N) notation on all LLD/MAS docs."""
+    """Enforce npu-design-doc v3.0 Anti-Implementation-Dump (exempting frozen Schema blocks), tone, and strict (M, K, N) notation."""
     code_fence_langs = {"python", "py", "c", "cpp", "c++", "sv", "systemverilog", "verilog"}
     forbidden_words = ("初学者", "零基础", "小白", "必背")
     bad_mnk_re = re.compile(r"\(\s*M\s*,\s*N\s*,\s*K\s*\)|M\s*[×x]\s*N\s*[×x]\s*K")
@@ -241,9 +254,9 @@ def check_human_first_lld_quality(targets: set[str], errors: list[str]) -> None:
         lines = full_text.splitlines()
         in_code = False
         cur_lang = ""
-        cur_len = 0
-        total_code_lines = 0
-        max_block_lines = 0
+        cur_block: list[str] = []
+        total_impl_code_lines = 0
+        max_impl_block_lines = 0
         boilerplate_hits: list[str] = []
         non_empty_lines = sum(1 for ln in lines if ln.strip())
 
@@ -254,7 +267,7 @@ def check_human_first_lld_quality(targets: set[str], errors: list[str]) -> None:
                 )
         if "Core-Local Issue" in full_text or "Core Local Issue" in full_text:
             errors.append(
-                f"Naming Gate (npu-design-doc v2.0): '{rel}' uses verbose 'Core-Local Issue'; unify to concise 'Core Frontend'."
+                f"Naming Gate (npu-design-doc v3.0): '{rel}' uses verbose 'Core-Local Issue'; unify to concise 'Core Frontend'."
             )
         m_mnk = bad_mnk_re.search(full_text)
         if m_mnk:
@@ -268,34 +281,34 @@ def check_human_first_lld_quality(targets: set[str], errors: list[str]) -> None:
                 if not in_code:
                     cur_lang = stripped[3:].strip().lower()
                     in_code = True
-                    cur_len = 0
+                    cur_block = []
                 else:
                     if cur_lang in code_fence_langs:
-                        max_block_lines = max(max_block_lines, cur_len)
+                        if not _is_frozen_schema_block(cur_block):
+                            max_impl_block_lines = max(max_impl_block_lines, len(cur_block))
+                            total_impl_code_lines += len(cur_block)
                     in_code = False
                     cur_lang = ""
-                    cur_len = 0
+                    cur_block = []
                 continue
             if in_code and cur_lang in code_fence_langs:
-                cur_len += 1
-                total_code_lines += 1
+                cur_block.append(ln)
                 if stripped.startswith(("#ifndef ", "#include <", "from __future__ import")):
                     boilerplate_hits.append(stripped)
 
-        if max_block_lines > 25:
+        if max_impl_block_lines > 30:
             errors.append(
-                f"Anti-Code-Dump Gate (AGENTS.md Rule 2): '{rel}' has a {max_block_lines}-line source code block (>25 lines). "
-                "Replace raw implementation code with flowcharts, semantic tables, and concise <=20-line pseudocode."
+                f"Anti-Implementation-Dump Gate (npu-design-doc v3.0): '{rel}' has a {max_impl_block_lines}-line non-schema implementation code block (>30 lines). "
+                "Keep compact frozen interface schemas only; replace implementation bodies with formulas, FSMs, or concise pseudocode."
             )
-        if non_empty_lines > 0 and (total_code_lines / non_empty_lines) > 0.15:
-            pct = 100.0 * total_code_lines / non_empty_lines
+        if non_empty_lines > 0 and (total_impl_code_lines / non_empty_lines) > 0.15:
+            pct = 100.0 * total_impl_code_lines / non_empty_lines
             errors.append(
-                f"Anti-Code-Dump Gate (AGENTS.md Rule 2): '{rel}' code-block ratio is {pct:.1f}% (>15% max). "
-                "Design docs must target human engineers, not dump source files."
+                f"Anti-Implementation-Dump Gate (npu-design-doc v3.0): '{rel}' non-schema code ratio is {pct:.1f}% (>15% max)."
             )
         if boilerplate_hits:
             errors.append(
-                f"Anti-Code-Dump Gate (AGENTS.md Rule 2): '{rel}' embeds raw source boilerplate ({boilerplate_hits[0]!r})."
+                f"Anti-Implementation-Dump Gate (npu-design-doc v3.0): '{rel}' embeds raw source boilerplate ({boilerplate_hits[0]!r})."
             )
 
 
@@ -561,7 +574,7 @@ def check_meta_leakage_gate(targets: set[str], errors: list[str]) -> None:
         p = ROOT / rel
         if not p.is_file() or p.suffix != ".md":
             continue
-        if rel in {"AGENTS.md", "README.md", "docs/README.md", "docs/project_plan.md"}:
+        if rel in {"AGENTS.md", "README.md", "docs/README.md", "docs/project_plan.md", "docs/engineering_ledger.md"}:
             continue
         if rel.startswith(("agents/", ".agents/")):
             continue
@@ -690,7 +703,7 @@ def check_source_header_traceability(targets: set[str], errors: list[str]) -> No
 
 
 _TC_TABLE_DOCS: dict[str, tuple[str, ...]] = {
-    "docs/software_design_master.md": ("sw/compiler/ir/test_ir_contracts.py",),
+    "sw/compiler/docs/3.2_compiler_overview_lld.md": ("sw/compiler/ir/test_ir_contracts.py",),
     "verif/docs/4.1_hw_dv_lld.md": ("verif/pv_model/test_pv_model.py", "verif/core_isg/test_l2_core_isg.py", "verif/ut"),
     "verif/docs/4.2_kernel_qa_lld.md": ("verif/kernel_qa/test_kernel_qa.py",),
     "verif/docs/4.3_compiler_qa_lld.md": ("verif/compiler_qa",),
@@ -702,6 +715,72 @@ _TC_TABLE_DOCS: dict[str, tuple[str, ...]] = {
     "sw/compiler/docs/3.2c_codegen_npub_lld.md": ("sw/compiler/tests/test_32c_codegen_gates_whitebox.py", "sw/compiler/test_p1_compiler.py"),
     "sw/runtime/docs/p1_runtime_hal_lld.md": ("sw/runtime/tests",),
 }
+
+
+_MD_LINK_RE = re.compile(r"(?<!!)\[[^\]]+\]\(([^)\s]+)\)")
+_SKILL_VER_HDR_RE = re.compile(r"^#\s+.*?[（(](v\d+\.\d+)[）)]", re.M)
+
+
+def check_local_markdown_links(targets: set[str], errors: list[str]) -> None:
+    """Enforce Wave 1 / npu-design-doc v3.0: local relative Markdown links in active docs must resolve to existing paths."""
+    gov_docs = {"README.md", "AGENTS.md", "docs/README.md", "agents/README.md", "docs/project_plan.md",
+                "docs/engineering_ledger.md", "docs/glossary.md", "docs/fpga_bringup.md",
+                "docs/chip_parameterized_spec.md", "docs/chip_design_master.md",
+                "docs/software_design_master.md", "docs/test_design_master.md"}
+    scan = sorted(targets | gov_docs)
+    for rel in scan:
+        p = ROOT / rel
+        if not p.is_file() or p.suffix != ".md":
+            continue
+        lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
+        in_code = False
+        for lineno, ln in enumerate(lines, start=1):
+            if ln.strip().startswith("```"):
+                in_code = not in_code
+                continue
+            if in_code:
+                continue
+            # Strip inline code spans so example markdown syntax in backticks is ignored
+            clean = re.sub(r"`[^`]+`", "", ln)
+            for m in _MD_LINK_RE.finditer(clean):
+                href = m.group(1).strip()
+                if href.startswith(("http://", "https://", "mailto:", "file://", "#")):
+                    continue
+                path_part = href.split("#", 1)[0]
+                if not path_part or "<" in path_part or "*" in path_part:
+                    continue
+                target = (p.parent / path_part).resolve()
+                if not target.exists():
+                    errors.append(
+                        f"Relative Link Gate (npu-design-doc v3.0): '{rel}:{lineno}' broken local link '{href}' -> '{path_part}'."
+                    )
+
+
+def check_skill_version_consistency(errors: list[str]) -> None:
+    """Enforce Wave 1: Skill versions cited in AGENTS.md / docs/README.md / agents/README.md must match .agents/skills/*/SKILL.md."""
+    skill_vers: dict[str, str] = {}
+    skills_dir = ROOT / ".agents" / "skills"
+    if not skills_dir.exists():
+        return
+    for sk in sorted(skills_dir.glob("*/SKILL.md")):
+        name = sk.parent.name
+        m = _SKILL_VER_HDR_RE.search(sk.read_text(encoding="utf-8", errors="ignore"))
+        if m:
+            skill_vers[name] = m.group(1)
+    for gov_rel in ("AGENTS.md", "agents/README.md", "docs/README.md"):
+        gp = ROOT / gov_rel
+        if not gp.is_file():
+            continue
+        txt = gp.read_text(encoding="utf-8", errors="ignore")
+        for sname, expected_ver in skill_vers.items():
+            # Match `npu-xxx` followed shortly by `(vX.Y)` or `vX.Y`
+            for m in re.finditer(rf"{re.escape(sname)}[^\n|]{{0,24}}?\b(v\d+\.\d+)\b", txt):
+                cited = m.group(1)
+                if cited != expected_ver:
+                    errors.append(
+                        f"Skill Version Gate (Wave 1): '{gov_rel}' cites '{sname} {cited}', "
+                        f"but '.agents/skills/{sname}/SKILL.md' is '{expected_ver}'."
+                    )
 
 
 def check_fpga_static_gate(errors: list[str]) -> None:
@@ -802,6 +881,8 @@ def main() -> int:
     check_terminology_gate(all_llds | files, errors)
     check_meta_leakage_gate(all_llds | files, errors)
     check_sw_tiling_svg_gate(visual_targets, errors)
+    check_local_markdown_links(visual_targets, errors)
+    check_skill_version_consistency(errors)
     if args.check_headers:
         check_source_header_traceability(all_active_source_files(), errors)
     elif args.seat:
