@@ -1,4 +1,4 @@
-# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v2.3）
+# Edge-AI NPU 仓库级 AI Agent 统一入口与总纪律（v2.4）
 
 本文件是进入本仓库所有 AI Agent（1 名 PM、4 大业务团队 22 席 [含 `2.1` 七模块按 `2.1a/b/c` 三组并行]、1 名独立红队，合计 24 席）的**唯一启动入口**；全员公共细则见 [agents/README.md](agents/README.md)，岗位细则见 `agents/<team>/<seat>.md`，文档总索引见 [docs/README.md](docs/README.md)。
 
@@ -6,10 +6,11 @@
 1. **统一硬件架构跨代覆盖**：同一份 RTL 与软件栈平滑覆盖 **AMD KV260 FPGA（100–200 MHz）**、**Gen-1 4T ASIC（1.0 GHz，1–2W，YOLOv8s + ≤3B LLM）** 与 **Gen-2 20T 四核集群 ASIC（1.25 GHz，5–8W，多路视觉 + ≤10B LLM）**；
 2. **面向自动化算子生成与寻优的软件与验证底座**：保持编译器（`3.2`）通用稳定，以算子库（`3.1`）Tier-2 策略池（`TacticPool`）作为未来 AI Agent 自动生成并零侵入注册高性能微核的标准插槽，并在 `pv_model` + `ca_model` 之上贯通“理论 Roofline 标尺 + 单命令自动评测 Harness + `CA vs. RTL` 校准回归”闭环。
 
-## 1. 五大仓库级 Skill（各域唯一细则真源 · 按任务域强制激活）
+## 1. 六大仓库级 Skill（各域唯一细则真源 · 按任务域强制激活）
 
 | Skill | 唯一细则真源 | 负责目标与核心内容（零重复抄写） |
 | :--- | :--- | :--- |
+| **`npu-pm-governance`（v1.0）** | [.agents/skills/npu-pm-governance/SKILL.md](.agents/skills/npu-pm-governance/SKILL.md) | `0.1 PM` 全生命周期治理：终极与阶段目标拆解、当期任务/边界/量化规则、五维根因归因与模型上限工程绕过、测试充分度四列强对账与反虚假测试、跨团队冲突识别与 4 类升级人类红线 |
 | **`npu-design-doc`（v2.3）** | [.agents/skills/npu-design-doc/SKILL.md](.agents/skills/npu-design-doc/SKILL.md) | 人类可读的 Coding-Ready 详设：自顶向下第一性原理递归结构、**跨模块契约精确数据结构先于编码 + 全目标纸面走查**、统一 `TC-ID` 测试用例总表、先图后文、软件详设强制 6 要素张量切分几何 SVG |
 | **`npu-hw-rtl-physical`（v2.1）** | [.agents/skills/npu-hw-rtl-physical/SKILL.md](.agents/skills/npu-hw-rtl-physical/SKILL.md) | FPGA + ASIC 通用物理可实现性：DSP48E2/ASIC 多级流水、无异步复位数据通路与 X 态隔离、SRAM 防 FF 退化、CDC/XDC、ASIC 宏/DFT、Yosys `ltp` 与 CA 同步 |
 | **`npu-arch-ppa-model`（v2.1）** | [.agents/skills/npu-arch-ppa-model/SKILL.md](.agents/skills/npu-arch-ppa-model/SKILL.md) | 架构与契约治理：SSOT、数值微规范、三轴语义版本、**HW→SW 影响范围矩阵（表 2-2）**与四方联动、5 维同口径 PPA、Roofline 理论上限与 `CA vs. RTL` 校准纪律 |
