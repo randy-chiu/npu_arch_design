@@ -1,15 +1,17 @@
-"""3.1 NPU Micro-Kernel Templates & 5-Item White-Box OpFamily Contracts (Iter-1 P1).
+"""3.1 NPU Micro-Kernel Templates & 5-Item White-Box OpFamily Contracts v2 (Iter-1 P1).
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
 Sections: §1.2, §1.3, §3.4
-Contracts: sw/compiler/ir/schedule_ir.py
+Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py
 """
 from .base import (
     TACTIC_POOL,
     BufferDemand,
+    CostCacheProtocol,
     FusionShardingSpec,
     KernelExtraConfig,
     KernelOp,
+    KernelSegment,
     KernelValidationError,
     LayoutDtypeSpec,
     MicroKernelTemplate,
@@ -19,9 +21,13 @@ from .base import (
     PostOpCsrParams,
     QuantCsrParams,
     ResourceDemand,
+    SyncAnchor,
+    TacticBudget,
     TacticEnv,
     TacticPool,
     TacticProposal,
+    TensorRoleSpec,
+    TensorShapeSpec,
     pack_csr_mxu_shape,
     pack_csr_postop,
     pack_csr_ppu_attr,
@@ -38,6 +44,7 @@ from .registry import (
     KERNEL_REGISTRY,
     emit_kernel,
     emit_kernel_ops,
+    emit_kernel_segment,
     get_kernel,
     get_op_family,
     list_supported_kernels,
@@ -48,10 +55,16 @@ from .vec_p1 import BiasAddInt8Kernel, ReluInt8Kernel, ResidualAddInt8Kernel
 
 __all__ = [
     "KernelOp",
+    "KernelSegment",
+    "SyncAnchor",
     "KernelValidationError",
+    "CostCacheProtocol",
     "QuantCsrParams",
     "PostOpCsrParams",
     "KernelExtraConfig",
+    "TensorShapeSpec",
+    "TacticBudget",
+    "TensorRoleSpec",
     "OpTrait",
     "LayoutDtypeSpec",
     "BufferDemand",
@@ -78,6 +91,7 @@ __all__ = [
     "query_op_tactics",
     "emit_kernel",
     "emit_kernel_ops",
+    "emit_kernel_segment",
     "list_supported_kernels",
     "pack_csr_quant",
     "pack_csr_postop",

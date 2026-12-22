@@ -171,11 +171,13 @@ flowchart LR
 
 | 契约编号与 API 名称 | 核心白盒声明内容 | 上下游如何消费（彻底取代算子专属布尔开关） |
 | :---: | :--- | :--- |
-| **① `get_trait()`**<br>*(几何依赖与 Online 归约)* | 声明各输入/输出轴的数学依赖（逐元素 / 滑窗 / 归约）、哪些空间轴允许安全切分，以及归约算子支持 `1-Pass 整行驻留` 还是 `2-Pass Online 切分`（永不 OOM） | `3.2b` 据此通用判定相邻两层能否做 **L1/L2 条带级联（Cascading）** 以及归约层是否永不溢片，无需写死算子名 `if op == "Softmax"` |
+| **① `get_trait()`**<br>*(几何依赖、声明式角色与 Online 归约)* | 声明各输入/输出轴的数学依赖（逐元素 / 滑窗 / 归约）、允许安全切分的空间轴、**声明式角色表 `role_specs: Tuple[TensorRoleSpec, ...]`**（覆盖 `gemm_int8: a/b/bias/scale/zp/res/out`、`bias_add_int8: a/bias/out`、`relu_int8: a/out`、`residual_add_int8: a/res/out`）与 **`cascadable_strip_axes=("M",)`**，以及归约算子 `1-Pass / 2-Pass` 属性 | `3.2b` 通过 `OpFamily.bind_roles()` 通用绑定输入/输出语义角色，彻底消除 `if trait.uses_acc` 硬编码分发，并据此通用判定相邻两层能否做 **L1/L2 条带级联（Cascading）** |
 | **② `layout_dtype()`**<br>*(排布、精度与打包回调)* | 声明支持的所有输入/输出张量排布（`ND / NHWC / FRACTAL`）与混合精度组合（`INT8 / UINT8 / W4A8 / FP16 / BF16`），并提供**算子专属离线权重打包回调**（6D 分形、W4 分组重排等） | `3.2b` 跨层统一协商上下游排布以**消除冗余转置**；新增权重格式时打包逻辑留在 `3.1` 内部自包含 |
-| **③ `resources()`**<br>*(专属稀缺资源与条件校验)* | 显式申报除 L1 外占用的全部片上稀缺资源：`requires_acc` 与 `ACC` Bank 数（单 Bank 容量上限 `16 KB`，仅对实际使用 ACC 的算子校验，不误伤非 ACC 的 VEC/Reduce 算子）、`LUT_SRAM` 槽位、`@AGU` 槽数、`SCALAR_RF` 与硬件循环深度 | `3.2b` 统筹全片非 L1 稀缺资源防争抢，并将 ACC 容量约束精准限定在矩阵类算子，解除 `RMSNorm / Softmax` 等大维度向量算子的 `n_t <= 256` 误伤限制 |
-| **④ `query_tactics(env)`**<br>*(两级报价：共享原语库 + CA 实测缓存)* | Level-1 调用唯一共享原语库 `sw/common/hw_cost_primitives.py` 对 Tier-1/Tier-2 候选做毫秒级 5 管道解析粗筛；Level-2 对已标定的 Tier-2 热点策略直接查 `sw/kernels/tactic_cost_cache.py` 中经 RTL 校准的 `ca_model` 实测周期（**实测优先于解析估算**），并附 `PPU` 融合与多核切分声明 | 消除 `cost_model.py` / `query_tactics()` / `ca_model` 三轨漂移，使复杂及 AI 自动生成的 Tier-2 微核无需手写闭式公式即可精准参与 `3.2b` 全局择优 |
-| **⑤ `emit_ops(tactic_ctx)`**<br>*(单 Tile 发射 + 通用 `TensorBinding`)* | **严格粒度边界**：外层 `M/N` 空间循环与跨层 L1 条带级联归 `3.2b` 控制；`emit_ops` 仅发射单 Tile 内微核（含 K 维规约与块内双缓冲），并统一通过 **`TensorBinding(name, loc="DDR"|"L1", addr, already_loaded, keep_in_l1, bank_group)`** 取代表 1-8 中 9 个算子专属布尔开关，输出事件净零守恒的 **`KernelSegment`** | `3.2c` 链接器将全图 `KernelSegment` 拼装重定位、缝合跨段事件槽 `EVT[6..14]` 并证明 0 死锁后封入 `.npub`；未来新增任意多输入/多输出算子不再触发接口开关膨胀 |
+| **③ `resources()`**<br>*(专属稀缺资源与条件校验)* | 显式申报除 L1 外占用的全部片上稀缺资源：`requires_acc` 与 `ACC` Bank 数（单 Bank 容量上限 `16 KB`，仅对实际使用 ACC 的算子校验，不误伤非 ACC 的 VEC/Reduce 算子）、`LUT_SRAM` 槽位、`@AGU` 槽数、`SCALAR_RF` 与硬件循环深度，并提供 `fits_budget(budget, pinned_roles)` 预算核验 | `3.2b` 统筹全片非 L1 稀缺资源防争抢，并将 ACC 容量约束精准限定在矩阵类算子，解除 `RMSNorm / Softmax` 等大维度向量算子的 `n_t <= 256` 误伤限制 |
+| **④ `query_tactics(env, cost_cache, *, filter_by_budget=False)`**<br>*(双向约束与两级报价)* | 消费上游 `TacticEnv` 中的 **`external_tile_constraints`**（锁定 `M / K / N` 候选集供图级 DP 与多块条带级联查询）、**`budget`** 与 **`pinned_inputs`**（避免对已驻留 L1 输入双重扣减容量）；在 `TacticProposal` 中填充 `tile_axes / chunk_axes / strip_axis="M" / strip_row_stride_lines / candidate_layouts`；Level-1 调用共享原语库 `sw/common/hw_cost_primitives.py`，Level-2 优先命中 `sw/kernels/tactic_cost_cache.py` 实测周期 | 消除 `cost_model.py` / `query_tactics()` / `ca_model` 三轨漂移，支撑 `3.2b` 双向预算约束下的图级 DP 与跨层 Multi-Tile 条带级联择优 |
+| **⑤ `emit_segment(spec) -> KernelSegment` / `emit_ops(spec)`**<br>*(单 Tile 发射 + 循环外显式 `SyncAnchor`)* | **严格粒度边界**：外层 `M/N` 空间循环与跨层 L1 条带级联归 `3.2b` 控制；`emit_segment(spec)` 仅发射单 Tile 内微核（含 K 维规约与块内双缓冲），统一通过 `TensorBinding` 表达输入输出驻留状态，并为每个 L1 角色产出严格位于循环外（`loop_depth == 0`、`0 <= op_index < len(ops)`）的 **`SyncAnchor`（`l1_read_start / l1_read_end / l1_write_start / l1_write_end`）** 及 `used_events`，发射前自检 `seg.validate()` | `3.2c` 链接器按 `SyncAnchor` 精准缝合跨段事件槽 `EVT[6..14]`（无需猜测循环边界或解析操作数语义），经形式化证明 0 死锁后封入 `.npub` |
+
+**契约单一真源与重导出架构（Contract v2）**：上述 `OpTrait / TensorRoleSpec / TacticBudget / TensorShapeSpec / TacticEnv / TacticProposal / SyncAnchor / KernelSegment / TacticPool / OpFamily` 全部集中冻结于 **`sw/compiler/ir/op_contract.py`**（消除循环依赖）；`sw/kernels/base.py` 不再重复定义契约数据类，而是统一从 `sw.compiler.ir.op_contract` 导入并重导出，`MicroKernelTemplate` 直接继承自 `op_contract.OpFamily`，保持所有历史 `from sw.kernels.base import ...` 调用 100% 向后兼容。
 
 #### （4）第四步 · 分阶段演进路线（Iter-1 当前 `TileSpec` 基线 → `Phase 2A-0` 薄封装）与现行基线契约表
 
@@ -433,7 +435,8 @@ KERNEL_REGISTRY: Dict[str, MicroKernelTemplate] = {
 | | `events` | `Dict[str, int]` (`0..15`) | 顶层 `EventBudget` 的字典落地形态（见表 3-3 正交事件分区） |
 | | `a_in_l1 / b_in_l1 / bias_in_l1 / res_in_l1 / quant_l1_loaded / out_to_ddr` | `bool` | L1 级联与算子内驻留控制位：分别控制跳过片外 `LD_A`、`LD_B`（`B-stationary` 权重常驻）、`LD_Bias`、`LD_Res`、`LD_Scale/ZP` 或末尾 `TMA_STORE_2D` |
 | | `act_zp / relu_zp / k_loop_lvl / vec_loop_lvl` | `int` | TMA 补零填充值 `act_zp`、独立 ReLU 零点阈值 `relu_zp`（`-128..127`）及硬件循环嵌套层号（`0..3`） |
-| **`KernelOp`**<br>(`sw/kernels/base.py`) | `mnemonic, flags, dst, src0, src1, imm48, csr_id, comment` | 符号指令不可变对象 | `3.1 -> 3.2c` 唯一交付载体：普通指令填 `flags` 与三个 16-bit 操作数 `dst/src0/src1`；`CFG_SETI` 填 `csr_id` 与 48-bit `imm48` |
+| **`KernelOp`**<br>(`sw/kernels/base.py`) | `mnemonic, flags, dst, src0, src1, imm48, csr_id, comment` | 符号指令不可变对象 | `3.1 -> 3.2c` 符号指令载体：普通指令填 `flags` 与三个 16-bit 操作数 `dst/src0/src1`；`CFG_SETI` 填 `csr_id` 与 48-bit `imm48` |
+| **`KernelSegment / SyncAnchor`**<br>(`op_contract.py` · `base.py` 重导出) | `ops`, `anchors`, `used_events`; `kind, pipe, role, op_index, loop_depth` | 不可变段对象 + 循环外同步锚点 | `emit_segment(spec)` 产出载体；所有 `SyncAnchor` 强制 `loop_depth == 0` 且 `0 <= op_index < len(ops)`，经 `seg.validate()` 自检后交付 `3.2c` 跨段事件缝合 |
 
 #### （2）16 槽硬件事件记分牌（`EventBudget`）全栈正交分区契约
 
@@ -1129,26 +1132,36 @@ flowchart LR
 
 ### 6.2 单元测试与 Kernel QA 验收
 
-本模块白盒单测（[`sw/kernels/test_p1_kernels.py`](../test_p1_kernels.py)，15 项测试方法，`0.02s` 全绿）与独立盲测团队 `4.2 Kernel QA`（[`verif/kernel_qa/test_kernel_qa.py`](../../../verif/kernel_qa/test_kernel_qa.py)，含 56 组真实 Verilator RTL `PHYS_K0=8` 与 `PHYS_K0=2` 回归）构成完整双重验证闭环：
+本模块白盒单测（[`sw/kernels/test_p1_kernels.py`](../test_p1_kernels.py)，共 24 项测试方法，`0.02s` 全绿）与独立盲测团队 `4.2 Kernel QA`（[`verif/kernel_qa/test_kernel_qa.py`](../../../verif/kernel_qa/test_kernel_qa.py)，含 56 组真实 Verilator RTL `PHYS_K0=8` 与 `PHYS_K0=2` 回归）构成完整双重验证闭环：
 
 **表 6-3：`3.1` 算子微内核白盒单测、负面注入与跨平台 RTL 验收计分卡**
 
-| 用例编号 | 验证层级与测项名称 | 覆盖配置与压力边界（统一 `(M, K, N)` 记法） | 硬性准出断言与当前实测状态 |
+| 用例编号 | 验证层级与测试函数名 | 覆盖配置与压力边界（统一 `(M, K, N)` 记法） | 硬性准出断言与当前实测状态 |
 | :--- | :--- | :--- | :--- |
-| **`UT-KRN-01`** | `gemm_int8` 三分支事件守恒与双射 | `k_chunks ∈ {1, 2, 3, 4, 8}`，宏块 `(16, 64, 16)` | `verify_static_gates` `passed=True`、`final_events` 全 `0`、`max_in_flight <= 2`、64b 编解码往返无损（**PASS**） |
-| **`UT-KRN-02`** | `gemm_int8` 48 种融合正交组合 | `bias ∈ {F,T}` × `act ∈ {NONE,RELU,CLAMP}` × `res ∈ {F,T}` × `gran ∈ {0,1}` × `round ∈ {RNE,RTZ}` | 全部 48 种 CSR 位域组合静态门禁与 L1/ACC 边界校验 100% 通过（**PASS**） |
-| **`UT-KRN-03`** | `gemm_int8` 非对齐尾块与 K 剥离 | 有效 `(M, K, N) ∈ {(1,1,1), (7,5,13), (13,67,25), (17,131,33)}`（覆盖 `k_chunks=3, steady_cnt=0`） | 末块 K 精确剥离，`TMA` 读写形状严格截断至 `(m_valid, k_last_valid, n_valid)`，事件全 `0`（**PASS**） |
-| **`UT-KRN-04`** | `gemm_int8` L1 Cascading 驻留 | `a_in_l1=True, out_to_ddr=False, k_chunks=1` | 断言 `TMA_STORE_2D` 条数 `== 0`、`TMA_LOAD_2D` 条数 `== 1`（仅搬权重 `B`），无悬空事件（**PASS**） |
-| **`UT-KRN-04b`** | `gemm_int8` `B-stationary` 权重与偏置常驻 | `b_in_l1=True, bias_in_l1=True, a_in_l1=False, k_chunks=1` | 断言 `TMA_LOAD_2D` 仅 `1` 条且目标为 `l1_bufs["a"]`，免 `ext_base_ids["b"/"bias"]`，静态门禁与往返编解码全绿（**PASS**） |
-| **`UT-KRN-05`** | `bias_add_int8` 单行直通与多行广播 | `(M=1, N=16)` 免循环分支；`(M=13, N=25)` `LOOP + 2×@AGU` 逐行步进分支 | `M=1` 断言 `LOOP_BEGIN == 0`；`M=13` 断言 `LOOP_BEGIN == 1` 且固定 `src1=l1_bias` 静态门禁全绿（**PASS**） |
-| **`UT-KRN-06`** | `relu_int8` 对称 `S0` 与非对称 `S4` | `(M=13, N=33)`，`relu_zp = 0` vs `relu_zp = -12` | `zp=0` 断言 `MOVI == 0`（复用 `0xF000`）；`zp=-12` 断言 `MOVI == 1`（写 `0xF004`）（**PASS**） |
-| **`UT-KRN-07`** | `residual_add_int8` 非对齐饱和加 | `(M=7, N=19)` 双输入 `EXT_BASE_4 + EXT_BASE_1 → EXT_BASE_5` | `VEC_ADD(sat_en=1)` 静态门禁、事件守恒与反汇编往返通过（**PASS**） |
-| **`UT-KRN-08`** | 全 4 算子 5 项白盒契约与权重打包回调 | `gemm_int8 / bias_add_int8 / relu_int8 / residual_add_int8` 逐一验证 5 项契约与 `pack_weights()` | `gemm_int8` 6D 打包逐字节对齐 `weight_packer`；VEC 声明 `uses_acc=False, acc_bytes=0`（**PASS**） |
-| **`UT-KRN-09`** | 统一 `TensorBinding` 零布尔开关发射 | `extra` 中剔除全部 `*_in_l1 / out_to_ddr`，纯由 `tensor_bindings` 驱动 `gemm_int8` 与 `relu_int8` | 精确按 `already_loaded / keep_in_l1` 跳过搬运与写回，`verify_static_gates` 全绿（**PASS**） |
-| **`UT-KRN-10`** | `TacticPool` 装饰器零侵入注册 | `@register_tactic("relu_int8", "tier2_ut_custom_fast", tier=2)` 动态注册并卸载 | 新策略即时进入 `query_op_tactics()` 择优排序并可无副作用卸载（**PASS**） |
-| **`UT-KRN-11`** | `TacticCostCache` 实测优先于解析估算 | `(64, 192, 192)` `gemm_int8` 注入 `CalibratedTacticCost(ca_cycles=123)` | `cost_source == "ca_cache"` 覆盖解析周期并改变最优策略排序（**PASS**） |
-| **`UT-KRN-12`** | 大维度非 ACC VEC 免误触 ACC `16 KB` | `relu_int8` `(16, 1024)` 校验 `resources()`、`query_tactics()` 与 `emit_ops()` | `acc_bytes == 0`、`n_tile == 1024`、`n_chunks == 1` 且静态门禁全绿（**PASS**） |
-| **`UT-KRN-NEG-01..06`** | 6 大类负面非法 `TileSpec` 注入 | `ACC` 32KB 超限、`pp_xor` 混叠、事件槽重复/越界、`@AGU` 槽不足/重复、`res_add_en` 失配、缺 `zp` 缓冲、`a_in_l1/b_in_l1` 配 `k_chunks=2` | 100% 精确抛出对应错误码 `E_KRN_ACC_OOB` / `L1_OOB_OR_OVERLAP` / `EVENT_INVALID` / `AGU_INVALID` / `CSR_RANGE_ERR` / `BUF_MISSING` / `SHAPE_INVALID`（**PASS**） |
+| **`UT-KRN-00`** | `test_supported_registry` | 注册表路由键完整性校验 | 断言支持集合严格等于 `{gemm_int8, bias_add_int8, relu_int8, residual_add_int8}`（**PASS**） |
+| **`UT-KRN-01`** | `test_ut_krn_01_gemm_three_branches_event_conservation` | `k_chunks ∈ {1, 2, 3, 4, 8}`，宏块 `(16, 64, 16)` | `verify_static_gates` `passed=True`、`final_events` 全 `0`、`max_in_flight <= 2`、64b 编解码往返无损（**PASS**） |
+| **`UT-KRN-02`** | `test_ut_krn_02_gemm_all_fusion_combos` | `bias ∈ {F,T}` × `act ∈ {NONE,RELU,CLAMP}` × `res ∈ {F,T}` × `gran ∈ {0,1}` × `round ∈ {RNE,RTZ}` | 全部 48 种 CSR 位域组合静态门禁与 L1/ACC 边界校验 100% 通过（**PASS**） |
+| **`UT-KRN-03`** | `test_ut_krn_03_gemm_unaligned_tail_tiles` | 有效 `(M, K, N) ∈ {(1,1,1), (7,5,13), (13,67,25), (17,131,33)}`（覆盖 `k_chunks=3, steady_cnt=0`） | 末块 K 精确剥离，`TMA` 读写形状严格截断至 `(m_valid, k_last_valid, n_valid)`，事件全 `0`（**PASS**） |
+| **`UT-KRN-04`** | `test_ut_krn_04_gemm_l1_cascading` | `a_in_l1=True, out_to_ddr=False, k_chunks=1` | 断言 `TMA_STORE_2D` 条数 `== 0`、`TMA_LOAD_2D` 条数 `== 1`（仅搬权重 `B`），无悬空事件（**PASS**） |
+| **`UT-KRN-04b`** | `test_ut_krn_04b_gemm_b_in_l1_stationary_reuse` | `b_in_l1=True, bias_in_l1=True, a_in_l1=False, k_chunks=1` | 断言 `TMA_LOAD_2D` 仅 `1` 条且目标为 `l1_bufs["a"]`，免 `ext_base_ids["b"/"bias"]`，静态门禁与往返编解码全绿（**PASS**） |
+| **`UT-KRN-05`** | `test_ut_krn_05_bias_add_single_and_multi_row` | `(M=1, N=16)` 免循环分支；`(M=13, N=25)` `LOOP + 2×@AGU` 逐行步进分支 | `M=1` 断言 `LOOP_BEGIN == 0`；`M=13` 断言 `LOOP_BEGIN == 1` 且固定 `src1=l1_bias` 静态门禁全绿（**PASS**） |
+| **`UT-KRN-06`** | `test_ut_krn_06_relu_sym_and_asym` | `(M=13, N=33)`，`relu_zp = 0` vs `relu_zp = -12` | `zp=0` 断言 `MOVI == 0`（复用 `0xF000`）；`zp=-12` 断言 `MOVI == 1`（写 `0xF004`）（**PASS**） |
+| **`UT-KRN-07`** | `test_ut_krn_07_residual_add` | `(M=7, N=19)` 双输入 `EXT_BASE_4 + EXT_BASE_1 → EXT_BASE_5` | `VEC_ADD(sat_en=1)` 静态门禁、事件守恒与反汇编往返通过（**PASS**） |
+| **`UT-KRN-08`** | `test_ut_krn_08_five_whitebox_contracts_all_four_ops` | `gemm_int8 / bias_add_int8 / relu_int8 / residual_add_int8` 逐一验证 5 项契约与 `pack_weights()` | `gemm_int8` 6D 打包逐字节对齐 `weight_packer`；VEC 声明 `uses_acc=False, acc_bytes=0`（**PASS**） |
+| **`UT-KRN-09`** | `test_ut_krn_09_tensor_binding_driven_emission_zero_bool_switches` | `extra` 中剔除全部 `*_in_l1 / out_to_ddr`，纯由 `tensor_bindings` 驱动 `gemm_int8` 与 `relu_int8` | 精确按 `already_loaded / keep_in_l1` 跳过搬运与写回，`verify_static_gates` 全绿（**PASS**） |
+| **`UT-KRN-10`** | `test_ut_krn_10_tactic_pool_zero_intrusion_decorator` | `@register_tactic("relu_int8", "tier2_ut_custom_fast", tier=2)` 动态注册并卸载 | 新策略即时进入 `query_op_tactics()` 择优排序并可无副作用卸载（**PASS**） |
+| **`UT-KRN-11`** | `test_ut_krn_11_tactic_cost_cache_overrides_analytical` | `(64, 192, 192)` `gemm_int8` 注入 `CalibratedTacticCost(ca_cycles=123)` | `cost_source == "ca_cache"` 覆盖解析周期并改变最优策略排序（**PASS**） |
+| **`UT-KRN-12`** | `test_ut_krn_12_large_dim_non_acc_vec_no_acc_16kb_error` | `relu_int8` `(16, 1024)` 校验 `resources()`、`query_tactics()` 与 `emit_ops()` | `acc_bytes == 0`、`n_tile == 1024`、`n_chunks == 1` 且静态门禁全绿（**PASS**） |
+| **`UT-KRN-13`** | `test_ut_krn_13_contract_v2_reexport_and_role_specs_bind_roles` | `op_contract` 同源重导出 + 4 算子 `role_specs / cascadable_strip_axes / bind_roles()` | 确认 `base.py` 零重复定义且 4 算子完整支持声明式角色绑定（含 `bias_en=False` 残差位序）（**PASS**） |
+| **`UT-KRN-14`** | `test_ut_krn_14_external_tile_constraints_and_proposal_v2_fields` | `gemm_int8` 与 3 个 VEC 算子注入 `external_tile_constraints={"M": 16}` / `{"N": 32}` | 强制锁定目标轴分块尺寸，正确填充 `tile_axes / chunk_axes / strip_axis / strip_row_stride_lines / candidate_layouts`（**PASS**） |
+| **`UT-KRN-15`** | `test_ut_krn_15_filter_by_budget_and_pinned_inputs_exclusion` | 紧凑 `TacticBudget`（含 `BG0=0`）下对比 `pinned_inputs` 开关与 `filter_by_budget=True` | 未固定时准确滤除超预算策略；`pinned_inputs` 排除双重扣减后通过预算并支持 Tier-1 缩块兜底（**PASS**） |
+| **`UT-KRN-16`** | `test_ut_krn_16_emit_segment_explicit_out_of_loop_sync_anchors` | 全 4 算子（含 `gemm k_chunks=1/2/3/5` K-tail、级联、`bias_add` 多行循环）调用 `emit_kernel_segment()` | 所有 `SyncAnchor` 均过 `seg.validate()`、严格满足 `loop_depth == 0` 且指令索引位于所有循环体外（**PASS**） |
+| **`UT-KRN-NEG-01`** | `test_neg_01_acc_oob` | `gemm_int8` `(64, 32, 128)` 触发 ACC 32 KB 超限 | 精确抛出 `E_KRN_ACC_OOB`（**PASS**） |
+| **`UT-KRN-NEG-02`** | `test_neg_02_pp_xor_aliasing` | `L1Slice(0x0040, 64, pp_xor=0x0040)` 触发异或进位混叠 | 精确抛出 `E_KRN_L1_OOB_OR_OVERLAP`（**PASS**） |
+| **`UT-KRN-NEG-03`** | `test_neg_03_event_duplicate_and_oob` | 重复事件槽与槽号 `16` 越界注入 | 精确抛出 `E_KRN_EVENT_INVALID`（**PASS**） |
+| **`UT-KRN-NEG-04`** | `test_neg_04_agu_short_and_dup` | `k_chunks=4` 下 `@AGU` 槽不足 6 个或含重复槽号 | 精确抛出 `E_KRN_AGU_INVALID`（**PASS**） |
+| **`UT-KRN-NEG-05`** | `test_neg_05_res_add_mismatch` | `TileSpec.res_add_en=True` 与 `postop_cfg.res_add_en=0` 失配 | 精确抛出 `E_KRN_CSR_RANGE_ERR`（**PASS**） |
+| **`UT-KRN-NEG-06`** | `test_neg_06_per_ch_missing_zp_and_casc_kchunks` | 缺 `zp` 缓冲、`a_in_l1/b_in_l1` 配 `k_chunks=2`、缺 `ext_base_ids["b"]` | 精确抛出 `E_KRN_BUF_MISSING` / `E_KRN_SHAPE_INVALID` / `E_KRN_EXT_BASE_INVALID`（**PASS**） |
 | **`QA-KRN-RTL`** | `4.2` 双配置 Verilator RTL 盲测 | 4 大算子 × 极值饱和/尾块/Per-Channel/非对称 ZP（共 **56 组真实 RTL 仿真**） | **`PVModel == Independent FP64 == Verilator(PHYS_K0=8) == Verilator(PHYS_K0=2)` 0-ULP 逐字节一致**，尾块外 `0xA5` 哨兵 0 污染（**PASS**） |
 
 ---

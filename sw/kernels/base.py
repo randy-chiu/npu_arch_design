@@ -1,23 +1,48 @@
-"""Base classes, 5-item OpFamily white-box contracts, TacticPool, TensorBinding parser & CSR packers.
+"""Base classes, 5-item OpFamily white-box contracts (re-exported from op_contract), TensorBinding parser & CSR packers.
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
 Sections: §1.3, §3.3, §3.4, §3.5
-Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 
-Strictly consumes frozen `sw.compiler.ir.schedule_ir.TileSpec` and `TensorBinding`
+Strictly consumes frozen `sw.compiler.ir.op_contract` and `sw.compiler.ir.schedule_ir`
 (never modifies `sw/compiler/ir/*`).
 All constants derived from frozen `sw.compiler.ir.npu_isa_v1` & `npu_sku_params`.
 """
 from __future__ import annotations
 
 import math
-from abc import ABC, abstractmethod
-from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from abc import abstractmethod
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from sw.common.hw_cost_primitives import next_pow2, pp_span
 from sw.compiler.ir.npu_isa_v1 import CsrId, DType, ENUMS, ONCHIP_ADDR_MAP, PipeId
 from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
+from sw.compiler.ir.op_contract import (
+    TACTIC_POOL,
+    VALID_ROLE_DIRECTIONS,
+    VALID_SYNC_ANCHOR_KINDS,
+    VALID_SYNC_ANCHOR_PIPES,
+    BufferDemand,
+    CostCacheProtocol,
+    FusionShardingSpec,
+    KernelSegment,
+    KernelValidationError,
+    LayoutDtypeSpec,
+    OpFamily,
+    OpTrait,
+    PipeCycleBreakdown,
+    ResourceDemand,
+    SyncAnchor,
+    TacticBudget,
+    TacticEnv,
+    TacticGenerator,
+    TacticPool,
+    TacticProposal,
+    TensorRoleSpec,
+    TensorShapeSpec,
+    make_resource_demand,
+    register_tactic,
+)
 from sw.compiler.ir.schedule_ir import ACC_BANK_BYTES, TensorBinding, TileSpec
 from .tactic_cost_cache import TacticCostCache
 
@@ -45,12 +70,19 @@ def agu_alias(slot: int) -> int:
     return AGU_ALIAS_BASE + slot
 
 
-class KernelValidationError(ValueError):
-    """Typed validation error with stable machine-readable error code."""
-
-    def __init__(self, code: str, message: str) -> None:
-        self.code = code
-        super().__init__(f"[{code}] {message}")
+def collect_used_events(ops: Sequence["KernelOp"]) -> Tuple[int, ...]:
+    """Extract sorted unique event slot indices referenced by SET_EVENT / WAIT_EVENT ops."""
+    used = set()
+    for op in ops:
+        if op.mnemonic in ("SET_EVENT", "WAIT_EVENT"):
+            mask = int(op.dst) & 0xFFFF
+            slot = 0
+            while mask:
+                if mask & 1:
+                    used.add(slot)
+                mask >>= 1
+                slot += 1
+    return tuple(sorted(used))
 
 
 @dataclass(frozen=True)
@@ -543,310 +575,12 @@ def halt_op(notify_host: int = 1, completion_code: int = 0, comment: str = "HALT
     )
 
 
-# ── 5-Item White-Box Contracts & Two-Tier TacticPool (DEC-I2-KRN-SCHED-BOUNDARY) ──
-
-
-@dataclass(frozen=True)
-class OpTrait:
-    """Contract (1): Geometric axis dependencies, reduction mode, ACC usage & rank support."""
-
-    op_kind: str
-    axis_dependencies: Dict[str, str]
-    splittable_axes: Tuple[str, ...]
-    reduction_axes: Tuple[str, ...] = ()
-    online_reduction_mode: str = "none"  # "none" | "1-pass" | "2-pass" | "1-pass-or-2-pass"
-    uses_acc: bool = False
-    supported_ranks: Tuple[int, ...] = (2,)
-    cascadable_in: bool = True
-    cascadable_out: bool = True
-
-
-@dataclass(frozen=True)
-class LayoutDtypeSpec:
-    """Contract (2): Tensor layouts, supported (act, wgt, out) dtypes & weight packing metadata."""
-
-    input_layouts: Dict[str, str]
-    output_layout: str
-    supported_dtypes: Tuple[Tuple[str, str, str], ...]
-    weight_pack_format: str = "NONE"
-    has_weight_packer: bool = False
-
-
-@dataclass(frozen=True)
-class BufferDemand:
-    """Per-tensor L1 line demand and recommended Bank Group."""
-
-    lines: int
-    bank_group: int
-    double_buffered: bool = False
-    effective_lines: int = 0
-
-
-@dataclass(frozen=True)
-class ResourceDemand:
-    """Contract (3): Complete on-chip resource demand (L1 per role/BG, ACC, LUT, AGU, SRF, Events)."""
-
-    l1_buffers: Dict[str, BufferDemand]
-    l1_total_lines: int
-    l1_bg_lines: Tuple[int, int, int, int]
-    uses_acc: bool
-    acc_banks: int
-    acc_bytes: int
-    lut_bytes: int
-    agu_slots: int
-    srf_regs: int
-    event_slots: Tuple[int, ...]
-    hw_loop_levels: int
-
-
-@dataclass(frozen=True)
-class TacticEnv:
-    """Scheduling query environment passed from 3.2b to 3.1 query_tactics()."""
-
-    sku_name: str
-    sku_params: Dict[str, Any]
-    m_total: int
-    k_total: int
-    n_total: int
-    act_dtype: str = "INT8"
-    wgt_dtype: str = "INT8"
-    out_dtype: str = "INT8"
-    bias_en: bool = False
-    res_add_en: bool = False
-    per_channel: bool = False
-    cascade_in_l1: bool = False
-    cascade_out_l1: bool = False
-    relu_zp: int = 0
-
-    @property
-    def shape_key(self) -> str:
-        return f"{self.m_total}x{self.k_total}x{self.n_total}"
-
-
-@dataclass(frozen=True)
-class PipeCycleBreakdown:
-    """5-pipe cycle breakdown from Level-1 hw_cost_primitives or Level-2 CA cache."""
-
-    t_tma_ld: int
-    t_mxu: int
-    t_ppu: int
-    t_vec: int
-    t_tma_st: int
-    total_cycles: int
-    cost_source: str = "analytical"  # "analytical" | "ca_cache"
-
-
-@dataclass(frozen=True)
-class TacticProposal:
-    """Contract (4) output: candidate tiling, loop order, L1 demand, TensorBindings & 5-pipe cost."""
-
-    op_kind: str
-    tactic_id: str
-    tier: int  # 1 = Tier-1 Fallback, 2 = Tier-2 Specialized
-    m_tile: int
-    k_tile: int
-    n_tile: int
-    m_chunks: int
-    k_chunks: int
-    n_chunks: int
-    loop_order: str
-    inter_tile_pp: bool
-    resources: ResourceDemand
-    expected_bindings: Tuple[TensorBinding, ...]
-    pipe_cycles: PipeCycleBreakdown
-    ddr_read_bytes: int
-    est_mfu: float
-    notes: str = ""
-
-
-@dataclass(frozen=True)
-class FusionShardingSpec:
-    """Contract (5): PPU epilogue absorption capabilities and multi-core sharding modes."""
-
-    ppu_fusable_epilogues: Tuple[str, ...]
-    ppu_epilogue_order: Tuple[str, ...]
-    supported_sharding_modes: Tuple[str, ...]
-    requires_cross_core_reduce: bool = False
-
-
-TacticGenerator = Callable[[TacticEnv, Optional[TacticCostCache]], List[TacticProposal]]
-
-
-def make_resource_demand(
-    l1_buffers: Dict[str, BufferDemand],
-    *,
-    uses_acc: bool,
-    acc_banks: int,
-    acc_bytes: int,
-    lut_bytes: int = 0,
-    agu_slots: int = 0,
-    srf_regs: int = 0,
-    event_slots: Tuple[int, ...] = (),
-    hw_loop_levels: int = 0,
-) -> ResourceDemand:
-    """Build a normalized ResourceDemand with per-BG totals and effective ping-pong line counts."""
-    norm_bufs: Dict[str, BufferDemand] = {}
-    bg_totals = [0, 0, 0, 0]
-    for name, bd in l1_buffers.items():
-        eff = bd.effective_lines if bd.effective_lines > 0 else (pp_span(bd.lines) if bd.double_buffered else bd.lines)
-        norm_bufs[name] = BufferDemand(
-            lines=bd.lines,
-            bank_group=bd.bank_group,
-            double_buffered=bd.double_buffered,
-            effective_lines=eff,
-        )
-        bg_totals[bd.bank_group % 4] += eff
-    return ResourceDemand(
-        l1_buffers=norm_bufs,
-        l1_total_lines=sum(bg_totals),
-        l1_bg_lines=(bg_totals[0], bg_totals[1], bg_totals[2], bg_totals[3]),
-        uses_acc=uses_acc,
-        acc_banks=acc_banks,
-        acc_bytes=acc_bytes,
-        lut_bytes=lut_bytes,
-        agu_slots=agu_slots,
-        srf_regs=srf_regs,
-        event_slots=event_slots,
-        hw_loop_levels=hw_loop_levels,
-    )
-
-
-class TacticPool:
-    """Two-tier strategy pool (Tier-1 fallback + Tier-2 zero-intrusion @register_tactic plugins)."""
-
-    def __init__(self) -> None:
-        self._entries: Dict[str, Dict[str, Tuple[int, TacticGenerator]]] = {}
-
-    def register_fn(self, op_kind: str, tactic_id: str, fn: TacticGenerator, *, tier: int = 2) -> None:
-        if tier not in (1, 2):
-            raise ValueError(f"Tactic tier must be 1 or 2, got {tier}")
-        self._entries.setdefault(op_kind, {})[tactic_id] = (tier, fn)
-
-    def register(
-        self, op_kind: str, tactic_id: str, *, tier: int = 2
-    ) -> Callable[[TacticGenerator], TacticGenerator]:
-        def _decorator(fn: TacticGenerator) -> TacticGenerator:
-            self.register_fn(op_kind, tactic_id, fn, tier=tier)
-            return fn
-
-        return _decorator
-
-    def unregister(self, op_kind: str, tactic_id: str) -> None:
-        bucket = self._entries.get(op_kind)
-        if bucket is not None:
-            bucket.pop(tactic_id, None)
-
-    def list_tactics(self, op_kind: str) -> Tuple[str, ...]:
-        bucket = self._entries.get(op_kind, {})
-        return tuple(sorted(bucket.keys()))
-
-    def query(
-        self,
-        op_kind: str,
-        env: TacticEnv,
-        cost_cache: Optional[TacticCostCache] = None,
-    ) -> List[TacticProposal]:
-        bucket = self._entries.get(op_kind, {})
-        proposals: List[TacticProposal] = []
-        # Deterministic evaluation order: Tier-1 first, then Tier-2 sorted by tactic_id
-        for tactic_id, (_tier, fn) in sorted(bucket.items(), key=lambda kv: (kv[1][0], kv[0])):
-            for prop in fn(env, cost_cache):
-                if cost_cache is not None and prop.pipe_cycles.cost_source != "ca_cache":
-                    hit = cost_cache.get(env.sku_name, op_kind, prop.tactic_id, env.shape_key)
-                    if hit is not None:
-                        updated_pipe = replace(
-                            prop.pipe_cycles,
-                            total_cycles=hit.ca_cycles,
-                            cost_source="ca_cache",
-                        )
-                        updated_mfu = hit.est_mfu if hit.est_mfu > 0.0 else prop.est_mfu
-                        prop = replace(prop, pipe_cycles=updated_pipe, est_mfu=updated_mfu)
-                proposals.append(prop)
-        proposals.sort(
-            key=lambda p: (
-                p.pipe_cycles.total_cycles,
-                p.ddr_read_bytes,
-                -(p.m_tile * p.n_tile),
-                -p.k_tile,
-                0 if p.loop_order == "MN" else 1,
-                p.tier,
-                p.tactic_id,
-            )
-        )
-        return proposals
-
-
-TACTIC_POOL = TacticPool()
-
-
-def register_tactic(
-    op_kind: str, tactic_id: str, *, tier: int = 2
-) -> Callable[[TacticGenerator], TacticGenerator]:
-    """Zero-intrusion decorator for registering Tier-1/Tier-2 strategies into global TACTIC_POOL."""
-    return TACTIC_POOL.register(op_kind, tactic_id, tier=tier)
-
-
-class OpFamily(ABC):
-    """5-Item White-Box Contract interface exposed by every 3.1 operator family to 3.2b/3.2c."""
-
-    op_kind: str
-
-    @abstractmethod
-    def get_trait(self, op_attrs: Optional[Dict[str, Any]] = None) -> OpTrait:
-        ...
-
-    @abstractmethod
-    def layout_dtype(self) -> LayoutDtypeSpec:
-        ...
-
-    def pack_weights(
-        self,
-        w_q: Sequence[int],
-        *,
-        k_total: int,
-        n_total: int,
-        k_tile: int,
-        n_tile: int,
-        k_chunks: int,
-        n_chunks: int,
-    ) -> bytes:
-        raise KernelValidationError(
-            "E_KRN_UNSUPPORTED_OP",
-            f"OpFamily {self.op_kind!r} does not define a weight packing callback",
-        )
-
-    @abstractmethod
-    def resources(
-        self,
-        m_tile: int,
-        k_tile: int,
-        n_tile: int,
-        *,
-        k_chunks: int = 1,
-        bias_en: bool = False,
-        res_add_en: bool = False,
-        per_channel: bool = False,
-        double_buf: bool = False,
-        m_valid: Optional[int] = None,
-        n_valid: Optional[int] = None,
-        relu_zp: int = 0,
-    ) -> ResourceDemand:
-        ...
-
-    def query_tactics(
-        self,
-        env: TacticEnv,
-        cost_cache: Optional[TacticCostCache] = None,
-    ) -> List[TacticProposal]:
-        return TACTIC_POOL.query(self.op_kind, env, cost_cache=cost_cache)
-
-    @abstractmethod
-    def fusion_sharding(self) -> FusionShardingSpec:
-        ...
-
-    @abstractmethod
-    def emit_ops(self, spec: TileSpec) -> List[KernelOp]:
-        ...
+# ── 5-Item White-Box Contracts v2 re-exported from sw.compiler.ir.op_contract ──
+# OpTrait, TensorRoleSpec, LayoutDtypeSpec, BufferDemand, ResourceDemand,
+# TensorShapeSpec, TacticBudget, TacticEnv, PipeCycleBreakdown, TacticProposal,
+# FusionShardingSpec, SyncAnchor, KernelSegment, TacticPool, TACTIC_POOL,
+# register_tactic, make_resource_demand, OpFamily, KernelValidationError,
+# CostCacheProtocol are imported and re-exported above for 100% compatibility.
 
 
 class MicroKernelTemplate(OpFamily):
@@ -856,6 +590,13 @@ class MicroKernelTemplate(OpFamily):
 
     def emit_ops(self, spec: TileSpec) -> List[KernelOp]:
         return self.emit(spec)
+
+    def emit_segment(self, spec: TileSpec) -> KernelSegment:
+        """Emit a validated KernelSegment (subclasses override to attach explicit out-of-loop SyncAnchors)."""
+        ops = tuple(self.emit(spec))
+        seg = KernelSegment(ops=ops, anchors=(), used_events=collect_used_events(ops))
+        seg.validate()
+        return seg
 
     def validate(self, spec: TileSpec) -> KernelExtraConfig:
         if spec.op_kind != self.op_kind:
