@@ -2,30 +2,43 @@
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
 Sections: §1.4, §2.3, §2.4, §4.3, §4.4
-Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/machine_ir.py
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/op_contract.py, sw/compiler/ir/machine_ir.py
 """
 from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from typing import Deque, Dict, List, Optional, Set, Tuple
+from typing import Deque, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 from sw.compiler.ir.machine_ir import EventSlotBudget
 from sw.compiler.ir.npu_isa_v1 import ONCHIP_ADDR_MAP, PipeId
 from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
-from sw.compiler.ir.schedule_ir import L1Slice, TileSpec
+from sw.compiler.ir.op_contract import KernelSegment, SyncAnchor
+from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec
 from sw.compiler.isa_spec import CompilerError, IsaSpec
 from sw.kernels.base import KernelOp, ceil_div, halt_op, set_event, wait_event
 
-# Orthogonal cross-tile / cross-layer event slots (P0-3: slots 0..5 & 13 intra-tile; 6..12 inter-tile/layer)
-EVT_ST2PPU = 6        # WAR: TMA_ST -> PPU/VEC on L1_out reuse
+# Orthogonal cross-tile / cross-layer event slots (P0-3: slots 0..5 & 13 intra-tile; 6..12, 14 inter-tile/layer)
+# Single-consumer-pipe invariant: each slot maps to exactly one consumer pipe to eliminate cross-pipe token theft.
+EVT_ST2PPU = 6        # WAR/WAW: TMA_ST/MXU/VEC -> PPU on L1_out / L1 strip reuse
 EVT_MXU2LD_TILE = 7   # WAR: MXU/VEC -> TMA_LD on L1_a/b reuse
-EVT_PPU2LD_AUX = 8    # WAR: PPU -> TMA_LD on L1_bias/res/scale/zp reuse
+EVT_PPU2LD_AUX = 8    # WAR/WAW: PPU/VEC -> TMA_LD on L1_aux / L1 reuse
 EVT_PPU2MXU_ACC0 = 9  # WAR: PPU -> MXU on ACC_BANK0 reuse
 EVT_PPU2MXU_ACC1 = 10 # WAR: PPU -> MXU on ACC_BANK1 reuse
-EVT_ST2LD_DDR = 11    # RAW: TMA_ST -> TMA_LD across layers via EXT_BASE_1
-EVT_CASC_TO_MXU = 12  # RAW: PPU/VEC -> MXU across L1-cascaded layers
-EVT_CASC_TO_VEC = 14  # RAW: PPU/VEC -> VEC across L1-cascaded layers (prevents VEC stealing MXU cascade token)
+EVT_ST2LD_DDR = 11    # RAW/WAR: TMA_ST -> TMA_LD across layers via EXT_BASE_1 or L1 BG swap
+EVT_CASC_TO_MXU = 12  # RAW: PPU/VEC/TMA_LD -> MXU across L1-cascaded layers
+EVT_CASC_TO_VEC = 14  # RAW/WAR: PPU/MXU/TMA_ST/TMA_LD -> VEC (dedicated VEC consumer slot)
+
+_ANCHOR_PIPE_TO_ID: Dict[str, int] = {
+    "TMA_LD": PipeId.TMA_LD,
+    "TMA_ST": PipeId.TMA_ST,
+    "MXU": PipeId.MXU,
+    "PPU": PipeId.PPU,
+    "VEC": PipeId.VEC,
+}
+_COMPUTE_READ_PIPES = frozenset({"MXU", "PPU", "VEC"})
+_COMPUTE_WRITE_PIPES = frozenset({"PPU", "VEC"})
+_VEC_MNEMS = ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_FMA", "VEC_MAX", "VEC_MIN")
 
 L1_LINE_BYTES = COMMON_PARAMS["L1_LINE_BYTES"]
 AGU_ALIAS_BASE = ONCHIP_ADDR_MAP["AGU_ALIAS_BASE"]
@@ -55,6 +68,34 @@ def _slice_lines(sl: L1Slice) -> Set[int]:
     return lines
 
 
+def _tile_binding_map(spec: TileSpec) -> Dict[str, TensorBinding]:
+    return {tb.name: tb for tb in spec.tensor_bindings}
+
+
+def _is_role_already_loaded(spec: TileSpec, role: str, tb_map: Dict[str, TensorBinding]) -> bool:
+    if role in tb_map:
+        return bool(tb_map[role].already_loaded)
+    ex = spec.extra or {}
+    if role == "a":
+        return bool(ex.get("a_in_l1", False))
+    if role == "b":
+        return bool(ex.get("b_in_l1", False))
+    if role == "bias":
+        return bool(ex.get("bias_in_l1", False))
+    if role == "res":
+        return bool(ex.get("res_in_l1", False))
+    if role in ("scale", "zp"):
+        return bool(ex.get("quant_l1_loaded", False))
+    return False
+
+
+def _is_out_to_ddr(spec: TileSpec, tb_map: Dict[str, TensorBinding]) -> bool:
+    if "out" in tb_map:
+        return not bool(tb_map["out"].keep_in_l1)
+    ex = spec.extra or {}
+    return bool(ex.get("out_to_ddr", True))
+
+
 def _tile_l1_sets(spec: TileSpec) -> Tuple[Set[int], Set[int], Set[int]]:
     """Return (ab_lines, aux_lines, out_lines) read/written by compute/store pipes for a TileSpec."""
     ab: Set[int] = set()
@@ -72,25 +113,13 @@ def _tile_l1_sets(spec: TileSpec) -> Tuple[Set[int], Set[int], Set[int]]:
 
 def _tile_loaded_l1_sets(spec: TileSpec) -> Tuple[Set[int], Set[int]]:
     """Return (loaded_ab_lines, loaded_aux_lines) actually written by TMA_LOAD_2D in this tile."""
-    ex = spec.extra or {}
-    a_in_l1 = bool(ex.get("a_in_l1", False))
-    b_in_l1 = bool(ex.get("b_in_l1", False))
-    bias_in_l1 = bool(ex.get("bias_in_l1", False))
-    quant_l1_loaded = bool(ex.get("quant_l1_loaded", False))
-    res_in_l1 = bool(ex.get("res_in_l1", False))
-
+    tb_map = _tile_binding_map(spec)
     loaded_ab: Set[int] = set()
     loaded_aux: Set[int] = set()
     for k, sl in spec.l1_bufs.items():
-        if k == "a" and not a_in_l1:
+        if k in ("a", "b") and not _is_role_already_loaded(spec, k, tb_map):
             loaded_ab |= _slice_lines(sl)
-        elif k == "b" and not b_in_l1:
-            loaded_ab |= _slice_lines(sl)
-        elif k == "bias" and not bias_in_l1:
-            loaded_aux |= _slice_lines(sl)
-        elif k in ("scale", "zp") and not quant_l1_loaded:
-            loaded_aux |= _slice_lines(sl)
-        elif k == "res" and not res_in_l1:
+        elif k in ("bias", "scale", "zp", "res") and not _is_role_already_loaded(spec, k, tb_map):
             loaded_aux |= _slice_lines(sl)
     return loaded_ab, loaded_aux
 
@@ -128,22 +157,133 @@ def _compute_outermost_loops(ops: List[KernelOp]) -> List[Optional[Tuple[int, in
     return outer
 
 
+def _select_l1_sync_slot(prod_pipe: int, cons_pipe: int, prod_roles: Set[str]) -> int:
+    """Map (producer_pipe, consumer_pipe, roles) to an orthogonal single-consumer-pipe event slot."""
+    if cons_pipe == PipeId.TMA_LD:
+        if prod_pipe == PipeId.TMA_ST:
+            return EVT_ST2LD_DDR
+        if prod_pipe == PipeId.MXU:
+            return EVT_MXU2LD_TILE
+        if prod_pipe == PipeId.PPU:
+            return EVT_PPU2LD_AUX
+        return EVT_MXU2LD_TILE if (prod_roles & {"a", "b"}) else EVT_PPU2LD_AUX
+    if cons_pipe == PipeId.MXU:
+        return EVT_CASC_TO_MXU
+    if cons_pipe == PipeId.PPU:
+        return EVT_ST2PPU
+    if cons_pipe == PipeId.VEC:
+        return EVT_CASC_TO_VEC
+    return EVT_ST2PPU
+
+
+def _tile_role_accesses(
+    spec: TileSpec,
+    seg: Optional[KernelSegment],
+    tb_map: Dict[str, TensorBinding],
+) -> Tuple[
+    Dict[str, Set[int]],
+    List[Tuple[int, str, Set[int]]],
+    List[Tuple[int, str, Set[int]]],
+    List[Tuple[str, Set[int]]],
+]:
+    """Extract (tma_ld_writes, compute_reads, compute_writes, tma_st_reads) for a tile.
+
+    Prefers explicit `KernelSegment.anchors` when present; falls back cleanly to `TensorBinding` /
+    legacy `TileSpec.extra` switches for external legacy kernels without `SyncAnchor`.
+    """
+    tma_ld_writes: Dict[str, Set[int]] = {}
+    compute_reads: List[Tuple[int, str, Set[int]]] = []
+    compute_writes: List[Tuple[int, str, Set[int]]] = []
+    tma_st_reads: List[Tuple[str, Set[int]]] = []
+
+    if seg is not None and seg.anchors:
+        seen_ld: Set[str] = set()
+        seen_cr: Set[Tuple[int, str]] = set()
+        seen_cw: Set[Tuple[int, str]] = set()
+        seen_st: Set[str] = set()
+        for a in seg.anchors:
+            sl = spec.l1_bufs.get(a.role)
+            if sl is None:
+                continue
+            if a.kind == "l1_write_start" and a.pipe == "TMA_LD":
+                if a.role not in seen_ld:
+                    seen_ld.add(a.role)
+                    tma_ld_writes[a.role] = _slice_lines(sl)
+            elif a.kind == "l1_read_start" and a.pipe in _COMPUTE_READ_PIPES:
+                pid = _ANCHOR_PIPE_TO_ID[a.pipe]
+                key = (pid, a.role)
+                if key not in seen_cr:
+                    seen_cr.add(key)
+                    compute_reads.append((pid, a.role, _slice_lines(sl)))
+            elif a.kind == "l1_write_start" and a.pipe in _COMPUTE_WRITE_PIPES:
+                pid = _ANCHOR_PIPE_TO_ID[a.pipe]
+                key = (pid, a.role)
+                if key not in seen_cw:
+                    seen_cw.add(key)
+                    compute_writes.append((pid, a.role, _slice_lines(sl)))
+            elif a.kind == "l1_read_start" and a.pipe == "TMA_ST":
+                if a.role not in seen_st:
+                    seen_st.add(a.role)
+                    tma_st_reads.append((a.role, _slice_lines(sl)))
+        return tma_ld_writes, compute_reads, compute_writes, tma_st_reads
+
+    # Legacy fallback when kernel only implements emit() without explicit SyncAnchors
+    is_gemm = spec.uses_acc()
+    ab_pipe = PipeId.MXU if is_gemm else PipeId.VEC
+    aux_pipe = PipeId.PPU if is_gemm else PipeId.VEC
+    wr_pipe = PipeId.PPU if is_gemm else PipeId.VEC
+    out_to_ddr = _is_out_to_ddr(spec, tb_map)
+
+    for role, sl in spec.l1_bufs.items():
+        lines = _slice_lines(sl)
+        if role == "out":
+            compute_writes.append((wr_pipe, role, lines))
+            if out_to_ddr:
+                tma_st_reads.append((role, lines))
+        else:
+            if not _is_role_already_loaded(spec, role, tb_map):
+                tma_ld_writes[role] = lines
+            rd_pipe = ab_pipe if role in ("a", "b") else aux_pipe
+            compute_reads.append((rd_pipe, role, lines))
+    return tma_ld_writes, compute_reads, compute_writes, tma_st_reads
+
+
 def schedule_tiles(
-    tile_op_lists: List[List[KernelOp]],
-    tiles: List[TileSpec],
+    tile_op_lists: Sequence[Union[Sequence[KernelOp], KernelSegment]],
+    tiles: Sequence[TileSpec],
     *,
     append_halt: bool = True,
 ) -> List[KernelOp]:
-    """Splice per-tile KernelOp lists with line-granular 1:1 paired cross-tile WAR & cross-layer RAW sync (P0-3)."""
+    """Splice per-tile KernelSegments / KernelOp lists with line-granular 1:1 paired cross-tile WAR & cross-layer RAW sync.
+
+    Consumes explicit `KernelSegment.anchors` (`SyncAnchor`) when provided by 3.1 kernels (calling
+    `seg.validate()`), with automatic fallback to `_compute_outermost_loops()` + mnemonic search for
+    legacy `emit()`-only kernels. All injected `SET_EVENT / WAIT_EVENT` instructions are double-guarded
+    to remain strictly outside outermost hardware loops (`loop_depth == 0`).
+    """
     if len(tile_op_lists) != len(tiles):
         raise CompilerError("E_CG_EVT_UNBALANCED", "codegen", "tile_op_lists length mismatches tiles")
     if not tiles:
         return [halt_op()] if append_halt else []
 
+    norm_ops: List[List[KernelOp]] = []
+    segments: List[Optional[KernelSegment]] = []
+    for item in tile_op_lists:
+        if isinstance(item, KernelSegment):
+            if item.anchors:
+                item.validate()
+                segments.append(item)
+            else:
+                segments.append(None)
+            norm_ops.append(list(item.ops))
+        else:
+            norm_ops.append(list(item))
+            segments.append(None)
+
     # Per-tile mutable insertion maps: tile_idx -> {op_idx: [ops]}
     before_ins: List[Dict[int, List[KernelOp]]] = [{} for _ in tiles]
     after_ins: List[Dict[int, List[KernelOp]]] = [{} for _ in tiles]
-    outer_loops: List[List[Optional[Tuple[int, int]]]] = [_compute_outermost_loops(ops) for ops in tile_op_lists]
+    outer_loops: List[List[Optional[Tuple[int, int]]]] = [_compute_outermost_loops(ops) for ops in norm_ops]
 
     def _add_before(t_idx: int, op_idx: int, op: KernelOp) -> None:
         span = outer_loops[t_idx][op_idx]
@@ -155,151 +295,371 @@ def schedule_tiles(
         target_idx = span[1] if span is not None else op_idx
         after_ins[t_idx].setdefault(target_idx, []).append(op)
 
-    # Line-granular last-reader tracking enables zero-wait inter-tile ping-pong across disjoint L1 slots
-    last_st_by_line: Dict[int, int] = {}                     # line -> last tile_idx whose TMA_ST read it
-    last_ab_reader_by_line: Dict[int, Tuple[int, int]] = {}  # line -> (tile_idx, pipe_id) read by MXU/VEC
-    last_aux_reader_by_line: Dict[int, Tuple[int, int]] = {} # line -> (tile_idx, pipe_id) read by PPU/VEC
-    last_acc_ppu: Dict[int, int] = {}                        # acc_bank_id -> last tile_idx whose PPU read it
-    ddr_writers: Dict[str, List[int]] = {}                   # tensor_name -> tile indices writing EXT_BASE_1
-    casc_writer: Dict[str, Tuple[int, int]] = {}             # tensor_name -> (tile_idx, writer_pipe)
+    def _find_anchor_idx(
+        t_idx: int,
+        pipe_id: int,
+        kind: str,
+        roles: Optional[Set[str]] = None,
+        *,
+        pick_first: bool = True,
+    ) -> int:
+        seg = segments[t_idx]
+        if seg is None or not seg.anchors:
+            return -1
+        matches = [
+            a.op_index
+            for a in seg.anchors
+            if a.kind == kind
+            and _ANCHOR_PIPE_TO_ID.get(a.pipe) == pipe_id
+            and (roles is None or a.role in roles)
+        ]
+        if not matches and roles is not None:
+            matches = [
+                a.op_index
+                for a in seg.anchors
+                if a.kind == kind and _ANCHOR_PIPE_TO_ID.get(a.pipe) == pipe_id
+            ]
+        if not matches:
+            return -1
+        return min(matches) if pick_first else max(matches)
+
+    def _resolve_set_idx(t_idx: int, pipe_id: int, kind: str, roles: Optional[Set[str]] = None) -> int:
+        idx = _find_anchor_idx(t_idx, pipe_id, kind, roles, pick_first=False)
+        if idx >= 0:
+            return idx
+        ops = norm_ops[t_idx]
+        if pipe_id == PipeId.TMA_LD:
+            return _find_op_idx(ops, ("TMA_LOAD_2D",), first=False)
+        if pipe_id == PipeId.TMA_ST:
+            return _find_op_idx(ops, ("TMA_STORE_2D",), first=False)
+        if pipe_id == PipeId.MXU:
+            return _find_op_idx(ops, ("MXU_GEMM",), first=False)
+        if pipe_id == PipeId.PPU:
+            return _find_op_idx(ops, ("PPU_STORE",), first=False)
+        if pipe_id == PipeId.VEC:
+            return _find_op_idx(ops, _VEC_MNEMS, first=False)
+        return -1
+
+    def _resolve_wait_idx(
+        t_idx: int,
+        pipe_id: int,
+        kind: str,
+        roles: Optional[Set[str]] = None,
+        *,
+        conflict_lines: Optional[Set[int]] = None,
+        include_agu: bool = False,
+    ) -> int:
+        idx = _find_anchor_idx(t_idx, pipe_id, kind, roles, pick_first=True)
+        if idx >= 0:
+            return idx
+        ops = norm_ops[t_idx]
+        if pipe_id == PipeId.TMA_LD:
+            if conflict_lines:
+                found = _find_first_load_idx(ops, conflict_lines, include_agu=include_agu)
+                if found >= 0:
+                    return found
+            return _find_op_idx(ops, ("TMA_LOAD_2D",), first=True)
+        if pipe_id == PipeId.TMA_ST:
+            return _find_op_idx(ops, ("TMA_STORE_2D",), first=True)
+        if pipe_id == PipeId.MXU:
+            return _find_op_idx(ops, ("MXU_GEMM",), first=True)
+        if pipe_id == PipeId.PPU:
+            return _find_op_idx(ops, ("PPU_STORE",), first=True)
+        if pipe_id == PipeId.VEC:
+            return _find_op_idx(ops, _VEC_MNEMS, first=True)
+        return -1
+
+    # Line-granular writer & per-pipe reader tracking enables zero-wait inter-tile ping-pong,
+    # multi-consumer shared L1 residency (e.g. X -> {Q, K, V}), and multi-tile strip reuse WAR/RAW.
+    last_l1_writer_by_line: Dict[int, Tuple[int, int, str]] = {}          # line -> (tile_idx, writer_pipe, role)
+    last_readers_by_line: Dict[int, Dict[int, Tuple[int, str]]] = {}      # line -> {reader_pipe: (tile_idx, role)}
+    last_acc_ppu: Dict[int, int] = {}                                     # acc_bank_id -> last tile_idx whose PPU read it
+    ddr_writers: Dict[str, List[int]] = {}                                # tensor_name -> tile indices writing EXT_BASE_1
     # Monotonic sync frontier per (producer_pipe, consumer_pipe, event_slot) prevents FIFO token inversion
     last_synced: Dict[Tuple[int, int, int], int] = {}
+    # Highest producer tile index that emitted SET_EVENT on each slot (prevents cross-producer FIFO crossing)
+    last_slot_prod_t: Dict[int, int] = {}
 
     def _emit_sync_if_newer(
         prod_t: int,
-        prod_op_idx: int,
         prod_pipe: int,
+        prod_kind: str,
+        prod_roles: Optional[Set[str]],
         cons_t: int,
-        cons_op_idx: int,
         cons_pipe: int,
+        cons_kind: str,
+        cons_roles: Optional[Set[str]],
         evt_slot: int,
         label: str,
+        *,
+        conflict_lines: Optional[Set[int]] = None,
+        include_agu: bool = False,
     ) -> None:
-        if prod_op_idx < 0 or cons_op_idx < 0:
+        if prod_pipe == cons_pipe:
             return
         key = (prod_pipe, cons_pipe, evt_slot)
         if prod_t <= last_synced.get(key, -1):
             return
-        _add_after(prod_t, prod_op_idx, set_event(prod_pipe, 1 << evt_slot, label))
+        eff_prod_t = prod_t
+        eff_prod_roles = prod_roles
+        # If another producer pipe already emitted a SET on `evt_slot` at a later tile index,
+        # advance `eff_prod_t` to an in-order later op on `prod_pipe` (when available) so FIFO
+        # token arrival order on `evt_slot` stays monotonic with consumer WAIT order.
+        slot_frontier = last_slot_prod_t.get(evt_slot, -1)
+        if eff_prod_t < slot_frontier:
+            for cand_t in range(slot_frontier, cons_t):
+                if _resolve_set_idx(cand_t, prod_pipe, prod_kind, None) >= 0:
+                    eff_prod_t = cand_t
+                    eff_prod_roles = None
+                    break
+        prod_op_idx = _resolve_set_idx(eff_prod_t, prod_pipe, prod_kind, eff_prod_roles)
+        cons_op_idx = _resolve_wait_idx(
+            cons_t,
+            cons_pipe,
+            cons_kind,
+            cons_roles,
+            conflict_lines=conflict_lines,
+            include_agu=include_agu,
+        )
+        if prod_op_idx < 0 or cons_op_idx < 0:
+            return
+        _add_after(eff_prod_t, prod_op_idx, set_event(prod_pipe, 1 << evt_slot, label))
         _add_before(cons_t, cons_op_idx, wait_event(cons_pipe, 1 << evt_slot, consume=1, comment=f"Wait {label}"))
-        last_synced[key] = prod_t
+        last_synced[key] = eff_prod_t
+        if eff_prod_t > slot_frontier:
+            last_slot_prod_t[evt_slot] = eff_prod_t
 
-    for t, (ops, spec) in enumerate(zip(tile_op_lists, tiles)):
-        ab_lines, aux_lines, out_lines = _tile_l1_sets(spec)
-        loaded_ab, loaded_aux = _tile_loaded_l1_sets(spec)
-        loaded_all = loaded_ab | loaded_aux
-        is_gemm = spec.op_kind == "gemm_int8"
+    for t, (spec, seg) in enumerate(zip(tiles, segments)):
+        tb_map = _tile_binding_map(spec)
+        tma_ld_writes, compute_reads, compute_writes, tma_st_reads = _tile_role_accesses(spec, seg, tb_map)
+        loaded_ab_lines: Set[int] = set()
+        for r, ls in tma_ld_writes.items():
+            if r in ("a", "b"):
+                loaded_ab_lines |= ls
+        is_gemm = spec.uses_acc()
         ex = spec.extra or {}
-        out_to_ddr = bool(ex.get("out_to_ddr", True))
-        a_in_l1 = bool(ex.get("a_in_l1", False))
+        out_to_ddr = _is_out_to_ddr(spec, tb_map)
         out_tensor = ex.get("out_tensor", "")
         in_tensors = list(ex.get("in_tensors", []))
 
         # ── RAW-1: Cross-layer DDR Arena (EXT_BASE_1) RAW (e_st2ld_ddr = 11) ──
-        first_ld_idx = _find_op_idx(ops, ("TMA_LOAD_2D",), first=True)
-        for in_t in in_tensors:
-            if in_t in ddr_writers and first_ld_idx >= 0:
-                writers = ddr_writers.pop(in_t)
-                last_wt = writers[-1]
-                st_idx = _find_op_idx(tile_op_lists[last_wt], ("TMA_STORE_2D",), first=False)
+        if tma_ld_writes:
+            for in_t in in_tensors:
+                if in_t in ddr_writers:
+                    writers = ddr_writers[in_t]
+                    last_wt = writers[-1]
+                    _emit_sync_if_newer(
+                        last_wt,
+                        PipeId.TMA_ST,
+                        "l1_read_end",
+                        {"out"},
+                        t,
+                        PipeId.TMA_LD,
+                        "l1_write_start",
+                        None,
+                        EVT_ST2LD_DDR,
+                        f"DDR RAW {in_t}",
+                    )
+
+        # ── RAW-2: Cross-layer L1 Cascading & Multi-Consumer Shared L1 RAW ──
+        # Covers any resident L1 input (not loaded by TMA_LD in this tile) across all consumer pipes
+        # without popping writer state, so multiple consumers (e.g. X -> {Q, K, V}) all observe RAW.
+        raw_conflicts: Dict[Tuple[int, int], Tuple[int, Set[str], Set[str]]] = {}
+        for cons_pipe, cons_role, lines in compute_reads:
+            if cons_role in tma_ld_writes:
+                continue  # Intra-tile TMA_LD -> compute sync handles loads in this same tile
+            for line in lines:
+                wr = last_l1_writer_by_line.get(line)
+                if wr is None:
+                    continue
+                wt, wpipe, wrole = wr
+                if wpipe == cons_pipe:
+                    continue
+                k = (wpipe, cons_pipe)
+                cur = raw_conflicts.get(k)
+                if cur is None:
+                    raw_conflicts[k] = (wt, {wrole}, {cons_role})
+                elif wt > cur[0]:
+                    raw_conflicts[k] = (wt, {wrole}, cur[2] | {cons_role})
+                elif wt == cur[0]:
+                    raw_conflicts[k] = (cur[0], cur[1] | {wrole}, cur[2] | {cons_role})
+                else:
+                    raw_conflicts[k] = (cur[0], cur[1], cur[2] | {cons_role})
+        for (wpipe, cons_pipe) in sorted(raw_conflicts.keys()):
+            wt, wroles, croles = raw_conflicts[(wpipe, cons_pipe)]
+            casc_evt = _select_l1_sync_slot(wpipe, cons_pipe, wroles)
+            _emit_sync_if_newer(
+                wt,
+                wpipe,
+                "l1_write_end",
+                wroles,
+                t,
+                cons_pipe,
+                "l1_read_start",
+                croles,
+                casc_evt,
+                f"L1 RAW {','.join(sorted(croles))}",
+            )
+
+        # ── WAR / WAW on TMA_LD writes (covers WAR-1b ST->LD, WAR-2 MXU/VEC->LD, WAR-3 PPU/VEC->LD) ──
+        if tma_ld_writes:
+            # Map (prev_pipe, evt_slot) -> (max_prev_t, prev_kind, prev_roles, cons_roles, conflict_lines)
+            ld_war: Dict[Tuple[int, int], Tuple[int, str, Set[str], Set[str], Set[int]]] = {}
+            for cons_role, lines in tma_ld_writes.items():
+                for line in lines:
+                    readers = last_readers_by_line.get(line)
+                    if readers:
+                        for prev_pipe, (pt, prole) in readers.items():
+                            if prev_pipe == PipeId.TMA_LD:
+                                continue
+                            slot = _select_l1_sync_slot(prev_pipe, PipeId.TMA_LD, {prole})
+                            k = (prev_pipe, slot)
+                            cur = ld_war.get(k)
+                            if cur is None:
+                                ld_war[k] = (pt, "l1_read_end", {prole}, {cons_role}, {line})
+                            elif pt > cur[0]:
+                                ld_war[k] = (pt, "l1_read_end", {prole}, cur[3] | {cons_role}, cur[4] | {line})
+                            elif pt == cur[0]:
+                                ld_war[k] = (cur[0], "l1_read_end", cur[2] | {prole}, cur[3] | {cons_role}, cur[4] | {line})
+                            else:
+                                ld_war[k] = (cur[0], cur[1], cur[2], cur[3] | {cons_role}, cur[4] | {line})
+                    else:
+                        wr = last_l1_writer_by_line.get(line)
+                        if wr is not None and wr[1] != PipeId.TMA_LD:
+                            wt, wpipe, wrole = wr
+                            slot = _select_l1_sync_slot(wpipe, PipeId.TMA_LD, {wrole})
+                            k = (wpipe, slot)
+                            cur = ld_war.get(k)
+                            if cur is None:
+                                ld_war[k] = (wt, "l1_write_end", {wrole}, {cons_role}, {line})
+                            elif wt > cur[0]:
+                                ld_war[k] = (wt, "l1_write_end", {wrole}, cur[3] | {cons_role}, cur[4] | {line})
+                            else:
+                                ld_war[k] = (cur[0], cur[1], cur[2], cur[3] | {cons_role}, cur[4] | {line})
+
+            for (prev_pipe, slot) in sorted(ld_war.keys()):
+                prev_t, prev_kind, proles, croles, clines = ld_war[(prev_pipe, slot)]
                 _emit_sync_if_newer(
-                    last_wt, st_idx, PipeId.TMA_ST, t, first_ld_idx, PipeId.TMA_LD, EVT_ST2LD_DDR, f"DDR RAW {in_t}"
+                    prev_t,
+                    prev_pipe,
+                    prev_kind,
+                    proles,
+                    t,
+                    PipeId.TMA_LD,
+                    "l1_write_start",
+                    croles,
+                    slot,
+                    f"WAR->LD {','.join(sorted(croles))}",
+                    conflict_lines=clines,
+                    include_agu=bool(clines & loaded_ab_lines),
                 )
 
-        # ── RAW-2: Cross-layer L1 Cascading RAW (dedicated slot per consumer pipe: MXU=12, VEC=14) ──
-        if a_in_l1 and in_tensors and in_tensors[0] in casc_writer:
-            wt, wpipe = casc_writer.pop(in_tensors[0])
-            prod_mnem = ("PPU_STORE",) if wpipe == PipeId.PPU else ("VEC_ADD", "VEC_MAX")
-            cons_mnem = ("MXU_GEMM",) if is_gemm else ("VEC_ADD", "VEC_MAX")
-            cons_pipe = PipeId.MXU if is_gemm else PipeId.VEC
-            casc_evt = EVT_CASC_TO_MXU if cons_pipe == PipeId.MXU else EVT_CASC_TO_VEC
-            p_idx = _find_op_idx(tile_op_lists[wt], prod_mnem, first=False)
-            c_idx = _find_op_idx(ops, cons_mnem, first=True)
-            _emit_sync_if_newer(wt, p_idx, wpipe, t, c_idx, cons_pipe, casc_evt, f"L1 Casc RAW {in_tensors[0]}")
-
-        # ── WAR-1a: TMA_ST -> PPU/VEC on L1_out reuse (e_st2ppu = 6) ──
-        st_out_hits = [last_st_by_line[l] for l in out_lines if l in last_st_by_line]
-        if st_out_hits:
-            prev_t = max(st_out_hits)
-            st_idx = _find_op_idx(tile_op_lists[prev_t], ("TMA_STORE_2D",), first=False)
-            wr_mnem = ("PPU_STORE",) if is_gemm else ("VEC_ADD", "VEC_MAX")
-            wr_pipe = PipeId.PPU if is_gemm else PipeId.VEC
-            wr_idx = _find_op_idx(ops, wr_mnem, first=True)
-            _emit_sync_if_newer(prev_t, st_idx, PipeId.TMA_ST, t, wr_idx, wr_pipe, EVT_ST2PPU, "WAR L1_out")
-
-        # ── WAR-1b: TMA_ST -> TMA_LD if Tile t loads into lines previously read by TMA_ST (e.g., BG swap) ──
-        st_ld_lines = {l for l in loaded_all if l in last_st_by_line}
-        if st_ld_lines:
-            prev_t = max(last_st_by_line[l] for l in st_ld_lines)
-            st_idx = _find_op_idx(tile_op_lists[prev_t], ("TMA_STORE_2D",), first=False)
-            ld_idx = _find_first_load_idx(ops, st_ld_lines, include_agu=bool(st_ld_lines & loaded_ab))
-            _emit_sync_if_newer(prev_t, st_idx, PipeId.TMA_ST, t, ld_idx, PipeId.TMA_LD, EVT_ST2LD_DDR, "WAR ST->LD")
-
-        # ── WAR-2: MXU/VEC -> TMA_LD on L1 lines actually overwritten by TMA_LOAD_2D (e_mxu2ld_tile = 7) ──
-        ab_conflicts: Dict[int, Tuple[int, Set[int]]] = {}  # prev_pipe -> (max_prev_t, conflict_lines)
-        for line in loaded_all:
-            if line in last_ab_reader_by_line:
-                pt, pp = last_ab_reader_by_line[line]
-                cur = ab_conflicts.get(pp)
-                if cur is None:
-                    ab_conflicts[pp] = (pt, {line})
+        # ── WAR / WAW on Compute Writes (PPU / VEC writing L1_out or reused L1 strip) ──
+        # Covers WAR-1a (TMA_ST -> PPU/VEC) AND Multi-Tile Strip Cascading WAR (MXU/VEC/PPU -> PPU/VEC).
+        for wr_pipe, wr_role, out_lines in compute_writes:
+            cw_war: Dict[Tuple[int, int], Tuple[int, str, Set[str]]] = {}
+            for line in out_lines:
+                readers = last_readers_by_line.get(line)
+                if readers:
+                    for prev_pipe, (pt, prole) in readers.items():
+                        if prev_pipe == wr_pipe:
+                            continue
+                        slot = _select_l1_sync_slot(prev_pipe, wr_pipe, {prole})
+                        k = (prev_pipe, slot)
+                        cur = cw_war.get(k)
+                        if cur is None:
+                            cw_war[k] = (pt, "l1_read_end", {prole})
+                        elif pt > cur[0]:
+                            cw_war[k] = (pt, "l1_read_end", {prole})
+                        elif pt == cur[0]:
+                            cw_war[k] = (cur[0], "l1_read_end", cur[2] | {prole})
                 else:
-                    ab_conflicts[pp] = (max(cur[0], pt), cur[1] | {line})
-        for prev_pipe in sorted(ab_conflicts.keys()):
-            prev_t, conflict_lines = ab_conflicts[prev_pipe]
-            ld_idx = _find_first_load_idx(ops, conflict_lines, include_agu=bool(conflict_lines & loaded_ab))
-            rd_mnem = ("MXU_GEMM",) if prev_pipe == PipeId.MXU else ("VEC_ADD", "VEC_MAX")
-            rd_idx = _find_op_idx(tile_op_lists[prev_t], rd_mnem, first=False)
-            _emit_sync_if_newer(prev_t, rd_idx, prev_pipe, t, ld_idx, PipeId.TMA_LD, EVT_MXU2LD_TILE, "WAR L1_a/b")
+                    wr = last_l1_writer_by_line.get(line)
+                    if wr is not None and wr[1] != wr_pipe:
+                        wt, wpipe, wrole = wr
+                        slot = _select_l1_sync_slot(wpipe, wr_pipe, {wrole})
+                        k = (wpipe, slot)
+                        cur = cw_war.get(k)
+                        if cur is None or wt > cur[0]:
+                            cw_war[k] = (wt, "l1_write_end", {wrole})
 
-        # ── WAR-3: PPU/VEC -> TMA_LD on L1_aux lines actually overwritten by TMA_LOAD_2D (e_ppu2ld_aux = 8) ──
-        aux_conflicts: Dict[int, Tuple[int, Set[int]]] = {}  # prev_pipe -> (max_prev_t, conflict_lines)
-        for line in loaded_all:
-            if line in last_aux_reader_by_line:
-                pt, pp = last_aux_reader_by_line[line]
-                cur = aux_conflicts.get(pp)
-                if cur is None:
-                    aux_conflicts[pp] = (pt, {line})
-                else:
-                    aux_conflicts[pp] = (max(cur[0], pt), cur[1] | {line})
-        for prev_pipe in sorted(aux_conflicts.keys()):
-            prev_t, conflict_lines = aux_conflicts[prev_pipe]
-            ld_idx = _find_first_load_idx(ops, conflict_lines, include_agu=bool(conflict_lines & loaded_ab))
-            rd_mnem = ("PPU_STORE",) if prev_pipe == PipeId.PPU else ("VEC_ADD", "VEC_MAX")
-            rd_idx = _find_op_idx(tile_op_lists[prev_t], rd_mnem, first=False)
-            _emit_sync_if_newer(prev_t, rd_idx, prev_pipe, t, ld_idx, PipeId.TMA_LD, EVT_PPU2LD_AUX, "WAR L1_aux")
+            for (prev_pipe, slot) in sorted(cw_war.keys()):
+                prev_t, prev_kind, proles = cw_war[(prev_pipe, slot)]
+                _emit_sync_if_newer(
+                    prev_t,
+                    prev_pipe,
+                    prev_kind,
+                    proles,
+                    t,
+                    wr_pipe,
+                    "l1_write_start",
+                    {wr_role},
+                    slot,
+                    f"WAR L1_{wr_role}",
+                )
 
         # ── WAR-4: PPU -> MXU per ACC_BANK0/1 reuse (e_ppu2mxu_acc0 = 9 / acc1 = 10) ──
         if is_gemm:
             b = spec.acc_bank_id
             if b in last_acc_ppu:
                 prev_t = last_acc_ppu[b]
-                ppu_idx = _find_op_idx(tile_op_lists[prev_t], ("PPU_STORE",), first=False)
-                mxu_idx = _find_op_idx(ops, ("MXU_GEMM",), first=True)
                 evt_acc = EVT_PPU2MXU_ACC0 if b == 0 else EVT_PPU2MXU_ACC1
-                _emit_sync_if_newer(prev_t, ppu_idx, PipeId.PPU, t, mxu_idx, PipeId.MXU, evt_acc, f"WAR ACC{b}")
+                _emit_sync_if_newer(
+                    prev_t,
+                    PipeId.PPU,
+                    "l1_write_end",
+                    {"out"},
+                    t,
+                    PipeId.MXU,
+                    "l1_read_start",
+                    {"a", "b"},
+                    evt_acc,
+                    f"WAR ACC{b}",
+                )
             last_acc_ppu[b] = t
 
-        # Update line-granular tracking tables (always record ALL lines read by MXU/PPU/VEC/TMA_ST!)
-        if out_to_ddr:
-            for line in out_lines:
-                last_st_by_line[line] = t
-            if out_tensor and spec.ext_base_ids.get("out") == 1:
-                ddr_writers.setdefault(out_tensor, []).append(t)
-        else:
-            if out_tensor:
-                casc_writer[out_tensor] = (t, PipeId.PPU if is_gemm else PipeId.VEC)
+        # ── Update line-granular state in exact intra-tile execution order ──
+        # 1) TMA_LD writes (and record intra-tile TMA_LD -> compute pipe sync frontiers)
+        for role, lines in tma_ld_writes.items():
+            for line in lines:
+                last_l1_writer_by_line[line] = (t, PipeId.TMA_LD, role)
+                last_readers_by_line.pop(line, None)
+        # Intra-tile events already order this tile's TMA_LD before its own compute readers of loaded roles
+        for rd_pipe, role, _lines in compute_reads:
+            if role in tma_ld_writes and rd_pipe != PipeId.TMA_LD:
+                intra_slot = _select_l1_sync_slot(PipeId.TMA_LD, rd_pipe, {role})
+                key = (PipeId.TMA_LD, rd_pipe, intra_slot)
+                if t > last_synced.get(key, -1):
+                    last_synced[key] = t
 
-        ab_pipe = PipeId.MXU if is_gemm else PipeId.VEC
-        for line in ab_lines:
-            last_ab_reader_by_line[line] = (t, ab_pipe)
-        aux_pipe = PipeId.PPU if is_gemm else PipeId.VEC
-        for line in aux_lines:
-            last_aux_reader_by_line[line] = (t, aux_pipe)
+        # 2) Compute reads (MXU / PPU / VEC) — preserve per-pipe readers for multi-consumer WAR
+        for rd_pipe, role, lines in compute_reads:
+            for line in lines:
+                last_readers_by_line.setdefault(line, {})[rd_pipe] = (t, role)
+
+        # 3) Compute writes (PPU / VEC)
+        has_mxu_read = any(rp == PipeId.MXU for rp, _, _ in compute_reads)
+        has_ppu_write = any(wp == PipeId.PPU for wp, _, _ in compute_writes)
+        if has_mxu_read and has_ppu_write:
+            # Intra-tile mxu_to_ppu (EVT 2) strictly orders MXU(t) -> PPU(t) -> PPU(t' > t)
+            mxu_ppu_key = (PipeId.MXU, PipeId.PPU, EVT_ST2PPU)
+            if t > last_synced.get(mxu_ppu_key, -1):
+                last_synced[mxu_ppu_key] = t
+        for wr_pipe, role, lines in compute_writes:
+            for line in lines:
+                last_l1_writer_by_line[line] = (t, wr_pipe, role)
+                last_readers_by_line.pop(line, None)
+
+        # 4) TMA_ST reads (and DDR Arena writer tracking)
+        for role, lines in tma_st_reads:
+            for line in lines:
+                last_readers_by_line.setdefault(line, {})[PipeId.TMA_ST] = (t, role)
+        if out_to_ddr and out_tensor and spec.ext_base_ids.get("out") == 1:
+            ddr_writers.setdefault(out_tensor, []).append(t)
 
     # Materialize combined instruction list (note: insertions are strictly outside loops, so end_pc_off stays exact)
     combined: List[KernelOp] = []
-    for t, ops in enumerate(tile_op_lists):
+    for t, ops in enumerate(norm_ops):
         bmap = before_ins[t]
         amap = after_ins[t]
         for idx, op in enumerate(ops):
