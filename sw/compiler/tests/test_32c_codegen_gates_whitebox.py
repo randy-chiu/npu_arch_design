@@ -28,7 +28,8 @@ from sw.compiler.backend.pipe_scheduler import (
 from sw.compiler.frontend import build_mlp_2layer_onnx
 from sw.compiler.ir.npu_isa_v1 import CsrId, DType, PipeId
 from sw.compiler.ir.npub_format import NPUB_HEADER_SIZE, NPUB_MAGIC, pack_npub, unpack_npub
-from sw.compiler.ir.schedule_ir import L1Slice, TileSpec
+from sw.compiler.ir.op_contract import KernelSegment, SyncAnchor
+from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec
 from sw.compiler.isa_spec import ITER1_P1_ALLOWED_INSNS, CompilerError, IsaSpec
 from sw.kernels.base import (
     KernelOp,
@@ -58,7 +59,7 @@ from sw.kernels.base import (
     vec_max,
     wait_event,
 )
-from sw.kernels.registry import emit_kernel
+from sw.kernels.registry import emit_kernel, emit_kernel_segment
 
 
 def _det_vals(n: int, seed: int = 29, scale: float = 0.08) -> List[float]:
@@ -326,6 +327,406 @@ class Test32cPipeSchedulerAndVectorClockWhitebox(unittest.TestCase):
         spliced_nested = schedule_tiles([nested_t0_ops, nested_t1_ops], [t0, t1], append_halt=True)
         _assert_no_sync_inside_loops(spliced_nested, "nested_2level")
         self.assertTrue(verify_static_gates(spliced_nested, self.isa).passed)
+
+    def test_schedule_tiles_consumes_explicit_sync_anchors_and_validates_loop_depth(self) -> None:
+        # TC-32C-SYNC-03: Verify explicit KernelSegment.anchors consumption, seg.validate(),
+        # loop_depth == 0 double-guard lifting, and legacy emit()-only fallback.
+        # 1) Real 3.1 emit_kernel_segment on k_chunks=3 GEMM (hardware K-loop) + BiasAdd (row loop)
+        t_gemm = _make_gemm_tile(
+            acc_bank_id=0,
+            a_base=0x0000,
+            b_base=0x0800,
+            out_base=0x1000,
+            bias_base=0x1800,
+            out_to_ddr=False,
+            out_tensor="H_SEG",
+            in_tensors=["X", "W"],
+        )
+        t_bias = TileSpec(
+            op_kind="bias_add_int8",
+            m_tile=16,
+            n_tile=16,
+            k_tile=1,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0x1000, 16, 0), "bias": L1Slice(0x1900, 1, 0), "out": L1Slice(0x1200, 16, 0)},
+            acc_bank_id=0,
+            ext_base_ids={"bias": 0, "out": 5},
+            agu_slots=(0, 1),
+            extra={
+                "m_valid": 16,
+                "n_valid": 16,
+                "ext_offsets": {"bias": 0, "out": 0},
+                "ext_strides_b": {"out": 16},
+                "out_to_ddr": True,
+                "a_in_l1": True,
+                "out_tensor": "Y_SEG",
+                "in_tensors": ["H_SEG", "B"],
+            },
+        )
+        seg0 = emit_kernel_segment(t_gemm)
+        seg1 = emit_kernel_segment(t_bias)
+        self.assertTrue(len(seg0.anchors) > 0 and len(seg1.anchors) > 0)
+
+        spliced = schedule_tiles([seg0, seg1], [t_gemm, t_bias], append_halt=True)
+        rep = verify_static_gates(spliced, self.isa)
+        self.assertTrue(rep.passed)
+        self.assertGreater(rep.max_in_flight_events[EVT_CASC_TO_VEC], 0)
+        self.assertTrue(all(v == 0 for v in rep.final_events.values()))
+
+        # Ensure zero SET_EVENT / WAIT_EVENT inside any hardware loop
+        depth = 0
+        for op in spliced:
+            if op.mnemonic == "LOOP_BEGIN":
+                depth += 1
+            elif op.mnemonic == "LOOP_END":
+                depth -= 1
+            elif depth > 0:
+                self.assertNotIn(op.mnemonic, ("SET_EVENT", "WAIT_EVENT"))
+        self.assertEqual(depth, 0)
+
+        # 2) Double-guard: even if a custom SyncAnchor points inside a loop (loop_depth=1),
+        #    schedule_tiles still lifts SET/WAIT strictly outside the outermost loop (loop_depth == 0).
+        t_inloop_prod = TileSpec(
+            op_kind="bias_add_int8",
+            m_tile=16,
+            n_tile=32,
+            k_tile=1,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0, 16, 0), "bias": L1Slice(16, 1, 0), "out": L1Slice(32, 16, 0)},
+            acc_bank_id=0,
+            ext_base_ids={"a": 4, "bias": 0},
+            extra={"out_to_ddr": False, "a_in_l1": False, "out_tensor": "H_LP", "in_tensors": ["X", "B"]},
+        )
+        t_inloop_cons = TileSpec(
+            op_kind="relu_int8",
+            m_tile=16,
+            n_tile=32,
+            k_tile=1,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={"a": L1Slice(32, 16, 0), "out": L1Slice(64, 16, 0)},
+            acc_bank_id=0,
+            ext_base_ids={"out": 5},
+            extra={"out_to_ddr": True, "a_in_l1": True, "out_tensor": "Y_LP", "in_tensors": ["H_LP"]},
+        )
+        inloop_ops0 = (
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(1, 32, 1)),
+            loop_begin(0, 2, end_pc_off=2),
+            vec_add(32, 0, 16),  # idx=2, inside loop
+            loop_end(0, 0),
+        )
+        inloop_ops1 = (
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(1, 32, 1)),
+            loop_begin(0, 2, end_pc_off=2),
+            vec_max(64, 32, 0xF004, src1_scalar=1),  # idx=2, inside loop
+            loop_end(0, 0),
+        )
+        seg_in0 = KernelSegment(
+            ops=inloop_ops0,
+            anchors=(
+                SyncAnchor("l1_write_start", "VEC", "out", op_index=2, loop_depth=1),
+                SyncAnchor("l1_write_end", "VEC", "out", op_index=2, loop_depth=1),
+            ),
+        )
+        seg_in1 = KernelSegment(
+            ops=inloop_ops1,
+            anchors=(
+                SyncAnchor("l1_read_start", "VEC", "a", op_index=2, loop_depth=1),
+                SyncAnchor("l1_read_end", "VEC", "a", op_index=2, loop_depth=1),
+            ),
+        )
+        spliced_inloop = schedule_tiles([seg_in0, seg_in1], [t_inloop_prod, t_inloop_cons], append_halt=True)
+        self.assertTrue(verify_static_gates(spliced_inloop, self.isa).passed)
+
+        # 3) Invalid KernelSegment anchor (op_index OOB) must fail seg.validate()
+        bad_seg = KernelSegment(
+            ops=seg0.ops,
+            anchors=(SyncAnchor("l1_write_end", "PPU", "out", op_index=len(seg0.ops) + 5, loop_depth=0),),
+        )
+        with self.assertRaises(ValueError):
+            schedule_tiles([bad_seg], [t_gemm], append_halt=True)
+
+        # 4) Legacy fallback: KernelSegment with empty anchors still schedules identically via _compute_outermost_loops
+        legacy_seg0 = KernelSegment(ops=seg0.ops, anchors=())
+        legacy_seg1 = KernelSegment(ops=seg1.ops, anchors=())
+        spliced_legacy = schedule_tiles([legacy_seg0, legacy_seg1], [t_gemm, t_bias], append_halt=True)
+        self.assertTrue(verify_static_gates(spliced_legacy, self.isa).passed)
+
+    def test_schedule_tiles_multitile_strip_cascading_reuse_raw_war_closed_loop(self) -> None:
+        # TC-32C-SYNC-04: Interleaved Multi-Tile strip cascading reusing the SAME L1 strip address (0x1000):
+        # Producer_strip0 (PPU->0x1000) -> Consumer_strip0 (MXU reads 0x1000, writes 0x1200->DDR)
+        # -> Producer_strip1 (PPU overwrites 0x1000) -> Consumer_strip1 (MXU reads 0x1000, writes 0x1200->DDR)
+        # -> Producer_strip2 (PPU overwrites 0x1000) -> Consumer_strip2 (MXU reads 0x1000, writes 0x1200->DDR)
+        strip_addr = 0x1000
+        cons_out_addr = 0x1200
+        tiles: List[TileSpec] = []
+        for strip_idx in range(3):
+            p_tile = _make_gemm_tile(
+                acc_bank_id=0,
+                a_base=0x0000,
+                b_base=0x0800,
+                out_base=strip_addr,
+                bias_base=0x1800,
+                out_to_ddr=False,
+                a_in_l1=False,
+                out_tensor=f"H_strip{strip_idx}",
+                in_tensors=[f"X_strip{strip_idx}", "W1"],
+            )
+            c_tile = _make_gemm_tile(
+                acc_bank_id=1,
+                a_base=strip_addr,
+                b_base=0x0900,
+                out_base=cons_out_addr,
+                bias_base=0x1900,
+                out_to_ddr=True,
+                a_in_l1=True,
+                out_ext_base=5,
+                out_tensor=f"Y_strip{strip_idx}",
+                in_tensors=[f"H_strip{strip_idx}", "W2"],
+            )
+            tiles.extend([p_tile, c_tile])
+
+        segs = [emit_kernel_segment(t) for t in tiles]
+        spliced = schedule_tiles(segs, tiles, append_halt=True)
+
+        # Must pass 5-pipe Vector-Clock gate with 0 data races, 0 overflow, 0 deadlock, 0 unbalanced events
+        rep = verify_static_gates(spliced, self.isa)
+        self.assertTrue(rep.passed)
+        self.assertGreater(rep.max_in_flight_events[EVT_CASC_TO_MXU], 0)
+        self.assertGreater(rep.max_in_flight_events[EVT_ST2PPU], 0)
+        self.assertTrue(all(v == 0 for v in rep.final_events.values()))
+
+        # Part B: Heterogeneous Producer(GEMM/PPU->0x1000) -> Consumer(VEC Relu reads 0x1000) ->
+        # Producer(GEMM/PPU overwrites 0x1000) -> Consumer(VEC Relu reads 0x1000).
+        # Here VEC and PPU are independent pipes, so explicit VEC -> PPU WAR (EVT_ST2PPU) is mandatory!
+        het_tiles: List[TileSpec] = []
+        for strip_idx in range(3):
+            p_tile = _make_gemm_tile(
+                acc_bank_id=(strip_idx & 1),
+                a_base=0x0000,
+                b_base=0x0800,
+                out_base=strip_addr,
+                bias_base=0x1800,
+                out_to_ddr=False,
+                a_in_l1=False,
+                out_tensor=f"H_het{strip_idx}",
+                in_tensors=[f"X_het{strip_idx}", "W1"],
+            )
+            c_vec = TileSpec(
+                op_kind="relu_int8",
+                m_tile=16,
+                n_tile=16,
+                k_tile=1,
+                k_chunks=1,
+                act_dtype="INT8",
+                wgt_dtype="INT8",
+                out_dtype="INT8",
+                l1_bufs={
+                    "a": L1Slice(strip_addr, 16, bank_group=2),
+                    "out": L1Slice(cons_out_addr, 16, bank_group=2),
+                },
+                acc_bank_id=0,
+                ext_base_ids={"out": 5},
+                tensor_bindings=(
+                    TensorBinding(name="a", loc="L1", addr=strip_addr, already_loaded=True, keep_in_l1=False, bank_group=2),
+                    TensorBinding(name="out", loc="DDR", addr=0, already_loaded=False, keep_in_l1=False, bank_group=2),
+                ),
+                extra={
+                    "m_valid": 16,
+                    "n_valid": 16,
+                    "ext_offsets": {"out": 0},
+                    "ext_strides_b": {"out": 16},
+                    "relu_zp": 0,
+                    "out_tensor": f"Y_het{strip_idx}",
+                    "in_tensors": [f"H_het{strip_idx}"],
+                },
+            )
+            het_tiles.extend([p_tile, c_vec])
+
+        het_segs = [emit_kernel_segment(t) for t in het_tiles]
+        het_spliced = schedule_tiles(het_segs, het_tiles, append_halt=True)
+        het_rep = verify_static_gates(het_spliced, self.isa)
+        self.assertTrue(het_rep.passed)
+        self.assertGreater(het_rep.max_in_flight_events[EVT_CASC_TO_VEC], 0)
+        self.assertGreater(het_rep.max_in_flight_events[EVT_ST2PPU], 0)
+        self.assertTrue(all(v == 0 for v in het_rep.final_events.values()))
+
+        # Explicitly verify WAR (VEC -> PPU via EVT_ST2PPU) between Consumer_strip{i} and Producer_strip{i+1}
+        vec_to_ppu_war_sets = [
+            op
+            for op in het_spliced
+            if op.mnemonic == "SET_EVENT"
+            and op.flags.get("src_pipe_id") == PipeId.VEC
+            and (op.dst & (1 << EVT_ST2PPU))
+        ]
+        self.assertEqual(len(vec_to_ppu_war_sets), 2)  # strip0->strip1 and strip1->strip2
+
+    def test_schedule_tiles_multi_consumer_shared_l1_resident_raw_and_last_consumer_war(self) -> None:
+        # TC-32C-SYNC-05: Multi-consumer shared L1 resident tensor X -> {Q, K, V} -> Overwrite_X.
+        # Case A: 3 homogeneous MXU consumers (Q, K, V) all marked already_loaded=True via TensorBinding,
+        # followed by Tile 4 overwriting X@0x1000 via TMA_LD.
+        # Verify: RAW covers all consumers, WAR is released ONLY after the LAST consumer (V, Tile 3), and events conserve.
+        shared_x = 0x1000
+        prod = TileSpec(
+            op_kind="gemm_int8",
+            m_tile=16,
+            n_tile=16,
+            k_tile=16,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={
+                "a": L1Slice(0x0000, 16, bank_group=0),
+                "b": L1Slice(0x0800, 8, bank_group=1),
+                "out": L1Slice(shared_x, 16, bank_group=2),
+            },
+            acc_bank_id=0,
+            ext_base_ids={"a": 4, "b": 0},
+            bias_en=False,
+            tensor_bindings=(
+                TensorBinding(name="a", loc="DDR", addr=0, already_loaded=False, keep_in_l1=False, bank_group=0),
+                TensorBinding(name="b", loc="DDR", addr=0, already_loaded=False, keep_in_l1=False, bank_group=1),
+                TensorBinding(name="out", loc="L1", addr=shared_x, already_loaded=False, keep_in_l1=True, bank_group=2),
+            ),
+            extra={
+                "m_valid": 16,
+                "n_valid": 16,
+                "k_last_valid": 16,
+                "ext_offsets": {"a": 0, "b": 0},
+                "ext_strides_b": {"a": 16},
+                "quant_cfg": {"scale_is_fp16": 0, "gran": 0, "shift_amt": 8, "scale_or_l1": 256, "zp_or_l1": 0},
+                "postop_cfg": {"res_add_en": 0, "round_mode": 0, "act_type": 0, "clamp_max": 127, "clamp_min": -128},
+                "act_zp": 0,
+                "out_tensor": "X_SHARED",
+                "in_tensors": ["IN", "W0"],
+            },
+        )
+
+        def _make_qkv_consumer(tag: str, acc_bank: int, out_base: int) -> TileSpec:
+            return TileSpec(
+                op_kind="gemm_int8",
+                m_tile=16,
+                n_tile=16,
+                k_tile=16,
+                k_chunks=1,
+                act_dtype="INT8",
+                wgt_dtype="INT8",
+                out_dtype="INT8",
+                l1_bufs={
+                    "a": L1Slice(shared_x, 16, bank_group=2),
+                    "b": L1Slice(0x0900, 8, bank_group=1),
+                    "out": L1Slice(out_base, 16, bank_group=out_base // 2048),
+                },
+                acc_bank_id=acc_bank,
+                ext_base_ids={"b": 0, "out": 5},
+                bias_en=False,
+                tensor_bindings=(
+                    TensorBinding(name="a", loc="L1", addr=shared_x, already_loaded=True, keep_in_l1=False, bank_group=2),
+                    TensorBinding(name="b", loc="DDR", addr=0, already_loaded=False, keep_in_l1=False, bank_group=1),
+                    TensorBinding(name="out", loc="DDR", addr=0, already_loaded=False, keep_in_l1=False, bank_group=out_base // 2048),
+                ),
+                extra={
+                    "m_valid": 16,
+                    "n_valid": 16,
+                    "k_last_valid": 16,
+                    "ext_offsets": {"b": 0, "out": 0},
+                    "ext_strides_b": {"out": 16},
+                    "quant_cfg": {"scale_is_fp16": 0, "gran": 0, "shift_amt": 8, "scale_or_l1": 256, "zp_or_l1": 0},
+                    "postop_cfg": {"res_add_en": 0, "round_mode": 0, "act_type": 0, "clamp_max": 127, "clamp_min": -128},
+                    "act_zp": 0,
+                    "out_tensor": tag,
+                    "in_tensors": ["X_SHARED", f"W_{tag}"],
+                },
+            )
+
+        q_tile = _make_qkv_consumer("Q", acc_bank=1, out_base=0x1100)
+        k_tile = _make_qkv_consumer("K", acc_bank=0, out_base=0x1200)
+        v_tile = _make_qkv_consumer("V", acc_bank=1, out_base=0x1300)
+        # Tile 4 overwrites shared_x (0x1000) via TMA_LD
+        overwrite_tile = _make_gemm_tile(
+            acc_bank_id=0,
+            a_base=shared_x,
+            b_base=0x0A00,
+            out_base=0x1400,
+            bias_en=False,
+            out_to_ddr=True,
+            a_in_l1=False,
+            out_tensor="NEXT",
+            in_tensors=["Z", "W_NEXT"],
+        )
+
+        tiles_a = [prod, q_tile, k_tile, v_tile, overwrite_tile]
+        segs_a = [emit_kernel_segment(t) for t in tiles_a]
+        spliced_a = schedule_tiles(segs_a, tiles_a, append_halt=True)
+        rep_a = verify_static_gates(spliced_a, self.isa)
+        self.assertTrue(rep_a.passed)
+        self.assertEqual(rep_a.max_in_flight_events[EVT_CASC_TO_MXU], 1)
+        self.assertTrue(all(v == 0 for v in rep_a.final_events.values()))
+
+        # Verify WAR on shared_x (EVT_MXU2LD_TILE) happens AFTER V's MXU_GEMM (the 4th MXU_GEMM overall),
+        # and BEFORE Tile 4's TMA_LOAD_2D into shared_x.
+        mxu_pcs = [i for i, op in enumerate(spliced_a) if op.mnemonic == "MXU_GEMM"]
+        self.assertEqual(len(mxu_pcs), 5)  # prod, Q, K, V, overwrite
+        v_mxu_pc = mxu_pcs[3]
+        ow_ld_pc = next(
+            i for i, op in enumerate(spliced_a) if op.mnemonic == "TMA_LOAD_2D" and op.dst == shared_x
+        )
+        war_sets_after_v = [
+            i
+            for i, op in enumerate(spliced_a)
+            if v_mxu_pc < i < ow_ld_pc
+            and op.mnemonic == "SET_EVENT"
+            and op.flags.get("src_pipe_id") == PipeId.MXU
+            and (op.dst & (1 << EVT_MXU2LD_TILE))
+        ]
+        self.assertEqual(len(war_sets_after_v), 1)
+
+        # Case B: Mixed-pipe 3 consumers: Q (MXU), K (MXU), V (VEC Relu) all sharing X@0x1000,
+        # followed by Tile 4 overwriting X@0x1000 via TMA_LD.
+        v_vec_tile = TileSpec(
+            op_kind="relu_int8",
+            m_tile=16,
+            n_tile=16,
+            k_tile=1,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={"a": L1Slice(shared_x, 16, bank_group=2), "out": L1Slice(0x1300, 16, bank_group=2)},
+            acc_bank_id=0,
+            ext_base_ids={"out": 5},
+            tensor_bindings=(
+                TensorBinding(name="a", loc="L1", addr=shared_x, already_loaded=True, keep_in_l1=False, bank_group=2),
+                TensorBinding(name="out", loc="DDR", addr=0, already_loaded=False, keep_in_l1=False, bank_group=2),
+            ),
+            extra={
+                "m_valid": 16,
+                "n_valid": 16,
+                "ext_offsets": {"out": 0},
+                "ext_strides_b": {"out": 16},
+                "relu_zp": 0,
+                "out_tensor": "V_VEC",
+                "in_tensors": ["X_SHARED"],
+            },
+        )
+        tiles_b = [prod, q_tile, k_tile, v_vec_tile, overwrite_tile]
+        segs_b = [emit_kernel_segment(t) for t in tiles_b]
+        spliced_b = schedule_tiles(segs_b, tiles_b, append_halt=True)
+        rep_b = verify_static_gates(spliced_b, self.isa)
+        self.assertTrue(rep_b.passed)
+        # Both MXU and VEC consumers must receive RAW cascade sync from Producer PPU!
+        self.assertGreater(rep_b.max_in_flight_events[EVT_CASC_TO_MXU], 0)
+        self.assertGreater(rep_b.max_in_flight_events[EVT_CASC_TO_VEC], 0)
+        self.assertTrue(all(v == 0 for v in rep_b.final_events.values()))
 
     def test_vector_clock_detects_raw_war_waw_and_accepts_transitive_happens_before(self) -> None:
         setup = [

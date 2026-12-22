@@ -2,7 +2,7 @@
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
 Sections: §1.2, §1.3, §1.4, §5.3, §5.4
-Contracts: arch/configs/npu_isa_v1.jsonc, sw/compiler/ir/machine_ir.py, sw/compiler/ir/npub_format.py
+Contracts: arch/configs/npu_isa_v1.jsonc, sw/compiler/ir/op_contract.py, sw/compiler/ir/machine_ir.py, sw/compiler/ir/npub_format.py
 """
 from __future__ import annotations
 
@@ -15,12 +15,13 @@ from sw.compiler.ir.graph_ir import GraphIR
 from sw.compiler.ir.machine_ir import MachineInsn, MachineProgram
 from sw.compiler.ir.npu_isa_v1 import CSU_CAP_BITS
 from sw.compiler.ir.npub_format import NpubHeader, pack_npub, unpack_npub
-from sw.compiler.ir.schedule_ir import ScheduleIR
+from sw.compiler.ir.op_contract import KernelSegment
+from sw.compiler.ir.schedule_ir import ScheduleIR, TileSpec
 from sw.compiler.isa_spec import CompilerError, IsaSpec
 from sw.compiler.midend.graph_fusion import fuse_graph
 from sw.compiler.midend.quantizer import QuantConfig, quantize_graph
 from sw.kernels.base import KernelOp
-from sw.kernels.registry import emit_kernel
+from sw.kernels.registry import emit_kernel, emit_kernel_segment
 
 from .csr_optimizer import optimize_csrs
 from .loop_agu_lower import lower_to_schedule_ir
@@ -112,6 +113,14 @@ def disassemble_u64(word: int, isa: IsaSpec) -> KernelOp:
     )
 
 
+def _emit_tile_segment(tile: TileSpec) -> Union[KernelSegment, List[KernelOp]]:
+    """Emit explicit-anchor KernelSegment via 3.1; gracefully fall back to legacy emit() if absent."""
+    try:
+        return emit_kernel_segment(tile)
+    except AttributeError:
+        return emit_kernel(tile)
+
+
 def compile_onnx_to_npub(
     onnx_bytes_or_path: Union[bytes, str],
     calib_inputs: List[Dict[str, List[float]]],
@@ -144,11 +153,11 @@ def compile_onnx_to_npub(
     sg = quant_graph.subgraphs[0]
     sched_ir, wgt_layout, arena_size = lower_to_schedule_ir(sg, quant_graph.tensors, quant_data, sku_name=sku_name, isa=isa)
 
-    # 3.1 Micro-Kernel Emission (strictly unidirectional consumption of frozen TileSpec)
-    tile_op_lists = [emit_kernel(tile) for tile in sched_ir.tiles]
+    # 3.1 Micro-Kernel Emission (strictly unidirectional consumption of frozen TileSpec -> KernelSegment)
+    tile_segments = [_emit_tile_segment(tile) for tile in sched_ir.tiles]
 
-    # Pass 5: Cross-Tile/Layer Event Sync + Two-Pass Shadow CSR Optimization + Static Gate
-    spliced_ops = schedule_tiles(tile_op_lists, sched_ir.tiles, append_halt=True)
+    # Pass 5: Cross-Tile/Layer Event Sync (SyncAnchor-first) + Two-Pass Shadow CSR Opt + Static Gate
+    spliced_ops = schedule_tiles(tile_segments, sched_ir.tiles, append_halt=True)
     opt_ops = optimize_csrs(spliced_ops, isa)
     gate_report = verify_static_gates(opt_ops, isa, sku_name=sku_name, iter1_p1_only=True)
 
