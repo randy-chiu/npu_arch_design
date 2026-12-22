@@ -244,6 +244,21 @@ flowchart LR
 | **`ResourceDemand` & `fits_budget()`** | `x=1,280L(40 KB)`（含 Halo `8+2` 行，已常驻 BG0）、`w=1,152L(36 KB)`、`out=1,024L(32 KB)`，合计 `108 KB ≤ 256 KB`；`fits_budget(budget, pinned_roles=("x",))` 排除已常驻 `x` 后仅校验新增 `w(1,152L@BG1)` 与 `out(1,024L@BG2)`（不与 `avail_bg0=768` 双重扣减），`acc_banks=1(16 KB)`、`agu=5`、`loop=2` → **PASS** | `x_pp=1,024L(32 KB)`、`scratch_ml=4L(128 B)`、`out=512L(16 KB)`；`uses_acc=False (acc_bytes=0)` 不受 `16 KB` ACC 限制；`lut=1,024 B`、`agu=4`、`loop=2` → **PASS** | `q/k_pp/v_pp/out` 分置 4-BG；`acc_banks=2(32 KB: Bank0=S_j, Bank1=O)`、`lut=1,024 B`、`agu=6`、`loop=2`；若 `avail_acc_banks=1` 则 `fits_budget()` 自动拒绝防冲突 → **PASS** |
 | **`KernelSegment` & `SyncAnchor`** | `Conv1` 标 `l1_write_end(PPU,"out",depth=1)`，`Conv2` 标 `l1_read_start(TMA_LD,"x",depth=1)` 与 `l1_read_end(MXU,"x",depth=1)`；`3.2c` 用 `EVT[6..7]` 精确缝合条带 RAW/WAR | 标 `l1_read_start/end(VEC,"x",depth=1)` 与 `l1_write_end(VEC,"out",depth=1)`，`used_events=(5,13)`，`3.2c` 零猜测识别 2-Pass 循环边界 | `Q/K/V` 投影共享 `X` 读锚点（3 消费者均结束后释放 `X`）；Attention 在 `loop_depth=1`（KV 循环）标 `q/k/v/out` 锚点，`3.2c` 准确在循环外插跨段事件 |
 
+**表 1-5：冻结 IR 与 Contract v2 白盒契约测试用例总表（TC-IR-01..10）**
+
+| TC-ID | 测试函数（`sw/compiler/ir/test_ir_contracts.py`） | 测试场景 | 验收判据 |
+| :--- | :--- | :--- | :--- |
+| **TC-IR-01** | `test_isa_ssot_count` | ISA SSOT 机器真源加载校验 | `len(INSTRUCTIONS) == 39` 且 `INSTRUCTIONS["MXU_GEMM"][0] == InsnClass.MXU` |
+| **TC-IR-02** | `test_graph_ir_roundtrip` | `GraphIR` 合法性校验与 JSON 往返序列化 | `g.validate()` 通过，`GraphIR.from_json(g.to_json())` 还原 `model_name` 与张量 `shape` 完全一致 |
+| **TC-IR-03** | `test_tilespec_validation_and_pp_xor_guard` | `TileSpec` 合法性校验与 `pp_xor` 双缓冲串扰防护 | 合法 `TileSpec` 通过 `validate()`；`base_line & pp_xor != 0` 时抛出 `ValueError` |
+| **TC-IR-04** | `test_event_conservation_and_overflow` | `EventSlotBudget` 事件守恒与残留泄漏检测 | `SET`/`WAIT` 配对消费时 `verify_balanced()` 通过；未配对残留事件时抛出 `ValueError` |
+| **TC-IR-05** | `test_npub_pack_unpack_crc` | `.npub` 容器打包/解包与 CRC32C 完整性校验 | `pack_npub`/`unpack_npub` 还原 `isa_major=1`、指令/权重/常量段一致；篡改末尾字节后抛出 `ValueError` |
+| **TC-IR-06** | `test_2d_gemm_contract_v2_and_backward_compat` | 2D GEMM 在 Contract v2 下的向后兼容与 SKU 预算派生 | `TacticEnv` 自动推导 `m/k/n_total` 与 `shape_key`，`TacticBudget.from_sku_params` 正确派生 `GEN1_4T`/`GEN2_20T` 4-BG 预算，`bind_roles`/`resources_for_axes`/`TacticProposal` 均向后兼容 |
+| **TC-IR-07** | `test_4d_conv2d_halo_strip_cascading` | 4D Conv2D（含 Halo）与跨层条带级联 `pinned_inputs` 预算扣减 | 4D `TensorShapeSpec` 正确表达 Halo；`fits_budget(budget, pinned_roles=("x",))` 与 `TacticPool.query(filter_by_budget=True)` 排除常驻输入避免 BG0 双重扣减 |
+| **TC-IR-08** | `test_3d_2pass_online_softmax_and_sync_anchors` | 3D 2-Pass Online Softmax 契约与 `KernelSegment`/`SyncAnchor` 校验 | `uses_acc=False` 通过预算校验；合法 `SyncAnchor` 校验通过，非法 `kind`/`pipe`、`op_index` 越界、空 `ops` 或越界 `used_events` 均抛出 `ValueError` |
+| **TC-IR-09** | `test_attention_multi_role_and_shared_l1_multi_consumer` | Attention 多输入角色声明式绑定与共享 L1 多消费者扇出 | `bind_roles` 正确绑定 `q/k/v/mask/out`，缺失必填输入 `v` 抛出 `ValueError`；`TacticEnv.consumer_count_out` 正确传递扇出数 |
+| **TC-IR-10** | `test_resource_demand_fits_budget_rejects_all_overflows` | `ResourceDemand.fits_budget()` 全维超限拦截与策略池自动过滤 | 精准拦截 L1 分 BG、ACC Banks、`acc_bytes`、LUT、AGU、HW Loop 深度与保留 Event 槽 7 项越界；`TacticPool.query` 与 `OpFamily.query_tactics` 透传 `filter_by_budget=True` 过滤不可行提案 |
+
 ### 1.5 演进计划
 - **`Iter-0`（当前）**：已通过红队专项审查并完成 P0/P1 修复；与 `1.3`、`3.2` 联合签核冻结 `sw/kernels/tile_spec.py` 与 `base.py`。
 - **`Iter-1`**：交付 `gemm_int8`（含 `K=1/2/≥3` 与非 16 对齐尾块）及 Bias/ReLU/Residual 融合模板，通过 `4.2 Kernel QA` FP64 交叉验证与边界压测。
