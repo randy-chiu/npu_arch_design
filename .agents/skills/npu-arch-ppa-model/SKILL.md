@@ -8,16 +8,16 @@ description: >-
   verif/ca_model/, or ppa/.
 ---
 
-# Edge-AI NPU 架构演进、SSOT 治理与 PPA/CA 建模规范（v2.2）
+# Edge-AI NPU 架构演进、SSOT 治理与 PPA/CA 建模规范（v2.5）
 
 ## 一、工作目标与适用范围（Goal & Scope）
 
-- **适用席位与目录**：`1.1–1.4` 架构团队（日常迭代中 `1.1 + 1.2 + 1.3` 可低摩擦合署为**架构契约联席**，仅在 SSOT/ISA/IR 契约变更与 `Iter Gate` 时唤醒；`1.4` 持续守护 PPA/CA）。归属目录：`arch/`、`docs/architecture_rationale_4t_20t.md`、`docs/microarchitecture_core_detail.md`、`docs/algo_to_arch_optimization.md`、`docs/chip_parameterized_spec.md`、`verif/ca_model/`、`sw/common/hw_cost_primitives.py`、`ppa/`。
+- **适用席位、目录与 L1 主笔归属**：`1.1–1.4` 架构团队（日常迭代中 `1.1 + 1.2 + 1.3` 可低摩擦合署为**架构契约联席**；`1.4` 持续守护 PPA/CA）。其中 **`1.2` 为 `docs/architecture_rationale_4t_20t.md` 与 `docs/microarchitecture_core_detail.md` 唯一主笔统稿人**（`1.1 / 1.3 / 1.4` 提供各自维度输入并会签），**`1.3` 为 `docs/software_design_master.md` 唯一主笔统稿人及 `sw/compiler/ir/` 跨阶段契约 Schema 唯一所有权人**，`1.1` 主笔 `docs/algo_to_arch_optimization.md`，`1.2` 主笔 `docs/chip_parameterized_spec.md` 与 `arch/specs/npu_isa_v1.md`，`1.4` 主笔 `verif/ca_model/` 与 `sw/common/hw_cost_primitives.py`。
 - **最终目标**：统治跨代统一架构——从 **Gen-1（4 TOPS 单核 @ 1.0 GHz，1–2W，YOLOv8s + ≤3B LLM）** 平滑演进至 **Gen-2（20 TOPS 4 核集群 + Shared L2 + 广播 NoC @ 1.25 GHz，5–8W，多路视觉 + ≤10B LLM）** 及前沿格式（MXFP8），保证契约唯一、二进制跨代兼容、PPA 全维量化受控，并为自动化算子寻优提供精准的 Roofline 理论上限标尺与经 RTL 校准的 `CA Model`。
 
 ---
 
-## 二、核心工程铁律（What & How）
+## 二、核心工程规范（What & How）
 
 ### 1. SSOT、数值微规范与三轴语义化版本契约
 - **单一真源分层**：硬件 SSOT 仅维护于 `arch/configs/{npu_isa_v1,npu_sku_params}.jsonc` 并自动派生 `.py/.h/.svh`；严格区分**微架构透明参数**（`PHYS_K0=2/4/8`、内部流水深，同一 `.npub` 零修改通用）与**架构可见 ABI**（`L1` 容量、`num_cores`、`CAP_MASK`）。
@@ -27,7 +27,7 @@ description: >-
 ### 2. HW→SW 影响范围量化治理与四方联动
 - **影响范围必附评审**：任何基于 PPA 发起的微架构优化或 `G1.5 ECO` 提案，必须先对照 `docs/project_plan.md` **表 2-2（HW→SW Blast Radius Matrix）** 标明耦合等级——**`L0`（纯 SSOT 参数，0 行软件代码改动）** / **`L1`（共享原语参数或单算子 Tactic 表）** / **`L2`（ISA/PPU 融合/契约跨全栈高影响范围）**——并核算全栈改造成本后方可评审。
 - **流水拍数四方联动**：凡硬件引擎流水深或排空拍数变动，按 `project_plan.md` 表 2-1 强制同步 **`2.1 RTL` → `1.4 CA & hw_cost_primitives.py` → `3.1/3.2b 标定缓存失效` → `4.1 DV & 4.3 QA`**。
-- **双轨不插队**：系统级友商竞分集中收敛在 L1 `docs/architecture_rationale_4t_20t.md`（遵循 `npu-design-doc` v3.1），架构雷达提案须溯源一手资料并给 kGE/SRAM/验证成本净核算，仅在 `Iter Gate` 评审入 `G1.5 / Gen-2 / Gen-3`，严禁迭代中途插队。
+- **双轨不插队**：系统级友商竞分集中收敛在 L1 `docs/architecture_rationale_4t_20t.md`（遵循 `npu-design-doc` v3.2），架构雷达提案须溯源一手资料并给 kGE/SRAM/验证成本净核算，仅在 `Iter Gate` 评审入 `G1.5 / Gen-2 / Gen-3`，严禁迭代中途插队。
 
 ### 3. 四大终局负载与 Gen-2 系统架构契约
 - **全谱负载定量核算**：持续追踪 ① 视觉 CNN（YOLOv8s 真实 mAP）；② ViT/多模态（MHA/LN/GELU）；③ 端侧 LLM（Qwen2.5-3B/10B Prefill TTFT + Decode TPOT `512→8K` KV 带宽漂移）；④ Gen-2 集群（TP4 权重广播 + DP4 多并发）。
@@ -43,7 +43,13 @@ description: >-
 
 ---
 
-## 三、工作方式与完结校验（Workflow & Done Gate）
+## 三、双工作模式纪律与完结校验（Author vs. Peer-Reviewer Modes）
 
-1. **前置会签**：每轮 Stage 1 详设评审由架构契约联席（`1.1–1.3`）与 `1.4` 前置把关（含 `1.4` 对着白盒 Pipeline 图签核拍数与面积预算），遵循 `npu-design-doc` v3.1 保留双维度架构目录树与双向互指。
-2. **迭代收口**：每轮同步回填 `docs/architecture_rationale_4t_20t.md`、`docs/chip_design_master.md` 与 `docs/engineering_ledger.md` PPA 实测台账，并运行 `ca_model` 全量校准测试与 `scripts/check_workflow.py --seat <1.x> --base main`。
+本域席位无需通读 `docs/project_plan.md`，按当前会话被指派的角色严格执行以下双模式之一：
+1. **模式 A · 主笔与契约开发模式（`--seat 1.x`）**：
+   - 在本席位目录白名单内按 `npu-design-doc` v3.2 独立组织第一性原理推导与契约/模型代码（`1.2` 统稿架构总设与微架构详设，`1.3` 统稿软件总设并维护 `sw/compiler/ir/` 契约，`1.1` 主笔算法优化，`1.4` 主笔 `CA Model`），前 35 行标注 `Design-Doc / Sections`；
+   - 完结必跑本模块单测（如 `test_ir_contracts.py`、`test_ca_model.py`）、`scripts/render_docs_html.py` 与 `scripts/check_workflow.py --seat <1.x> --base <base>`，提交组内交叉审核，收到问题单后在原归属范围内返工闭环。
+2. **模式 B · 第一道组内/跨组只读审核人模式（`--reviewer`，全新零执笔上下文会话）**：
+   - **防自审硬红线**：若当前会话参与过待审文件的执笔（或属同次合署共同执笔搭档），必须立即拒绝审核并上报 PM 换席重派；当 `1.2` 或 `1.3` 自身为主笔 Owner 时，由未参与执笔的相邻架构席位与下游执行席位反向挑刺审核；
+   - **严格只读挑刺**：严禁修改被审文件（结束前必跑 `scripts/check_workflow.py --reviewer --base <pre_review_ref>` 验证 0 文件改动）；`1.1–1.4` 互审算法损益/硬件代价/编译可调度性/PPA 账本，`1.2` 审芯片详设物理握手与流水闭合，`1.3` 审软件详设第一性原理脉络与契约纯洁性，输出带精确路径/节号的 `PASS / REVISE` 清单。
+3. **中间过程跨团队技术 PK 参谋与净收益核算**：当芯片、软件或验证席位发起 `[CONFLICT-PK]` 或 `[CONTRACT-ECO]` 时，`1.2 / 1.3`（架构合理性）与 `1.4`（Roofline/面积/带宽全系统净收益账）必须在独立会话中基于双边举证给出客观量化评估，杜绝单模块局部最优损害全栈 PPA；若架构师主笔方案遭下游反向审核质疑，同样按数据对等答辩，重大路线分岔交 `0.1 PM` 汇总报人类拍板。

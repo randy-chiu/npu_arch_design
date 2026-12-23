@@ -7,18 +7,18 @@ description: >-
   rtl/, fpga/, or ppa/.
 ---
 
-# Edge-AI NPU 硬件 RTL、FPGA 物理实现与 ASIC 流片规范（v2.2）
+# Edge-AI NPU 硬件 RTL、FPGA 物理实现与 ASIC 流片规范（v2.5）
 
 ## 一、工作目标与适用范围（Goal & Scope）
 
-- **适用席位与目录**：`2.1a/b/c`（`rtl/`）、`2.2`（`rtl/soc_top/`、`ppa/`）、`2.3`（`fpga/`、`docs/fpga_bringup.md`）。
+- **适用席位、目录与 L1 主笔归属**：`2.1a/b/c`（`rtl/` 核内三并行组，协同维护 `rtl/docs/p1_mas_pinlist.md`）、`2.2`（`rtl/soc_top/`、`ppa/`，**兼任 `docs/chip_design_master.md` 唯一主笔统稿人**，`1.2 / 2.1a-c / 2.3` 会签）、`2.3`（`fpga/`，**`docs/fpga_bringup.md` 唯一主笔统稿人**，`2.2 / 3.3 / 4.4` 会签）。
 - **最终目标**：**同一份可综合 SystemVerilog 源码**同时收敛两套物理目标——
   1. **AMD KV260 FPGA**：`PHYS_K0=2/4 @ 100–200 MHz`（`XCK26` 全片 `1,248` DSP48E2，12V/3A 供电与热约束）；
   2. **28nm/12nm 真实 ASIC 流片**：`Gen-1 4T` 单核 `16×8×16 @ 1.0 GHz`（≤20 FO4，1–2W）平滑演进至 `Gen-2 20T` 4 核集群 + Shared L2 + 广播 NoC `@ 1.25 GHz`（≤15 FO4，5–8W）。
 
 ---
 
-## 二、核心工程铁律（What & How）
+## 二、核心工程规范（What & How）
 
 ### 1. 算术核物理映射与多级流水（DSP48E2 + ASIC 通用）
 - **独立叶子封装**：MXU MAC、PPU 缩放乘法、VEC 乘法与未来 W4A8/FP16/BF16 FMA 必须拆出独立叶子子模块（如 `mac_pe.sv`），并在乘积路径标注 `(* use_dsp = "yes" *)`。
@@ -48,15 +48,22 @@ description: >-
 
 ---
 
-## 三、工作方式与双阶 G3 完结校验（Workflow & Done Gate）
+## 三、双工作模式纪律与双阶 G3 完结校验（Author vs. Peer-Reviewer Modes）
 
-1. **先详设、后编码、必联动与文件头溯源**：改 RTL 前先更新归属模块白盒 LLD（遵循 `npu-design-doc` v3.1）；**每个 `.sv/.v` 文件前 35 行必须显式标注溯源头注释**（`// Design-Doc: rtl/docs/...`、`// Sections: §...`、可选 `// Contracts: arch/configs/...`），确保与所引章节的端口、流水拍数、存储/带宽参数及异常处理 100% 一致；凡改动引擎流水拍数、仲裁优先级、DMA 突发或 SRAM 冲突规则，必须按 `npu-arch-ppa-model` v2.2 同步触发 `hw_cost_primitives.py`、`CA Model` 校准回归与表 2-2 影响范围评审。
-2. **本地离线校验（每次改 `rtl/` 必跑）**：
-   ```bash
-   python3 scripts/audit_rtl_depth.py --top all --phys-k0 2   # 含 npu_top、ltp 红线、0 Latch、0 Replacing memory（CI 加 --strict）
-   python3 scripts/check_workflow.py --seat <seat> --base main
-   ```
-3. **双阶 `G3` 物理签核门禁（实事求是区分开源工具链 vs 商业流片 EDA）**：
+本域席位无需通读 `docs/project_plan.md`，按当前会话被指派的角色严格执行以下双模式之一：
+1. **模式 A · 详设与 RTL/FPGA 开发 Owner 模式（`--seat 2.x`）**：
+   - 改 RTL/脚本前先按 `npu-design-doc` v3.2 更新归属模块详设（`2.2` 统稿 `chip_design_master.md` + `2.2` 详设，`2.1a/b/c` 维护各自详设与 `p1_mas_pinlist.md`，`2.3` 统稿 `fpga_bringup.md` + KV260 详设）；每个 `.sv/.v/.py/.sh` 受管文件前 35 行显式标注 `Design-Doc / Sections` 头注释；凡改动引擎流水拍数、仲裁或突发规则，按 `npu-arch-ppa-model` v2.5 触发 `hw_cost_primitives.py` 与 `CA Model` 联动；
+   - 交付组内审核前必跑：
+     ```bash
+     python3 scripts/audit_rtl_depth.py --top all --phys-k0 2   # 含 npu_top、ltp 红线、0 Latch、0 Replacing memory
+     python3 scripts/render_docs_html.py
+     python3 scripts/check_workflow.py --seat <2.x> --base <base>
+     ```
+2. **模式 B · 第一道芯片组内只读审核人模式（`--reviewer`，全新零执笔上下文会话）**：
+   - **防自审硬红线**：执笔席位严禁审自身产出（`2.1a/b/c` 或 `2.3` 交付由全新独立会话的 `2.2 + 1.2` 审核；`2.2` 主笔交付由全新独立会话的 `1.2 + 2.1a-c/2.3` 反向挑刺审核）；若当前会话曾参与待审文件执笔，立即拒绝并上报 PM；
+   - **严格只读与冷启动核查**：严禁直接修改被审文件（结束前必跑 `scripts/check_workflow.py --reviewer --base <pre_review_ref>` 验证 0 文件改动）；重点核查第一性原理推导与平实文风、`p1_mas_pinlist.md` 端口位宽与 `valid/ready` 反压闭合、`drain_req` 软复位排空、无异步复位数据通路与 SRAM 零 FF 退化，以及 `4.1` 能否仅凭该文档零猜测编写盲测激励，输出 `PASS / REVISE` 问题单。
+3. **中间过程跨模块耦合对话与双向方案 PK 机制**：设计或编码中途遇核内/板级交界信号不清发 `[INTERFACE-QUERY]`，遇跨组面积/时序/软件可调度性冲突、MAS 契约死角或**认为 `--reviewer` 某条审核意见违背硬件物理约束**时，严禁私改端口或盲从——立即附 `kGE / SRAM / ltp / 拍数` 量化账本发出 `[CONFLICT-PK]` 或 `[CONTRACT-ECO]`，由 `0.1 PM` 组织对手方与 `1.2 / 2.2 / 1.4` 对等答辩裁决并同步广播 `4.1`。
+4. **双阶 `G3` 物理签核门禁（实事求是区分开源工具链 vs 商业流片 EDA）**：
    - **`G3-RTL`（开源工具链 + KV260 100% 实测闭环门禁）**：
      - Verilator Line/Branch/Toggle 覆盖率达标 + 多随机种子 `--x-initial unique --x-assign unique` 脏初态 0 污染；
      - `ASYNC_AXI_CDC=1` 互质双时钟压测 + 内联 8 规则 `Axi4ProtocolChecker` 0 违例；

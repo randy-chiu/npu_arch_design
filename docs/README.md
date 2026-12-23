@@ -1,25 +1,25 @@
-# Edge-AI NPU 设计文档总索引（全仓唯一总入口 · v3.1）
+# Edge-AI NPU 设计文档总索引（全仓唯一总入口 · v3.5）
 
-本目录是人类工程师与全部 AI Agent 浏览项目文档的**唯一总入口**（早期 Phase-0 / v0 原型文档已只读归档至 [`../archive/v0_legacy/docs/`](../archive/v0_legacy/docs/)）。按 `AGENTS.md`（v3.1）与仓库级 Skill [`.agents/skills/npu-design-doc/SKILL.md`](../.agents/skills/npu-design-doc/SKILL.md)（v3.1 · 第一性原理人机双优三层认知阶梯与单一文档定义铁律），全站 5 大技术域严格采用 **“L1 总纲父文档 → 因果顺排 L2/L3 子文档”** 树形结构，每份文档唯一归属，并与 `scripts/render_docs_html.py` 左侧目录树 100% 一致。
+本目录是人类工程师与全部 AI Agent 浏览项目文档的**唯一总入口**（早期 Phase-0 / v0 原型文档已只读归档至 [`../archive/v0_legacy/docs/`](../archive/v0_legacy/docs/)）。按 `AGENTS.md`（v3.5）与仓库级 Skill [`.agents/skills/npu-design-doc/SKILL.md`](../.agents/skills/npu-design-doc/SKILL.md)（v3.2 · 第一性原理推导与单一文档定义原则），全站 5 大技术域采用 **“L1 总纲父文档（唯一主笔统稿 + 子席会签）→ 因果顺排 L2/L3 子文档”** 树形结构，每份文档唯一归属，并与 `scripts/render_docs_html.py` 左侧目录树 100% 一致。
 
-## 一、 顶层主干总览文档（L1 父文档 · 按因果阅读顺序）
+## 一、 顶层主干总览文档（L1 父文档 · 唯一主笔统稿 + 子席会签）
 
-**表 1-1：全仓顶层主干总览文档（L1 父文档）与下属子文档树索引**
+**表 1-1：全仓顶层主干总览文档（L1 父文档）主笔归属与下属子文档树索引**
 
-| 序号 | 顶层总览（L1 父文档） | 维护团队 | 核心定位与下属子文档树（左侧目录 1-to-1 对齐） |
+| 序号 | 顶层总览（L1 父文档） | 主笔统稿与会签团队 | 核心定位与下属子文档树（左侧目录 1-to-1 对齐） |
 | :---: | :--- | :--- | :--- |
-| **0** | [项目管理活看板](project_plan.md) · [工程历史台账](engineering_ledger.md) | PM（`0.1`） | 20 席（Iter-2B 起 21 席）编制与低摩擦合署、HW→SW 爆炸半径矩阵、Iter-0~3B 双阶门禁与 Open Backlog；历史战报/Bug 复盘/LOC/覆盖率归档于 `engineering_ledger.md` |
-| **1** | [架构总览：4T→20T 顶层设计](architecture_rationale_4t_20t.md) | 架构团队（`1.1 ~ 1.4`） | **维度一（系统与微架构）**：[架构总览](architecture_rationale_4t_20t.md) + [核心微架构详设](microarchitecture_core_detail.md)；**维度二（专项规范与性能建模）**：**`1.1` 算法优化 → `1.2` 参数化规格 → `1.3` ISA v1.0 规范 → `1.4` CA Model（└ Iter-1 校准报告）** |
-| **2** | [芯片与硬件总设计](chip_design_master.md) | 芯片团队（`2.1a~c`、`2.2`） | 硬件顶层边界、SRAM/3 级 `mac_pe`/CDC 物理铁律与 4T Yosys PPA 路由；下辖 **`2.1` Pinlist → `2.2` CSU/FE → `2.3` TMA/Xbar → `2.4` MXU/PPU/Vec → `2.5` SoC/PPA** |
-| **3** | [软件与编译器总设计](software_design_master.md) | 软件团队（`3.1 ~ 3.3`） | `3.1 OpFamily/TacticPool` ↔ `3.2a/b/c 编译器` ↔ `3.3 8 原语 NpuHal` 总纲与契约路由；下辖 **`3.1` 算子库 → `3.2` 编译器总览（└ `3.2a/b/c`）→ `3.3` 板端 Runtime** |
-| **4** | [全栈测试与验证总设计](test_design_master.md) | 测试团队（`4.1 ~ 4.4`） | 四块验证版图与双轨参考模型；下辖 **核心参考模型（`4.0a` PV Model / `4.0b` CA Model ↗）+ 分层盲测（`4.1` HW DV → `4.2` Kernel QA → `4.3` Compiler QA → `4.4` Sys/E2E）** |
-| **5** | [FPGA 仿真与上板指南](fpga_bringup.md) | FPGA（`2.3`） | Kria KV260 选型、PS–PL 互联、4 GB DDR4 CMA 与 `1.6–6.4 GB/s` 物理带宽预算、`PHYS_K0=2/4` 折叠；下辖 **`5.1` KV260 上板详设与客户/FAE 手册** |
+| **0** | [项目管理活看板](project_plan.md) · [工程历史台账](engineering_ledger.md) | `0.1 PM` 唯一维护 | 20 席权责矩阵、三道检视防线、PM 动态协调、HW→SW 爆炸半径表、双阶门禁与各团队任务分解；历史战报/复盘/LOC/覆盖率归档于 `engineering_ledger.md` |
+| **1** | [架构总览：4T→20T 顶层设计](architecture_rationale_4t_20t.md) | **`1.2` 主笔统稿**（`1.1 / 1.3 / 1.4` 会签） | **维度一（系统与微架构）**：[架构总览](architecture_rationale_4t_20t.md) + [核心微架构详设](microarchitecture_core_detail.md)；**维度二（专项规范与性能建模）**：**`1.1` 算法优化 → `1.2` 参数化规格 → `1.3` ISA v1.0 规范 → `1.4` CA Model（└ Iter-1 校准报告）** |
+| **2** | [芯片与硬件总设计](chip_design_master.md) | **`2.2` 主笔统稿**（`1.2 / 2.1a~c / 2.3` 会签） | 硬件顶层拓扑边界、SRAM/3 级 `mac_pe`/CDC 物理约束与 4T Yosys PPA 概览；下辖 **`2.1` Pinlist → `2.2` CSU/FE → `2.3` TMA/Xbar → `2.4` MXU/PPU/Vec → `2.5` SoC/PPA** |
+| **3** | [软件与编译器总设计](software_design_master.md) | **`1.3` 主笔统稿**（`3.1 / 3.2 / 3.3` 会签） | `3.1 OpFamily/TacticPool` ↔ `3.2a/b/c 编译器` ↔ `3.3 8 原语 NpuHal` 顶层设计与跨模块契约总纲；下辖 **`3.1` 算子库 → `3.2` 编译器总览（└ `3.2a/b/c`）→ `3.3` 板端 Runtime** |
+| **4** | [全栈测试与验证总设计](test_design_master.md) | **`4.1` 主笔统稿**（`4.2 / 4.3 / 4.4 / 1.4` 会签） | 四块验证版图与双轨参考模型；下辖 **核心参考模型（`4.0a` PV Model / `4.0b` CA Model ↗）+ 分层盲测（`4.1` HW DV → `4.2` Kernel QA → `4.3` Compiler QA → `4.4` Sys/E2E）** |
+| **5** | [FPGA 仿真与上板指南](fpga_bringup.md) | **`2.3` 主笔统稿**（`2.2 / 3.3 / 4.4` 会签） | Kria KV260 选型、PS–PL 互联、4 GB DDR4 CMA 与 `1.6–6.4 GB/s` 物理带宽预算、`PHYS_K0=2/4` 折叠；下辖 **`5.1` KV260 上板详设与客户/FAE 手册** |
 
 ---
 
 ## 二、 全仓模块级详细设计子文档（L2 / L3 · 按父域树形归档）
 
-> **强制门禁说明**：下表由 `scripts/check_workflow.py` 自动校验 **100% 归档覆盖、图/表编号规范、Mermaid 11 语法、0 禁用说教字眼、0 `(M, N, K)` 维度漂移、0 断链与 11/11 `TC-ID` 双向同步**。凡直接面向外部客户/集成方交付的 6 大模块均已配备独立**客户/用户使用指南专章**。
+> **自动化校验说明**：下表由 `scripts/check_workflow.py` 自动校验 **100% 归档覆盖、图/表编号规范、Mermaid 11 语法、平实工程术语、`(M, K, N)` 维度一致性、相对链接/`#anchor` 有效性及测试用例溯源**。凡直接面向外部客户或集成方交付的 6 大模块均包含独立的使用指南章节。
 
 **表 2-1：全仓模块级详细设计子文档（L2/L3）与归属台账**
 
@@ -54,6 +54,6 @@
 ## 三、 硬件 SSOT、术语表、6 大领域 Skill 与角色手册
 - [硬件 SSOT 配置说明](../arch/configs/README.md)（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc` 单一真源）
 - [附录：专业术语表](glossary.md)（全站 HTML 自动悬停释义与跳转锚点）
-- [仓库级 AI Agent 总纪律（AGENTS.md v3.1）](../AGENTS.md)
-- **6 大全生命周期领域 Skill（代码仓唯一真源）**：[PM 治理 v1.3](../.agents/skills/npu-pm-governance/SKILL.md) · [设计文档 v3.1](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.2](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v2.2](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件全栈工程 v2.2](../.agents/skills/npu-sw-stack/SKILL.md) · [独立盲测与红队 v3.5](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
+- [仓库级 AI Agent 总规范（AGENTS.md v3.5）](../AGENTS.md)
+- **6 大全生命周期领域 Skill（代码仓唯一真源）**：[PM 治理 v1.7](../.agents/skills/npu-pm-governance/SKILL.md) · [设计文档 v3.2](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.5](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v2.5](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件全栈工程 v2.5](../.agents/skills/npu-sw-stack/SKILL.md) · [独立盲测与红队 v3.9](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
 - [团队角色工作手册索引（agents/README.md）](../agents/README.md)（20 个物理执行席位 [Iter-2B 起 21 席] / 18 份岗位级 Playbook）

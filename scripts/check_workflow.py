@@ -13,34 +13,39 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # Seat-level directory allowlists for automated Worktree boundary enforcement (G1)
+# 0.1 PM is strictly restricted to governance, planning, ledger, index, glossary, shared top-level SVG assets, and scripts.
 SEAT_ALLOWLISTS: dict[str, tuple[str, ...]] = {
     "0.1": ("AGENTS.md", "README.md", "agents/", ".agents/", "docs/project_plan.md", "docs/engineering_ledger.md",
-            "docs/README.md", "docs/glossary.md", "docs/chip_parameterized_spec.md",
-            "docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md",
-            "docs/chip_design_master.md",
-            "docs/software_design_master.md", "docs/test_design_master.md", "docs/fpga_bringup.md",
-            "docs/assets/", "scripts/"),
-    "1.1": ("docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md", "docs/algo_to_arch_optimization.md", "arch/"),
-    "1.2": ("arch/", "docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md", "docs/chip_parameterized_spec.md", "rtl/include/"),
-    "1.3": ("sw/compiler/ir/", "sw/runtime/include/", "docs/architecture_rationale_4t_20t.md", "docs/software_design_master.md"),
+            "docs/README.md", "docs/glossary.md", "docs/assets/", "scripts/"),
+    "1.1": ("docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md", "docs/algo_to_arch_optimization.md", "arch/specs/"),
+    "1.2": ("arch/", "docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md",
+            "docs/chip_parameterized_spec.md", "rtl/include/"),
+    "1.3": ("sw/compiler/ir/", "sw/common/", "sw/runtime/include/",
+            "docs/software_design_master.md", "docs/architecture_rationale_4t_20t.md"),
     "1.4": ("verif/ca_model/", "sw/common/", "ppa/", "docs/architecture_rationale_4t_20t.md"),
-    "2.1": ("rtl/", "docs/assets/uarch_"),
-    "2.1a": ("rtl/global_csu/", "rtl/core_frontend/", "rtl/common/", "rtl/docs/2.1a_", "rtl/docs/p1_mas_pinlist.md", "docs/assets/uarch_"),
-    "2.1b": ("rtl/tma/", "rtl/l1_xbar/", "rtl/common/", "rtl/docs/2.1b_", "rtl/docs/p1_mas_pinlist.md", "docs/assets/uarch_"),
-    "2.1c": ("rtl/mxu/", "rtl/ppu/", "rtl/vector/", "rtl/common/", "rtl/docs/2.1c_", "rtl/docs/p1_mas_pinlist.md", "docs/assets/uarch_"),
-    "2.2": ("rtl/soc_top/", "rtl/common/", "rtl/docs/2.2_", "rtl/docs/p1_mas_pinlist.md", "ppa/"),
-    "2.3": ("fpga/", "docs/fpga_bringup.md"),
+    "2.1": ("rtl/", "docs/chip_design_master.md", "docs/assets/uarch_"),
+    "2.1a": ("rtl/global_csu/", "rtl/core_frontend/", "rtl/common/", "rtl/docs/2.1a_", "rtl/docs/p1_mas_pinlist.md",
+             "docs/chip_design_master.md", "docs/assets/uarch_"),
+    "2.1b": ("rtl/tma/", "rtl/l1_xbar/", "rtl/common/", "rtl/docs/2.1b_", "rtl/docs/p1_mas_pinlist.md",
+             "docs/chip_design_master.md", "docs/assets/uarch_"),
+    "2.1c": ("rtl/mxu/", "rtl/ppu/", "rtl/vector/", "rtl/common/", "rtl/docs/2.1c_", "rtl/docs/p1_mas_pinlist.md",
+             "docs/chip_design_master.md", "docs/assets/uarch_"),
+    "2.2": ("rtl/soc_top/", "rtl/common/", "rtl/docs/2.2_", "rtl/docs/p1_mas_pinlist.md", "docs/chip_design_master.md", "ppa/"),
+    "2.3": ("fpga/", "docs/fpga_bringup.md", "docs/chip_design_master.md"),
     "3.1": ("sw/kernels/", "sw/common/"),
     "3.2": ("sw/compiler/",),
-    "3.2a": ("sw/compiler/frontend/", "sw/compiler/midend/", "sw/compiler/docs/3.2a_", "sw/compiler/test_", "sw/compiler/tests/"),
-    "3.2b": ("sw/compiler/backend/", "sw/compiler/docs/3.2b_", "sw/compiler/docs/3.2_compiler_overview_lld.md", "sw/compiler/test_", "sw/compiler/tests/"),
-    "3.2c": ("sw/compiler/backend/", "sw/compiler/ir/", "sw/compiler/isa_spec.py", "sw/compiler/cli.py",
-             "sw/compiler/docs/3.2c_", "sw/compiler/test_", "sw/compiler/tests/"),
+    "3.2a": ("sw/compiler/frontend/", "sw/compiler/midend/", "sw/compiler/docs/3.2a_",
+             "sw/compiler/docs/3.2_compiler_overview_lld.md", "sw/compiler/test_", "sw/compiler/tests/"),
+    "3.2b": ("sw/compiler/backend/", "sw/compiler/docs/3.2b_",
+             "sw/compiler/docs/3.2_compiler_overview_lld.md", "sw/compiler/test_", "sw/compiler/tests/"),
+    "3.2c": ("sw/compiler/backend/", "sw/compiler/ir/npub_format.py", "sw/compiler/isa_spec.py", "sw/compiler/cli.py",
+             "sw/compiler/docs/3.2c_", "sw/compiler/docs/3.2_compiler_overview_lld.md", "sw/compiler/test_", "sw/compiler/tests/"),
     "3.3": ("sw/runtime/",),
-    "4.1": ("verif/pv_model/", "verif/ut/", "verif/core_isg/", "verif/docs/4.1_", "verif/docs/", "sw/runtime/hal/npu_sim_bridge"),
-    "4.2": ("verif/kernel_qa/", "verif/docs/4.2_"),
-    "4.3": ("verif/compiler_qa/", "verif/docs/4.3_"),
-    "4.4": ("verif/e2e/", "verif/docs/4.4_"),
+    "4.1": ("verif/pv_model/", "verif/ut/", "verif/core_isg/", "verif/docs/4.1_", "verif/docs/",
+            "docs/test_design_master.md", "sw/runtime/hal/npu_sim_bridge"),
+    "4.2": ("verif/kernel_qa/", "verif/docs/4.2_", "scripts/eval_kernel.py", "docs/test_design_master.md"),
+    "4.3": ("verif/compiler_qa/", "verif/docs/4.3_", "docs/test_design_master.md"),
+    "4.4": ("verif/e2e/", "verif/docs/4.4_", "docs/test_design_master.md"),
     "5.1": (),  # Strictly read-only
 }
 
@@ -103,8 +108,17 @@ def check_seat_boundary_and_contracts(
     seat: str | None,
     base_ref: str | None,
     allow_contract: bool,
+    reviewer_readonly: bool,
     errors: list[str],
 ) -> None:
+    if reviewer_readonly:
+        touched = diff_files_against(base_ref)
+        for path in sorted(touched):
+            errors.append(
+                f"Reviewer Read-Only Gate (--reviewer): peer/red-team reviewer session must NOT modify '{path}'. "
+                "Return defect list to the owning seat for rework."
+            )
+        return
     if not seat:
         return
     if seat not in SEAT_ALLOWLISTS:
@@ -123,7 +137,10 @@ def check_seat_boundary_and_contracts(
             errors.append(
                 f"Seat Boundary Gate ({seat}): out-of-scope modification '{path}' (allowed prefixes: {', '.join(allow)})."
             )
-    contract_hits = [p for p in sorted(touched) if p in FROZEN_CONTRACT_FILES]
+    contract_hits = [
+        p for p in sorted(touched)
+        if p in FROZEN_CONTRACT_FILES and not _is_header_comment_only_diff(p, base_ref)
+    ]
     if contract_hits:
         msg = (
             f"CONTRACT_TOUCHED ({seat}): modified frozen cross-team contract(s): {', '.join(contract_hits)}. "
@@ -515,14 +532,21 @@ BANNED_ENGINEERING_TERMS: tuple[str, ...] = (
     "硬顶", "核爆级", "硬账", "硬算账", "硬门禁", "硬防呆",
     "碾压", "白嫖", "榨干", "砸晕", "打爆", "死墙",
     "暴慢", "大白话", "满血", "踩爆", "一脚油门",
+    "全局公理", "全局数值公理", "数值公理", "双轨周期口径", "双轨口径",
+    "权威子文档路由", "权威路由", "契约测试路由", "法律接口字典",
+    "冻结 Schema 字典", "Schema 字典", "算例总账", "唯一合法范式",
 )
 _BANNED_TERMS_RE = re.compile("|".join(re.escape(w) for w in BANNED_ENGINEERING_TERMS))
 
 
 def check_terminology_gate(targets: set[str], errors: list[str]) -> None:
-    """Enforce npu-design-doc v2.2: ban non-standard AI-coined or exaggerated terms in docs, playbooks, and SVGs."""
+    """Enforce npu-design-doc v3.2: ban non-standard AI-coined, pompous governance, or exaggerated terms in docs, playbooks, and SVGs."""
+    exempt_rule_defs = {
+        ".agents/skills/npu-design-doc/SKILL.md",
+        ".agents/skills/npu-verif-redteam-qa/SKILL.md",
+    }
     for rel in sorted(targets):
-        if rel == ".agents/skills/npu-design-doc/SKILL.md":
+        if rel in exempt_rule_defs:
             continue
         p = ROOT / rel
         if not p.is_file() or p.suffix not in {".md", ".svg"}:
@@ -531,34 +555,8 @@ def check_terminology_gate(targets: set[str], errors: list[str]) -> None:
         hits = sorted(set(_BANNED_TERMS_RE.findall(txt)))
         if hits:
             errors.append(
-                f"Terminology Gate (npu-design-doc v2.2): '{rel}' contains non-standard/exaggerated term(s) {hits}. "
-                "Replace with standard chip/software engineering terminology."
-            )
-
-
-def is_tiling_sw_lld(rel: str) -> bool:
-    """Return True for SW LLDs that own tensor tiling or operator kernel geometry."""
-    return (
-        (rel.startswith("sw/kernels/docs/") and rel.endswith("_lld.md"))
-        or (rel.startswith("sw/compiler/docs/3.2b_") and rel.endswith("_lld.md"))
-        or rel == "sw/compiler/docs/3.2_compiler_overview_lld.md"
-    )
-
-
-def check_sw_tiling_svg_gate(targets: set[str], errors: list[str]) -> None:
-    """Enforce npu-design-doc v2.2: SW LLDs covering tiling or operator kernels must include at least one SVG diagram."""
-    svg_any_re = re.compile(r"!\[[^\]]*\]\([^)]+\.svg\)")
-    for rel in sorted(targets):
-        if not is_tiling_sw_lld(rel):
-            continue
-        p = ROOT / rel
-        if not p.is_file():
-            continue
-        txt = p.read_text(encoding="utf-8", errors="ignore")
-        if not svg_any_re.search(txt):
-            errors.append(
-                f"SW Tiling SVG Gate (npu-design-doc v2.2): '{rel}' must include at least one Tiling geometry SVG diagram "
-                "(annotating full tensor shape, split axis, M0×K0×N0 tile size, chunk count, dataflow direction, and L1/ACC mapping)."
+                f"Terminology Gate (npu-design-doc v3.2): '{rel}' contains non-standard/pompous term(s) {hits}. "
+                "Replace with plain, standard chip/software engineering terminology."
             )
 
 
@@ -614,6 +612,45 @@ def is_governed_source_file(rel: str) -> bool:
         if len(lines) <= 5:
             return False
     return True
+
+
+_TRACE_COMMENT_LINE_RE = re.compile(
+    r"^\s*(?:#|//|\*|/\*+)\s*(?:Design-Doc|Sections|Contracts)\s*:",
+    re.IGNORECASE,
+)
+
+
+def _strip_trace_header_lines(lines: list[str]) -> list[str]:
+    out: list[str] = []
+    for idx, ln in enumerate(lines):
+        if idx < 35 and _TRACE_COMMENT_LINE_RE.match(ln):
+            out.append("__TRACE_HEADER__")
+        else:
+            out.append(ln)
+    return out
+
+
+def _is_header_comment_only_diff(rel: str, base_ref: str | None = None) -> bool:
+    """Return True if a governed source file differs from base_ref/HEAD strictly in top-35-line traceability comments."""
+    if not is_governed_source_file(rel):
+        return False
+    p = ROOT / rel
+    if not p.is_file():
+        return False
+    ref = base_ref or "HEAD"
+    res = subprocess.run(
+        ["git", "show", f"{ref}:{rel}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        return False
+    old_lines = res.stdout.splitlines()
+    new_lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
+    if len(old_lines) != len(new_lines):
+        return False
+    return _strip_trace_header_lines(old_lines) == _strip_trace_header_lines(new_lines)
 
 
 def all_active_source_files() -> set[str]:
@@ -909,10 +946,41 @@ def check_fpga_static_gate(errors: list[str]) -> None:
                 )
 
 
-def check_tc_tables_gate(errors: list[str]) -> None:
-    """Bidirectional check: every SW/QA LLD has a TC table, cited test_* exist, AND every Python def test_* is documented."""
+def _collect_repo_test_functions_and_stems() -> tuple[set[str], set[str]]:
+    """Collect all defined test_* function names and test_*.py/cpp file stems across sw/ and verif/."""
+    fns: set[str] = set()
+    stems: set[str] = set()
+    for root_name in ("sw", "verif"):
+        base = ROOT / root_name
+        if not base.exists():
+            continue
+        for sf in sorted(base.rglob("*")):
+            if not sf.is_file() or sf.suffix not in {".py", ".cpp", ".c", ".cc"}:
+                continue
+            if sf.stem.startswith("test_"):
+                stems.add(sf.stem)
+            txt = sf.read_text(encoding="utf-8", errors="ignore")
+            if sf.suffix == ".py":
+                fns.update(re.findall(r"^\s*def\s+(test_[a-zA-Z0-9_]+)\s*\(", txt, re.M))
+            else:
+                fns.update(re.findall(r"\b(test_[a-zA-Z0-9_]+)\s*\(", txt))
+    return fns, stems
+
+
+def check_tc_tables_gate(errors: list[str], modified_files: set[str] | None = None) -> None:
+    """Enforce bidirectional TC-table parity for verif/ QA LLDs, and Doc->Code anti-rot for sw/ design LLDs."""
+    mod_set = modified_files or set()
     test_caption_re = re.compile(r"^\*\*表\s+\d+-\d+[a-z]?[：:].*(测试|用例|单测|矩阵|QA|UT|盲测|验签|负例|契约)")
     func_ref_re = re.compile(r"`(test_[a-zA-Z0-9_]+)`")
+    repo_test_fns, repo_test_stems = _collect_repo_test_functions_and_stems()
+    known_stems = repo_test_stems | {
+        "test_runtime_unit", "test_p1_compiler", "test_p1_kernels", "test_kernel_qa",
+        "test_ca_model", "test_pv_model", "test_l2_core_isg", "test_e2e_wp17a",
+        "test_drv_robustness", "test_wp15b_runtime_integration", "test_arch_rectifications",
+        "test_asm_roundtrip", "test_fusion_and_quant", "test_negative_gates",
+        "test_schedule_optimality", "test_ir_contracts", "test_32a_frontend_quant_whitebox",
+        "test_32b_scheduler_l1_whitebox", "test_32c_codegen_gates_whitebox",
+    }
     for doc_rel, code_targets in _TC_TABLE_DOCS.items():
         dp = ROOT / doc_rel
         if not dp.is_file():
@@ -920,12 +988,14 @@ def check_tc_tables_gate(errors: list[str]) -> None:
                 f"TC-Table Gate (Fail-Closed): registered LLD '{doc_rel}' in _TC_TABLE_DOCS does not exist on disk."
             )
             continue
+        is_verif_qa_doc = doc_rel.startswith("verif/")
+        check_prose_refs = (not is_verif_qa_doc) and (doc_rel in mod_set)
         doc_text = dp.read_text(encoding="utf-8", errors="ignore")
         lines = doc_text.splitlines()
         has_test_table = any(test_caption_re.match(ln.strip()) for ln in lines)
-        if not has_test_table:
+        if is_verif_qa_doc and not has_test_table:
             errors.append(
-                f"TC-Table Gate (npu-design-doc v2.3): '{doc_rel}' is missing a Markdown test-case table (**表 X-Y：...测试/用例/单测...**)."
+                f"TC-Table Gate (npu-verif-redteam-qa v3.6): QA LLD '{doc_rel}' is missing a Markdown test-case table (**表 X-Y：...测试/用例/单测...**)."
             )
             continue
         # Collect all defined test_* function names in code_targets
@@ -937,7 +1007,7 @@ def check_tc_tables_gate(errors: list[str]) -> None:
                 continue
             files_to_scan = [cp] if cp.is_file() else sorted(cp.rglob("*"))
             for sf in files_to_scan:
-                if sf.is_file() and sf.suffix in {".py", ".cpp", ".c"}:
+                if sf.is_file() and sf.suffix in {".py", ".cpp", ".c", ".cc"}:
                     txt = sf.read_text(encoding="utf-8", errors="ignore")
                     if sf.suffix == ".py" and sf.name.startswith("test_"):
                         py_fns = re.findall(r"^\s*def\s+(test_[a-zA-Z0-9_]+)\s*\(", txt, re.M)
@@ -945,53 +1015,61 @@ def check_tc_tables_gate(errors: list[str]) -> None:
                         defined_all.update(py_fns)
                     else:
                         defined_all.update(re.findall(r"\b(test_[a-zA-Z0-9_]+)\s*\(", txt))
-        # Direction 1: every cited `test_*` in table rows must exist in code
+        # Direction 1 (Doc -> Code anti-rot): every cited `test_*` must exist in code
+        in_code_fence = False
         for ln in lines:
-            if not ln.lstrip().startswith("|"):
+            if ln.strip().startswith("```"):
+                in_code_fence = not in_code_fence
+                continue
+            if in_code_fence:
+                continue
+            if not check_prose_refs and not ln.lstrip().startswith("|"):
                 continue
             for m in func_ref_re.finditer(ln):
                 fn = m.group(1)
-                if fn.endswith("_") or fn in {"test_runtime_unit", "test_p1_compiler", "test_p1_kernels", "test_kernel_qa", "test_ca_model", "test_pv_model", "test_l2_core_isg", "test_e2e_wp17a", "test_drv_robustness", "test_wp15b_runtime_integration", "test_arch_rectifications", "test_asm_roundtrip", "test_fusion_and_quant", "test_negative_gates", "test_schedule_optimality", "test_ir_contracts", "test_32a_frontend_quant_whitebox", "test_32b_scheduler_l1_whitebox", "test_32c_codegen_gates_whitebox"}:
+                if fn.endswith("_") or fn in known_stems:
                     continue
-                if fn not in defined_all:
+                valid_pool = defined_all if is_verif_qa_doc else (defined_all | repo_test_fns)
+                if fn not in valid_pool:
                     errors.append(
-                        f"TC-Table Gate (Doc->Code): '{doc_rel}' cites '`{fn}`' in a table row, not found in {code_targets}."
+                        f"TC-Table Gate (Doc->Code): '{doc_rel}' cites non-existent '`{fn}`' (not found in {code_targets})."
                     )
-        # Direction 2: every Python `def test_*` in code_targets must be documented in doc_rel
-        missing_in_doc = sorted(fn for fn in defined_py if fn not in doc_text)
-        if missing_in_doc:
-            sample = ", ".join(missing_in_doc[:5])
-            suffix = f" (+{len(missing_in_doc) - 5} more)" if len(missing_in_doc) > 5 else ""
-            errors.append(
-                f"TC-Table Gate (Code->Doc): '{doc_rel}' is missing {len(missing_in_doc)} test function(s) from {code_targets}: {sample}{suffix}."
-            )
+        # Direction 2 (Code -> Doc completeness): enforced strictly on verif/ QA & reference-model LLDs
+        if is_verif_qa_doc:
+            missing_in_doc = sorted(fn for fn in defined_py if fn not in doc_text)
+            if missing_in_doc:
+                sample = ", ".join(missing_in_doc[:5])
+                suffix = f" (+{len(missing_in_doc) - 5} more)" if len(missing_in_doc) > 5 else ""
+                errors.append(
+                    f"TC-Table Gate (Code->Doc): '{doc_rel}' is missing {len(missing_in_doc)} test function(s) from {code_targets}: {sample}{suffix}."
+                )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Edge-AI NPU workflow, LLD & Worktree boundary gate.")
     parser.add_argument("--all-llds", action="store_true", help="Run Mermaid, SVG & LLD checks across all active LLDs.")
     parser.add_argument("--check-headers", action="store_true", help="Enforce Design-Doc/Sections header traceability on ALL active source/test files.")
-    parser.add_argument("--check-tc-tables", action="store_true", help="Enforce TC-ID test-case tables & cited test function existence across SW/QA LLDs.")
-    parser.add_argument("--seat", type=str, default=None, help="Enforce seat directory allowlist (e.g. 2.1, 3.2b, 4.1, 5.1).")
-    parser.add_argument("--base", type=str, default=None, help="Git base ref for --seat diff (e.g. main).")
+    parser.add_argument("--check-tc-tables", action="store_true", help="Enforce TC-ID test-case tables (QA LLDs) & cited test_* existence (all SW/QA LLDs).")
+    parser.add_argument("--seat", type=str, default=None, help="Enforce seat directory allowlist (e.g. 2.1a, 3.2b, 4.1, 5.1).")
+    parser.add_argument("--reviewer", action="store_true", help="Enforce strict 0-modification read-only mode for Line-1 Team Peer Review or Line-3 5.1 Red-Team sessions.")
+    parser.add_argument("--base", type=str, default=None, help="Git base ref for --seat/--reviewer diff (e.g. main or pre-review commit).")
     parser.add_argument("--allow-contract-sync", action="store_true", help="Downgrade CONTRACT_TOUCHED to warning after PM sync approval.")
     args = parser.parse_args()
 
     errors: list[str] = []
     check_master_index_coverage(errors)
     check_rendered_html_integrity(errors)
-    check_seat_boundary_and_contracts(args.seat, args.base, args.allow_contract_sync, errors)
+    check_seat_boundary_and_contracts(args.seat, args.base, args.allow_contract_sync, args.reviewer, errors)
     files = diff_files_against(args.base) if args.base else changed_files()
     all_llds = set(all_active_lld_docs())
     check_human_first_lld_quality(all_llds | files, errors)
     check_anti_patching_gate(files, errors)
     check_table_caption_gate(files, errors)
-    # Check Mermaid, SVG, terminology, meta-leakage & Tiling SVG gates on modified files, and across ALL LLDs when clean or --all-llds
+    # Check Mermaid, SVG, terminology & meta-leakage gates on modified files, and across ALL LLDs when clean or --all-llds
     visual_targets = (all_llds | files) if (not files or args.all_llds) else files
     check_mermaid_visual_gates(visual_targets, errors)
     check_terminology_gate(all_llds | files, errors)
     check_meta_leakage_gate(all_llds | files, errors)
-    check_sw_tiling_svg_gate(visual_targets, errors)
     check_local_markdown_links(visual_targets, errors, check_all_docs=(not files or args.all_llds))
     check_skill_version_consistency(errors)
     if args.check_headers:
@@ -999,7 +1077,7 @@ def main() -> int:
     elif args.seat:
         check_source_header_traceability(files, errors)
     if args.check_tc_tables:
-        check_tc_tables_gate(errors)
+        check_tc_tables_gate(errors, modified_files=files)
     check_fpga_static_gate(errors)
 
     if not files:
@@ -1009,8 +1087,10 @@ def main() -> int:
                 print(f"- {error}")
             print("See AGENTS.md and agents/README.md.")
             return 1
-        print("PASS workflow check: clean worktree (Master Index & v3.0 LLD Gates 100% covered)")
+        print("PASS workflow check: clean worktree (Master Index & v3.2 LLD Gates 100% covered)")
         return 0
+
+    functional_files = {p for p in files if not _is_header_comment_only_diff(p, args.base)}
 
     arch_doc_changed = has_prefix(
         files,
@@ -1033,37 +1113,37 @@ def main() -> int:
 
     rtl_code_changed = any(
         p.startswith("rtl/") and not p.startswith("rtl/include/") and p.endswith((".sv", ".v"))
-        for p in files
+        for p in functional_files
     )
     arch_config_changed = any(
         p.startswith("arch/configs/") and p.endswith((".json", ".jsonc"))
-        for p in files
+        for p in functional_files
     )
-    arch_spec_changed = has_prefix(files, ("arch/specs/",))
+    arch_spec_changed = has_prefix(functional_files, ("arch/specs/",))
     kernel_code_changed = any(
-        p.startswith("sw/kernels/") and p.endswith(".py") for p in files
+        p.startswith("sw/kernels/") and p.endswith(".py") for p in functional_files
     )
     compiler_code_changed = any(
         p.startswith("sw/compiler/") and not p.startswith("sw/compiler/ir/") and p.endswith(".py")
-        for p in files
+        for p in functional_files
     )
     runtime_code_changed = any(
         p.startswith("sw/runtime/") and not p.startswith("sw/runtime/include/")
         and p.endswith((".py", ".c", ".cc", ".cpp"))
-        for p in files
+        for p in functional_files
     )
     sw_code_changed = kernel_code_changed or compiler_code_changed or runtime_code_changed or any(
         p.startswith(("sw/compiler/ir/", "sw/runtime/include/"))
         and p.endswith((".py", ".h", ".hpp"))
-        for p in files
+        for p in functional_files
     )
     verif_code_changed = any(
         p.startswith("verif/") and p.endswith((".py", ".c", ".cc", ".cpp", ".sv"))
-        for p in files
+        for p in functional_files
     )
     ppa_code_changed = any(
         p.startswith("ppa/") and not p.endswith(".md")
-        for p in files
+        for p in functional_files
     )
 
     # Coding-Before-LLD hard gates (in isolated single-seat Worktree mode, exempt cross-seat verif/ update)

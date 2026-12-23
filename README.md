@@ -12,7 +12,7 @@
 
 ```text
 npu_arch_design/
-├── AGENTS.md                      # 仓库级 AI Agent 统一入口与七条全局铁律（v3.1）
+├── AGENTS.md                      # 仓库级 AI Agent 统一入口与七条全局工作原则（v3.5）
 ├── README.md                      # 本文件：项目总览与全仓目录导航
 ├── .agents/skills/                # 6 大仓库级全生命周期领域 Skill（唯一细则真源）
 ├── agents/                        # 18 份角色工作手册（Role Playbooks）
@@ -78,9 +78,9 @@ python3 scripts/check_workflow.py --all-llds --check-headers --check-tc-tables
 | **[全仓设计文档总索引](docs/README.md)** | **唯一文档总入口**：一站式直达全部 L1 总设、L2 总览、L3 模块详设与历史台账 |
 | [0. 项目管理活看板](docs/project_plan.md) · [工程历史台账](docs/engineering_ledger.md) | 20 席编制与合署机制、HW→SW 爆炸半径表、双阶门禁与活跃迭代；历史战报/LOC/覆盖率/复盘归档 |
 | [1. 顶层架构设计](docs/architecture_rationale_4t_20t.md) | 维度一（架构总览 + 微架构详设）与维度二（`1.1` 算法优化 / `1.2` 参数规格 / `1.3` ISA / `1.4` CA Model） |
-| [2. 芯片与硬件总设计](docs/chip_design_master.md) | 物理可实现性铁律、7 模块边界、4T Yosys PPA 与 L2/L3 详设路由表 |
+| [2. 芯片与硬件总设计](docs/chip_design_master.md) | 物理可实现性规范、7 模块边界、4T Yosys PPA 与 L2/L3 子文档索引 |
 | [ISA v1.0 完整规范](arch/specs/npu_isa_v1.md) | 64-bit 39 条正交指令逐位域编码、四层寄存器与 6-bit 分组 Shadow CSR |
-| [3. 软件与编译器总设计](docs/software_design_master.md) | `3.1 OpFamily/TacticPool` ↔ `3.2a/b/c 编译器` ↔ `3.3 8 原语 NpuHal` 总纲与契约路由 |
+| [3. 软件与编译器总设计](docs/software_design_master.md) | `3.1 OpFamily/TacticPool` ↔ `3.2a/b/c 编译器` ↔ `3.3 8 原语 NpuHal` 顶层设计与子文档导航 |
 | [4. 全栈测试与验证总设计](docs/test_design_master.md) | 三层验证金字塔、四方独立真值体系、`G3-RTL / G3-Tapeout` 门禁与全仓测试导航 |
 | [5. FPGA 仿真与上板指南](docs/fpga_bringup.md) | AMD Kria KV260 物理预算（4 GB DDR4 CMA / `1.6–6.4 GB/s` 带宽）、`PHYS_K0=2/4` 折叠与上板路由 |
 | [团队角色工作手册索引](agents/README.md) | 18 份岗位级可执行 Playbook（20 席编制 · 6 大领域 Skill） |
