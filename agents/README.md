@@ -1,6 +1,6 @@
 # Edge-AI NPU 团队角色工作手册索引（Role Playbooks）
 
-本目录沉淀本项目全仓统一编制的 **20 个物理执行席位（Iter-2B 起 `3.1` 拆为 `3.1a/3.1b` 扩至 21 席：1 名 PM + 架构 4 席 + 芯片 5 席 [`2.1a/b/c, 2.2, 2.3`] + 软件 5 席 [`3.1, 3.2a/b/c, 3.3`] + 测试 4 席 [`4.1–4.4`] + 1 名独立红队 `5.1`）** 对应的 **18 份角色工作手册（Role Playbooks）**（`2.1a/b/c` 三并行子席共用 1 份 `2.1` 手册，其余各席位 1 席对应 1 份专属手册）。全生命周期跨迭代工程规则统一收敛在 **6 大仓库级 Skill**（`.agents/skills/`：`npu-pm-governance` v1.2、`npu-design-doc` v3.0、`npu-hw-rtl-physical` v2.2、`npu-arch-ppa-model` v2.2、`npu-sw-stack` v2.2、`npu-verif-redteam-qa` v3.4），与本目录角色手册联合生效。
+本目录沉淀本项目全仓统一编制的 **20 个物理执行席位（Iter-2B 起 `3.1` 拆为 `3.1a/3.1b` 扩至 21 席：1 名 PM + 架构 4 席 + 芯片 5 席 [`2.1a/b/c, 2.2, 2.3`] + 软件 5 席 [`3.1, 3.2a/b/c, 3.3`] + 测试 4 席 [`4.1–4.4`] + 1 名独立红队 `5.1`）** 对应的 **18 份角色工作手册（Role Playbooks）**（`2.1a/b/c` 三并行子席共用 1 份 `2.1` 手册，其余各席位 1 席对应 1 份专属手册）。全生命周期跨迭代工程规则统一收敛在 **6 大仓库级 Skill**（`.agents/skills/`：`npu-pm-governance` v1.3、`npu-design-doc` v3.1、`npu-hw-rtl-physical` v2.2、`npu-arch-ppa-model` v2.2、`npu-sw-stack` v2.2、`npu-verif-redteam-qa` v3.5），与本目录角色手册联合生效。
 
 > **日常低摩擦合署执行机制**：保持全部席位编号与 `scripts/check_workflow.py --seat` 白名单 100% 不变；日常迭代中 **`1.1 + 1.2 + 1.3` 合署为“架构契约联席”**（仅在 SSOT/ISA/IR 契约变更或 `Iter Gate` 时唤醒），**`3.2b + 3.2c` 支持由同一编译器后端 Agent 贯通执行**以降低跨席位同步开销。
 
@@ -55,8 +55,8 @@
 ## 六、 全员通用协作纪律（细则统一收敛至 6 大 Skill）
 
 1. **人类可监控与可理解原则**：全项目所有开发、设计与验证活动必须处于人类工程师可监控、可审查的范围内，严禁黑盒脚本、绕路捷径或私自拆分未登记阶段。
-2. **先详设、后编码，精准匹配（唯一细则见 [`.agents/skills/npu-design-doc/SKILL.md`](../.agents/skills/npu-design-doc/SKILL.md) v3.0）**：严守 L1/L2/L3 三层定位与单一文档定义（Single-Doc-Definition）铁律，代码实现与唯一权威文档逐项一致。
-3. **各域头部总设即时归档**：每轮模块详设完成后，PM 第一时间将其链接归档进所属顶层总设路由表并纳入离线 HTML 渲染（`scripts/check_workflow.py` 强制校验）。
-4. **分级决策升级与禁止静默妥协（Agent → PM → 人类）**：拿不准的策略、架构边界或发现上游冻结契约冲突时，严禁在代码中私自妥协绕过，必须停下逐级上报拍板。
-5. **角色物理隔离与 Worktree 并行**：PM（`0.1`）仅做治理、调度与复盘，绝不代写业务代码/LLD 或自扮红队；业务团队在独立 Worktree 并行并严守目录白名单；红队（`5.1`）严格只读。
-6. **盲测验证充分度与两层独立审查**：唯一细则见 [`.agents/skills/npu-verif-redteam-qa/SKILL.md`](../.agents/skills/npu-verif-redteam-qa/SKILL.md) v3.4；分支合入前必过 `scripts/check_workflow.py --seat <seat> --base main` 与 `python3 scripts/run_all_tests.py`。
+2. **先详设、后编码，第一性原理人机双优（唯一细则见 [`.agents/skills/npu-design-doc/SKILL.md`](../.agents/skills/npu-design-doc/SKILL.md) v3.1）**：严守 L1/L2/L3 双向篇幅护栏、顶部 15 行《模块契约速查卡》、立新废旧单一现行接口、`❌/✅` 反直觉防呆条与单一文档定义（Single-Doc-Definition）铁律。
+3. **各域头部总设即时归档**：每轮模块详设完成后，PM 第一时间将其链接归档进所属顶层总设路由表并纳入离线 HTML 渲染（`scripts/check_workflow.py` 强制校验 `#anchor` 锚点有效性）。
+4. **分级决策升级、禁止静默妥协与挑战坏规则吹哨权（`[RULE-FRICTION]`）**：拿不准的策略、架构边界或发现上游冻结契约冲突时，严禁在代码中私自妥协绕过，必须停下逐级上报；发现某条规则迫使机械凑表或损害第一性原理时，严禁迎合注水，以 `[RULE-FRICTION]` 上报 PM 纠偏。
+5. **角色物理隔离、Worktree 并行与样板试毒（Canary Pilot）**：PM（`0.1`）仅做治理、调度与复盘，绝不代写业务代码/LLD 或自扮红队；业务团队在独立 Worktree 并行并严守目录白名单；红队（`5.1`）严格只读；大改全局规则须先跑 1–4 篇样板过盲读门禁再全仓铺开。
+6. **盲测验证充分度与两层独立审查（含 Step 0 零源码盲读）**：唯一细则见 [`.agents/skills/npu-verif-redteam-qa/SKILL.md`](../.agents/skills/npu-verif-redteam-qa/SKILL.md) v3.5；分支合入前必过 `scripts/check_workflow.py --seat <seat> --base main` 与 `python3 scripts/run_all_tests.py`。

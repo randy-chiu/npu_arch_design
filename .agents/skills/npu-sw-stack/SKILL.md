@@ -59,5 +59,5 @@ description: >-
 
 ## 三、工作方式与完结校验（Workflow & Done Gate）
 
-1. **先详设、后编码、文件头溯源与严禁静默妥协**：任何算子/Pass/Runtime 编码前必先更新所属 LLD 独立专节（遵循 `npu-design-doc` v3.0，含 6 要素张量切分几何 SVG）；**每个非空源码文件（`.py/.c/.h/.cpp/.hpp`，空 `__init__.py` 除外）前 35 行必须显式标注溯源头注释**（`# Design-Doc: sw/...` / `// Design-Doc: sw/...`、`Sections: §...`、可选 `Contracts: ...`）；若发现上游冻结契约与本模块冲突，严禁在代码中私自妥协绕过，必须停下上报 PM 触发契约修订。
+1. **先详设、后编码、文件头溯源与严禁静默妥协**：任何算子/Pass/Runtime 编码前必先更新所属 LLD 独立专节（遵循 `npu-design-doc` v3.1，含 6 要素张量切分几何 SVG，正文主干立新废旧零双轨混写）；**每个非空源码文件（`.py/.c/.h/.cpp/.hpp`，空 `__init__.py` 除外）前 35 行必须显式标注溯源头注释**（`# Design-Doc: sw/...` / `// Design-Doc: sw/...`、`Sections: §...`、可选 `Contracts: ...`）；若发现上游冻结契约与本模块冲突，严禁在代码中私自妥协绕过，必须停下上报 PM 触发契约修订。
 2. **完结自测与校验**：本目录单测全绿 + 新微核过 `scripts/eval_kernel.py` + 同步更新详设并跑通 `scripts/render_docs_html.py` 与 `scripts/check_workflow.py --seat <seat> --base main`，合入前通过第一层“文档 ↔ 代码”一致性审查。

@@ -12,7 +12,7 @@
 
 ```text
 npu_arch_design/
-├── AGENTS.md                      # 仓库级 AI Agent 统一入口与七条全局铁律（v3.0）
+├── AGENTS.md                      # 仓库级 AI Agent 统一入口与七条全局铁律（v3.1）
 ├── README.md                      # 本文件：项目总览与全仓目录导航
 ├── .agents/skills/                # 6 大仓库级全生命周期领域 Skill（唯一细则真源）
 ├── agents/                        # 18 份角色工作手册（Role Playbooks）

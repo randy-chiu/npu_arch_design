@@ -5,7 +5,7 @@
 Status: **Stage 1 Architecture Master / 顶层架构与微架构唯一冻结真源**
 Master Navigation: [0. 项目管理](project_plan.md) · **1. 架构设计（本页）** · [2. 芯片设计](chip_design_master.md) · [3. 软件与编译器设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
-> **上下游职责边界**：本文档作为全栈架构总入口，按人类认知链路自顶向下推演并冻结三项权威产出——**① 顶层与 4 大核内子系统微架构图**、**② 4T/20T/KV260 芯片架构规格总表（表 5-1）**、**③ 64-bit `ISA v1.0`（39 条指令）与软硬契约**——直接作为 [2. 芯片设计](chip_design_master.md) 与 [3. 软件与编译器设计](software_design_master.md) 的唯一锁定输入。全站专业术语在 HTML 中均支持悬停释义与点击跳转至 [附录：术语表](glossary.md)。
+> **上下游职责边界**：本文档作为全栈架构总入口，按人类认知链路自顶向下推演并冻结三项权威产出——**① 顶层与 4 大核内子系统微架构图**、**② 4T/20T/KV260 芯片架构规格总表（表 3-1）**、**③ 64-bit `ISA v1.0`（39 条指令）与软硬契约**——直接作为 [2. 芯片设计](chip_design_master.md) 与 [3. 软件与编译器设计](software_design_master.md) 的唯一锁定输入。全站专业术语在 HTML 中均支持悬停释义与点击跳转至 [附录：术语表](glossary.md)。
 
 ---
 
@@ -28,7 +28,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · **1. 架构设计（本
 | **LLM 规模上限** | **≤ 3B**（Qwen2.5-3B / Llama-3.2-3B） | **≤ 10B**（7B–10B 多模态/端侧大模型） | Prefill/ViT 拼算力（TTFT），Decode 拼 DDR 带宽（TPOT） |
 | **W4A8 权重体积** | `~1.5–1.7 GB`（含 Group Scale） | `~5.2–5.5 GB`（含 Group Scale） | **必须原生支持 48-bit 物理寻址**，消除 4 GB 墙 |
 | **配套 DDR 有效带宽** | 64-bit LPDDR4X/5（峰值 34–44 GB/s，基准有效 **32 GB/s**） | 128-bit LPDDR5X-8000（峰值 128 GB/s，基准有效 **100 GB/s**） | 10B Decode 算力需求 `<0.5 TOPS` 却极度吃带宽 |
-| **预期端到端系统性能** | YOLOv8s ~70fps；3B Prefill(512t) ~1.5s；Decode ~15–20 tok/s | 10B Prefill(512t) ~1.0s；Decode ~15–19 tok/s | 含 Host 调度与前后处理保守口径；纯 NPU 口径见表 5-4 |
+| **预期端到端系统性能** | YOLOv8s ~70fps；3B Prefill(512t) ~1.5s；Decode ~15–20 tok/s | 10B Prefill(512t) ~1.0s；Decode ~15–19 tok/s | 含 Host 调度与前后处理保守口径；纯 NPU 口径见表 4-1 |
 
 **全目标先行与分阶段实施范围**：本架构一次性定义面向 `Gen-1 4T → Gen-2 20T` 的全代际规格、48-bit 寻址、全混合精度（INT4/INT8/FP16/BF16）与 39 条 `ISA v1.0`。工程落地严格分四阶段收敛：**`Iter-1`**（P1 整数闭环 + 2-Layer MLP 全栈打通 + KV260 `PHYS_K0=2` 冒烟）→ **`Iter-2A`**（底座全流水化 + 视觉 Conv2D/YOLOv8s）→ **`Iter-2B`**（W4A8 + FP16/BF16 + SFU + Qwen2.5-3B + 4T ASIC PPA 终审）→ **`Iter-3A/3B`**（KV260 `PHYS_K0=4` 终验 + 20T 四核集群 + Shared L2/NoC）。
 
@@ -77,19 +77,19 @@ Master Navigation: [0. 项目管理](project_plan.md) · **1. 架构设计（本
   - **[微架构详设：控制、存储与计算引擎](microarchitecture_core_detail.md)**：逐子系统展开 `Global CSU / Core Frontend`、统一 `L1 / TMA / 4T→20T 集群`，以及 `MXU / 双体 ACC / PPU / Vector-SFU` 的内部微架构图与带宽/容量推导。
 - **维度二 · 专项规范与性能建模**（对应左侧 `1.1 ~ 1.4`）：
 
-- **`1.1 算法负载与架构优化 (OPT)`**（承接第 1、6 章）：汇总端侧视觉 CNN 与 LLM Prefill/Decode 的算法瓶颈如何反向驱动 `OPT-01 ~ OPT-08` 跨迭代硬件/软件优化提案（如 `PPU→VEC` 旁路、KV-Cache 追加、MXFP8/DWConv 评估）及量化裁决结论。
-- **`1.2 芯片参数化规格与队列推导`**（承接第 3、4、5.1 节）：给出本总览第 3–4 章所有容量与深度结论背后的完整数学推导，包括基于 Little's Law 的 AXI Outstanding 与 FIFO 深度公式、`L1 / IBUF / ACC` 字节核算，以及 `4T / 20T / KV260` 统一参数化映射表。
-- **`1.3 64-bit ISA v1.0 完整规范`**（承接第 5.2 节）：将本总览 5.2 节的 39 条指令家族总览展开为软硬唯一契约，定义每条指令的逐 bit 编码、保留零位掩码、四层寄存器模型与 48-bit Shadow CSR 精确语义。
-- **`1.4 周期精确性能模型 (CA Model)` 及 `Iter-1 RTL 校准实测报告`**（承接第 5.4 节）：将本总览 5.4 节的 Roofline 理论分析落到可执行的周期精确仿真器（含 `ca_model.cli` 剖析指南与 `D_pipe=3` 闭式方程），并记录每轮 `CA vs. RTL` 误差标定与性能缺口拆解。
+- **`1.1 算法负载与架构优化 (OPT)`**（承接第 1、5 章）：汇总端侧视觉 CNN 与 LLM Prefill/Decode 的算法瓶颈如何反向驱动 `OPT-01 ~ OPT-08` 跨迭代硬件/软件优化提案（如 `PPU→VEC` 旁路、KV-Cache 追加、MXFP8/DWConv 评估）及量化裁决结论。
+- **`1.2 芯片参数化规格与队列推导`**（承接第 3.1、4.1–4.2 节）：给出本总览第 3–4 章所有容量与深度结论背后的完整数学推导，包括基于 Little's Law 的 AXI Outstanding 与 FIFO 深度公式、`L1 / IBUF / ACC` 字节核算，以及 `4T / 20T / KV260` 统一参数化映射表。
+- **`1.3 64-bit ISA v1.0 完整规范`**（承接第 3.2 节）：将本总览 3.2 节的 39 条指令家族总览展开为软硬唯一契约，定义每条指令的逐 bit 编码、保留零位掩码、四层寄存器模型与 48-bit Shadow CSR 精确语义。
+- **`1.4 周期精确性能模型 (CA Model)` 及 `Iter-1 RTL 校准实测报告`**（承接第 4.1、4.3 节）：将本总览 4.1 节的 Roofline 理论分析落到可执行的周期精确仿真器（含 `ca_model.cli` 剖析指南与 `D_pipe=3` 闭式方程），并记录每轮 `CA vs. RTL` 误差标定与性能缺口拆解。
 
 **表 1-3：`1. 架构设计` 总览（父文档）与下属专项子文档（`1.1 ~ 1.4`）对应关系总表**
 
 | 左侧目录编号与子文档 | 承接本总览章节 | 子文档核心展开内容 | 典型查阅场景 |
 | :--- | :---: | :--- | :--- |
-| **[1.1 算法负载与架构优化 (OPT)](algo_to_arch_optimization.md)** | 第一章 / 第六章 | `OPT-01 ~ OPT-08` 算法瓶颈反推优化提案与 PPA 量化裁决账本 | 查某项视觉/LLM 痛点为何演进为特定软硬件优化单 |
-| **[1.2 芯片参数化规格与队列推导](chip_parameterized_spec.md)** | 第三章 / 第四章 / 第 5.1 节 | Little's Law 队列深度、片上缓冲容量方程与 `4T/20T/KV260` 参数化表 | 核验 `L1 / IBUF / ACC / FIFO` 与跨代参数化推导公式 |
-| **[1.3 64-bit ISA v1.0 完整规范](../arch/specs/npu_isa_v1.md)** | 第五章（5.2 节） | 39 条正交指令逐 bit 编码、四层寄存器与 Shadow CSR 完整定义 | 编写或审查 RTL 译码器、编译器编码器与反汇编器 |
-| **[1.4 周期精确性能模型 (CA Model)](../verif/ca_model/p1_ca_model_lld.md)**<br>└ *[Iter-1 RTL 校准实测报告](../verif/ca_model/iter1_ca_calibration_report.md)* | 第五章（5.4 节） | 周期精确性能建模详设、CLI 剖析指南与 `CA vs. RTL` 实测校准报告 | 做算子/整网周期预估、MFU 剖析或查 Iter-1 标定误差 |
+| **[1.1 算法负载与架构优化 (OPT)](algo_to_arch_optimization.md)** | 第一章 / 第五章 | `OPT-01 ~ OPT-08` 算法瓶颈反推优化提案与 PPA 量化裁决账本 | 查某项视觉/LLM 痛点为何演进为特定软硬件优化单 |
+| **[1.2 芯片参数化规格与队列推导](chip_parameterized_spec.md)** | 第 3.1 节 / 第 4.1–4.2 节 | Little's Law 队列深度、片上缓冲容量方程与 `4T/20T/KV260` 参数化表 | 核验 `L1 / IBUF / ACC / FIFO` 与跨代参数化推导公式 |
+| **[1.3 64-bit ISA v1.0 完整规范](../arch/specs/npu_isa_v1.md)** | 第三章（3.2 节） | 39 条正交指令逐 bit 编码、四层寄存器与 Shadow CSR 完整定义 | 编写或审查 RTL 译码器、编译器编码器与反汇编器 |
+| **[1.4 周期精确性能模型 (CA Model)](../verif/ca_model/p1_ca_model_lld.md)**<br>└ *[Iter-1 RTL 校准实测报告](../verif/ca_model/iter1_ca_calibration_report.md)* | 第四章（4.1 / 4.3 节） | 周期精确性能建模详设、CLI 剖析指南与 `CA vs. RTL` 实测校准报告 | 做算子/整网周期预估、MFU 剖析或查 Iter-1 标定误差 |
 
 ---
 
@@ -100,7 +100,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · **1. 架构设计（本
 
 ### 3.1 芯片架构规格总表
 
-**表 5-1：Edge-AI NPU 芯片架构规格输出总表（芯片团队 `2.1 ~ 2.3` 唯一锁定输入）**
+**表 3-1：Edge-AI NPU 芯片架构规格输出总表（芯片团队 `2.1 ~ 2.3` 唯一锁定输入）**
 
 | 规格域 | 核心参数项 | Gen-1（4T 单核 ASIC） | Gen-2（20T 四核 ASIC） | KV260 FPGA 折叠验证态 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -121,7 +121,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · **1. 架构设计（本
 
 全部 Opcode、CSR 与 SKU 参数唯一维护于 `arch/configs/npu_isa_v1.jsonc` 与 `arch/configs/npu_sku_params.jsonc`，由 `gen_ssot_headers.py` 自动派生 `.svh/.h/.py`（零手写魔数），完整逐位域编码见 [npu_isa_v1.md](../arch/specs/npu_isa_v1.md)。
 
-**表 5-2：64-bit `ISA v1.0` 39 条正交指令家族总览**
+**表 3-2：64-bit `ISA v1.0` 39 条正交指令家族总览**
 
 | `CLASS` | 指令家族与数量 | 分阶段演进（P1 / P2 / P3） | 核心职责 |
 | :---: | :--- | :---: | :--- |
@@ -138,11 +138,11 @@ Master Navigation: [0. 项目管理](project_plan.md) · **1. 架构设计（本
 
 硬件刻意砍掉了核内 SU、硬件 Cache 与全乱序计分板，本质是将“运行时动态猜”转移为“编译期静态算明白”。软件架构（详设见 [3. 软件与编译器设计](software_design_master.md) 及 [编译器总体详设](../sw/compiler/docs/3.2_compiler_overview_lld.md)）严格采用 **3 层正交 IR（`GraphIR → ScheduleIR → MachineIR`）× 6 大顺序 Pass + 用户态三后端 `NpuHal`**（`PVBackend` / `SimBackend` / `LinuxUioBackend`，同一份 Runtime 在 Mac 仿真与 KV260 实板 100% 零修改通跑；Stage 1/2 坚持纯 Python + 确定性 Roofline 代价模型，不上重型 C++ MLIR/TVM 黑盒盲搜）：
 
-![图 5-1：Edge-AI NPU 全栈软件架构图（NPU 侧离线编译栈 + Host CPU 侧运行时调度栈）](assets/npu_software_stack_arch.svg)
+![图 3-1：Edge-AI NPU 全栈软件架构图（NPU 侧离线编译栈 + Host CPU 侧运行时调度栈）](assets/npu_software_stack_arch.svg)
 
-**图 5-1：Edge-AI NPU 全栈软件架构图（NPU 侧离线编译栈 + Host CPU 侧运行时调度栈）**
+**图 3-1：Edge-AI NPU 全栈软件架构图（NPU 侧离线编译栈 + Host CPU 侧运行时调度栈）**
 
-**表 5-3：编译器 6 大 Pass 全链路职责与硬件痛点承接关系**
+**表 3-3：编译器 6 大 Pass 全链路职责与硬件痛点承接关系**
 
 | Pass | 名称与归属席位 | 输入 → 输出 | 核心职责 | 承接的硬件微架构减法 |
 | :---: | :--- | :--- | :--- | :--- |
@@ -175,11 +175,11 @@ $$P_{\text{eff}} = \min\Big(P_{\text{peak}} \times \eta_{\mu\text{arch}},\;\; I_
    - **LLM Decode（`M=1`, W4A8）**：单 token 生成时每个 W4 权重（`0.5 B`）仅做 `2 Ops`（纯权重上限 `4 Ops/B`），计入 KV-Cache 读写与分组 Scale 后 $I_{\text{off-chip}} \approx 3.5\text{–}3.8\text{ Ops/B}$，远低于拐点，算力直接等于 $I \times B_{\text{eff}}$（4T：$3.7 \times 32 \approx 0.12\text{ TOPS}$；20T：$3.7 \times 100 \approx 0.37\text{ TOPS}$）。
    - **DW-CNN（MobileNetV2）**：$I \approx 30\text{–}60\text{ Ops/B}$，因 DWConv 当前由 `16-Lane Vector` 而非 `2,048 MAC` 的 MXU 执行，受阿姆达尔定律约束，落点明显低于带宽斜线（MFU `12%–20%`）。
 
-![图 5-2：Gen-1（4T）与 Gen-2（20T）屋顶模型及典型端侧负载有效算力落点](assets/npu_roofline_4t_20t.svg)
+![图 4-1：Gen-1（4T）与 Gen-2（20T）屋顶模型及典型端侧负载有效算力落点](assets/npu_roofline_4t_20t.svg)
 
-**图 5-2：Gen-1（4T）与 Gen-2（20T）屋顶模型及典型端侧负载有效算力落点**
+**图 4-1：Gen-1（4T）与 Gen-2（20T）屋顶模型及典型端侧负载有效算力落点**
 
-**表 5-4：典型端侧网络算法在 4T（32 GB/s 有效）与 20T（100 GB/s 有效）上的纯 NPU 有效算力与 MFU 评估**
+**表 4-1：典型端侧网络算法在 4T（32 GB/s 有效）与 20T（100 GB/s 有效）上的纯 NPU 有效算力与 MFU 评估**
 
 | 典型网络 / 阶段 | 片外算术强度（4T 无 L2 vs 20T 含 L2） | 瓶颈属性 | Gen-1（4T）纯 NPU 有效算力 | Gen-2（20T）纯 NPU 有效算力 | 决定实测体验的硬件杠杆 |
 | :--- | :---: | :--- | :---: | :---: | :--- |
@@ -190,7 +190,7 @@ $$P_{\text{eff}} = \min\Big(P_{\text{peak}} \times \eta_{\mu\text{arch}},\;\; I_
 
 - **Roofline 决策反转边界（Flip Condition）**：若 Gen-1 因极低 BOM 被迫退回 **32-bit LPDDR4X（有效带宽仅 `~13–15 GB/s`，拐点右移至 `~280 Ops/B`）**，W4 稠密权重无损压缩率仅 `1.05×–1.15×` 无法弥补 `2×` 带宽缺口，应直接下调至 2T SKU 或转向 1.5B/2B 模型。
 
-> 门数口径为标准 2-input NAND 等效门（纯组合/时序逻辑，不含 SRAM 宏单元；按 12nm/28nm 标准单元库估算），作为芯片团队 Yosys 综合的硬天花板（与 [芯片总设计表 5-1](chip_design_master.md#52-4t-yosys-ppa-与逻辑深度实测) 100% 一致）：
+> 门数口径为标准 2-input NAND 等效门（纯组合/时序逻辑，不含 SRAM 宏单元；按 12nm/28nm 标准单元库估算），作为芯片团队 Yosys 综合的硬天花板（与 [芯片总设计表 3-2](chip_design_master.md#3-gen-1-架构目标-vs-iter-1-实现偏差与-4t-ppa-摘要) 100% 一致）：
 
 ### 4.2 模块级 kGE 与 SRAM 预算
 
@@ -229,28 +229,28 @@ $$P_{\text{eff}} = \min\Big(P_{\text{peak}} \times \eta_{\mu\text{arch}},\;\; I_
 
 ### 5.2 硬件变更软件影响速查
 
-**表 6-1：架构级硬件变更对全栈软件与验证的爆炸半径等级速查**
+**表 5-1：架构级硬件变更对全栈软件与验证的爆炸半径等级速查**
 
 | 爆炸半径等级 | 典型架构 / 微架构变更 | 软件与验证受影响范围 | 门禁要求 |
-| :---: | :--- | :--- | :--- |
+| :--- | :--- | :--- | :--- |
 | **`L0`（纯 SSOT 零代码改动）** | `PHYS_K0=2/4/8` 折叠、AXI 位宽 `256b/128b`、内部不改语义的缓冲扩缩 | **0 行编译器/Runtime/Kernel 代码改动**，`.npub` 二进制 100% 通用 | 同步更新 `npu_sku_params.jsonc` + `1.4 CA` |
 | **`L1`（局部代价模型 / 单算子）** | 引擎流水深变化（如 `mac_pe D_pipe=3`）、`PPU/TMA` 拍数提升、L1 容量切换 `256→512 KB` | `1.4 CA` + `3.2b cost_model` + `4.1 DV` 周期基线同步；指令编码不变 | 四方联动同步（`2.1 → 1.4 → 3.2b → 4.1`） |
 | **`L2`（跨全栈高爆炸半径）** | 新增/修改 ISA Opcode、改变 `PPU` 融合语义、改变 `dtype[3:0]` 数值微规范或 `.npub` ABI | `arch/configs/` + `2.1 RTL` + `3.1/3.2/3.3` + `4.1–4.4` 全栈联动 | 必须走 `G1.5 ECO` 正式评审与三轴版本校验 |
 
 ### 5.3 团队职责与演进雷达
 
-**表 6-2：架构团队 4 个专职席位权责归属与持续演进雷达入口**
+**表 5-2：架构团队 4 个专职席位权责归属与持续演进雷达入口**
 
 | 席位 | 核心职责与唯一签核权 | 专项详设与持续追踪雷达 |
 | :--- | :--- | :--- |
 | **`1.1 AI 算法分析师`** | 目标负载画像、量化精度红线（视觉 `<1.0%`、W4A8 PPL `<0.3`）、前沿模型（MoE/VLM/语音/MXFP8）瓶颈预研 | [algo_to_arch_optimization.md](algo_to_arch_optimization.md)（`ALGO-01..04`） |
-| **`1.2 芯片微架构 & ISA 架构师`** | 顶层与 4 子系统微架构、表 5-1 规格总表、39 条 `ISA v1.0` 与 `arch/configs/` 硬件 `SSOT` 唯一签核；友商芯片竞分 | [npu_isa_v1.md](../arch/specs/npu_isa_v1.md)（`COMP-HW-01..03`） |
+| **`1.2 芯片微架构 & ISA 架构师`** | 顶层与 4 子系统微架构、表 3-1 规格总表、39 条 `ISA v1.0` 与 `arch/configs/` 硬件 `SSOT` 唯一签核；友商芯片竞分 | [npu_isa_v1.md](../arch/specs/npu_isa_v1.md)（`COMP-HW-01..03`） |
 | **`1.3 软件与编译器架构师`** | `.npub` / `GraphIR` / `ScheduleIR` / `TileSpec` / `NpuHal` / Runtime C API 唯一签核；编译与驱动生态竞分 | [3. 软件与编译器设计](software_design_master.md)（`COMP-SW-01..03`） |
 | **`1.4 PPA 量化守护者`** | Roofline、模块级 `2,535 kGE / 301 KB` 预算、周期精确 **`CA Model`**（`<15%` 门禁）与跨迭代 PPA 闭环 | [CA Model LLD](../verif/ca_model/p1_ca_model_lld.md) · [Iter-1 校准报告](../verif/ca_model/iter1_ca_calibration_report.md) |
 
 ### 5.4 行业参考原始资料
 
-**表 6-3：厂商官方硬件文档、总线协议与学术参考原始来源**
+**表 5-3：厂商官方硬件文档、总线协议与学术参考原始来源**
 
 | 竞品 / 领域 | 对应核验内容 | 官方 / 学术原始资料来源 |
 | :--- | :--- | :--- |

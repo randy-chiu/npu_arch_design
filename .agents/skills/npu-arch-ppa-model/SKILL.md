@@ -27,7 +27,7 @@ description: >-
 ### 2. HW→SW 影响范围量化治理与四方联动
 - **影响范围必附评审**：任何基于 PPA 发起的微架构优化或 `G1.5 ECO` 提案，必须先对照 `docs/project_plan.md` **表 2-2（HW→SW Blast Radius Matrix）** 标明耦合等级——**`L0`（纯 SSOT 参数，0 行软件代码改动）** / **`L1`（共享原语参数或单算子 Tactic 表）** / **`L2`（ISA/PPU 融合/契约跨全栈高影响范围）**——并核算全栈改造成本后方可评审。
 - **流水拍数四方联动**：凡硬件引擎流水深或排空拍数变动，按 `project_plan.md` 表 2-1 强制同步 **`2.1 RTL` → `1.4 CA & hw_cost_primitives.py` → `3.1/3.2b 标定缓存失效` → `4.1 DV & 4.3 QA`**。
-- **双轨不插队**：友商竞分集中收敛在 L1 `docs/architecture_rationale_4t_20t.md`（遵循 `npu-design-doc` v3.0），架构雷达提案须溯源一手资料并给 kGE/SRAM/验证成本净核算，仅在 `Iter Gate` 评审入 `G1.5 / Gen-2 / Gen-3`，严禁迭代中途插队。
+- **双轨不插队**：系统级友商竞分集中收敛在 L1 `docs/architecture_rationale_4t_20t.md`（遵循 `npu-design-doc` v3.1），架构雷达提案须溯源一手资料并给 kGE/SRAM/验证成本净核算，仅在 `Iter Gate` 评审入 `G1.5 / Gen-2 / Gen-3`，严禁迭代中途插队。
 
 ### 3. 四大终局负载与 Gen-2 系统架构契约
 - **全谱负载定量核算**：持续追踪 ① 视觉 CNN（YOLOv8s 真实 mAP）；② ViT/多模态（MHA/LN/GELU）；③ 端侧 LLM（Qwen2.5-3B/10B Prefill TTFT + Decode TPOT `512→8K` KV 带宽漂移）；④ Gen-2 集群（TP4 权重广播 + DP4 多并发）。
@@ -45,5 +45,5 @@ description: >-
 
 ## 三、工作方式与完结校验（Workflow & Done Gate）
 
-1. **前置会签**：每轮 Stage 1 详设评审由架构契约联席（`1.1–1.3`）与 `1.4` 前置把关（含 `1.4` 对着白盒 Pipeline 图签核拍数与面积预算），遵循 `npu-design-doc` v3.0 保留双维度架构目录树与双向互指。
+1. **前置会签**：每轮 Stage 1 详设评审由架构契约联席（`1.1–1.3`）与 `1.4` 前置把关（含 `1.4` 对着白盒 Pipeline 图签核拍数与面积预算），遵循 `npu-design-doc` v3.1 保留双维度架构目录树与双向互指。
 2. **迭代收口**：每轮同步回填 `docs/architecture_rationale_4t_20t.md`、`docs/chip_design_master.md` 与 `docs/engineering_ledger.md` PPA 实测台账，并运行 `ca_model` 全量校准测试与 `scripts/check_workflow.py --seat <1.x> --base main`。

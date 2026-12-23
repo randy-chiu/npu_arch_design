@@ -1226,12 +1226,24 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
         return src_posix, "", ""
 
     master_posix, dom_title, docs_list = matched
-    has_groups = any(p in DOC_GROUP_HEADERS for p in docs_list)
+    has_groups = any(p in DOC_GROUP_HEADERS for p in docs_list) or (
+        master_posix == "docs/test_design_master.md" and "verif/ca_model/p1_ca_model_lld.md" in docs_list
+    )
     side_lis = []
     pills = []
+    emitted_ref_group = False
     for p in docs_list:
         if p in DOC_GROUP_HEADERS:
             side_lis.append(f'<li class="dom-group">{html.escape(DOC_GROUP_HEADERS[p])}</li>')
+            if p == "verif/pv_model/p1_pv_model_lld.md":
+                emitted_ref_group = True
+        elif (
+            master_posix == "docs/test_design_master.md"
+            and p == "verif/ca_model/p1_ca_model_lld.md"
+            and not emitted_ref_group
+        ):
+            side_lis.append(f'<li class="dom-group">{html.escape("核心参考模型与验证底座 (PV / CA)")}</li>')
+            emitted_ref_group = True
         href = prefix + p[:-3] + ".html"
         label = html.escape(DOMAIN_LABEL_OVERRIDES.get((master_posix, p), _friendly_label(p)))
         is_cur = p == src_posix

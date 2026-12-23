@@ -50,7 +50,7 @@ description: >-
 
 ## 三、工作方式与双阶 G3 完结校验（Workflow & Done Gate）
 
-1. **先详设、后编码、必联动与文件头溯源**：改 RTL 前先更新归属模块白盒 LLD（遵循 `npu-design-doc` v3.0）；**每个 `.sv/.v` 文件前 35 行必须显式标注溯源头注释**（`// Design-Doc: rtl/docs/...`、`// Sections: §...`、可选 `// Contracts: arch/configs/...`），确保与所引章节的端口、流水拍数、存储/带宽参数及异常处理 100% 一致；凡改动引擎流水拍数、仲裁优先级、DMA 突发或 SRAM 冲突规则，必须按 `npu-arch-ppa-model` v2.2 同步触发 `hw_cost_primitives.py`、`CA Model` 校准回归与表 2-2 影响范围评审。
+1. **先详设、后编码、必联动与文件头溯源**：改 RTL 前先更新归属模块白盒 LLD（遵循 `npu-design-doc` v3.1）；**每个 `.sv/.v` 文件前 35 行必须显式标注溯源头注释**（`// Design-Doc: rtl/docs/...`、`// Sections: §...`、可选 `// Contracts: arch/configs/...`），确保与所引章节的端口、流水拍数、存储/带宽参数及异常处理 100% 一致；凡改动引擎流水拍数、仲裁优先级、DMA 突发或 SRAM 冲突规则，必须按 `npu-arch-ppa-model` v2.2 同步触发 `hw_cost_primitives.py`、`CA Model` 校准回归与表 2-2 影响范围评审。
 2. **本地离线校验（每次改 `rtl/` 必跑）**：
    ```bash
    python3 scripts/audit_rtl_depth.py --top all --phys-k0 2   # 含 npu_top、ltp 红线、0 Latch、0 Replacing memory（CI 加 --strict）

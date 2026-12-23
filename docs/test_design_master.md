@@ -13,7 +13,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 端侧 NPU 全栈验证绝不仅仅是“给芯片、算子、编译器、驱动各配一份黑盒测试”，从第一性原理出发，要让软硬件在流片/上板前无盲区闭环，测试域必须清晰划分为**四大正交板块**，与左侧文档树 1-to-1 对应：
 
 1. **板块一 · 核心参考模型与共享验证底座（裁判与标尺）**：
-   - **功能黄金模型（`PV Model`）**：独立于 RTL 按 `ISA v1.0` 建模，裁决“电路与指令流算得对不对”（独立成册：[p1_pv_model_lld.md](../verif/pv_model/p1_pv_model_lld.md)）；
+   - **功能黄金模型（`PV Model`）**：独立于 RTL 按 `ISA v1.0` 建模，裁决“电路与指令流算得对不对”（当前权威章节：[4.1 详设 §2](../verif/docs/4.1_hw_dv_lld.md#2-bit-exact-pv-model-与帧协议)，`WAVE-2B` 独立成册为 `verif/pv_model/p1_pv_model_lld.md`）；
    - **周期精确性能模型（`CA Model` + `Roofline`）**：独立模拟 5 管道/L1/AXI 拍数并与 Verilator PMU 校准，裁决“跑得快不快、距物理极限差多远”（独立成册：[p1_ca_model_lld.md](../verif/ca_model/p1_ca_model_lld.md) · [Iter-1 校准报告](../verif/ca_model/iter1_ca_calibration_report.md)）；
    - **共享验证底座**：C++17 `npu_sim_bridge`、内联 8 规则 `Axi4ProtocolChecker`、独立 `FP64 / Fraction` 数学真值引擎、单命令算子评测 Harness（`scripts/eval_kernel.py`）、唯一一键全仓回归（`scripts/run_all_tests.py`）及 RTL/SW 覆盖率采集器。
 2. **板块二 · 分层独立盲测 QA（`4.1 ~ 4.4`，按被测边界逐层夹击）**：
@@ -30,7 +30,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 | 所属分组 | 文档入口（唯一权威详设） | 责任席位 | 源码目录 | 核心承载内容 |
 | :---: | :--- | :---: | :--- | :--- |
-| **核心参考模型** | **[4.0a 功能黄金模型详设 (PV Model)](../verif/pv_model/p1_pv_model_lld.md)** | `4.1` | `verif/pv_model/` | 独立 5 管道异步按值快照 ISA 位精确模拟器、`pv_worker.py` 零拷贝 IPC 帧协议与 `TC-PV-01..08` |
+| **核心参考模型** | **[4.0a 功能黄金模型详设 (PV Model)](../verif/docs/4.1_hw_dv_lld.md#2-bit-exact-pv-model-与帧协议)** | `4.1` | `verif/pv_model/` | 独立 5 管道异步按值快照 ISA 位精确模拟器、`pv_worker.py` 零拷贝 IPC 帧协议与 `TC-PV-01..08`（`WAVE-2B` 独立成册） |
 | **核心参考模型** | **[4.0b 周期精确性能模型详设 (CA Model) ↗](../verif/ca_model/p1_ca_model_lld.md)**<br>└ [Iter-1 RTL 校准实测报告 ↗](../verif/ca_model/iter1_ca_calibration_report.md) | `1.4` *(架构协同)* | `verif/ca_model/` | 独立 5 管道/L1/AXI 周期模型、4T/20T Roofline 标尺、`TC-CA-UT-01..17` 与 24 点 PMU 校准报告 |
 | **分层独立盲测** | **[4.1 芯片硬件验证详设 (HW DV)](../verif/docs/4.1_hw_dv_lld.md)** | `4.1` | `verif/{ut,core_isg}/` | 7 模块 + `npu_kv260_top` L1 UT（5 网表 + X-prop + 互质 CDC）、L2 四模板 ISG + `Axi4ProtocolChecker` 与覆盖率计分卡 |
 | **分层独立盲测** | **[4.2 算子独立测试详设 (Kernel QA)](../verif/docs/4.2_kernel_qa_lld.md)** | `4.2` | `verif/kernel_qa/` | 奇偶尾块 + 64B `0xDE` 哨兵、`FP64/Fraction` vs `PV` vs `RTL(K0=8/2)` 56 次 0-ULP 对拍与 `eval_kernel.py` |
@@ -59,7 +59,7 @@ flowchart LR
 
 **表 2-1：`PV Model` 与 `CA Model` 定位、仿真机理与证伪基准对照表**
 
-| 对比维度 | `PV Model`（[4.0a 独立详设](../verif/pv_model/p1_pv_model_lld.md) · `4.1`） | `CA Model`（[4.0b 独立详设](../verif/ca_model/p1_ca_model_lld.md) · `1.4`） |
+| 对比维度 | `PV Model`（[4.0a 黄金模型详设](../verif/docs/4.1_hw_dv_lld.md#2-bit-exact-pv-model-与帧协议) · `4.1`） | `CA Model`（[4.0b 独立详设](../verif/ca_model/p1_ca_model_lld.md) · `1.4`） |
 | :--- | :--- | :--- |
 | **仿真机理** | 严格按 `ISA v1.0` 逐条执行 64-bit 指令、Shadow CSR 快照、L1/ACC/DDR 字节算术、RNE/RTZ 舍入与 6 类异常；**不建模周期** | 解码同一份 `.npub`，仿真 5 管道并发、16-Bank L1 仲裁冲突、AXI4 4KB 拆包与 3 级 `mac_pe (D_pipe=3)` 拍数；**不计算张量数值** |
 | **证伪基准** | **向上**对拍不碰 ISA 的独立 `FP64 / Fraction` 数学真值；**向下**对拍真实 Verilator RTL（`K0=8/2`）与 KV260 实板 `0-ULP` | **向下**对拍真实 Verilator RTL 硬件 PMU（`CSU_PERF_CYCLE / PIPE_BUSY[0..4]`），校准门槛单用例 `≤10%` / 均值 `≤5%`（Iter-1 均值 `3.08%`） |
@@ -74,7 +74,7 @@ flowchart LR
 
 | 测试板块 | 模块 / 责任席位 | 测试源码目录 | 唯一权威 `TC-ID` 明细表直达 |
 | :--- | :--- | :--- | :--- |
-| **核心参考模型** | `4.1` Bit-Exact `PV Model` | `verif/pv_model/` | [4.0a PV Model 详设 · 表 4-1 (`TC-PV-01..08`)](../verif/pv_model/p1_pv_model_lld.md) |
+| **核心参考模型** | `4.1` Bit-Exact `PV Model` | `verif/pv_model/` | [4.0a PV Model 详设 · 表 2-3 (`TC-PV-01..08`)](../verif/docs/4.1_hw_dv_lld.md#25-pv-model-白盒测试用例表) |
 | **核心参考模型** | `1.4` 周期精确 `CA Model` | `verif/ca_model/` | [4.0b CA Model 详设 · 表 6-3 (`TC-CA-UT-01..17` + 24 点校准)](../verif/ca_model/p1_ca_model_lld.md) |
 | **独立盲测 QA** | `4.1` 芯片 L1 UT + L2 ISG | `verif/{ut,core_isg}/` | [4.1 HW DV 详设 · L1 (41 定向×5 网表) / L2 (80 种子+7 故障)](../verif/docs/4.1_hw_dv_lld.md) |
 | **独立盲测 QA** | `4.2` 独立算子 QA | `verif/kernel_qa/` | [4.2 详设 · 表 4-5 (`TC-KRN-01..14`, 含 56 次 RTL)](../verif/docs/4.2_kernel_qa_lld.md) |

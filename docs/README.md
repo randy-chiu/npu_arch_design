@@ -1,6 +1,6 @@
-# Edge-AI NPU 设计文档总索引（全仓唯一总入口 · v3.0）
+# Edge-AI NPU 设计文档总索引（全仓唯一总入口 · v3.1）
 
-本目录是人类工程师与全部 AI Agent 浏览项目文档的**唯一总入口**（早期 Phase-0 / v0 原型文档已只读归档至 [`../archive/v0_legacy/docs/`](../archive/v0_legacy/docs/)）。按 `AGENTS.md`（v3.0）与仓库级 Skill [`.agents/skills/npu-design-doc/SKILL.md`](../.agents/skills/npu-design-doc/SKILL.md)（v3.0 · L1/L2/L3 三层文档金字塔与单一文档定义铁律），全站 5 大技术域严格采用 **“L1 总纲父文档 → 因果顺排 L2/L3 子文档”** 树形结构，每份文档唯一归属，并与 `scripts/render_docs_html.py` 左侧目录树 100% 一致。
+本目录是人类工程师与全部 AI Agent 浏览项目文档的**唯一总入口**（早期 Phase-0 / v0 原型文档已只读归档至 [`../archive/v0_legacy/docs/`](../archive/v0_legacy/docs/)）。按 `AGENTS.md`（v3.1）与仓库级 Skill [`.agents/skills/npu-design-doc/SKILL.md`](../.agents/skills/npu-design-doc/SKILL.md)（v3.1 · 第一性原理人机双优三层认知阶梯与单一文档定义铁律），全站 5 大技术域严格采用 **“L1 总纲父文档 → 因果顺排 L2/L3 子文档”** 树形结构，每份文档唯一归属，并与 `scripts/render_docs_html.py` 左侧目录树 100% 一致。
 
 ## 一、 顶层主干总览文档（L1 父文档 · 按因果阅读顺序）
 
@@ -42,7 +42,7 @@
 | **3. 软件设计** | └ [3.2b 调度与 L1 规划详设](../sw/compiler/docs/3.2b_scheduler_l1_lld.md) | `3.2b` | 承接 `3.2` L1 与分形布局契约 | 6 维全局优化、Joint DP、Multi-Tile 条带级联、多消费者共享 L1 与 6 要素 Tiling SVG |
 | **3. 软件设计** | └ [3.2c 代码生成与打包详设](../sw/compiler/docs/3.2c_codegen_npub_lld.md) | `3.2c` | **含 `npuc inspect/disasm` 指南** | 类比 `ld` 静态链接器、`SyncAnchor` 缝合、形式化 0 死锁证明与唯一权威 `.npub` 容器 Schema |
 | **3. 软件设计** | **[3.3 板端 C Runtime SDK 与 HAL 详设](../sw/runtime/docs/p1_runtime_hal_lld.md)** | `3.3` | **含板端 C SDK 与 `npu_mlp_smoke` 手册** | 唯一权威 8 原语 `NpuHal` / `.npub` C 加载器、三轴语义版本与 KV260 6 项真板自检 |
-| **4. 测试设计** | **[4.0a 功能黄金模型详设 (PV Model)](../verif/pv_model/p1_pv_model_lld.md)** | `4.1` | `pv_worker.py` IPC 帧协议契约 | 独立 5 管道异步按值快照 ISA 位精确模拟器、`MXU/PPU` 数学契约与 `TC-PV-01..08` |
+| **4. 测试设计** | **[4.0a 功能黄金模型详设 (PV Model)](../verif/docs/4.1_hw_dv_lld.md#2-bit-exact-pv-model-与帧协议)** | `4.1` | `pv_worker.py` IPC 帧协议契约 | 独立 5 管道异步按值快照 ISA 位精确模拟器、`MXU/PPU` 数学契约与 `TC-PV-01..08`（`WAVE-2B` 物理拆分为 `verif/pv_model/p1_pv_model_lld.md`） |
 | **4. 测试设计** | **[4.1 芯片硬件验证详设 (HW DV)](../verif/docs/4.1_hw_dv_lld.md)** | `4.1` | DV 回归与覆盖率运行手册 | 纯 C++17 Verilator L1 UT / L2 四模板 ISG + 内联 `Axi4ProtocolChecker` + Verilator 三维覆盖率 |
 | **4. 测试设计** | **[4.2 算子独立测试详设 (Kernel QA)](../verif/docs/4.2_kernel_qa_lld.md)** | `4.2` | 算子压测与新微核准入 SOP | `FP64 + Fraction` 双轨真值、56 组 RTL 0-ULP 与 Contract v2 盲测 |
 | **4. 测试设计** | **[4.3 编译器独立测试详设 (Compiler QA)](../verif/docs/4.3_compiler_qa_lld.md)** | `4.3` | 编译器回归、最优性与错误码门禁手册 | `23/23` 负面注入、6 类调度最优性与 3 类复杂计算图切片压测 |
@@ -54,6 +54,6 @@
 ## 三、 硬件 SSOT、术语表、6 大领域 Skill 与角色手册
 - [硬件 SSOT 配置说明](../arch/configs/README.md)（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc` 单一真源）
 - [附录：专业术语表](glossary.md)（全站 HTML 自动悬停释义与跳转锚点）
-- [仓库级 AI Agent 总纪律（AGENTS.md v3.0）](../AGENTS.md)
-- **6 大全生命周期领域 Skill（代码仓唯一真源）**：[PM 治理 v1.2](../.agents/skills/npu-pm-governance/SKILL.md) · [设计文档 v3.0](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.2](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v2.2](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件全栈工程 v2.2](../.agents/skills/npu-sw-stack/SKILL.md) · [独立盲测与红队 v3.4](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
+- [仓库级 AI Agent 总纪律（AGENTS.md v3.1）](../AGENTS.md)
+- **6 大全生命周期领域 Skill（代码仓唯一真源）**：[PM 治理 v1.3](../.agents/skills/npu-pm-governance/SKILL.md) · [设计文档 v3.1](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.2](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v2.2](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件全栈工程 v2.2](../.agents/skills/npu-sw-stack/SKILL.md) · [独立盲测与红队 v3.5](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
 - [团队角色工作手册索引（agents/README.md）](../agents/README.md)（20 个物理执行席位 [Iter-2B 起 21 席] / 18 份岗位级 Playbook）

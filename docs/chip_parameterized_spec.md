@@ -53,13 +53,13 @@ $$\text{In-Flight Bytes} = \text{AXI\_OUTSTANDING} \times \text{BURST\_LEN} \tim
 - **`IBUF_A / IBUF_B`**：每口 **`2 KB`**（`GEN2_20T` 为 `4 KB`），吸收 16 拍脉动错拍与 W4A8 随路解包。
 - **其它核内存储常量**：`LUT_SRAM = 4 KB`（`8 Banks × 512 B`）、`Scalar RF = 1 KB`（`256 × 32b`）、`InstFIFO = 4 KB`（`GEN2_20T` 为 `8 KB`）。
 - **核心流水级数（锚定 ASIC `1.0–1.25 GHz` 与 KV260 DSP48E2 `AREG/MREG/PREG`）**：
-  - **`MXU` (`mac_pe`)**：**3 级标准流水**（`D_pipe = 3`：`AREG/BREG → MREG → PREG`；权威闭式周期公式见 [核内全局 Pinlist §3.4](../rtl/docs/p1_mas_pinlist.md#34-性能拍数模型与-ca-对齐基准)）；
+  - **`MXU` (`mac_pe`)**：**3 级标准流水**（`D_pipe = 3`：`AREG/BREG → MREG → PREG`；权威闭式周期公式见 [核内全局 Pinlist §3.4](../rtl/docs/p1_mas_pinlist.md#34-mxu-与双体-acc-接口摘要)）；
   - **`PPU`**：**3 级流水**（Bias Add → 64b Scale Mul/Shift/Round → Clamp/Act/Residual，`PPU_PIPE_DRAIN_CYC = 3`）；
   - **`VEC` / `SFU`**：归约树 2 级流水、`SFU`（LUT 1 拍 → 霍纳多项式 2 拍 → 规格化 1 拍）。
 
 ---
 
-## 3. 跨 SKU 参数化规格总表（对齐 `arch/configs/npu_sku_params.jsonc`）
+## 3. 跨 SKU 参数化规格总表
 
 **表 3-1：全家族冻结架构常量（`common` · 唯一真源 `arch/configs/npu_sku_params.jsonc`）**
 
