@@ -55,7 +55,7 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 
 > **两个关键硬件边界说明（为什么软件能看到 `LUT_SRAM`，却看不到 `IBUF_A / IBUF_B`？）**
 > 1. **`IBUF_A / IBUF_B` 去哪了？**：架构设计中为矩阵乘服务的 **`IBUF_A / IBUF_B`（各 2–4 KB）** 是夹在 `L1` 与 `MXU` 脉动阵列之间的**硬件透明微架构缓冲 FIFO**——硬件在执行 `MXU_GEMM` 时自动从 `L1` 读数喂进 `IBUF_A/B`，并在里面自动完成 16 拍错拍对齐和 W4→INT8 随路解包。它们**不对软件暴露地址、也不占用 ISA 16-bit 地址空间**，软件和编译器只需把输入 Tile 放进 `L1` 即可，所以张量数据层里不会列出 `IBUF_A/B`。
-> 2. **`LUT_SRAM` 是干啥用的？**：它是核内专供 `VEC_SFU` 使用的 **8 组可编程自定义非线性激活查找表**（Gen-1 物理容量 4 KB = 8 Banks × 256 项 × 2B）。硬件已经固化了 `EXP/RECIP/RSQRT/LOG/SILU/GELU/SIGMOID/TANH` 8 种常见函数；当未来新模型出现硬件没固化的特殊非线性函数时，软件只需先用 `TMA_LOAD_2D` 把查找表系数预加载进 `0xE000–0xEEFF`（加载完后用 `SET/WAIT_EVENT` 同步），随后 `VEC_SFU`（`sfu_func_id = 8..15`）只读查表即可跑通，不用回退到 Host CPU。
+> 2. **`LUT_SRAM` 是干啥用的？**：它是核内专供 `VEC_SFU` 使用的 **8 组可编程自定义非线性激活查找表**（Gen-1 物理容量 4 KB = 8 Banks × 64×8B，每表 64 段二次多项式插值 × 8B 系数）。硬件已经固化了 `EXP/RECIP/RSQRT/LOG/SILU/GELU/SIGMOID/TANH` 8 种常见函数；当未来新模型出现硬件没固化的特殊非线性函数时，软件只需先用 `TMA_LOAD_2D` 把查找表系数预加载进 `0xE000–0xEEFF`（加载完后用 `SET/WAIT_EVENT` 同步），随后 `VEC_SFU`（`sfu_func_id = 8..15`）只读查表即可跑通，不用回退到 Host CPU。
 > 3. **专用谓词寄存器 `V_MASK`**：Vector 管道独立配备 1 个布尔掩码寄存器 **`V_MASK`**（类比 AVX-512 `k` 寄存器），**严格限定仅由 `VEC_CMP` 写、仅由 `VEC_SEL` 读**，其余 `VEC_*` 指令不受 `V_MASK` 影响，彻底消除隐式状态污染。
 
 ### 2.2 统一 16-bit 片上地址空间
@@ -68,7 +68,7 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 | `0xC000 – 0xC7FF` | `ACC_BANK0` | **32B / Line** | `16 KB`（`0xC000–0xC1FF`） | **`ACC Bank 0`（架构窗口上限 64 KB）**；仅 `MXU` 写、`PPU` 读写；超出物理区间触发 `IRQ_L1_OOB` |
 | `0xC800 – 0xCFFF` | `ACC_BANK1` | **32B / Line** | `16 KB`（`0xC800–0xC9FF`） | **`ACC Bank 1`（架构窗口上限 64 KB）**；与 Bank 0 乒乓切换恒为 `XOR 0x0800`；超出物理区间触发 `IRQ_L1_OOB` |
 | `0xD000 – 0xDFFF` | `L2_WIN` | **32B / Line** | **Gen-1 未实现** | 预留给 Gen-2/3 Shared-L2 直映窗口；Gen-1 访问此区间触发 `IRQ_L1_OOB` |
-| `0xE000 – 0xEEFF` | `LUT_SRAM` | **32B / Line** | `4 KB`（`0xE000–0xE07F`，8 Banks × 256×2B） | **自定义激活查找表 SRAM**；仅 `TMA_LOAD_2D` 写、`VEC_SFU` 只读（加载后需 `SET/WAIT_EVENT` 同步）；超出物理区间触发 `IRQ_L1_OOB` |
+| `0xE000 – 0xEEFF` | `LUT_SRAM` | **32B / Line** | `4 KB`（`0xE000–0xE07F`，8 Banks × 64×8B，每表 64 段二次多项式插值 × 8B 系数） | **自定义激活查找表 SRAM（8 组自定义函数表）**；仅 `TMA_LOAD_2D` 写、`VEC_SFU` 只读（加载后需 `SET/WAIT_EVENT` 同步）；超出物理区间触发 `IRQ_L1_OOB` |
 | `0xEF00 – 0xEF07` | **`@AGU0..@AGU7`** | **硬件别名** | 8 槽全部实现 | Issue 级检测到 `addr[15:3] == 13'h1DE0` 时，单拍透明替换为 `AGU[addr[2:0]].eff_addr` |
 | `0xF000 – 0xFFFF` | **`S0..S4095`** | **4B (32-bit)** | `256` 槽（`0xF000–0xF0FF`，即 `S0..S255`） | **通用标量寄存器**；只读硬连线：`S0=ZERO`, `S1=CORE_ID`, `S2=NUM_CORES`, `S3=CYCLE_LO`；访问 `>0xF0FF` 触发 `IRQ_ILLEGAL_INSN` |
 

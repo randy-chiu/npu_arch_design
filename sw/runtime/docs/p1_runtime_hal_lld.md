@@ -180,7 +180,7 @@ uint32_t npu_sim_get_axi_violations(void *h);
 | **`0x0010`** | `CSU_IRQ_STATUS` | RW1C | `[0]ALL_DONE,[1]ILLEGAL,[2]L1_OOB,[3]AXI_ERR,[4]EV_OVF,[5]LOOP_ERR,[6]WDT` |
 | **`0x0014`** | `CSU_IRQ_ENABLE` | RW | 默认 `0x7F` 使能全部 7 类中断 |
 | **`0x0018`** | `CSU_SOFT_RESET` | WO | `[0]CORE_RST_MASK[0]`（保 `EXT_BASE`）；`[31]GLOBAL_RST`（全清） |
-| **`0x001C`** | `CSU_CORE_HALT_MASK` | RW | 调试冻结取指，常规置 `0` |
+| **`0x001C`** | `CSU_CORE_HALT_MASK` | RO | 核停机/冻结状态位图（`[0]` 核 0 执行 `HALT` 且排空后置 `1`，门铃/软复位清 `0`） |
 | **`0x0040+0x20*i`** | `CMD_BASE_LO/HI / LEN / DB` | RW/WO | `+0x00/+0x04` 基址、`+0x08` 长度、`+0x0C` 写 `1` 敲门铃 |
 | **`0x0050/54+0x20*i`** | `STATUS / COMP_CODE` | RO | `[31:30]STATE(00=IDLE,01=RUN), [29:0]CUR_PC(fault_pc)` |
 | **`0x0100+8*k`** | `CSU_EXT_BASE_LO/HI[0..7]` | RW | 全 8 槽 48-bit 物理基址（未用清 `0`） |
@@ -197,7 +197,7 @@ ARM64 EL0 下严禁执行特权指令 `DC IVAC`（触发 `SIGILL` 且在非 `64 
 
 **图 5-1：无 SMMU / 非一致性异构 SoC 底层安全双闭环（左：双 CRC32 与全 8 槽围栏；右：EL0 Cache 屏障与两阶段排空防 UAF）。**
 
-以 KV260（`0xA000_0000`, `1×128b HP0 @ 100 MHz`）运行 **`mlp2_16x64x64_res.npub`**（`9,920 B`：`128B Header + 528B Cmd(66条) + 48B Pad + 9,216B Wgt`，`ext_io_min_bytes={1024,1024,0}`，CRC `0x948a92c0/0xad8a9078`）为例，CMA 分配于 `4 GB` 以上地址验证 48-bit 寻址无截断：`Cmd=0x0008_0000_0000 [576B]`, `Wgt=0x0008_0000_0240 [9216B]`, `CtrlSlot=0x0008_0000_2640 [64B, seq_pos=0]`, `In0=0x0008_0000_2680 [1024B]`, `Out=0x0008_0000_2A80 [1024B]`。
+以 KV260（`0xA000_0000`, `1×128b HP0 @ 100 MHz`）运行 **`mlp2_16x64x64_res.npub`**（`9,920 B`：`128B Header + 528B Cmd(66条) + 48B Pad + 9,216B Wgt`；`SW-ECO-03` 目标态包 `ext_io_min_bytes={1024,1024,0}` 双 CRC 为 `0x4e401961 / 0xad8a9078`，Iter-1 历史兼容包 `reserved[40]=0` 双 CRC 为 `0x948a92c0 / 0xad8a9078`）为例，CMA 分配于 `4 GB` 以上地址验证 48-bit 寻址无截断：`Cmd=0x0008_0000_0000 [576B]`, `Wgt=0x0008_0000_0240 [9216B]`, `CtrlSlot=0x0008_0000_2640 [64B, seq_pos=0]`, `In0=0x0008_0000_2680 [1024B]`, `Out=0x0008_0000_2A80 [1024B]`。
 
 **表 5-2：`mlp2_16x64x64_res.npub` 端到端真实 MMIO 读写账本**
 

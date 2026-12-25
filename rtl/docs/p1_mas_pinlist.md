@@ -54,7 +54,7 @@
 
 1. **单核内同步时钟域 + 边界集中式 CDC 隔离**：核内全部 7 大子模块（`global_csu`、`core_frontend`、`tma_top`、`mxu_top`、`ppu_top`、`vector_top`、`l1_xbar`）100% 运行在单一同步时钟 `clk_core` 下，彻底消除核内跨时钟域时序收敛风险。外部 `s_axil_*` 与 `m_axi_*` 运行在 `clk_axi` 域，仅在 `npu_top` 壳层通过 `ASYNC_AXI_CDC` 参数选择同频直连或经 `async_fifo_gray` 格雷码双时钟异步 FIFO 桥接；`rst_n` 异步输入经两级同步器（`ASYNC_REG = "TRUE"`）分别产生异步置位、同步释放的 `rst_core_n` 与 `rst_axi_n`。
 2. **标准 AMBA `valid/ready` 握手稳定性**：全芯片所有跨模块及外部总线接口均严格遵守“主端拉高 `valid` 后，在 `valid && ready` 同拍握手成功前，严禁撤回 `valid` 或变更 `payload`；且 `valid` 绝不组合依赖 `ready`”，从根源上杜绝组合逻辑环路。
-3. **无复位同步读 SRAM/BRAM 宏推断铁律**：片上全部大容量存储阵列——包括 `16 × 16 KB` L1 单口 SRAM、`2 × 16 KB` 双 Bank `ACC`、`2 × 1 KB` `IBUF_A/B`、**`4 KB`（`512×64b`）指令缓冲 `inst_mem`** 以及 `1 KB`（`256×32b`）标量寄存器堆 `S0..S255`——一律采用**无复位写 + 同步注册读（或分布式 LUTRAM 宏）**封装，确保 Yosys 综合 `0` 条 `Replacing memory ... with list of registers` 告警、Vivado 100% 映射硬件 BRAM/LUTRAM。
+3. **无复位同步读 SRAM/BRAM 宏推断铁律**：片上全部大容量存储阵列——包括当前实测 `20` 块（`293 KB`：`16 × 16 KB` L1 单口 SRAM、`2 × 16 KB` 双 Bank `ACC`、**`4 KB`（`512×64b`）指令缓冲 `inst_mem`** 与 `1 KB`（`256×32b`）标量寄存器堆 `S0..S255`），以及 `Phase 2A-1 / Iter-2B` 目标态新增宏（`OPT-I2-04` `IBUF_A` `8` 块 `16×128b (256 B)` `1R1W` 斜向交错同步宏 + `64 B` 缓冲、`IBUF_B` `2 × 1 KB` 乒乓同步宏与 `4 KB` `LUT_SRAM`，Gen-1 终态合计 `38` 块 `301 KB`，含 `Iter-2B V_MASK` 计 `39` 块 / `301.5 KB`）——一律采用**无复位写 + 同步注册读（或分布式 LUTRAM 宏）**封装，确保 Yosys 综合 `0` 条 `Replacing memory ... with list of registers` 告警、Vivado 100% 映射硬件 BRAM/LUTRAM。
 4. **单一真源（SSOT）零魔数与异常双端等价契约**：全部 Opcode、Class、CSR 编号、MMIO 偏移与地址常量均由 `rtl/include/npu_isa_v1.svh` 与 `npu_sku_params.svh` 自动派生；全部 6 类硬件异常中断与两阶段排空软复位严格遵守硬件 RTL 与架构参考模型（`PV Model`）逐拍等价契约。
 
 ### 0.3 `rtl/` 目录源码物理落盘清单
@@ -155,13 +155,13 @@ flowchart TB
 
 | 关键设计分叉点 | 我方锁定方案（采纳） | 淘汰备选方案 | 量化选型依据（各分册展开完整推导） |
 | :--- | :--- | :--- | :--- |
-| **1. 软复位与异常停机** | `CSU` + `TMA` 两阶段同步排空（`RESET_DRAIN / FAULT_DRAIN`） | 直接同步/异步清零核与 DMA | 杜绝 AXI 在途孤儿拍锁死 SoC `HP0` 总线；排空期对外恒报 `RUN` 防驱动提前释放 CMA 内存（见 [`2.1a` 第二章](./2.1a_frontend_csu_lld.md)） |
-| **2. 4 KB 指令窗口缓冲** | 无复位单口同步读 BRAM（`512×64b`）+ `pc_next` 组合预取 | 异步读寄存器阵列 / 双口 BRAM | 消除 `32,768` 个 DFF 展开，`core_frontend` Yosys 单元数直降 **`-73.1%`**，同时保持循环回跳 0 气泡与 1.0 IPC（见 [`2.1a` 第三章](./2.1a_frontend_csu_lld.md)） |
-| **3. Shadow CSR 防 WAR** | Issue 级按值快照打入 5×8 管道命令 FIFO | 全局 CSR 忙位阻塞前端发射 | 仅用 `~7 Kbit` 快照队列即彻底根除跨分块改写 CSR 的写后读停顿，保障双缓冲预取与计算全重叠（见 [`2.1a` 第五章](./2.1a_frontend_csu_lld.md)） |
-| **4. `S0..S255` 标量堆** | 无复位 Compiled RF / 分布式 LUTRAM 宏 + `S0..S3` 硬连线 | `256×32b` 带复位 DFF 阵列 | 节省 `8,192` 个触发器与 256:1 大多路器；标量算术直接复用 `Vector` 1-Lane 模式，省去独立 RISC-V 标量核（见 [`2.1a` 第四章](./2.1a_frontend_csu_lld.md)） |
+| **1. 软复位与异常停机** | `CSU` + `TMA` 两阶段同步排空（`RESET_DRAIN / FAULT_DRAIN`） | 直接同步/异步清零核与 DMA | 杜绝 AXI 在途孤儿拍锁死 SoC `HP0` 总线；排空期对外恒报 `RUN` 防驱动提前释放 CMA 内存（见 [`2.1a` 第三章](./2.1a_frontend_csu_lld.md)） |
+| **2. 4 KB 指令窗口缓冲** | 无复位单口同步读 BRAM（`512×64b`）+ `pc_next` 组合预取 | 异步读寄存器阵列 / 双口 BRAM | 消除 `32,768` 个 DFF 展开，`core_frontend` Yosys 单元数直降 **`-73.1%`**，同时保持循环回跳 0 气泡与 1.0 IPC（见 [`2.1a` 第四章](./2.1a_frontend_csu_lld.md)） |
+| **3. Shadow CSR 防 WAR** | Issue 级按值快照打入 5×8 管道命令 FIFO | 全局 CSR 忙位阻塞前端发射 | 仅用 `~7 Kbit` 快照队列即彻底根除跨分块改写 CSR 的写后读停顿，保障双缓冲预取与计算全重叠（见 [`2.1a` 第六章](./2.1a_frontend_csu_lld.md)） |
+| **4. `S0..S255` 标量堆** | 无复位 Compiled RF / 分布式 LUTRAM 宏 + `S0..S3` 硬连线 | `256×32b` 带复位 DFF 阵列 | 节省 `8,192` 个触发器与 256:1 大多路器；标量算术直接复用 `Vector` 1-Lane 模式，省去独立 RISC-V 标量核（见 [`2.1a` 第五章](./2.1a_frontend_csu_lld.md)） |
 | **5. AXI4 4KB 与尾块** | 硬件纯组合 `axi4_4kb_splitter` + 64B 移位缓冲 + 精确 `WSTRB` | 强制软件按 4KB 拆指令与行对齐 | 对编译器与零拷贝外部张量 100% 透明，线速切分不跨 4KB 突发，非对齐尾块零越界踩脏（见 [`2.1b` 第二章](./2.1b_tma_l1xbar_lld.md)） |
 | **6. L1 16-Bank 映射** | 块分区 `{line_addr[12:11], line_addr[1:0]}` + 16 路单口 SRAM | 低 4 位全交织 `line_addr[3:0]` | `A/B/Out/Aux` 四分法达成 **0% 跨管道 Bank 冲突**，省去高昂双口 8T SRAM 面积翻倍开销（见 [`2.1b` 第四章](./2.1b_tma_l1xbar_lld.md)） |
-| **7. `MXU` 执行形态** | `16×PHYS_K0×16` 点积缩减树 + 双热累加器 + `32 KB` 双 Bank `ACC` | 经典 `16×16` 2D 串行波阵脉动阵列 | 0 波阵填充/排空气泡，`PHYS_K0 ∈ {8, 4, 2}` 控制同构且整数加法严格满足 Bit-Exact（见 [`2.1c` 第一、二章](./2.1c_mxu_ppu_vec_lld.md)） |
+| **7. `MXU` 执行形态** | `16×PHYS_K0×16` 点积缩减树 + 双热累加器 + `32 KB` 双 Bank `ACC` | 经典 `16×16` 2D 串行波阵脉动阵列 | 0 波阵填充/排空气泡，`PHYS_K0 ∈ {8, 4, 2}` 控制同构且整数加法严格满足 Bit-Exact（见 [`2.1c` 第二、三章](./2.1c_mxu_ppu_vec_lld.md)） |
 
 ---
 
@@ -264,7 +264,7 @@ flowchart TB
 
 **表 3-1：`Global CSU` 与前端及各执行管道跨模块控制状态信号表**
 
-| 信号名 | 源模块 → 目的模块 | 位宽 | 握手 / 时序属性 | 精确硬件语义说明（详设见 [`2.1a` 第二章](./2.1a_frontend_csu_lld.md)） |
+| 信号名 | 源模块 → 目的模块 | 位宽 | 握手 / 时序属性 | 精确硬件语义说明（详设见 [`2.1a` 第三章](./2.1a_frontend_csu_lld.md)） |
 | :--- | :---: | :---: | :--- | :--- |
 | `core_start_valid` / `core_start_ready` | `CSU → Frontend` | `1 / 1` | 单拍启动脉冲 | Doorbell 对齐校验通过后拉高 1 拍，触发 `Frontend` 清零 `EVT / Loop / AGU / Shadow CSR(G1..G6)` 并启动取指 |
 | `core_cmd_base_addr` / `core_cmd_len_bytes` | `CSU → Frontend` | `48 / 32` | 启动后稳态保持 | 64B 对齐的 `.npub` 指令流 48-bit 物理首址与 8B 对齐的总字节长度 |
