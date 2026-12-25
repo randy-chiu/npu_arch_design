@@ -12,7 +12,7 @@
 
 ```text
 npu_arch_design/
-├── AGENTS.md                      # 仓库级 AI Agent 统一入口与七条全局工作原则（v3.5）
+├── AGENTS.md                      # 仓库级 AI Agent 统一入口与七条全局工作原则（v3.7）
 ├── README.md                      # 本文件：项目总览与全仓目录导航
 ├── .agents/skills/                # 6 大仓库级全生命周期领域 Skill（唯一细则真源）
 ├── agents/                        # 18 份角色工作手册（Role Playbooks）
@@ -53,10 +53,10 @@ npu_arch_design/
 
 ## 二、 文档站与一键全仓回归快速启动
 
-本仓验证底座采用**纯 C++17 Verilator Harness（`npu_sim_bridge.cpp`）+ 内联 8 规则 `Axi4ProtocolChecker` + Python 3 标准库 `unittest`**，零商业 EDA License 依赖：
+本仓验证底座采用**纯 C++17 Verilator Harness（`npu_sim_bridge.cpp`）+ 内联 8 规则 `Axi4ProtocolChecker` + 零外部环境耦合的 Python `unittest`**（单文件可通过 `PYTHONPATH=. python3 <path/to/test.py>` 直跑，全仓回归自动调度 `.venv` 与 C++/RTL 套件），零商业 EDA License 依赖：
 
 ```bash
-# 1. 一键全仓回归（门禁检查 + Host C/C++ Runtime 单测 + Verilator L1/KV260 + 全仓 unittest）
+# 1. 一键全仓回归（门禁检查 + Host C/C++ Runtime 单测 + Verilator L1/KV260 + 全仓测试套件）
 python3 scripts/run_all_tests.py
 
 # 2. 审计全站白底 SVG 几何防遮挡/防重叠门禁

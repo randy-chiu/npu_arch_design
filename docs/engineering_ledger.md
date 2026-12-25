@@ -115,7 +115,7 @@ Back to: [0. 项目管理活看板](project_plan.md) · [全仓文档总索引](
 | **3** | L1 4-BG 与 `pp_xor` 规则 | `arch/configs/npu_sku_params.jsonc` & `p1_mas_pinlist.md` | `1.2` | `2.1a-b / 3.2b / 1.4 / 4.3` |
 | **4** | 定点/W4A8/SFU 数值契约 | `arch/specs/npu_isa_v1.md` & `npu_isa_v1.jsonc` | `1.1+1.2` | `2.1c / 3.1 / 3.2a / 4.1 / 4.2` |
 | **5** | Contract v2 5 项白盒契约 | `sw/compiler/ir/op_contract.py` & `schedule_ir.py` | `1.3` | `3.1 / 3.2b / 3.2c / 4.2 / 4.3` |
-| **6** | `.npub` 128B 双 CRC32 容器 | `sw/compiler/ir/npub_format.py` & `npu_npub.h` | `1.3` | `3.2c / 3.3 / 4.4` |
+| **6** | `.npub` 128B 双 CRC32 容器 | `sw/compiler/ir/npub_format.py` & `sw/runtime/core/npub_loader.h` | `1.3+3.3` | `3.2c / 3.3 / 4.4` |
 | **7** | 8 原语 `NpuHal` & `npu_sim_bridge` ABI | `sw/runtime/include/npu_hal.h` & `npu_sim_bridge.h` | `1.3+4.1` | `3.3 / 4.1 / 4.4` |
 | **8** | FPGA 折叠参数 `PHYS_K0 (2/4/8)` | `rtl/include/npu_sku_params.svh` | `2.3+1.2` | `2.1c / 2.2 / 1.4` |
 | **9** | Gen-2 Shared L2 & `BARRIER` | `arch/specs/npu_isa_v1.md` & `npu_sku_params.jsonc` | `1.2` | `2.1a / 2.2 / 3.2 / 3.3 / 4.1` |

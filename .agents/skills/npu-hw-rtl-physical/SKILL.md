@@ -1,75 +1,37 @@
 ---
 name: npu-hw-rtl-physical
 description: >-
-  Full-lifecycle hardware RTL coding, FPGA (KV260 DSP48E2/BRAM/URAM) & ASIC (1.0–1.25 GHz
-  28nm/12nm tapeout) physical implementability rules for the Edge-AI NPU repository.
-  Activate whenever writing, refactoring, integrating, synthesizing, or reviewing RTL under
-  rtl/, fpga/, or ppa/.
+  Use this skill whenever writing, refactoring, synthesizing, or reviewing SystemVerilog RTL, Vivado FPGA constraints/scripts, Yosys ASIC PPA scripts, or hardware L1/L2/L3 design docs under docs/chip_design_master.md, docs/fpga_bringup.md, rtl/, fpga/, or ppa/.
 ---
 
-# Edge-AI NPU 硬件 RTL、FPGA 物理实现与 ASIC 流片规范（v2.5）
+# Edge-AI NPU 硬件 RTL、FPGA 物理实现与 ASIC 可综合性规范（v2.9）
 
-## 一、工作目标与适用范围（Goal & Scope）
+## 一、硬件域分层权责与跨目标一致性目标
 
-- **适用席位、目录与 L1 主笔归属**：`2.1a/b/c`（`rtl/` 核内三并行组，协同维护 `rtl/docs/p1_mas_pinlist.md`）、`2.2`（`rtl/soc_top/`、`ppa/`，**兼任 `docs/chip_design_master.md` 唯一主笔统稿人**，`1.2 / 2.1a-c / 2.3` 会签）、`2.3`（`fpga/`，**`docs/fpga_bringup.md` 唯一主笔统稿人**，`2.2 / 3.3 / 4.4` 会签）。
-- **最终目标**：**同一份可综合 SystemVerilog 源码**同时收敛两套物理目标——
-  1. **AMD KV260 FPGA**：`PHYS_K0=2/4 @ 100–200 MHz`（`XCK26` 全片 `1,248` DSP48E2，12V/3A 供电与热约束）；
-  2. **28nm/12nm 真实 ASIC 流片**：`Gen-1 4T` 单核 `16×8×16 @ 1.0 GHz`（≤20 FO4，1–2W）平滑演进至 `Gen-2 20T` 4 核集群 + Shared L2 + 广播 NoC `@ 1.25 GHz`（≤15 FO4，5–8W）。
+- **单一 RTL 跨平台收敛目标**：同一套参数化、可综合 SystemVerilog 源码必须同时支持 FPGA 原型验证（时分复用折叠、DSP/块存储精确映射与时序收敛）与多代 ASIC 流片（全展开微架构、高频流水收敛与标准工艺宏包装替换），对外严守 ISA 二进制零重编兼容。
+- **分层主笔、目录归属与双阶段无自审把关**：
+  - **`2.2` SoC 集成 & ASIC PPA 架构师**：唯一主笔芯片顶层总设（L1 `docs/chip_design_master.md`）、核内跨模块接口总设（L2 `rtl/docs/p1_mas_pinlist.md`）及 SoC 集成与外部客户 IP 详设（L3）；维护 `rtl/soc_top/`、公共包 `rtl/common/` 及 `ppa/` 综合/时序实测报告（`2.2` 自身详设与源码由 **`1.2` 独立只读检视**）；协同 `1.2` 主持 `2.1a-c` 与 `2.3` 的 Wave 3 详设及 Wave 4 代码检视；
+  - **`2.3` FPGA 物理实现工程师**：唯一主笔 FPGA 总设（L1 `docs/fpga_bringup.md`）与板卡上板及客户/FAE 详设（L3），负责 `fpga/` 包装、物理约束、设备树与实板联调；
+  - **`2.1a / 2.1b / 2.1c` 核内 RTL 工程师**：精读 Wave 1–2 架构、芯片总设与 `p1_mas_pinlist.md` 后零历史包袱细化各自 L3 详设与核内 RTL；若接口或 ISA 限制整网吞吐，主动向 `2.2 + 1.2` 提 `[CONTRACT-ECO]` 升级契约，严禁私改 L2 接口总设。
 
----
+## 二、核心硬件工程方法论与物理红线
 
-## 二、核心工程规范（What & How）
+### 1. 硬件设计文档的因果闭合标准（执行 `npu-design-doc` v3.7）
+- **L1/L2 芯片、微架构与接口总设**：画清核内模块拓扑、时钟/复位域边界、片上存储地址译码与多体交织机理专图（以物理长条 Bank 视角直观对比未重排冲突/半行浪费与重排后单拍满带宽并读，讲透如何兼顾单口宏面积效率与多引擎并发吞吐）、全局流控反压与在途事务安全排空协议，并先行确立芯片级总体测试维度；**此外，微架构总设与各硬件模块设计中，每个硬件子模块（`Global CSU & Core Frontend`、`TMA & L1 Crossbar`、`MXU & 双体 ACC`、`PPU`、`Vector ALU & Reduce/SFU`）均须配套至少一张结合典型 ISA 指令的“二维/空间数据切分流向 + 核内多端口/多级流水节拍重叠时间轴”完整硬件执行过程图**（并与 ISA 规范对应指令说明双向互指），讲清哪些端口硬件真并行、哪些缓冲承担跨维重排/乒乓预取，以及当前迭代裁剪态与目标全流水态的真实边界；
+- **L3 核内与上板详设**：严禁退化为裸端口信号表——必须给出关键路径流水切分依据、定点位宽/舍入/饱和算术规格、完备的状态机转移图（覆盖正常流转、反压停顿、总线/算术异常与软复位排空全分支）、核心仲裁/寻址/折叠算法数值推演，以及典型 ISA 指令在正常并发与异常排空场景下的**空间通路 + 逐拍时序走查图（Spatial-Flow & Cycle-by-Cycle Walkthrough）**；客户 IP 集成与板卡验机章节严守零内部研发语境。
 
-### 1. 算术核物理映射与多级流水（DSP48E2 + ASIC 通用）
-- **独立叶子封装**：MXU MAC、PPU 缩放乘法、VEC 乘法与未来 W4A8/FP16/BF16 FMA 必须拆出独立叶子子模块（如 `mac_pe.sv`），并在乘积路径标注 `(* use_dsp = "yes" *)`。
-- **INT8 标准 3 级流水**（禁单拍 `always_comb` 组合乘法归约树；控制/地址路径禁未寄存组合乘法，改累加递推或前置一拍寄存）：
-  - `Stage 1`：输入操作数寄存（匹配 `AREG/BREG`）；
-  - `Stage 2`：有符号乘法并寄存乘积（匹配 `MREG`）；
-  - `Stage 3`：`PHYS_K0` 归约与累加器寄存（匹配 `PREG`）。
-- **混合精度与 SFU 终局流水**：W4A8 解包与 Group-Scale 反量化前置至 `Stage 0 / IBUF_B`；FP16/BF16 FMA 强制 4–5 级流水并按 `arch/configs/` 锁死 FTZ/NaN；`VEC_SFU + 8-Bank LUT_SRAM` 固定分拍（LUT 1 拍 → 霍纳多项式 2 拍 → 规格化 1 拍）。
-- **复位策略与 X 态隔离**：控制 FSM、握手 `valid/ready`、Event/Loop 与中断用“异步复位、同步释放”；**大规模数据通路流水寄存器强制用同步复位或无复位**，且所有无复位数据输出必须由有复位的 `valid/first_step` 门控，严禁未初始化 X 态直驱控制分支、SRAM `we`/地址或 AXI 控制线。
+### 2. 可综合数据通路、算术位精确、存储/时钟宏隔离与跨工具子集纪律
+- **定点算术位精确与流水/复位隔离**：乘加累加、重标定移位、舍入与饱和截断的有符号性及溢出边界必须与 ISA 规范逐比特一致；高扇出算术核拆为独立叶子并切分均衡流水级，确保 100% 吸收进硬件 DSP 原语且满足目标主频的逻辑拓扑深度（`ltp`）预算；控制状态机采用“异步复位、同步释放”，**大规模数据通路流水寄存器采用同步复位或无复位配合 `valid` 门控**，同时严防四态仿真下未初始化 `X` 态直驱控制握手线或存储写使能；
+- **大容量存储防退化与工艺原语包装隔离**：SRAM 量级片上存储严格采用同步写、同步拍读、无全阵列清零复位范式，并通过独立包装层隔离 FPGA 块存储推断与 ASIC 存储编译器宏/时钟门控单元（ICG）替换，综合检查必达**零意外锁存器（`0 Latch`）、零大容量存储退化为触发器阵列**；
+- **跨工具公共可综合子集与仿真断言**：RTL 严格限制在开源与商业综合/仿真工具（Yosys、Verilator、Vivado 及标准商业 ASIC 综合/Lint 工具）公共确定性 SystemVerilog 子集内，常量统一引用 SSOT 派生头文件，关键握手与队列边界在非综合宏保护下内嵌协议断言。
 
-### 2. 片上存储分层推断与防 FF 退化
-- **大容量数组（`≥ 1 KB` 或 `≥ 8,192 bit`）禁综 FF**：`L1 / ACC / InstBuf / S0..S255 / IBUF_A / LUT_SRAM` 遵循**同步写 + 同步 1 拍读、无阵列复位**，显式标注 `(* ram_style = "block" | "ultra" | "distributed" *)`；Yosys 必达 **`0` 条 `Replacing memory ... with list of registers`**；严禁在 `always_comb` 对大容量数组多行并发随机读（确需 LUTRAM/FF 须在 LLD 单列预算并由 `2.2` 签核）。
-- **KV260 资源收敛**：明确 BRAM36 vs URAM288 映射（开 URAM `OREG` 不得破坏对外 1 拍读语义）；`K0=2` 控 `DSP ≤ 60%`，`K0=4` 优先 DSP48E2 `PCOUT→PCIN` 级联或 INT8 双打包并配套 Pblock/`PhysOpt`。
+### 3. 握手流控、跨时钟/复位域（CDC/RDC）、总线协议与安全排空不变式
+- **标准无死锁握手**：全链路遵循 `valid` 拉高后在握手完成前保持稳定、`valid` 绝不组合依赖对端 `ready` 的准则；
+- **CDC / RDC 与物理约束完备性**：单比特跨时钟经同步器、多比特控制/数据跨时钟经格雷码异步 FIFO 或带握手的跨时钟桥（严禁多比特信号直接打拍），跨复位域释放严格同步化；物理约束文件（XDC/SDC）施加精确跨时钟数据通路延迟约束，**严禁使用静默忽略未匹配路径的屏蔽选项**，综合后 CDC/RDC 与方法学检查须达零严重告警；
+- **总线事务完整性与两阶段软复位排空**：片外总线大师硬件保障突发对齐与页边界拆包；同步事件置位或任务完结中断前**必须等待全部在途写响应排空落地**；软复位与异常恢复执行“停止新取指/新发包并关断片上写使能 → 保持响应就绪抽干全部在途片外事务 → 核内状态归零”两阶段安全排空。
 
-### 3. CDC、安全软复位与高并发 AXI4 物理协议
-- **CDC 统一原语与 XDC 零漏匹配**：跨时钟域统一实例化 `cdc_sync_2ff` / `async_fifo_gray`，同步触发器强制 `(* ASYNC_REG = "TRUE" *)`，FIFO 存储体标 `distributed`；Vivado XDC 禁 `get_cells -quiet` 后不检查匹配数（综合 Tcl 断言 DSP/BRAM/`ASYNC_REG` 匹配数 `> 0`）；双时钟格雷码指针强制 `set_max_delay -datapath_only`（禁 `set_false_path`），`report_cdc` **0 Critical Warning**。
-- **排空软复位与特权防越权**：`soft_rst_i` 强制执行 `Stop-Fetch → AXI-Inflight-Drain → 核内同步清零`（严禁异步清在途异步 FIFO 指针）；译码器强制拦截非特权写 `G0: CSR_EXT_BASE` 立即报 `ILLEGAL_INSN`。
-- **AXI4 `Outstanding=16/64` 协议**：`IFETCH / TMA_LD` 静态分区 `ARID` 支持跨 ID 乱序返回；禁 `AWVALID` 依赖 `WREADY` 或 `ARVALID` 依赖 `RREADY`；`SET_EVENT / BARRIER / HALT` 前必等全部在途 `BVALID` 返回（严禁 `WLAST` 提前放行）；`AxLOCK=0`，`AxCACHE/AxPROT` 经 CSR 可配。
-
-### 4. ASIC 流片边界、Gen-2 四核物理拼装与可观测性
-- **ASIC 宏、UPF 与 DFT**：片上 SRAM 经统一包装层预留 `` `ifdef ASIC_MACRO `` 与 `SD/DSLP` 脚；时钟门控统一走 `icg_cell`（禁 `clk & en`）；明确 `Global CSU`（常开）与 `NPU Core`（可断电）UPF Isolation 钳位；复位同步器与 ICG 预留 `dft_scan_en_i / dft_test_mode_i`（功能默认接 `0`）。
-- **Gen-2 20T 四核集群**：跨核及核↔L2/CSU 通道强制双向全寄存（`fwd + bwd`）Register Slice；`bcast_en=1` 权重广播配 Per-Core 弹性 FIFO + 信用流控防单核反压阻塞全集群；`BARRIER` 内置单核 `FAULT/WDT` 联锁逃生。
-- **DFD 与 PMU**：实现 First-Fault Freeze（首次 Fault/WDT 原子冻结 `FAULT_PC`/模块 ID/FSM/Scoreboard）；64-bit 防撕裂 PMU（`PMU_SNAPSHOT`）并预留 Debug Observation Bus。
-
-### 5. Yosys + Verilator + Vivado 公共 SV 子集 6 红线
-- 禁 unpacked array 端口；混合位宽/拼接算术强制 `$signed(...)`；禁 `int` 循环变量溢出；`always_comb` 首行全量赋默认保 `0 Latch`；慎用 `unique/priority case` 防 X 乐观；常量显式标位宽。
-
----
-
-## 三、双工作模式纪律与双阶 G3 完结校验（Author vs. Peer-Reviewer Modes）
-
-本域席位无需通读 `docs/project_plan.md`，按当前会话被指派的角色严格执行以下双模式之一：
-1. **模式 A · 详设与 RTL/FPGA 开发 Owner 模式（`--seat 2.x`）**：
-   - 改 RTL/脚本前先按 `npu-design-doc` v3.2 更新归属模块详设（`2.2` 统稿 `chip_design_master.md` + `2.2` 详设，`2.1a/b/c` 维护各自详设与 `p1_mas_pinlist.md`，`2.3` 统稿 `fpga_bringup.md` + KV260 详设）；每个 `.sv/.v/.py/.sh` 受管文件前 35 行显式标注 `Design-Doc / Sections` 头注释；凡改动引擎流水拍数、仲裁或突发规则，按 `npu-arch-ppa-model` v2.5 触发 `hw_cost_primitives.py` 与 `CA Model` 联动；
-   - 交付组内审核前必跑：
-     ```bash
-     python3 scripts/audit_rtl_depth.py --top all --phys-k0 2   # 含 npu_top、ltp 红线、0 Latch、0 Replacing memory
-     python3 scripts/render_docs_html.py
-     python3 scripts/check_workflow.py --seat <2.x> --base <base>
-     ```
-2. **模式 B · 第一道芯片组内只读审核人模式（`--reviewer`，全新零执笔上下文会话）**：
-   - **防自审硬红线**：执笔席位严禁审自身产出（`2.1a/b/c` 或 `2.3` 交付由全新独立会话的 `2.2 + 1.2` 审核；`2.2` 主笔交付由全新独立会话的 `1.2 + 2.1a-c/2.3` 反向挑刺审核）；若当前会话曾参与待审文件执笔，立即拒绝并上报 PM；
-   - **严格只读与冷启动核查**：严禁直接修改被审文件（结束前必跑 `scripts/check_workflow.py --reviewer --base <pre_review_ref>` 验证 0 文件改动）；重点核查第一性原理推导与平实文风、`p1_mas_pinlist.md` 端口位宽与 `valid/ready` 反压闭合、`drain_req` 软复位排空、无异步复位数据通路与 SRAM 零 FF 退化，以及 `4.1` 能否仅凭该文档零猜测编写盲测激励，输出 `PASS / REVISE` 问题单。
-3. **中间过程跨模块耦合对话与双向方案 PK 机制**：设计或编码中途遇核内/板级交界信号不清发 `[INTERFACE-QUERY]`，遇跨组面积/时序/软件可调度性冲突、MAS 契约死角或**认为 `--reviewer` 某条审核意见违背硬件物理约束**时，严禁私改端口或盲从——立即附 `kGE / SRAM / ltp / 拍数` 量化账本发出 `[CONFLICT-PK]` 或 `[CONTRACT-ECO]`，由 `0.1 PM` 组织对手方与 `1.2 / 2.2 / 1.4` 对等答辩裁决并同步广播 `4.1`。
-4. **双阶 `G3` 物理签核门禁（实事求是区分开源工具链 vs 商业流片 EDA）**：
-   - **`G3-RTL`（开源工具链 + KV260 100% 实测闭环门禁）**：
-     - Verilator Line/Branch/Toggle 覆盖率达标 + 多随机种子 `--x-initial unique --x-assign unique` 脏初态 0 污染；
-     - `ASYNC_AXI_CDC=1` 互质双时钟压测 + 内联 8 规则 `Axi4ProtocolChecker` 0 违例；
-     - Yosys `0 $_DLATCH / 0 Replacing memory / ltp` 达标；
-     - KV260 Vivado `WNS ≥ 0`、`TNS = 0`、`report_utilization` DSP 匹配（`K0=2 ≥ 512`、`K0=4 ≥ 1,024`）、`0` 条 `DSP48E2 register not absorbed`、BRAM/URAM 未退化 FF、`report_cdc` 0 严重告警与实板 `0-ULP`（区分 Debug Build 与 Release Build）。
-   - **`G3-Tapeout`（接入 Foundry PDK 与商业 EDA 后的流片后端门禁）**：
-     - DC/Genus 综合 + PrimeTime MMMC STA（含 Recovery/Removal）；
-     - UPF 多电源域隔离验证 + DFT Scan/MBIST 插桩签核；
-     - 100% RTL-to-Netlist LEC + 带 SDF（Min/Max）反标的真四态门级仿真（GLS）。
+## 三、双工作模式与双阶物理签核准则
+- **模式 A（`--seat 2.x`）**：Wave 3 设计期禁翻旧 RTL 反推文档；Wave 4 按冻结详设编码并维护文件头追溯注释（若遇真实综合时序/面积物理限制证明冻结详设物理不可行，必须发起 `[DESIGN-ECO]` 先改设计文档重冻），修改流水拍数强制触发跨栈四方联动；交付前实跑逻辑深度审计、SVG 与文档实质门禁、离线 HTML 渲染及 `check_workflow.py --seat <2.x>`。
+- **模式 B（`--reviewer`）**：独立只读会话审查 Wave 3 详设与 Wave 4 代码，并严格区分两阶硬件签核：
+  1. **`G3-RTL`（RTL 代码冻结签核）**：闭合四态未知态传播检查、双时钟互质频率与总线反压协议零违例、RTL 结构覆盖率红线、FPGA 时序收敛（`WNS ≥ 0, TNS = 0`）及开源标准单元综合零退化与逻辑拓扑深度达标；
+  2. **`G3-Tapeout`（接入代工厂 PDK 后的物理流片签核）**：闭合商业标准单元与 SRAM 宏多角多模静态时序分析（MMMC STA）、逻辑等价性检查（100% LEC）、低功耗意图（UPF）、可测性设计（DFT）与带反标时序的后仿（SDF GLS），严禁在未接入 PDK 前虚报流片级签核已完成。

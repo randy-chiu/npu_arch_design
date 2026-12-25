@@ -103,8 +103,27 @@ def audit_svg(path: Path) -> list[str]:
     return issues
 
 
+def dump_svg_texts(path: Path) -> list[str]:
+    """Return all <text> strings in document order (for verbatim isolated-reviewer blind-read packets)."""
+    tree = ET.parse(path)
+    out: list[str] = []
+    for node in tree.getroot().iter():
+        if node.tag.split("}")[-1] == "text":
+            t = "".join(node.itertext()).strip()
+            if t:
+                out.append(t)
+    return out
+
+
 def main() -> int:
-    svgs = sorted(ASSETS_DIR.glob("*.svg"))
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Geometric SVG auditor & raw <text> dumper.")
+    parser.add_argument("paths", nargs="*", help="Optional specific SVG path(s); defaults to all docs/assets/*.svg.")
+    parser.add_argument("--dump-text", action="store_true", help="Print verbatim <text> nodes in document order for reviewer packets.")
+    args = parser.parse_args()
+
+    svgs = [Path(p) for p in args.paths] if args.paths else sorted(ASSETS_DIR.glob("*.svg"))
     total_issues = 0
     for svg in svgs:
         issues = audit_svg(svg)
@@ -115,6 +134,10 @@ def main() -> int:
             total_issues += len(issues)
         else:
             print(f"PASS {svg.name}: 0 occlusions, 0 text overlaps, 0 overflows")
+        if args.dump_text:
+            print(f"=== RAW SVG TEXTS: {svg.name} ===")
+            for idx, t in enumerate(dump_svg_texts(svg), 1):
+                print(f"  [{idx:02d}] {t}")
     return 1 if total_issues else 0
 
 

@@ -12,40 +12,57 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Single Source of Truth (SSOT) for L1/L2 Master & Subsystem Design Ownership:
+# ALL L1 domain masters and L2 subsystem overviews/cross-module interfaces belong exclusively to domain architects/leads.
+L1_L2_ARCHITECT_OWNERS: dict[str, tuple[str, ...]] = {
+    "docs/architecture_rationale_4t_20t.md": ("1.2",),
+    "docs/microarchitecture_core_detail.md": ("1.2",),
+    "docs/chip_parameterized_spec.md": ("1.2",),
+    "arch/specs/npu_isa_v1.md": ("1.2",),
+    "docs/algo_to_arch_optimization.md": ("1.1",),
+    "docs/chip_design_master.md": ("2.2",),
+    "rtl/docs/p1_mas_pinlist.md": ("2.2",),
+    "docs/fpga_bringup.md": ("2.3",),
+    "docs/software_design_master.md": ("1.3",),
+    "sw/compiler/docs/3.2_compiler_overview_lld.md": ("1.3",),
+    "docs/test_design_master.md": ("4.1",),
+}
+
 # Seat-level directory allowlists for automated Worktree boundary enforcement (G1)
 # 0.1 PM is strictly restricted to governance, planning, ledger, index, glossary, shared top-level SVG assets, and scripts.
 SEAT_ALLOWLISTS: dict[str, tuple[str, ...]] = {
     "0.1": ("AGENTS.md", "README.md", "agents/", ".agents/", "docs/project_plan.md", "docs/engineering_ledger.md",
             "docs/README.md", "docs/glossary.md", "docs/assets/", "scripts/"),
-    "1.1": ("docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md", "docs/algo_to_arch_optimization.md", "arch/specs/"),
+    "1.1": ("docs/algo_to_arch_optimization.md", "docs/assets/"),
     "1.2": ("arch/", "docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md",
-            "docs/chip_parameterized_spec.md", "rtl/include/"),
+            "docs/chip_parameterized_spec.md", "rtl/include/", "docs/assets/"),
     "1.3": ("sw/compiler/ir/", "sw/common/", "sw/runtime/include/",
-            "docs/software_design_master.md", "docs/architecture_rationale_4t_20t.md"),
-    "1.4": ("verif/ca_model/", "sw/common/", "ppa/", "docs/architecture_rationale_4t_20t.md"),
-    "2.1": ("rtl/", "docs/chip_design_master.md", "docs/assets/uarch_"),
-    "2.1a": ("rtl/global_csu/", "rtl/core_frontend/", "rtl/common/", "rtl/docs/2.1a_", "rtl/docs/p1_mas_pinlist.md",
-             "docs/chip_design_master.md", "docs/assets/uarch_"),
-    "2.1b": ("rtl/tma/", "rtl/l1_xbar/", "rtl/common/", "rtl/docs/2.1b_", "rtl/docs/p1_mas_pinlist.md",
-             "docs/chip_design_master.md", "docs/assets/uarch_"),
-    "2.1c": ("rtl/mxu/", "rtl/ppu/", "rtl/vector/", "rtl/common/", "rtl/docs/2.1c_", "rtl/docs/p1_mas_pinlist.md",
-             "docs/chip_design_master.md", "docs/assets/uarch_"),
-    "2.2": ("rtl/soc_top/", "rtl/common/", "rtl/docs/2.2_", "rtl/docs/p1_mas_pinlist.md", "docs/chip_design_master.md", "ppa/"),
-    "2.3": ("fpga/", "docs/fpga_bringup.md", "docs/chip_design_master.md"),
-    "3.1": ("sw/kernels/", "sw/common/"),
-    "3.2": ("sw/compiler/",),
+            "docs/software_design_master.md", "sw/compiler/docs/3.2_compiler_overview_lld.md", "docs/assets/"),
+    "1.4": ("verif/ca_model/", "sw/common/", "ppa/", "docs/assets/"),
+    "2.1": ("rtl/global_csu/", "rtl/core_frontend/", "rtl/tma/", "rtl/l1_xbar/", "rtl/mxu/", "rtl/ppu/",
+            "rtl/vector/", "rtl/common/", "rtl/docs/2.1a_", "rtl/docs/2.1b_", "rtl/docs/2.1c_", "docs/assets/uarch_"),
+    "2.1a": ("rtl/global_csu/", "rtl/core_frontend/", "rtl/common/", "rtl/docs/2.1a_", "docs/assets/uarch_"),
+    "2.1b": ("rtl/tma/", "rtl/l1_xbar/", "rtl/common/", "rtl/docs/2.1b_", "docs/assets/uarch_"),
+    "2.1c": ("rtl/mxu/", "rtl/ppu/", "rtl/vector/", "rtl/common/", "rtl/docs/2.1c_", "docs/assets/uarch_"),
+    "2.2": ("rtl/soc_top/", "rtl/common/", "rtl/docs/2.2_", "rtl/docs/p1_mas_pinlist.md", "docs/chip_design_master.md", "ppa/", "docs/assets/"),
+    "2.3": ("fpga/", "docs/fpga_bringup.md", "docs/assets/"),
+    "3.1": ("sw/kernels/", "docs/assets/"),
+    "3.2": ("sw/compiler/frontend/", "sw/compiler/midend/", "sw/compiler/backend/", "sw/compiler/isa_spec.py",
+            "sw/compiler/cli.py", "sw/compiler/docs/3.2a_", "sw/compiler/docs/3.2b_", "sw/compiler/docs/3.2c_",
+            "sw/compiler/test_", "sw/compiler/tests/", "docs/assets/"),
     "3.2a": ("sw/compiler/frontend/", "sw/compiler/midend/", "sw/compiler/docs/3.2a_",
-             "sw/compiler/docs/3.2_compiler_overview_lld.md", "sw/compiler/test_", "sw/compiler/tests/"),
+             "sw/compiler/test_", "sw/compiler/tests/", "docs/assets/"),
     "3.2b": ("sw/compiler/backend/", "sw/compiler/docs/3.2b_",
-             "sw/compiler/docs/3.2_compiler_overview_lld.md", "sw/compiler/test_", "sw/compiler/tests/"),
-    "3.2c": ("sw/compiler/backend/", "sw/compiler/ir/npub_format.py", "sw/compiler/isa_spec.py", "sw/compiler/cli.py",
-             "sw/compiler/docs/3.2c_", "sw/compiler/docs/3.2_compiler_overview_lld.md", "sw/compiler/test_", "sw/compiler/tests/"),
-    "3.3": ("sw/runtime/",),
-    "4.1": ("verif/pv_model/", "verif/ut/", "verif/core_isg/", "verif/docs/4.1_", "verif/docs/",
-            "docs/test_design_master.md", "sw/runtime/hal/npu_sim_bridge"),
-    "4.2": ("verif/kernel_qa/", "verif/docs/4.2_", "scripts/eval_kernel.py", "docs/test_design_master.md"),
-    "4.3": ("verif/compiler_qa/", "verif/docs/4.3_", "docs/test_design_master.md"),
-    "4.4": ("verif/e2e/", "verif/docs/4.4_", "docs/test_design_master.md"),
+             "sw/compiler/test_", "sw/compiler/tests/", "docs/assets/"),
+    "3.2c": ("sw/compiler/backend/", "sw/compiler/isa_spec.py", "sw/compiler/cli.py",
+             "sw/compiler/docs/3.2c_", "sw/compiler/test_", "sw/compiler/tests/", "docs/assets/"),
+    "3.3": ("sw/runtime/core/", "sw/runtime/hal/", "sw/runtime/tools/", "sw/runtime/tests/",
+            "sw/runtime/docs/", "sw/runtime/Makefile", "docs/assets/"),
+    "4.1": ("verif/pv_model/", "verif/ut/", "verif/core_isg/", "verif/docs/4.1_",
+            "docs/test_design_master.md", "sw/runtime/hal/npu_sim_bridge", "docs/assets/"),
+    "4.2": ("verif/kernel_qa/", "verif/docs/4.2_", "scripts/eval_kernel.py", "docs/assets/"),
+    "4.3": ("verif/compiler_qa/", "verif/docs/4.3_", "docs/assets/"),
+    "4.4": ("verif/e2e/", "verif/docs/4.4_", "docs/assets/"),
     "5.1": (),  # Strictly read-only
 }
 
@@ -60,7 +77,7 @@ FROZEN_CONTRACT_FILES: tuple[str, ...] = (
     "sw/compiler/ir/op_contract.py",
     "sw/compiler/ir/npub_format.py",
     "sw/runtime/include/npu_hal.h",
-    "sw/runtime/include/npu_npub.h",
+    "sw/runtime/core/npub_loader.h",
     "sw/runtime/hal/npu_sim_bridge.h",
 )
 
@@ -132,6 +149,17 @@ def check_seat_boundary_and_contracts(
             continue
         if not allow:
             errors.append(f"Seat Boundary Gate ({seat} read-only): must NOT modify '{path}'.")
+            continue
+        if path in L1_L2_ARCHITECT_OWNERS and seat not in L1_L2_ARCHITECT_OWNERS[path]:
+            owners = ", ".join(L1_L2_ARCHITECT_OWNERS[path])
+            errors.append(
+                f"L1/L2 Architect Ownership Gate ({seat}): overall design doc '{path}' is exclusively owned by architect seat(s) [{owners}]."
+            )
+            continue
+        if (path.startswith("sw/compiler/ir/") or path.startswith("sw/runtime/include/")) and seat != "1.3":
+            errors.append(
+                f"Frozen Schema Ownership Gate ({seat}): '{path}' is exclusively owned by software architect seat '1.3'."
+            )
             continue
         if not any(path == a or path.startswith(a) for a in allow):
             errors.append(
@@ -615,7 +643,7 @@ def is_governed_source_file(rel: str) -> bool:
 
 
 _TRACE_COMMENT_LINE_RE = re.compile(
-    r"^\s*(?:#|//|\*|/\*+)\s*(?:Design-Doc|Sections|Contracts)\s*:",
+    r"^\s*(?:(?:#|//|\*|/\*+)\s*)?(?:Design-Doc|Sections|Contracts)\s*:",
     re.IGNORECASE,
 )
 
@@ -737,6 +765,27 @@ def check_source_header_traceability(targets: set[str], errors: list[str]) -> No
                     errors.append(
                         f"Source-Header Gate (AGENTS.md Rule 2): '{rel}' cites non-existent Contract '{c_clean}'."
                     )
+
+
+def find_sources_citing_docs(doc_paths: set[str]) -> dict[str, list[tuple[str, str]]]:
+    """Return {doc_rel: [(source_rel, sections_str), ...]} for all active governed source files citing doc_paths."""
+    if not doc_paths:
+        return {}
+    impact: dict[str, list[tuple[str, str]]] = {d: [] for d in sorted(doc_paths)}
+    for rel in sorted(all_active_source_files()):
+        head_text = "\n".join(
+            (ROOT / rel).read_text(encoding="utf-8", errors="ignore").splitlines()[:35]
+        )
+        m_doc = _HEADER_DESIGN_DOC_RE.search(head_text)
+        if not m_doc:
+            continue
+        m_sec = _HEADER_SECTIONS_RE.search(head_text)
+        sec_str = m_sec.group(1).strip() if m_sec else "(missing Sections)"
+        for raw in re.split(r"[,;]", m_doc.group(1)):
+            d_clean = raw.strip().split()[0].strip("`").rstrip(".,;") if raw.strip() else ""
+            if d_clean in impact:
+                impact[d_clean].append((rel, sec_str))
+    return {d: hits for d, hits in impact.items() if hits}
 
 
 _TC_TABLE_DOCS: dict[str, tuple[str, ...]] = {
@@ -897,7 +946,7 @@ def check_skill_version_consistency(errors: list[str]) -> None:
         m = _SKILL_VER_HDR_RE.search(sk.read_text(encoding="utf-8", errors="ignore"))
         if m:
             skill_vers[name] = m.group(1)
-    gov_targets: list[str] = ["AGENTS.md", "README.md", "agents/README.md", "docs/README.md"]
+    gov_targets: list[str] = ["AGENTS.md", "README.md", "agents/README.md", "docs/README.md", "docs/project_plan.md"]
     agents_dir = ROOT / "agents"
     if agents_dir.exists():
         for ap in sorted(agents_dir.rglob("*.md")):
@@ -1050,6 +1099,7 @@ def main() -> int:
     parser.add_argument("--all-llds", action="store_true", help="Run Mermaid, SVG & LLD checks across all active LLDs.")
     parser.add_argument("--check-headers", action="store_true", help="Enforce Design-Doc/Sections header traceability on ALL active source/test files.")
     parser.add_argument("--check-tc-tables", action="store_true", help="Enforce TC-ID test-case tables (QA LLDs) & cited test_* existence (all SW/QA LLDs).")
+    parser.add_argument("--doc-impact", nargs="*", default=None, help="List all governed source/test files citing given Design-Doc(s) (or changed design docs) and verify header Sections parity.")
     parser.add_argument("--seat", type=str, default=None, help="Enforce seat directory allowlist (e.g. 2.1a, 3.2b, 4.1, 5.1).")
     parser.add_argument("--reviewer", action="store_true", help="Enforce strict 0-modification read-only mode for Line-1 Team Peer Review or Line-3 5.1 Red-Team sessions.")
     parser.add_argument("--base", type=str, default=None, help="Git base ref for --seat/--reviewer diff (e.g. main or pre-review commit).")
@@ -1061,6 +1111,18 @@ def main() -> int:
     check_rendered_html_integrity(errors)
     check_seat_boundary_and_contracts(args.seat, args.base, args.allow_contract_sync, args.reviewer, errors)
     files = diff_files_against(args.base) if args.base else changed_files()
+    changed_design_docs = {
+        p for p in files
+        if p.endswith(".md") and (is_lld_doc_name(Path(p).name) or is_master_doc_path(p) or p.startswith("arch/specs/"))
+    }
+    impact_query_docs = set(args.doc_impact) if args.doc_impact else changed_design_docs
+    doc_impacts = find_sources_citing_docs(impact_query_docs)
+    if args.doc_impact is not None:
+        for d_rel, hits in sorted(doc_impacts.items()):
+            print(f"[DOC-IMPACT] {d_rel} -> {len(hits)} governed source file(s):")
+            for src_rel, sec_s in hits:
+                print(f"  - {src_rel} (Sections: {sec_s})")
+
     all_llds = set(all_active_lld_docs())
     check_human_first_lld_quality(all_llds | files, errors)
     check_anti_patching_gate(files, errors)
@@ -1072,10 +1134,12 @@ def main() -> int:
     check_meta_leakage_gate(all_llds | files, errors)
     check_local_markdown_links(visual_targets, errors, check_all_docs=(not files or args.all_llds))
     check_skill_version_consistency(errors)
+    impacted_sources = {src_rel for hits in doc_impacts.values() for src_rel, _ in hits}
     if args.check_headers:
         check_source_header_traceability(all_active_source_files(), errors)
-    elif args.seat:
-        check_source_header_traceability(files, errors)
+    else:
+        # Always validate headers on modified source files AND any source files citing modified design docs!
+        check_source_header_traceability(files | impacted_sources, errors)
     if args.check_tc_tables:
         check_tc_tables_gate(errors, modified_files=files)
     check_fpga_static_gate(errors)
