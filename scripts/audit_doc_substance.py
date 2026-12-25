@@ -9,6 +9,9 @@ structural diagnostics:
    (e.g. '极简对拍', '对拍编译').
 3. Missing '--help' discovery example in docs with dedicated CLI/SDK usage sections.
 4. Vague data-guessing phrases ('未单独采样', '可能来自', '大概是').
+5. (opt-in `--readability`, npu-design-doc v3.8 §二.7) over-dense prose: over-long paragraphs,
+   identifier-saturated paragraphs, >=3 inline formulas per paragraph, hype wording, and a contract
+   card placed before the first chapter. Reported as [READ] notes; blocking only with `--strict-readability`.
 """
 
 from __future__ import annotations
@@ -48,6 +51,67 @@ def _count_prose_sentences(lines: list[str]) -> int:
         return 0
     parts = [p.strip() for p in re.split(r"[。！？；.!?;]+|\n+[-*0-9.]+\s+", joined) if len(p.strip()) >= 12]
     return max(len(parts), 1 if len(joined) >= 45 else 0)
+
+
+_HYPE_RE = re.compile(r"惨遭|致命|暴跌|暴涨|飙至|平白|100% 永不|永不 OOM|！")
+_INLINE_MATH_RE = re.compile(r"(?<!\$)\$[^$\n]+\$(?!\$)")
+_BACKTICK_RE = re.compile(r"`[^`\n]+`")
+READ_MAX_PARA_CHARS = 600
+READ_MAX_TICKS_PER_100 = 4.0
+READ_MAX_INLINE_MATH = 3
+
+
+def audit_readability(path: Path) -> list[str]:
+    """Return readability notes (v3.8 §二.7): density, inline-formula stacking, hype, card placement."""
+    rel = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else str(path)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    notes: list[str] = []
+    in_code = False
+    para: list[tuple[int, str]] = []
+    first_h2 = None
+
+    def flush() -> None:
+        if not para:
+            return
+        start = para[0][0]
+        text = " ".join(s for _, s in para)
+        n = len(text)
+        if n > READ_MAX_PARA_CHARS:
+            notes.append(f"{rel}:{start}: paragraph/list item is {n} chars (> {READ_MAX_PARA_CHARS}); split to one idea per paragraph.")
+        ticks = len(_BACKTICK_RE.findall(text))
+        if n >= 200 and ticks * 100.0 / n > READ_MAX_TICKS_PER_100:
+            notes.append(f"{rel}:{start}: {ticks} code identifiers in {n} chars; use plain-language names, keep only public contract names.")
+        maths = len(_INLINE_MATH_RE.findall(text))
+        if maths >= READ_MAX_INLINE_MATH:
+            notes.append(f"{rel}:{start}: {maths} inline formulas in one paragraph; move to display blocks and explain symbols.")
+        para.clear()
+
+    for idx, ln in enumerate(lines, start=1):
+        s = ln.strip()
+        if s.startswith("```"):
+            flush()
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        if s.startswith("## ") and first_h2 is None and not s.startswith("## 0"):
+            first_h2 = idx
+        if not s or s.startswith(("#", "|", "![", "---", "$$")) or _TABLE_CAPTION_RE.match(s) or _FIG_CAPTION_RE.match(s):
+            flush()
+            continue
+        if re.match(r"^([-*]|\d+\.)\s+", s):
+            flush()
+        para.append((idx, s))
+        m = _HYPE_RE.search(s)
+        if m:
+            notes.append(f"{rel}:{idx}: emotive/hype wording '{m.group(0)}'; state the quantified result instead.")
+    flush()
+
+    for idx, ln in enumerate(lines, start=1):
+        if "模块契约速查卡" in ln and first_h2 is not None and idx < first_h2:
+            notes.append(f"{rel}:{idx}: contract card precedes chapter 1; move it to Appendix A (v3.8 表 1-1).")
+            break
+    return notes
 
 
 def audit_doc(path: Path) -> tuple[list[str], list[str]]:
@@ -169,10 +233,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Audit NPU design docs for anti-skeleton substance.")
     parser.add_argument("paths", nargs="+", help="Markdown design document path(s) to audit.")
     parser.add_argument("--strict-warnings", action="store_true", help="Treat thin-section warnings as failures.")
+    parser.add_argument("--readability", action="store_true", help="Also report v3.8 readability notes (non-blocking).")
+    parser.add_argument("--strict-readability", action="store_true", help="Treat readability notes as failures.")
     args = parser.parse_args()
 
     all_failures: list[str] = []
     all_warnings: list[str] = []
+    all_read: list[str] = []
     for raw in args.paths:
         p = (ROOT / raw).resolve() if not Path(raw).is_absolute() else Path(raw).resolve()
         if not p.is_file():
@@ -181,7 +248,13 @@ def main() -> int:
         f, w = audit_doc(p)
         all_failures.extend(f)
         all_warnings.extend(w)
+        if args.readability or args.strict_readability:
+            all_read.extend(audit_readability(p))
 
+    for r in all_read:
+        print(f"[READ] {r}")
+    if args.strict_readability and all_read:
+        all_failures.append(f"{len(all_read)} readability note(s) under --strict-readability.")
     for w in all_warnings:
         print(f"[WARN] {w}")
     for f in all_failures:
@@ -192,7 +265,7 @@ def main() -> int:
             f"FAIL doc substance audit: {len(all_failures)} failure(s), {len(all_warnings)} warning(s)."
         )
         return 1
-    print(f"PASS doc substance audit ({len(args.paths)} file(s), {len(all_warnings)} warning(s)).")
+    print(f"PASS doc substance audit ({len(args.paths)} file(s), {len(all_warnings)} warning(s), {len(all_read)} readability note(s)).")
     return 0
 
 

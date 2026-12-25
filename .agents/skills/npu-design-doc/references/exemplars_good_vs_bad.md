@@ -2,6 +2,26 @@
 
 > **使用声明（校准深度，严禁生搬模板）**：本文件收录的具体案例仅用于校准“第一性原理推导深度、跨层因果闭合与分层配图颗粒度”的合格水位线。**不同硬件、编译器、运行时与验证模块面临的物理瓶颈各不相同，执笔与评审时严禁机械套用下述案例中的特定算例结构、位宽或存储分块形式，必须从本模块自身真实硬约束与上游契约出发独立推导。**
 
+> **版式声明（v3.8）**：Pattern 1–5 的 GOOD 段只用于校准**推导深度**；其引用块为节省篇幅写成了长段，**正式文档的版式一律按 SKILL.md 第零节递归三段式与第二节第 7 条执行**（一段一论点、公式独立成块、术语首现即定义、治理元数据入附录）。
+
+## Pattern 0: Recursive "Goal → Analysis → Conclusion" Skeleton & Human Readability
+
+以一个假想的 DMA 搬运引擎子模块为例（仅示范组织方式，严禁照搬到具体模块）。
+
+### BAD (Complete but Unreadable — Rejected)
+> **DMA 引擎（`dma_ctrl.sv` / `ECO-07` / Wave 4 目标态）**：`desc_fifo` 深 16，`ar_issue` 按 `outstanding<=8` 发 `INCR16`，`rid` 乱序回填 `rob[0..7]`，当前 Iter-1 仍为 `outstanding=4`（见 `TC-DMA-03`），满足 $T=\lceil B/32\rceil+16$ 且 $BW_{eff}=B/(T\cdot 32)$，较旧方案提升 37.5%，彻底消除气泡！
+
+*Why this fails*: 目标（搬什么、从哪到哪、为什么难）没讲；`outstanding`、`rob` 未定义即使用；友商方案与取舍缺失；两个公式挤在一句里不解释符号；治理编号与当前/目标态混在正文；情绪化收尾。
+
+### GOOD (Recursive Three-Part, One Idea per Paragraph — Target Bar)
+> **目标**：本节要解决“如何让片外 DDR 到片上 SRAM 的搬运吃满总线带宽”。输入是上游下发的搬运描述符（源地址、目的地址、字节数），输出是写入片上 SRAM 的数据和完成事件。本节不负责地址合法性检查（由上游保证）。硬约束是 DDR 单次访问延迟约 16 拍，而总线每拍只能传 32 B。
+>
+> **分析**：如果一次只发一笔请求、等数据回来再发下一笔，每笔都要白等 16 拍，小块搬运时带宽利用率不到一半。业界有两种做法：……（对比表 + 反转条件）。我们选择“允许多笔请求在途”（outstanding，即已发出但数据尚未返回的请求数）。在途数取多少，用下式估算：
+> $$N_{\text{outstanding}} \ge \frac{T_{\text{latency}}}{T_{\text{burst}}}$$
+> 其中 $T_{\text{latency}}$ 是 DDR 往返延迟，$T_{\text{burst}}$ 是一笔突发占用总线的拍数。代入 16 拍和 2 拍，得到至少 8 笔。（随后配时序图，逐拍走查 8 笔请求如何填满空档；遇到“乱序返回怎么办”这个子问题，再按目标 → 分析 → 结论递归展开一层。）
+>
+> **结论**：在途深度定为 8；乱序数据由重排缓冲按请求号归位；稳态带宽利用率在 4 KB 块上达到 94%。当前实现与目标态的差异见附录 C。
+
 ## Pattern 1: Defining Non-Obvious Mechanisms & Cross-Module Coupling (L1 / L2)
 
 ### BAD (Shallow Skeleton — Rejected)
