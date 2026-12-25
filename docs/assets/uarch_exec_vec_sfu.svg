@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 656" width="1120" height="656">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/></marker></defs>
+<rect x="0.0" y="0.0" width="1120.0" height="656.0" rx="0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="16.0" y="12.0" width="1088.0" height="46.0" rx="8" fill="#0F172A" stroke="#0F172A" stroke-width="0"/>
+<text x="32.0" y="33.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="13.5" font-weight="bold" fill="#FFFFFF" text-anchor="start">Vector ALU 与 SFU 执行走查：VEC_REDUCE + VEC_SFU 跨子单元协同与标量广播闭环</text>
+<text x="32.0" y="50.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#CBD5E1" text-anchor="start">1×64 行向量：VEC_REDUCE(MAX) → VEC_SUB(scalar=S4) → VEC_SFU(EXP) → VEC_REDUCE(SUM)</text>
+<rect x="16.0" y="68.0" width="1088.0" height="224.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.1"/>
+<text x="30.0" y="88.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E293B" text-anchor="start">上：CLASS 0x8 向量 ALU 与 CLASS 0x9 归约/SFU 经 L1 暂存行与 Scalar RF 接力闭环</text>
+<rect x="30.0" y="100.0" width="239.5" height="174.0" rx="7" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.4"/>
+<rect x="30.0" y="100.0" width="239.5" height="28.0" rx="6" fill="#2563EB" stroke="#2563EB" stroke-width="0"/>
+<text x="40.0" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">Port M7 L1 读取</text>
+<text x="40.0" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">256b = 1 Line/cyc</text>
+<text x="40.0" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">16×FP16 或 32×INT8</text>
+<text x="40.0" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">按 16-Lane 展开供给</text>
+<text x="40.0" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">读出 1×64 整行向量</text>
+<text x="40.0" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">零 Bank 冲突流水</text>
+<line x1="271.5" y1="187.0" x2="301.5" y2="187.0" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="286.5" y="177.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.6" font-weight="normal" fill="#334155" text-anchor="middle">256b</text>
+<rect x="303.5" y="100.0" width="239.5" height="174.0" rx="7" fill="#FFE4E6" stroke="#E11D48" stroke-width="1.4"/>
+<rect x="303.5" y="100.0" width="239.5" height="28.0" rx="6" fill="#E11D48" stroke="#E11D48" stroke-width="0"/>
+<text x="313.5" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">CLASS 0x9 归约树</text>
+<text x="313.5" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#881337" text-anchor="start">FP32 归约树求 MAX</text>
+<text x="313.5" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#881337" text-anchor="start">写标量寄存器 S4(FP32)</text>
+<text x="313.5" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#881337" text-anchor="start">地址 0xF004 (Scalar RF)</text>
+<text x="313.5" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#881337" text-anchor="start">末步亦承接 SUM 归约</text>
+<text x="313.5" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#881337" text-anchor="start">跨管道读需 PIPE_ISSUE=7</text>
+<line x1="545.0" y1="187.0" x2="575.0" y2="187.0" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="560.0" y="177.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.6" font-weight="normal" fill="#334155" text-anchor="middle">S4</text>
+<rect x="577.0" y="100.0" width="239.5" height="174.0" rx="7" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.4"/>
+<rect x="577.0" y="100.0" width="239.5" height="28.0" rx="6" fill="#7C3AED" stroke="#7C3AED" stroke-width="0"/>
+<text x="587.0" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">CLASS 0x8 Vec ALU</text>
+<text x="587.0" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">16-Lane 并行算术阵列</text>
+<text x="587.0" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">广播 S4(RNE→FP16)</text>
+<text x="587.0" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">执行 VEC_SUB(x - max)</text>
+<text x="587.0" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">支持 INT8/INT32/FP16</text>
+<text x="587.0" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">写回 L1 供下条 SFU 读</text>
+<line x1="818.5" y1="187.0" x2="848.5" y2="187.0" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="833.5" y="177.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.6" font-weight="normal" fill="#334155" text-anchor="middle">写L1</text>
+<rect x="850.5" y="100.0" width="239.5" height="174.0" rx="7" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="850.5" y="100.0" width="239.5" height="28.0" rx="6" fill="#0D9488" stroke="#0D9488" stroke-width="0"/>
+<text x="860.5" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">SFU LUT + Port M8</text>
+<text x="860.5" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">4 KB LUT_SRAM (8×512B)</text>
+<text x="860.5" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">64 段 PWL 分段线性</text>
+<text x="860.5" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">流式算 EXP(x-max)</text>
+<text x="860.5" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">M8: 256b + 32b strb</text>
+<text x="860.5" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">exec_strb_c 尾掩码写回</text>
+<rect x="16.0" y="304.0" width="1088.0" height="308.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.1"/>
+<text x="30.0" y="326.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E293B" text-anchor="start">下：Softmax 子核时间轴（Pipe 4 同管道顺序接力，经 L1 暂存行传递中间向量无需 PIPE_ISSUE 停顿）</text>
+<line x1="250.0" y1="346.0" x2="250.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="250.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C0</text>
+<line x1="387.0" y1="346.0" x2="387.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="387.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C4</text>
+<line x1="524.0" y1="346.0" x2="524.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="524.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C8</text>
+<line x1="661.0" y1="346.0" x2="661.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="661.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C12</text>
+<line x1="798.0" y1="346.0" x2="798.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="798.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C16</text>
+<line x1="935.0" y1="346.0" x2="935.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="935.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C20</text>
+<line x1="1072.0" y1="346.0" x2="1072.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="1072.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C24</text>
+<text x="30.0" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">Port M7 (1 Line/cyc)</text>
+<rect x="250.0" y="356.0" width="137.0" height="22.0" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="318.5" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E3A8A" text-anchor="middle">读 x</text>
+<rect x="489.8" y="356.0" width="137.0" height="22.0" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="558.2" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E3A8A" text-anchor="middle">读 x</text>
+<rect x="695.2" y="356.0" width="137.0" height="22.0" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="763.8" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E3A8A" text-anchor="middle">读 x-S4</text>
+<rect x="900.8" y="356.0" width="137.0" height="22.0" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="969.2" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E3A8A" text-anchor="middle">读 exp</text>
+<text x="30.0" y="402.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">CLASS 0x9 Reduce</text>
+<rect x="284.2" y="387.0" width="137.0" height="22.0" rx="4" fill="#FFE4E6" stroke="#E11D48" stroke-width="1.1"/>
+<text x="352.8" y="402.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#881337" text-anchor="middle">MAX 树</text>
+<rect x="935.0" y="387.0" width="137.0" height="22.0" rx="4" fill="#FFE4E6" stroke="#E11D48" stroke-width="1.1"/>
+<text x="1003.5" y="402.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#881337" text-anchor="middle">SUM 树</text>
+<text x="30.0" y="433.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">Scalar RF S4 (0xF004)</text>
+<rect x="421.2" y="418.0" width="68.5" height="22.0" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="455.5" y="433.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#78350F" text-anchor="middle">写S4</text>
+<rect x="489.8" y="418.0" width="171.2" height="22.0" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="575.4" y="433.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#78350F" text-anchor="middle">广播 S4 至 16-Lane</text>
+<text x="30.0" y="464.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">CLASS 0x8 Vec ALU</text>
+<rect x="524.0" y="449.0" width="137.0" height="22.0" rx="4" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.1"/>
+<text x="592.5" y="464.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#4C1D95" text-anchor="middle">VEC_SUB</text>
+<text x="30.0" y="495.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">SFU LUT_SRAM (EXP)</text>
+<rect x="729.5" y="480.0" width="137.0" height="22.0" rx="4" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.1"/>
+<text x="798.0" y="495.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#134E4A" text-anchor="middle">64-seg PWL</text>
+<text x="30.0" y="526.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">Port M8 (exec_strb_c)</text>
+<rect x="558.2" y="511.0" width="137.0" height="22.0" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.1"/>
+<text x="626.8" y="526.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#14532D" text-anchor="middle">写 x-S4</text>
+<rect x="763.8" y="511.0" width="137.0" height="22.0" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.1"/>
+<text x="832.2" y="526.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#14532D" text-anchor="middle">写 exp (+尾掩码)</text>
+<rect x="30.0" y="548.0" width="520.0" height="52.0" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/>
+<text x="42.0" y="566.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#991B1B" text-anchor="start">Iter-1 MVP 基线</text>
+<text x="42.0" y="585.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#7F1D1D" text-anchor="start">4/6 拍串行处理 INT8/INT32，暂不含 FP16 与独立 SFU LUT 流水。</text>
+<rect x="570.0" y="548.0" width="520.0" height="52.0" rx="6" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.1"/>
+<text x="582.0" y="566.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#166534" text-anchor="start">Phase 2A-1 OPT 目标</text>
+<text x="582.0" y="585.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#14532D" text-anchor="start">OPT-I2-05：2 级流水达 16 elems/cyc，Iter-2B 启用 FP16 与 4KB PWL SFU。</text>
+<text x="30.0" y="638.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.8" font-weight="normal" fill="#64748B" text-anchor="start">注：exec_strb_c 32b 写掩码对非对齐尾部元素清零屏蔽，防止越界污染 L1 相邻张量行。</text>
+</svg>

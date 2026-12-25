@@ -13,7 +13,7 @@
 
 ## 芯片硬件详设分册导航
 
-为消除多席位大杂烩与源码倾倒，芯片硬件详细设计按职责域拆分为 **“1 篇全局架构与跨模块 Pinlist 总览（本文档）+ 4 篇独立子系统编码级详设 + 1 篇 FPGA 上板详设”**。各子模块内部状态机、业界方案对比、微架构公式推导与端到端逐拍走查请点击下方分册直达：
+为消除多席位职责混杂与源码倾倒，芯片硬件详细设计按职责域拆分为 **“1 篇全局架构与跨模块 Pinlist 总览（本文档）+ 4 篇独立子系统编码级详设 + 1 篇 FPGA 上板详设”**。各子模块内部状态机、业界方案对比、微架构公式推导与端到端逐拍走查均在下方对应分册中独立维护。
 
 **表 0-1：芯片与 FPGA 硬件详细设计（LLD / MAS）分册导航总表**
 
@@ -32,7 +32,7 @@
 
 ### 0.1 多 SKU 参数化构建矩阵
 
-全仓硬件源码位于 `rtl/`，采用 **100% 纯可综合 SystemVerilog**（零内嵌 DPI-C、零仿真专用宏分支）。通过顶层 `npu_top` 编译期参数，同一套源码可直接构建面向 完整 4T 配置 ASIC 仿真/综合与 KV260 FPGA 上板的目标网表，且对同一份 `.npub` 二进制指令包产生 **100% 逐字节一致（0-ULP Bit-Exact）** 的 DDR 输出与状态码：
+全仓硬件源码位于 `rtl/`，采用 **100% 纯可综合 SystemVerilog**（零内嵌 DPI-C、零仿真专用宏分支）。通过顶层 `npu_top` 编译期参数，同一套源码可直接构建面向完整 4T 配置 ASIC 仿真综合与 KV260 FPGA 上板的目标网表，且对同一份 `.npub` 二进制指令包产生 **100% 逐字节一致（0-ULP Bit-Exact）** 的 DDR 输出与状态码。
 
 **表 0-2：`npu_top` 多 SKU 编译期参数矩阵与 SSOT 溯源对照表**
 
@@ -58,6 +58,8 @@
 4. **单一真源（SSOT）零魔数与异常双端等价契约**：全部 Opcode、Class、CSR 编号、MMIO 偏移与地址常量均由 `rtl/include/npu_isa_v1.svh` 与 `npu_sku_params.svh` 自动派生；全部 6 类硬件异常中断与两阶段排空软复位严格遵守硬件 RTL 与架构参考模型（`PV Model`）逐拍等价契约。
 
 ### 0.3 `rtl/` 目录源码物理落盘清单
+
+核内 7 大功能子模块、顶层 `soc_top` CDC 集成壳层与自动派生的 SSOT 头文件在 `rtl/` 目录下按席位边界严格物理隔离，各目录仅包含纯可综合 SystemVerilog 实体而绝不混入测试激励或仿真专用宏。所有跨模块引用的枚举常量与按值快照 `packed struct` 统一收敛于 `rtl/include/*.svh` 与 `rtl/common/npu_p1_pkg.sv`，下表列出全部可综合源码文件的物理落盘路径与对应详设分册。
 
 **表 0-3：`rtl/` 目录可综合源码模块清单表**
 
@@ -143,8 +145,11 @@ flowchart TB
 4. **全代际混合精度数据通路定位与分阶段落地落点（对齐 [`docs/project_plan.md`](../../docs/project_plan.md) 表 3-2）**：
    - **全代际架构目标（`Gen-1 / Gen-2` 一次冻结编码）**：硬件原生面向混合精度计算图——`MXU` 支持 `INT8 / W4A8`（`IBUF_B` 随路分组反量化）与 `FP16 / BF16`（`→ INT32 / FP32 ACC`，Gen-2 可选 `CAP_FP8`）；`PPU` 在 `ACC → L1` 出站单遍支持定点重量化（`INT8 / UINT8`）、`INT32 → FP16` 出站直出反量化、`FP32 → FP16/BF16` 融合输出及 `ACC_RESCALE`；`Vector / SFU` 支持 `INT8 / UINT8 / INT16 / INT32 / FP16 / BF16 / FP32` 逐元素运算、`VEC_QUANT(is_dequant=0/1)` 双向片上量化/反量化、`VEC_REDUCE (FP32)` 与 `VEC_SFU` 非线性超越函数。
    - **分阶段 RTL 落地范围**：① **`Iter-1`（当前已实现基线）** 先闭环纯 `INT8` 定点与 `INT32` 向量通路——`TMA_LOAD_2D` 读入 `INT8` 激活与 6D 分形 `INT8` 权重、`MXU` 执行 `INT8×INT8→INT32`、`PPU_STORE` 单遍完成随路定点重量化至 `INT8`、`Vector` 执行 `INT8/INT32` 与标量算术；② **`Iter-2A`（视觉）** 增开 `UINT8`、Per-Channel 非对称 ZP、`PPU_STORE(out_dtype=FP16)` 出站反量化及 `VEC_FMA / VEC_CAST (FP16)`；③ **`Iter-2B`（3B LLM）** 激活 `MXU W4A8`（消费 `CSR_WGT_DEQUANT`）与 `FP16/BF16→FP32`、`PPU FP32→FP16/BF16` + `ACC_RESCALE` 以及全量 `VEC/SFU (FP16/BF16/FP32)` 与 `VEC_QUANT`；④ **`Iter-3A / 3B`** 在 KV260（`PHYS_K0=4`）100% 完整保留上述混合精度 DataType，并在 Gen-2 20T 按需点亮 `CAP_FP8` 与 `VEC_TOPK`。
+5. **五大核心子系统典型 ISA 指令硬件执行走查图双向导航**：上述五管道并发机理在各子系统内部对应的“二维空间切分流向 + 多端口/多级流水逐拍重叠时间轴”完整执行过程专图，统一载于上游 [`docs/microarchitecture_core_detail.md`](../../docs/microarchitecture_core_detail.md)（`§1.2.1` `LOOP_BEGIN + @AGU` 乒乓派单图 2-4、`§2.2.1` `TMA_LOAD_2D ‖ TMA_STORE_2D` 与 `4-BG` 仲裁图 3-3、`§3.2.1` `MXU_GEMM` `M3 ‖ M4` 并行预取与双热寄存器排水图 4-3、`§3.3.1` `PPU_STORE` 三级融合与半行 `WSTRB` 写回图 4-5、`§3.4.1` `VEC_REDUCE + VEC_SFU` 标量广播闭环图 4-6），并与 [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) 对应指令章节双向互指。
 
 ### 1.3 核心微架构选型决策留痕总表
+
+核内七项关键微架构分叉围绕单核 `≤ 2,535 kGE` 逻辑面积预算、`301 KB` 片上 SRAM 容量上限以及 `1.0 GHz` 时序收敛红线展开定量权衡。下表汇总每一处设计分叉的锁定方案、淘汰备选路线及其量化收益依据，供各 L3 分册承接展开完整推导。
 
 **表 1-1：核内七大关键微架构设计分叉与量化选型留痕总表**
 
@@ -164,6 +169,8 @@ flowchart TB
 
 ### 2.0 16-bit 片上地址空间与越界保护
 
+全核指令操作数 `DST / SRC0 / SRC1` 共享统一的 16-bit 片上编址空间，通过高位前缀将片上 `L1`、双体专用累加器 `ACC_BANK0/1`、集群预留窗 `L2_WIN`、非线性查找表 `LUT_SRAM`、`@AGU0..7` 硬件指针别名与 `S0..S255` 标量寄存器堆正交隔离。所有片上写请求在进入存储阵列前均执行当拍组合地址边界预检，任何落入未实现区间或超出当前 SKU 物理上限的访问均在零脏写前提下立即触发 `IRQ_L1_OOB` 或 `IRQ_ILLEGAL_INSN`。
+
 **表 2-1：统一 16-bit 片上地址空间映射与越界保护契约表**
 
 | 16-bit 架构地址区间 | 逻辑空间别名 | 寻址粒度 | Gen-1（`256 KB` SKU）物理有效范围 | 硬件路由与越界/非法访问保护语义 |
@@ -178,7 +185,7 @@ flowchart TB
 
 ### 2.1 Iter-1 指令集位域与保留位检查
 
-下表严格派生自 `arch/configs/npu_isa_v1.jsonc`（`npu_isa_v1.svh`），供 RTL 译码器、`PV Model`、`CA Model` 与编译器后端共同作为逐位对齐真源。**译码器必须在单拍内对任意未实现的 `(CLASS, OPCODE)`、任意非零 `rsvd(0)` 保留位或不支持的 `dtype` 立即触发 `IRQ_ILLEGAL_INSN`（严禁静默当 `NOP` 放过）**：
+下表严格派生自 `arch/configs/npu_isa_v1.jsonc`（`npu_isa_v1.svh`），供 RTL 译码器、`PV Model`、`CA Model` 与编译器后端共同作为逐位对齐真源。**译码器必须在单拍内对任意未实现的 `(CLASS, OPCODE)`、任意非零 `rsvd(0)` 保留位或不支持的 `dtype` 立即触发 `IRQ_ILLEGAL_INSN`（严禁静默当 `NOP` 放过）**。
 
 **表 2-2：Iter-1 锁定指令集（19 条）精确位域与非法保留位硬校验表**
 
@@ -206,6 +213,8 @@ flowchart TB
 
 ### 2.2 Shadow CSR 映射与复位初值
 
+核内 64 槽 48-bit 配置空间按高 3 位划分为 `G0..G6` 七个功能组，其中 `G0 (0x00..0x07)` 物理驻留于 `Global CSU` 并由宿主驱动经 MMIO 独占配置，核内指令流尝试执行 `CFG_SETI` 改写 `G0` 将当拍触发 `IRQ_ILLEGAL_INSN`。`G1..G6` 作为前端 Shadow CSR 在每条管道指令发射当拍被按值复印进命令队列快照，且在每次硬复位、软复位排空完成或宿主敲响 `CSU_CORE_DOORBELL` 时自动恢复至下表锁定的复位初值。
+
 > **Doorbell / 软复位初值一致性契约（`#23 P0-5` 全栈锁定）**：每当芯片硬复位、完成 `CSU_SOFT_RESET` 排空复位、或 Host 敲响 `CSU_CORE_DOORBELL` 启动新任务时，`G1..G6` 全部核内 Shadow CSR **自动恢复至下表所列精确复位初值**（其中 `CSR_POSTOP_0..3` 复位为默认 INT8 全范围 `[-128, +127]` 即 `48'h0000_007F_FF80`），而 `G0 (CSR_EXT_BASE_0..7)` 保持 Host MMIO 写入值不变（仅 `GLOBAL_RST` 清零）。
 
 **表 2-3：Shadow CSR 精确位域映射、复位初值与译码校验真源表**
@@ -229,14 +238,16 @@ flowchart TB
 
 ### 2.3 片上张量排布与 L1 译码契约
 
-1. **L1 16-Bank / 4-BG 参数化物理地址译码**（`256 KB` 下 `L1_MAX_LINES = 8192`, `L1_ADDR_W = 13`；`512 KB` 下 `L1_ADDR_W = 14`）：
+1. **L1 16-Bank / 4-BG 竖条单口 6T 子体物理几何与两级地址译码**（`256 KB` 下 `L1_MAX_LINES = 8192`, `L1_ADDR_W = 13`；`512 KB` 下 `L1_ADDR_W = 14`）：
+   - **物理竖条单口子体几何**：每个 Bank Group（`64 KB = 2,048 Lines`）物理上由 **4 条横窄竖长的单口 6T SRAM 子体 `SB0..SB3`** 并排构成，每条子体横宽固定为 **`32 B = 256-bit = 1 Line`**（左右半行各 `16 B`）、竖深 **`512` 行（`16 KB`）**，每拍每条单口子体仅能访问 `1` 行；
    - `bank_group[1:0] = line_addr[L1_ADDR_W-1 : L1_ADDR_W-2]`（256 KB 下为 `line_addr[12:11]`：`BG0 = 0x0000..0x07FF`，`BG1 = 0x0800..0x0FFF`，`BG2 = 0x1000..0x17FF`，`BG3 = 0x1800..0x1FFF`）；
-   - `bank_in_bg[1:0] = line_addr[1:0]`（组内任意连续 4 行一一映射至 4 个独立子 Bank，支撑 `128 B/cyc` 满带宽）；
-   - `bank_id[3:0] = {bank_group[1:0], bank_in_bg[1:0]}`（物理 Bank 编号 `0..15`）；
-   - `row_in_bank[L1_ADDR_W-5 : 0] = line_addr[L1_ADDR_W-3 : 2]`（256 KB 下为 `line_addr[10:2]`，每 Bank `512` 行 × `32 B` = `16 KB`）。
+   - `bank_in_bg[1:0] = line_addr[1:0]`（组内任意首址 `addr[1:0] == 2'b00` 的连续 4 行水平铺满 `SB0..SB3` 同一行号，支撑单拍 `4 × 32 B = 128 B/cyc` 满带宽并读，彻底消除原始 Row-Major 权重直存时的 50% 半行粒度浪费与单子体多行竖向串行碰撞）；
+   - `bank_id[3:0] = {bank_group[1:0], bank_in_bg[1:0]}`（物理子体编号 `0..15`）；
+   - `row_in_bank[L1_ADDR_W-5 : 0] = line_addr[L1_ADDR_W-3 : 2]`（256 KB 下为 `line_addr[10:2]`，每条子体 `512` 行 × `32 B` = `16 KB`）；
+   - **`@AGU` 异或双缓冲电路契约（`SW-ECO-02`）**：前端 `@AGU` 按位异或 `eff_addr = (base_acc + d) ^ (pp_phase ? pp_xor : 0)` 不限制 `pp_xor` 为单比特，只要软件切片首末行 `a = base_line, b = base_line + L - 1` 满足充要不变式 **`(a ^ b) < (pp_xor & -pp_xor)`** 且双槽不越 `L1_MAX_LINES`，硬件即原生支持同 BG 单比特乒乓及 `BG1(0x0800) ↔ BG2(0x1000)`（`pp_xor = 0x1800`）等全部 6 组跨 BG 多比特异岛乒乓。
 2. **五大片上张量在 `(M, K, N)` 坐标系下的标准字节落位规则**：
-   - **激活矩阵 `A[M_t, K_t]`（`l1_a`, INT8，常驻 `BG0`）**：标准 2D 行主序，`M_t = M_tiles × 16` 行、每行有效宽 `K_t = K_tiles × 8` 字节，行步长 `a_row_stride_lines = (K_tiles * 8 + 31) >> 5` Lines（例如 `(M_t, K_t) = (16, 64)` 时每行占 `2` Lines，共 `32` Lines）。
-   - **分形权重矩阵 `B[K_t, N_t]`（`l1_b`, INT8，常驻 `BG1`）**：6D 分形块主序排布，按微块坐标 `(k_sub, n_sub)`（其中 $k_{\text{sub}} \in [0, K_{\text{tiles}}-1]$，$n_{\text{sub}} \in [0, N_{\text{tiles}}-1]$）线性铺放；每个 `K0×N0 = 8×16` 微块固定占 **连续 4 个 32B Line（128 B）**，微块内元素 `(k0, n0)`（$k_0 \in [0,7], n_0 \in [0,15]$）精确落在行号 `l1_b + (k_sub * N_tiles + n_sub) * 4 + (k0 >> 1)` 的第 `(k0 & 1) * 16 + n0` 字节。
+   - **激活矩阵 `A[M_t, K_t]`（`l1_a`, INT8，常驻 `BG0`）**：标准 2D 行主序，`M_t = M_tiles × 16` 行、每行有效宽 `K_t = K_tiles × 8` 字节，行步长 `a_row_stride_lines = (K_tiles * 8 + 31) >> 5` Lines（例如 `(M_t, K_t) = (16, 64)` 时每行占 `2` Lines，共 `32` Lines）；当 `TMA_LOAD_2D` 开启 `zero_pad_en = 1` 处理非对齐尾列时，`CSR_TMA_LD_SHAPE.pad_val[7:0]` 必须填入输入激活真实零点 **`act_zp`**（与 `PPU` 输出侧 `relu_zp` 解耦，`SW-ECO-03`）。
+   - **分形权重矩阵 `B[K_t, N_t]`（`l1_b`, INT8，常驻 `BG1`）**：6D 分形块主序排布，按微块坐标 `(k_sub, n_sub)`（其中 $k_{\text{sub}} \in [0, K_{\text{tiles}}-1]$，$n_{\text{sub}} \in [0, N_{\text{tiles}}-1]$）线性铺放；每个 `K0×N0 = 8×16` 微块将相邻两个 `16 B` K 子行横向拼满一条 `32 B` Line、固定占 **连续 4 个 32B Line（128 B）**，微块内元素 `(k0, n0)`（$k_0 \in [0,7], n_0 \in [0,15]$）精确落在行号 `l1_b + (k_sub * N_tiles + n_sub) * 4 + (k0 >> 1)` 的第 `(k0 & 1) * 16 + n0` 字节（运行期 `MXU` 按外层输出列块 `n_sub`、内层归约 `k_sub` 以 `+4 × N_tiles` Lines 跨步零冲突取数）。
    - **累加器矩阵 `ACC[M_t, N_t]`（`0xC000 / 0xC800`, INT32）**：微块主序，第 `(m_sub, n_sub)` 个 `16×16` INT32 微块占 `32` 个 32B 逻辑行（即 `16` 个 `512-bit` 物理宽行），起始逻辑行号 `acc_base + (m_sub * N_tiles + n_sub) * 32`；微块内按 `m0 = 0..15` 行主序存放 `16 × INT32 = 64 B`。
    - **偏置与每通道参数表 `Bias / Scale / ZP`（常驻 `BG3`）**：`Bias` 为连续 `INT32[N_tiles * 16]`（占 `2 × N_tiles` Lines，每行 8 个 INT32）；开启 Per-Channel（`gran == 1`）时，`Scale`（`UINT16[N_tiles * 16]`）与 `ZP`（`INT16[N_tiles * 16]`）各占连续 `N_tiles` Lines（每行 16 个 16-bit 元素），且硬件**严禁将合法地址 `l1_zp_addr == 16'h0000` 误判为空指针跳过**。
    - **输出与残差矩阵 `Out / Res[M_t, N_t]`（`l1_dst` 常驻 `BG2`，`res_l1_addr` 常驻 `BG3`/`BG0`）**：2D 行主序，有效行步长 `eff_stride = (CSR_PPU_ATTR.dst_stride != 0) ? CSR_PPU_ATTR.dst_stride : ((N_tiles * 16 * out_elem_B + 31) >> 5)` Lines。
@@ -248,6 +259,8 @@ flowchart TB
 本节汇总核内 7 大硬件子模块之间及 `npu_top` 对外边界的全部冻结信号契约。所有信号均处于 `clk_core` 同步域（仅 `npu_top` 外部引脚处于 `clk_axi` 域）。
 
 ### 3.1 Global CSU 控制与状态总线
+
+`Global CSU` 作为全核唯一的宿主控制面入口，向下向 `Core Frontend` 与 `TMA` 下发启动脉冲、指令流基址及两阶段排空封锁电平 `core_stop_fetch`，向上实时采样各管道忙碌活性、在途 AXI 事务指示与六模块异常汇聚掩码。所有控制信号均在 `clk_core` 同步时钟域内直接寄存器握手，确保软复位与异常停机在零在途竞态前提下确定性收敛。
 
 **表 3-1：`Global CSU` 与前端及各执行管道跨模块控制状态信号表**
 
@@ -266,7 +279,7 @@ flowchart TB
 
 ### 3.2 Core Frontend 五管道快照接口
 
-前端内部集成 5 条深度为 8 的按值快照命令 FIFO，统一在每条快照头部嵌入 `19-bit` 事件控制头 `npu_evt_hdr_t = {is_set_evt(1b), is_wait_evt(1b), evt_consume(1b), evt_mask(16b)}`。**当 FIFO 队头为 `SET_EVENT` 或 `WAIT_EVENT` 控制项时，前端在 FIFO 队头本地结合 `pipe_idle_i[4:0]` 与 `16×4b` 计分板闭环消费，对外自动门控 `cmd_*_valid_o = 0`**，使后端 5 大执行引擎仅需处理纯粹的数据搬运与计算快照：
+前端内部集成 5 条深度为 8 的按值快照命令 FIFO，统一在每条快照头部嵌入 `19-bit` 事件控制头 `npu_evt_hdr_t = {is_set_evt(1b), is_wait_evt(1b), evt_consume(1b), evt_mask(16b)}`。**当 FIFO 队头为 `SET_EVENT` 或 `WAIT_EVENT` 控制项时，前端在 FIFO 队头本地结合 `pipe_idle_i[4:0]` 与 `16×4b` 计分板闭环消费，对外自动门控 `cmd_*_valid_o = 0`**，使后端 5 大执行引擎仅需处理纯粹的数据搬运与计算快照。
 
 **表 3-2：`Core Frontend` 五管道按值快照命令流与取指/标量接口表**
 
@@ -303,6 +316,8 @@ flowchart TB
 
 ### 3.7 L1 Crossbar 9×16 接口汇总
 
+`L1 Crossbar` 在核内 `9` 个读写主端口（`M0..M8`）与 `16` 条单口竖条 SRAM 子体之间提供全连通无死区交换，在协议上显式区分 `32 B` 单行字节掩码读写端口与 `M3/M4` 专用的 `1~4 Line (1,024-bit)` 原子全赢组读端口。每条单口 SRAM 子体独立维护 Round-Robin 轮询优先级并在入口同步拦截 `addr >= L1_MAX_LINES` 越界请求，各主端口的信号形态与峰值带宽汇总如下表。
+
 **表 3-3：`L1 Crossbar` 9 主端口 × 16 单口 SRAM 接口与带宽汇总表**
 
 | 主端口 ID | 挂载发起方 | 读写方向与粒度 | 请求握手信号（`valid / ready` + 载荷） | 读响应信号（1 拍同步返回） | 峰值带宽 |
@@ -319,6 +334,8 @@ flowchart TB
 
 ### 3.8 npu_top 对外 SoC 端口总表
 
+`npu_top` 对外仅暴露标准化的双时钟输入、异步低有效复位、高电平中断输出、`AXI4-Lite` 32-bit 控制面从端口以及 48-bit 物理寻址的 `AXI4` 全双工数据面主端口，不向 SoC 顶层泄漏任何核内私有握手线。当顶层参数 `ASYNC_AXI_CDC = 1` 时，外部总线信号全部驻留于 `clk_axi` 时钟域并在壳内经 10 通道格雷码异步 FIFO 与 `clk_core` 核内域彻底解耦。
+
 **表 3-4：`npu_top` 对外 SoC 顶层端口信号与时钟域总表**
 
 | 端口分组 | 端口名称模式 | 方向 | 位宽 | 所属时钟域 | 接口协议与挂载说明 |
@@ -332,6 +349,8 @@ flowchart TB
 
 ## 4. 全局边界条件与异常排空语义
 
+在真实端侧部署中，非 16/8 整除的矩阵尾块、总线跨通道随机反压、事件计数器满载以及运行中途的总线错误或宿主软复位属于常态工程输入而非偶发例外。为保证硬件 RTL 与架构黄金模型（`PV Model`）在一切合法与异常边界下保持 100% 确定性双端等价，全核七模块必须共同遵守下表锁定的边界防护与两阶段在途排空语义。
+
 **表 4-1：全局边界条件、非对齐尾块、随机背压与异常排空语义总表**
 
 | 边界 / 异常维度 | 典型极端触发场景 | 硬件确定性行为契约（RTL 与 `PV Model` 100% 双端一致） |
@@ -341,13 +360,13 @@ flowchart TB
 | **事件计数溢出** | 某事件槽 `evt_cnt_q[i] == 15` 且同拍净增 `> 15` | 前端在 FIFO 队头拦截该 `SET_EVENT`，拒绝回绕至 `0` 并立即上报 `IRQ_EVENT_OVF` 进入 `FE_FAULT` |
 | **循环边界与栈保护** | `LOOP_BEGIN` `cnt == 0`；同层重复入栈；无匹配 `LOOP_END` | `cnt == 0` 单拍跳过循环体（`PC + 1 + end_pc_off`）；重复激活或空栈弹出当拍触发 `IRQ_LOOP_STACK_ERR` |
 | **多拍 AXI 总线错误** | 4~16 拍读突发连续返回 `RRESP = SLVERR/DECERR` | `TMA_LD` 锁存 `ld_err_drain_q = 1` 进入 `ld_discard_mode`：不写 L1、不涨 `ld_stage_cnt_q`、恒拉高 `m_axi_rready = 1` 抽干剩余拍直至 `RLAST` 后停机上报 `IRQ_AXI_BUS_ERR`，彻底消除多拍错误缓冲反压死锁 |
-| **中途软复位与异常排空** | 多行 DMA 在途时触发异常或 Host 写 `CSU_SOFT_RESET` | `CSU` 置 `core_stop_fetch = 1` 直达 `TMA.drain_req_i` 封锁一切新 `AR/AW`，在途读丢弃至 `RLAST`、已发 `AW` 补齐 `WLAST` 等齐 `BRESP`；在 `!axi_inflight_any` 前对外恒报 `STATE = RUN(2'b01)`，排空完毕后再发 `core_soft_rst_req` 脉冲转 `IDLE/FAULT`（历史验证与缺陷追踪归档见 [`docs/project_plan.md`](../../docs/project_plan.md) §5.3） |
+| **中途软复位与异常排空** | 多行 DMA 在途时触发异常或 Host 写 `CSU_SOFT_RESET` | `CSU` 置 `core_stop_fetch = 1` 直达 `TMA.drain_req_i` 封锁一切新 `AR/AW`，在途读丢弃至 `RLAST`、已发 `AW` 补齐 `WLAST` 等齐 `BRESP`；在 `!axi_inflight_any` 前对外恒报 `STATE = RUN(2'b01)`，排空完毕后再发 `core_soft_rst_req` 脉冲转 `IDLE/FAULT`（历史验证与缺陷追踪归档见 [`docs/engineering_ledger.md`](../../docs/engineering_ledger.md)） |
 
 ---
 
 ## 5. 可综合性、存储宏映射与跨端等价工程准出契约
 
-本芯片 RTL 交付须长期满足以下四维工程与综合质量硬约束（各迭代实测覆盖率、测试通过流水与缺陷台账统一归档于 [`docs/project_plan.md`](../../docs/project_plan.md) §5.2–§5.3 及 [`docs/test_design_master.md`](../../docs/test_design_master.md)）：
+任何提交合入的芯片 RTL 代码均须在全参数组合网表下同时通过静态 Lint、零锁存器综合、20 块大容量存储宏推断以及跨折叠度 `0-ULP` 双端等价校验。各迭代实测覆盖率、测试通过流水与历史缺陷复盘统一归档于 [`docs/engineering_ledger.md`](../../docs/engineering_ledger.md) 及 [`docs/test_design_master.md`](../../docs/test_design_master.md)，长期冻结的四维工程准出标准汇总如下表。
 
 **表 5-1：芯片 RTL 可综合性、存储宏映射与跨端等价工程准出契约表**
 

@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 656" width="1120" height="656">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/></marker></defs>
+<rect x="0.0" y="0.0" width="1120.0" height="656.0" rx="0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="16.0" y="12.0" width="1088.0" height="46.0" rx="8" fill="#0F172A" stroke="#0F172A" stroke-width="0"/>
+<text x="32.0" y="33.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="13.5" font-weight="bold" fill="#FFFFFF" text-anchor="start">Global CSU 与 Core Frontend 执行走查：LOOP_BEGIN + @AGU 乒乓步进 + 5 管道非阻塞派单</text>
+<text x="32.0" y="50.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#CBD5E1" text-anchor="start">典型序列：CFG_SETI → AGU_INIT(@AGU0/1, pp_xor=0x0400) → LOOP_BEGIN(K-2) → WAIT/TMA/SET/MXU/LOOP_END</text>
+<rect x="16.0" y="68.0" width="1088.0" height="224.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.1"/>
+<text x="30.0" y="88.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E293B" text-anchor="start">上：空间描述符与快照打包流（1.0 IPC 非阻塞派发，仅 PIPE_ISSUE=7 反馈阻塞前端）</text>
+<rect x="30.0" y="100.0" width="239.5" height="174.0" rx="7" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.4"/>
+<rect x="30.0" y="100.0" width="239.5" height="28.0" rx="6" fill="#2563EB" stroke="#2563EB" stroke-width="0"/>
+<text x="40.0" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">InstBuf + Lookahead</text>
+<text x="40.0" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">4 KB = 512×64b BRAM</text>
+<text x="40.0" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">ARID=0 预取，pc_next</text>
+<text x="40.0" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">组合逻辑前瞻零气泡</text>
+<text x="40.0" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">LOOP_END 0 气泡回跳</text>
+<text x="40.0" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">cnt=K-2 硬件计数递减</text>
+<line x1="271.5" y1="187.0" x2="301.5" y2="187.0" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="286.5" y="177.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.6" font-weight="normal" fill="#334155" text-anchor="middle">64b</text>
+<rect x="303.5" y="100.0" width="239.5" height="174.0" rx="7" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.4"/>
+<rect x="303.5" y="100.0" width="239.5" height="28.0" rx="6" fill="#7C3AED" stroke="#7C3AED" stroke-width="0"/>
+<text x="313.5" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">1-cyc Decode + @AGU</text>
+<text x="313.5" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">CFG_SETI 1 拍写 G1..G6</text>
+<text x="313.5" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">48b Shadow CSR 快照</text>
+<text x="313.5" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">eff=base^(pp?pp_xor:0)</text>
+<text x="313.5" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">LOOP_END 更新 step</text>
+<text x="313.5" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">并翻转 pp_phase</text>
+<line x1="545.0" y1="187.0" x2="575.0" y2="187.0" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="560.0" y="177.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.6" font-weight="normal" fill="#334155" text-anchor="middle">快照</text>
+<rect x="577.0" y="100.0" width="239.5" height="174.0" rx="7" fill="#FEF3C7" stroke="#D97706" stroke-width="1.4"/>
+<rect x="577.0" y="100.0" width="239.5" height="28.0" rx="6" fill="#D97706" stroke="#D97706" stroke-width="0"/>
+<text x="587.0" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">5×8 Pipe Cmd FIFOs</text>
+<text x="587.0" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">总容 875 B 不可变包</text>
+<text x="587.0" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">118b–244b/条 值快照</text>
+<text x="587.0" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">TMA_LD / TMA_ST / MXU</text>
+<text x="587.0" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">PPU / VEC 独立出队</text>
+<text x="587.0" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">非阻塞 1.0 IPC 压入</text>
+<line x1="818.5" y1="187.0" x2="848.5" y2="187.0" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="833.5" y="177.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.6" font-weight="normal" fill="#334155" text-anchor="middle">下沉</text>
+<rect x="850.5" y="100.0" width="239.5" height="174.0" rx="7" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.4"/>
+<rect x="850.5" y="100.0" width="239.5" height="28.0" rx="6" fill="#16A34A" stroke="#16A34A" stroke-width="0"/>
+<text x="860.5" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">16×4b Scoreboard</text>
+<text x="860.5" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#14532D" text-anchor="start">每事件 max=15 原子</text>
+<text x="860.5" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#14532D" text-anchor="start">+add / -sub 防竞态</text>
+<text x="860.5" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#14532D" text-anchor="start">WAIT(pipe=0..4) 下沉</text>
+<text x="860.5" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#14532D" text-anchor="start">到目标 FIFO 队头判断</text>
+<text x="860.5" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#14532D" text-anchor="start">不阻塞其他管道派单</text>
+<rect x="16.0" y="304.0" width="1088.0" height="308.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.1"/>
+<text x="30.0" y="326.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E293B" text-anchor="start">下：典型循环 C0..C11 逐拍流水（Frontend 连续派发，Scoreboard 在各 Pipe 队头独立门控）</text>
+<line x1="250.0" y1="346.0" x2="250.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="250.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C0</text>
+<line x1="387.0" y1="346.0" x2="387.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="387.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C2</text>
+<line x1="524.0" y1="346.0" x2="524.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="524.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C4</text>
+<line x1="661.0" y1="346.0" x2="661.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="661.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C6</text>
+<line x1="798.0" y1="346.0" x2="798.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="798.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C8</text>
+<line x1="935.0" y1="346.0" x2="935.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="935.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C10</text>
+<line x1="1072.0" y1="346.0" x2="1072.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="1072.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C12</text>
+<text x="30.0" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">Frontend Decode/Issue</text>
+<rect x="250.0" y="356.0" width="68.5" height="22.0" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="284.2" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E3A8A" text-anchor="middle">CFG</text>
+<rect x="318.5" y="356.0" width="68.5" height="22.0" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="352.8" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E3A8A" text-anchor="middle">AGU</text>
+<rect x="387.0" y="356.0" width="68.5" height="22.0" rx="4" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.1"/>
+<text x="421.2" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#4C1D95" text-anchor="middle">LB</text>
+<rect x="455.5" y="356.0" width="68.5" height="22.0" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.1"/>
+<text x="489.8" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#14532D" text-anchor="middle">WT</text>
+<rect x="524.0" y="356.0" width="68.5" height="22.0" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="558.2" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#78350F" text-anchor="middle">TMA</text>
+<rect x="592.5" y="356.0" width="68.5" height="22.0" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.1"/>
+<text x="626.8" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#14532D" text-anchor="middle">SET</text>
+<rect x="661.0" y="356.0" width="68.5" height="22.0" rx="4" fill="#FFE4E6" stroke="#E11D48" stroke-width="1.1"/>
+<text x="695.2" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#881337" text-anchor="middle">MXU</text>
+<rect x="729.5" y="356.0" width="68.5" height="22.0" rx="4" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.1"/>
+<text x="763.8" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#4C1D95" text-anchor="middle">LE</text>
+<rect x="798.0" y="356.0" width="68.5" height="22.0" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.1"/>
+<text x="832.2" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#14532D" text-anchor="middle">WT'</text>
+<rect x="866.5" y="356.0" width="68.5" height="22.0" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="900.8" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#78350F" text-anchor="middle">TMA'</text>
+<rect x="935.0" y="356.0" width="68.5" height="22.0" rx="4" fill="#FFE4E6" stroke="#E11D48" stroke-width="1.1"/>
+<text x="969.2" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#881337" text-anchor="middle">MXU'</text>
+<rect x="1003.5" y="356.0" width="68.5" height="22.0" rx="4" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.1"/>
+<text x="1037.8" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#4C1D95" text-anchor="middle">LE'</text>
+<text x="30.0" y="402.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">Pipe0 TMA_LD FIFO</text>
+<rect x="524.0" y="387.0" width="68.5" height="22.0" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="558.2" y="402.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#78350F" text-anchor="middle">入队</text>
+<rect x="592.5" y="387.0" width="342.5" height="22.0" rx="4" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.1"/>
+<text x="763.8" y="402.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#134E4A" text-anchor="middle">执行 Load(@AGU0^pp)</text>
+<rect x="935.0" y="387.0" width="137.0" height="22.0" rx="4" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.1"/>
+<text x="1003.5" y="402.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#134E4A" text-anchor="middle">Load' 执行</text>
+<text x="30.0" y="433.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">Pipe2 MXU FIFO</text>
+<rect x="661.0" y="418.0" width="68.5" height="22.0" rx="4" fill="#FFE4E6" stroke="#E11D48" stroke-width="1.1"/>
+<text x="695.2" y="433.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#881337" text-anchor="middle">入队</text>
+<rect x="729.5" y="418.0" width="274.0" height="22.0" rx="4" fill="#FFE4E6" stroke="#E11D48" stroke-width="1.1"/>
+<text x="866.5" y="433.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#881337" text-anchor="middle">GEMM(@AGU1)</text>
+<rect x="1003.5" y="418.0" width="68.5" height="22.0" rx="4" fill="#E2E8F0" stroke="#64748B" stroke-width="1.1"/>
+<text x="1037.8" y="433.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E293B" text-anchor="middle">等</text>
+<text x="30.0" y="464.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">Scoreboard (16×4b)</text>
+<rect x="455.5" y="449.0" width="68.5" height="22.0" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.1"/>
+<text x="489.8" y="464.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#14532D" text-anchor="middle">chk</text>
+<rect x="592.5" y="449.0" width="68.5" height="22.0" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.1"/>
+<text x="626.8" y="464.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#14532D" text-anchor="middle">SET+</text>
+<rect x="798.0" y="449.0" width="137.0" height="22.0" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.1"/>
+<text x="866.5" y="464.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#14532D" text-anchor="middle">WT' 下沉队头不堵前级</text>
+<text x="30.0" y="495.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">PIPE_ISSUE=7 反馈</text>
+<rect x="250.0" y="480.0" width="822.0" height="22.0" rx="4" fill="#E2E8F0" stroke="#64748B" stroke-width="1.1"/>
+<text x="661.0" y="495.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E293B" text-anchor="middle">仅 VEC_REDUCE→S4..S255 写回时阻塞 Decode</text>
+<rect x="30.0" y="548.0" width="520.0" height="52.0" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/>
+<text x="42.0" y="566.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#991B1B" text-anchor="start">Iter-1 MVP 基线</text>
+<text x="42.0" y="585.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#7F1D1D" text-anchor="start">单条事件校验与基础 5 管道 FIFO 派单打通，依赖 CSU 串行兜底。</text>
+<rect x="570.0" y="548.0" width="520.0" height="52.0" rx="6" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.1"/>
+<text x="582.0" y="566.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#166534" text-anchor="start">Phase 2A-1 OPT 目标</text>
+<text x="582.0" y="585.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#14532D" text-anchor="start">1.0 IPC 全非阻塞派发 + 0 气泡 LOOP_END + 48b Shadow 快照保序。</text>
+<text x="30.0" y="638.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.8" font-weight="normal" fill="#64748B" text-anchor="start">注：Global CSU 负责跨核/Host 启动与异常汇总；Core Frontend 负责核内零气泡循环与 @AGU 乒乓地址解引用。</text>
+</svg>

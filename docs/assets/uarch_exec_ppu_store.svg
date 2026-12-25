@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 656" width="1120" height="656">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/></marker></defs>
+<rect x="0.0" y="0.0" width="1120.0" height="656.0" rx="0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="16.0" y="12.0" width="1088.0" height="46.0" rx="8" fill="#0F172A" stroke="#0F172A" stroke-width="0"/>
+<text x="32.0" y="33.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="13.5" font-weight="bold" fill="#FFFFFF" text-anchor="start">PPU 融合后处理执行走查：PPU_STORE 参数预载、64-bit 三级融合与半行 WSTRB 写回</text>
+<text x="32.0" y="50.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#CBD5E1" text-anchor="start">ACC_BANK0 (512b) + BG3 (Param/Residual) → S1 Bias+Mul → S2 Shift/RNE/Act → S3 ResAdd/Sat → Port M6 半行写</text>
+<rect x="16.0" y="68.0" width="1088.0" height="224.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.1"/>
+<text x="30.0" y="88.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E293B" text-anchor="start">上：256-Ch 参数预载与 64-bit 三级定点融合数据通路（含 FlashAttention-2 ACC→ACC 原地缩放）</text>
+<rect x="30.0" y="100.0" width="239.5" height="174.0" rx="7" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.4"/>
+<rect x="30.0" y="100.0" width="239.5" height="28.0" rx="6" fill="#2563EB" stroke="#2563EB" stroke-width="0"/>
+<text x="40.0" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">Port M5 参数预载</text>
+<text x="40.0" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">256b/cyc 自 BG3 预载</text>
+<text x="40.0" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">2 KB 256-Ch 参数缓冲</text>
+<text x="40.0" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">Bias: 1 KB INT32</text>
+<text x="40.0" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">Scale: 512 B UINT16</text>
+<text x="40.0" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">ZP: 512 B INT16</text>
+<line x1="271.5" y1="187.0" x2="301.5" y2="187.0" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="286.5" y="177.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.6" font-weight="normal" fill="#334155" text-anchor="middle">参数</text>
+<rect x="303.5" y="100.0" width="239.5" height="174.0" rx="7" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.4"/>
+<rect x="303.5" y="100.0" width="239.5" height="28.0" rx="6" fill="#7C3AED" stroke="#7C3AED" stroke-width="0"/>
+<text x="313.5" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">S1: 16×INT64</text>
+<text x="313.5" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">读 ACC_BANK0 512b</text>
+<text x="313.5" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">(16×INT32 累加结果)</text>
+<text x="313.5" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">叠加 INT32 Bias</text>
+<text x="313.5" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">× UINT16 Scale</text>
+<text x="313.5" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">保持 INT64 全精度</text>
+<line x1="545.0" y1="187.0" x2="575.0" y2="187.0" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="560.0" y="177.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.6" font-weight="normal" fill="#334155" text-anchor="middle">INT64</text>
+<rect x="577.0" y="100.0" width="239.5" height="174.0" rx="7" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="577.0" y="100.0" width="239.5" height="28.0" rx="6" fill="#0D9488" stroke="#0D9488" stroke-width="0"/>
+<text x="587.0" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">S2: 舍入与激活</text>
+<text x="587.0" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">右移 Shift[0..47]</text>
+<text x="587.0" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">RNE / RTZ 精确舍入</text>
+<text x="587.0" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">加 ZP 与 Act/Clamp</text>
+<text x="587.0" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">支持 ReLU / ReLU6 / Clamp</text>
+<text x="587.0" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">可选原地 ACC_RESCALE</text>
+<line x1="818.5" y1="187.0" x2="848.5" y2="187.0" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="833.5" y="177.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.6" font-weight="normal" fill="#334155" text-anchor="middle">INT16</text>
+<rect x="850.5" y="100.0" width="239.5" height="174.0" rx="7" fill="#FEF3C7" stroke="#D97706" stroke-width="1.4"/>
+<rect x="850.5" y="100.0" width="239.5" height="28.0" rx="6" fill="#D97706" stroke="#D97706" stroke-width="0"/>
+<text x="860.5" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">S3 + Port M6 半行写</text>
+<text x="860.5" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">叠加 BG3 128b 残差</text>
+<text x="860.5" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">饱和裁剪 [-128,+127]</text>
+<text x="860.5" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">128b(16B) + 32b WSTRB</text>
+<text x="860.5" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">偶拍 0x0000_FFFF</text>
+<text x="860.5" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">奇拍 0xFFFF_0000 →BG2</text>
+<rect x="16.0" y="304.0" width="1088.0" height="308.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.1"/>
+<text x="30.0" y="326.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E293B" text-anchor="start">下：16×64 Tile 流水排布（Step 1 参数预载，Step 2 三级流水连续吐出半行 128b 写回）</text>
+<line x1="250.0" y1="346.0" x2="250.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="250.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C0</text>
+<line x1="455.5" y1="346.0" x2="455.5" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="455.5" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C4</text>
+<line x1="661.0" y1="346.0" x2="661.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="661.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C8</text>
+<line x1="866.5" y1="346.0" x2="866.5" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="866.5" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C12</text>
+<line x1="1072.0" y1="346.0" x2="1072.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="1072.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C16</text>
+<text x="30.0" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">Port M5 Param Load</text>
+<rect x="250.0" y="356.0" width="205.5" height="22.0" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="352.8" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E3A8A" text-anchor="middle">16L 预载 (BG3)</text>
+<text x="30.0" y="402.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">ACC_BANK0 512b Read</text>
+<rect x="455.5" y="387.0" width="411.0" height="22.0" rx="4" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.1"/>
+<text x="661.0" y="402.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#4C1D95" text-anchor="middle">逐拍读 16×INT32</text>
+<text x="30.0" y="433.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">S1: 16×INT64 Mul</text>
+<rect x="506.9" y="418.0" width="411.0" height="22.0" rx="4" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.1"/>
+<text x="712.4" y="433.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#4C1D95" text-anchor="middle">Bias + Mul 流水</text>
+<text x="30.0" y="464.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">S2: Shift/RNE/Act</text>
+<rect x="558.2" y="449.0" width="411.0" height="22.0" rx="4" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.1"/>
+<text x="763.8" y="464.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#134E4A" text-anchor="middle">Shift[0..47]+ZP+Act</text>
+<text x="30.0" y="495.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">S3 + M6 (128b+WSTRB)</text>
+<rect x="609.6" y="480.0" width="411.0" height="22.0" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="815.1" y="495.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#78350F" text-anchor="middle">ResAdd+Sat 偶/奇半行</text>
+<text x="30.0" y="526.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">ACC_RESCALE (旁路)</text>
+<rect x="455.5" y="511.0" width="513.8" height="22.0" rx="4" fill="#E2E8F0" stroke="#64748B" stroke-width="1.1"/>
+<text x="712.4" y="526.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E293B" text-anchor="middle">FlashAttn-2: 原地 ACC 读改写 (2c/行)</text>
+<rect x="30.0" y="548.0" width="520.0" height="52.0" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/>
+<text x="42.0" y="566.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#991B1B" text-anchor="start">Iter-1 MVP 基线</text>
+<text x="42.0" y="585.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#7F1D1D" text-anchor="start">串行 FSM 执行，每半行需 4~6 拍，吞吐受限且写回间隔大。</text>
+<rect x="570.0" y="548.0" width="520.0" height="52.0" rx="6" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.1"/>
+<text x="582.0" y="566.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#166534" text-anchor="start">Phase 2A-1 OPT 目标</text>
+<text x="582.0" y="585.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#14532D" text-anchor="start">OPT-I2-02：真三级流水达 1 cyc/half-line 满吞吐，支持原地 RESCALE。</text>
+<text x="30.0" y="638.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.8" font-weight="normal" fill="#64748B" text-anchor="start">注：半行写回通过 32b WSTRB 奇偶字节使能避免读-改-写，保证与邻近通道并发写入的字节级原子性。</text>
+</svg>

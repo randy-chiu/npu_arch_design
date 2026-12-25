@@ -69,6 +69,18 @@
 
 - **关联专项规范**：家族常量 `HW_LOOP_DEPTH=4` / `EVENT_SYNC_BITS=16` 见 [1.2 表 3-1](chip_parameterized_spec.md#3-跨-sku-参数化规格总表)；Shadow CSR 映射见 [1.3 ISA §3.4](../arch/specs/npu_isa_v1.md#34-6-bit-分组核内-csr-映射表)；前端单发射离散推进模型见 [1.4 CA Model](../verif/ca_model/p1_ca_model_lld.md)。
 
+#### 1.2.1 典型指令硬件执行走查：LOOP_BEGIN + @AGU 乒乓步进 + 5 管道非阻塞派单
+
+![Global CSU 与 Core Frontend 执行走查：LOOP_BEGIN + @AGU 乒乓步进 + 5 管道非阻塞派单](assets/uarch_exec_frontend_loop_sync.svg)
+
+**图 2-4：典型循环指令在 InstBuf、1-cyc Decode/@AGU、5×8 Pipe Command FIFO 与 16×4b Scoreboard 中的空间快照流与逐拍流水**
+
+以双缓冲主循环 `CFG_SETI → AGU_INIT(@AGU0/1, pp_xor=0x0400, init_l1) → LOOP_BEGIN(lvl=0, cnt=K-2) → WAIT_EVENT / TMA_LOAD_2D(dst=@AGU0) / SET_EVENT / MXU_GEMM(src0=@AGU1) / LOOP_END(agu_update_mask)` 为例（指令位域见 [1.3 ISA §5.6–§5.10](../arch/specs/npu_isa_v1.md#56-loop_begin)），前端硬件执行路径分三层咬合推进：
+
+- **取指、单拍译码与按值快照打包**：`InstBuf`（`4 KB = 512×64b` BRAM，经 AXI `ARID=0` 预取）以 `pc_next` 零气泡顺序供指；`CFG_SETI` 单拍改写前端 48-bit `G1..G6` Shadow CSR；执行指令到达 Issue 级当拍，`@AGU0..7` 实时计算 `eff_addr = base_acc ^ (pp_phase ? pp_xor : 0)` 并将依赖的 Shadow CSR 与解引用物理地址打包成 `118b–244b` 不可变命令包，以 **1.0 IPC 非阻塞** 压入 `5×8` Pipe Command FIFO（合计 `875 B`），从电路根源消除跨管道 WAR 冒险。
+- **下沉同步与零气泡回跳**：`WAIT_EVENT(dst_pipe=0..4)` 随命令流下沉至目标管道本地 FIFO 队头再核对 `16×4b` Scoreboard（单槽上限 `15`，`SET_EVENT` 退休点 `+1`、`WAIT_EVENT` 放行拍原子 `-1`），绝不在前端阻塞无关管道派单；仅当 `WAIT_EVENT(PIPE_ISSUE=7)` 等待 `VEC_REDUCE` 写回 `S4..S255` 时才在译码级暂停取指。`LOOP_END` 在同一时钟沿完成计数递减、`start_pc` 零气泡回跳、`base_acc + signed_step` 累加及 `pp_phase` 异或翻转。
+- **阶段演进对比**：`Iter-1` MVP 先跑通 5 管道基本派单与单步事件握手；`Phase 2A-1` 完整激活 1.0 IPC 非阻塞派发、48-bit 全快照 FIFO 与零气泡硬件循环回跳，使多块稳态控制开销完全藏入数据通路周期之内。
+
 ---
 
 ## 2. 片上存储、访存与集群扩展
@@ -116,14 +128,26 @@
 - `L1 Crossbar` 将 `256 KB` 分为 4 个 `64 KB` Bank Group（`BG0..BG3`），每 BG 并发供给 `1024b (4×32B Line, 128 B/cyc)`，配合编译器 Bank 分区规划，实现 `MXU` 双边满速读取、`TMA` 预取/写回与 `PPU/VEC` 零冲突并行。
 - **关联专项规范**：AXI4 位宽/Burst/`Outstanding=16` 的 Little's Law 推导见 [1.2 §2.2](chip_parameterized_spec.md#22-axi4-位宽与队列深度推导)；隐式 `Im2Col` 与 `KV_APPEND` 决策见 [1.1 OPT-03 / OPT-07](algo_to_arch_optimization.md#2-架构优化决策总表)；AXI4 4KB 拆包与 4-BG 冲突建模见 [1.4 CA Model](../verif/ca_model/p1_ca_model_lld.md)。
 
+#### 2.2.1 典型指令硬件执行走查：TMA_LOAD_2D ‖ TMA_STORE_2D 全双工拆包与 4-BG 并发仲裁
+
+![TMA 与 16-Bank L1 Crossbar 执行走查：TMA_LOAD_2D ‖ TMA_STORE_2D 全双工拆包与 4-BG 仲裁](assets/uarch_exec_tma_l1xbar.svg)
+
+**图 3-3：TMA 全双工 4KB 页边界拆分、64 B 移位对齐与 WSTRB 掩码、BRESP 排空栅栏及 MXU 4-Line 原子组读并发时序**
+
+当 `TMA_LOAD_2D`（`Pipe 0`，搬入下一块激活/权重）与 `TMA_STORE_2D`（`Pipe 1`，写回上一块输出）以及核内 `MXU` 读取同拍并发执行时（指令编码见 [1.3 ISA §5.13 / §5.17](../arch/specs/npu_isa_v1.md#513-tma_load_2d)），访存与片上互连按以下空间切分与流水机制协同：
+
+- **全双工拆包对齐与写确认栅栏**：`TMA_LOAD_2D` 硬件地址拆包器自动在 AXI4 `4 KB` 页边界切分长突发，经 `256b` AXI4 `AR/R` 读通道（KV260 为 `128b`）流入 `64 B ld_stage_q` 双行移位拼接桶，对任意 `1 B` 非对齐外部源地址做字节重排并在行尾自动补齐 `CSR_TMA_LD_SHAPE.pad_val`（非对称量化 `act_zp`），随后经 `Port M0` 写入 `BG0/BG1`；与此同时，`TMA_STORE_2D` 经 `Port M1` 从 `BG2` 读出结果进入 `64 B st_stage_q`，按首尾有效字节生成精确 `WSTRB` 掩码发往 `AW/W` 写通道，并严格等待该命令关联的**全部 `BRESP` 排空**后才置位退休 `SET_EVENT`，根治 DDR 跨层写后读抢跑。
+- **4-BG 竖条子体组读与 9×16 无阻塞并发**：`256 KB L1` 物理划分为 `4 个 BG × 4 个竖条形单口 6T SRAM Sub-Bank 0..3`（每子体宽 `32 B = 1 Line`、深 `512 rows = 16 KB`）。当 `MXU Port M3/M4` 对 `BG0/BG1` 发起 `4-Line = 1024b = 128 B/cyc` 原子组读时，4 个相邻子体同拍各吐出 1 行拼满 `128 B`，与操作异组 `BG2/BG3` 的 `TMA M0/M1`、`PPU M5/M6` 或 `VEC M7/M8` 实现 100% 零停顿物理并行。
+- **阶段演进对比**：`Iter-1` MVP 采用单在途突发顺序握手（实测约 `2.13 cyc/beat`）；`Phase 2A-1 OPT-I2-01/03` 升级为 `16-Outstanding` 深流水（逼近 `1.05 cyc/beat` 线速，彻底掩盖 `ltp ≤ 120 cyc` 的 DDR 往返延迟）。
+
 ### 2.3 4T→20T 核外集群扩展
 
 1. **痛点与反例**：从 Gen-1（4T）演进到 Gen-2（20T，10B LLM + 多路 ViT）时，若把单核硬放大 5× 到 `10,240` MAC，物理布线拥塞、时序崩塌且小算子利用率雪崩；若简单并排 4 核直连 DDR 而不加核外共享缓存，4 核在 Prefill/TP4 下会重复读取 4 遍相同激活/权重，立即超出 LPDDR5X 带宽。
 2. **业界对比与我方权衡**：
 
-![图 3-3：Intel NPU4 模块级架构图](assets/bench_intel_npu4.svg)
+![图 3-4：Intel NPU4 模块级架构图](assets/bench_intel_npu4.svg)
 
-**图 3-3：Intel NPU4 模块级架构图（外置单点总控 + 同构多 Tile 集群扩展）**
+**图 3-4：Intel NPU4 模块级架构图（外置单点总控 + 同构多 Tile 集群扩展）**
 
 **表 3-2：4T → 20T 三种架构演进方案对比与最终选型**
 
@@ -182,6 +206,18 @@
    - **双 Bank 为何定 `2 × 16 KB = 32 KB`**：`PPU` 排空 `ACC_BANK0`（256 拍）的同时 `MXU` 立刻切到 `ACC_BANK1` 算下一大块，彻底消除写回气泡。
    - **关联专项规范**：双体 ACC 参数推导见 [1.2 §2.4](chip_parameterized_spec.md#24-ibufacc-与流水级数推导)；双缓冲取舍见 [1.1 OPT-06](algo_to_arch_optimization.md#2-架构优化决策总表)；`MXU` 闭式周期方程与 3 级 `mac_pe` (`D_pipe=3`) 见 [1.4 CA Model](../verif/ca_model/p1_ca_model_lld.md)。
 
+#### 3.2.1 典型指令硬件执行走查：单条 MXU_GEMM 空间切分、M3‖M4 并行预取与双热寄存器逐拍流水
+
+![MXU 16×64×32 逐拍流水与双热寄存器切换示意图](assets/uarch_mxu_pipeline.svg)
+
+**图 4-3：单条 MXU_GEMM（16×64×32, C0..C53）空间切分、Port M3 ‖ Port M4 同拍并行预取、acc_reg0/1 双热寄存器切换与 ACC_BANK0/1 乒乓落盘**
+
+以单条 `MXU_GEMM`（如宏块 `C[16,64] = A[16,64] × B[64,64]`，图 4-3 截取前两列块 `16×64×32` `C0..C53` 放大逐拍细节；指令定义见 [1.3 ISA §5.22](../arch/specs/npu_isa_v1.md#522-mxu_gemm)，编译器视角全景见 [3.2 编译器总览图 3-2](../sw/compiler/docs/3.2_compiler_overview_lld.md)）为例，硬件内部自动完成从 L1 组读到双热寄存器排水的四层闭环：
+
+- **四层硬件状态机与 `Port M3 ‖ Port M4` 同拍并行预取**：内部有限状态机按 `m_idx → n_idx → k_idx → sub_k`（外层固定行条 `m`、遍历输出列块 `n0 → n1 → ...`、内层沿 `k0..k7` 归约累加）推进。命令出队后在 **`C2` 同拍双路并发启动**：`Port M3` 从 `BG0` 连续 8 拍（`C2..C9`）发起 4-Line 组读，经 `C10..C11` Corner-Turning 转置锁存把 `A[16,64]`（`1 KB`）整块装入 `2 KB IBUF_A`（置位 `a_loaded_q=1`，后续 `n1..n3` 列块 100% 片上复用零重读）；**同拍 `C2..C3`** `Port M4` 独立从 `BG1` 预取 6D 分形首两块权重 `B(k0, n0), B(k1, n0)` 入 `IBUF_B` Ping/Pong 双槽（架构上限 `2 KB`，`Iter-1` 实现态为 `2×128 B` 寄存器缓冲），两端口分跨异组 `BG0 ‖ BG1` 零仲裁阻塞。
+- **三级脉动乘加流水与双热寄存器后台排水**：`256×mac_pe`（每 PE 含 8 路并行乘加树，流水深度 `D_pipe = 3`：`S1 AREG/BREG → S2 MREG → S3 CSA 树 + Z-Mux + PREG`）在 `k0..k7` 连续 8 拍原地累加 `16×16×INT32 (1 KB)`；末拍排空完成当拍，`PREG (1 KB)` 单拍原子快照移交后台 `aux_reg (1 KB)` 并清零无缝接算下一输出列块 `n1`，`aux_reg` 则以 `512b/cyc (64 B/cyc)` 连续 `16` 拍刷入 `ACC_BANK0 (0xC000)`（`acc_en=0` 切换地板 `16 cyc`；`acc_en=1` 读改写地板 `3 + 16 + 16 = 35 cyc`；当 `K_t ≥ 128` 即 `T_comp ≥ 16` 时刷写延迟 100% 被计算掩盖，跨宏块则与 `ACC_BANK1 (0xC800)` 交替乒乓）。
+- **阶段演进对比**：`Iter-1` MVP 采用寄存器阵列实现 `IBUF_A`（`K_t > 128` 时回退逐块慢路径）；`Phase 2A-1 OPT-I2-04` 替换为 `2×1 KB` 紧凑双体 Ping-Pong SRAM，在支撑任意大 `K_t` 满吞吐预取的同时净省约 `90 kGE` 面积。
+
 ### 3.3 PPU 融合后处理流水线
 
 1. **痛点与反例（精确 I/O）**：输入为 `ACC` 异 Bank 读出的 `512b/cyc (16×INT32/FP32)` 与 `2 KB` 参数缓冲；输出为经 Bias、量化重缩放、激活与残差加后的 `128b 半行 (16 B/cyc) + 32b WSTRB` 写回 L1 `BG2`。
@@ -190,13 +226,25 @@
 2. **业界对比与我方权衡**：吸收华为昇腾 310P/910B 随路后处理（FixPipe）理念，紧贴 `ACC` 出口打造独立 `PPU` 管道，单遍完成所有矩阵尾融合，无需经过通用 Vector。
 3. **我方方案与精确落盘**：
 
-![图 4-3：PPU 64-bit 融合后处理流水线与 Vector ALU / SFU 内部微架构图](assets/uarch_ppu_vec.svg)
+![图 4-4：PPU 64-bit 融合后处理流水线与 Vector ALU / SFU 内部微架构图](assets/uarch_ppu_vec.svg)
 
-**图 4-3：`PPU` 64-bit 融合后处理流水线与 `Vector ALU / SFU` 内部微架构图（数据流位宽、参数缓冲与 `LUT_SRAM` 容量）**
+**图 4-4：`PPU` 64-bit 融合后处理流水线与 `Vector ALU / SFU` 内部微架构图（数据流位宽、参数缓冲与 `LUT_SRAM` 容量）**
 
-- **3 级 64-bit 融合流水（`PPU_STORE`）**：结合 `2 KB` 256-Ch 参数缓冲（常驻 Bias / Per-Channel Scale / Zero-Point），单遍完成 `BiasAdd → INT64 Mul/Shift + RNE/RTZ 舍入 → 激活（ReLU/Clamp/LUT）→ 残差融合`，按半行 `128b + 32b WSTRB` 精确写回 L1，杜绝非对齐尾块踩脏相邻通道。
+- **3 级 64-bit 融合流水（`PPU_STORE`）**：结合 `2 KB` 256-Ch 参数缓冲（常驻 Bias / Per-Channel Scale / Zero-Point），单遍完成 `BiasAdd → INT64 Mul/Shift + RNE/RTZ 舍入 → 激活（ReLU/ReLU6/Clamp）→ 残差融合`，按半行 `128b + 32b WSTRB` 精确写回 L1，杜绝非对齐尾块踩脏相邻通道（超越函数如 `SiLU / GELU / HardSwish` 归属 `VEC_SFU` `4 KB LUT_SRAM`）。
 - **原地重缩放（`ACC_RESCALE`）**：支持在不把累加结果倒回 L1 的前提下，直接对 `ACC` 内历史块做 `exp(m_old - m_new)` 原地缩放，打通 FlashAttention 零回退闭环。
 - **关联专项规范**：为什么不建 `PPU → Vector` 硬连线旁路见 [1.1 OPT-01](algo_to_arch_optimization.md#opt-01flashattention-旁路取舍)；PPU 3 级流水线深度见 [1.2 §2.4](chip_parameterized_spec.md#24-ibufacc-与流水级数推导)。
+
+#### 3.3.1 典型指令硬件执行走查：PPU_STORE 参数预载、64-bit 三级融合与半行 WSTRB 写回
+
+![PPU 融合后处理执行走查：PPU_STORE 参数预载、64-bit 三级融合与半行 WSTRB 写回](assets/uarch_exec_ppu_store.svg)
+
+**图 4-5：PPU_STORE 256-Ch 参数缓冲预载、64-bit 三级定点融合、ACC_RESCALE 原地旁路与 128b + 32b WSTRB 半行写回流水**
+
+以紧随矩阵乘之后的单条 `PPU_STORE`（或 FlashAttention-2 在线重缩放 `ACC_RESCALE`；指令定义见 [1.3 ISA §5.23 / §5.24](../arch/specs/npu_isa_v1.md#523-ppu_store)）为例，后处理管道在不占用 `MXU` 当前计算 Bank 的前提下分两阶段流式排空：
+
+- **Step 1 参数缓冲预载**：若启用 `bias_en=1` 或 `Per-Channel` 量化，`PPU` 先经 `Port M5` 以 `256b/cyc (32 B/cyc)` 从 `L1 BG3` 连续突发读取参数装入片上 `2 KB` 256-Ch 参数缓冲（`Bias 1 KB INT32`、`Scale 512 B UINT16`、`ZP 512 B INT16`，满载 256 通道突发预载需 `2,048 B ÷ 32 B/cyc = 64 拍`，`16×64` 算例的 64 通道仅占 `512 B = 16 Lines` 预载），后续同一通道条带的多个 `M` 行块全部片上直读零重搬。
+- **Step 2 三级 64-bit 定点融合与半行原子写回**：`PPU` 每拍从异体 `ACC_BANK0` 读出 `512b (16×INT32)`（开启 `res_add_en=1` 时同步经 `Port M5` 从 `BG3` 预取 `128b` 残差半行），依次流过 **`S1`**（16 路并行 `INT64` 宽化加 `b_eff` 并乘 `scale_u16`，位宽 `< 49b` 零溢出）→ **`S2`**（有符号右移 `shift[0..47]` + `RNE/RTZ` 舍入 + `zp` + `CSR_POSTOP.act_type` 驱动的 `ReLU / ReLU6 / Clamp`）→ **`S3`**（残差相加与 `[-128, +127]` 饱和钳位），最终经 `Port M6` 以 `128b (16 B)` 数据配 `32b WSTRB` 半行字节掩码（偶列块 `0x0000_FFFF`、奇列块 `0xFFFF_0000`，非 16 对齐尾列精确关闭越界字节使能）写回 `BG2`；执行 `ACC_RESCALE` 时则旁路 L1 写口，对单口 `ACC` Bank 按 `2 cyc/row` 读改写时分复用原地回写缩放结果。
+- **阶段演进对比**：`Iter-1` MVP 采用多拍串行状态机（无残差 `4 cyc/half-line`、含残差 `6 cyc/half-line`）；`Phase 2A-1 OPT-I2-02` 展开为全流水 `II = 1 cyc/half-line`，排空整块 `16 KB ACC` 稳定收敛于 `256` 拍并由双体 `ACC` 100% 隐藏。
 
 ### 3.4 Vector ALU 与 SFU
 
@@ -204,10 +252,35 @@
    - **反例 A（封闭纯整数宏算子把 LLM 切碎回退 CPU）**：面对 FlashAttention Online Softmax、RMSNorm、RoPE 与 SwiGLU，若无通用 FP16/BF16 Vector + SFU 归约与超越函数原语，32 层 Transformer 会被拦腰斩成 64+ 次 NPU↔CPU 往返切碎执行。
    - **反例 B（单块大而全向量核拖垮时序）**：把简单逐元素加减乘和跨 Lane 浮点树形归约、多拍超越函数揉在同一个译码/执行大模块里，会导致长延迟组合路径拖累普通 SIMD 路径主频，且 Opcode 槽位迅速枯竭。
 2. **业界对比与我方权衡**：拒绝 Arm Ethos-U85 的封闭纯整数宏算子，也拒绝 Intel NPU4（SHAVE）与高通（HVX）的独立 VLIW DSP 工具链——在共享同一套 64-bit ISA 的前提下，将 Vector 内部拆为 **`Vector ALU`（`CLASS 0x8`）** 与 **`Vector Reduce/SFU`（`CLASS 0x9`）** 双子单元。
-3. **我方方案与精确定量核算**（结构见 `图 4-3` 下半部）：
+3. **我方方案与精确定量核算**（结构见 `图 4-4` 下半部）：
    - **双子单元解耦**：前端仅凭高 4-bit `CLASS` 1 拍直分“无跨 Lane 依赖、定拍极简的 `Vector ALU`（Add/Sub/Mul/FMA/Cmp/Sel/Cast/Quant/Perm）”与“复杂跨 Lane `Reduce/TopK/SFU`（FP32 树形归约 + 分段多项式超越函数）”；同时 DWConv 直接映射 `VEC_FMA`（`0%` 额外硬件面积）。
    - **宽度与 `LUT_SRAM` 定量核算**：默认 **`16-Lane` FP16/INT16**（`32 B/cyc`），恰好 `1:1` 严丝合缝对齐 L1 单行 `32B/Line` 带宽（零跨行对齐开销）；**`LUT_SRAM = 4 KB`（`8 组 × 512 B`）**按每组 64 段多项式 × 8 B 系数正好 `512 B`，8 组同时常驻 `EXP / RSQRT / RECIP / LOG / SILU / GELU / SIGMOID / TANH` 或自定义表，整网推理零换表开销。
    - **关联专项规范**：`VEC_SIMD_LANES` 与 Reduction/SFU 流水级数推导见 [1.2 §2.4 & 表 3-1](chip_parameterized_spec.md#24-ibufacc-与流水级数推导)；`CLASS 0x8/0x9` 完整指令编码见 [1.3 ISA §4](../arch/specs/npu_isa_v1.md#4-全量-39-条指令速查总表)。
 
----
+#### 3.4.1 典型指令硬件执行走查：VEC_REDUCE + VEC_SFU 跨子单元协同与标量广播闭环
+
+![Vector ALU 与 SFU 执行走查：VEC_REDUCE + VEC_SFU 跨子单元协同与标量广播闭环](assets/uarch_exec_vec_sfu.svg)
+
+**图 4-6：Softmax 归一化子核（MAX → SUB → EXP → SUM）跨 CLASS 0x8/0x9 协同、Scalar RF S4 广播闭环与 exec_strb_c 尾掩码写回**
+
+以单行 `1×64` FP16 Softmax 归一化微核 `VEC_REDUCE(MAX) → VEC_SUB(x - max) → VEC_SFU(EXP) → VEC_REDUCE(SUM)` 为例（指令编码见 [1.3 ISA §5.26 / §5.37 / §5.39](../arch/specs/npu_isa_v1.md#537-vec_reduce)），`Pipe 4` 内部双子单元与标量寄存器堆按如下闭环接力：
+
+- **跨子单元协同与标量广播闭环**：`Port M7` 按 `256b = 1 Line/cyc (16×FP16)` 连续 4 拍流式读入整行数据送往 `CLASS 0x9` 树形归约单元，内部提升至 FP32 求得行最大值后以 IEEE-754 `FP32` 写回通用标量寄存器 `S4 (0xF004)`（若后续由 Issue 级动态指令读取则经 `WAIT_EVENT(PIPE_ISSUE=7)` 同步；同在 `Pipe 4` 命令队列内顺序消费则天然保序免停前端）；紧接着下一条 `CLASS 0x8` 16-Lane `Vector ALU` 指令开启 `src1_scalar=1` 读取 `S4`（按 `RNE` 转换对齐广播至 16 条 `FP16` 通道）执行 `VEC_SUB(x - S4)` 并经 `Port M8` 写回 L1 暂存行，随后同管道 `CLASS 0x9` 指令流式读回暂存行查 `4 KB LUT_SRAM`（`8×512 B`，64 段分段线性/二次多项式 PWL）完成 `VEC_SFU(EXP)` 与二次 `VEC_REDUCE(SUM)`，全程驻留片上 L1 与 `Scalar RF` 零 CPU 介入。
+- **非对齐尾部掩码保护**：当 `CSR_VEC_SHAPE.vec_len` 非 `16` 整数倍时，写回通路在末拍自动生成字节级 `32b exec_strb_c` 尾掩码送往 `Port M8`，仅打开有效元素字节写使能并将无效尾道在归约树入口强制垫入单位元（`SUM` 垫 `0`、`MAX` 垫 `-inf`），严防越界污染相邻张量。
+- **阶段演进对比**：`Iter-1` MVP 先提供 `4/6 cyc` 基础 INT8/INT32 逐元素运算；`Phase 2A-1 OPT-I2-05` 升级为 2 级全流水 `16 elems/cyc`，并在 `Iter-2B` 完整激活 FP16 双子单元与 `4 KB` PWL `LUT_SRAM`。
+
+## 4. 核心微架构总体测试维度与验证风险版图
+
+围绕控制面非阻塞快照派单、全双工 AXI4 拆包排空、16-Bank L1 组读仲裁与三大计算后处理流水线，核心微架构必须建立“设计不变量 → 架构级失效后果 → RTL 白盒断言与 QA 独立盲测”一一咬合的总体风险防线。下表给出本篇五大微架构子系统的核心验证维度与验收判据（具体模块级用例矩阵由 [芯片总设计](chip_design_master.md) 与 [测试总设计](test_design_master.md) 承接落盘）：
+
+**表 4-1：核心微架构关键设计风险与白盒/盲测验证矩阵**
+
+| 微架构风险域 | 潜在硬件失效模式与系统级后果 | 核心架构不变量与边界激励 | RTL 白盒自测与 SVA 断言 | 4.x 独立盲测与跨栈对拍判据 |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Frontend 循环、快照与计分板** | 循环嵌套回跳出气泡、`cnt==0` 误执行、跨管道改 CSR 引发 WAR 或令牌满 `15` 静默丢失 | 4 级满嵌套 + `cnt=0/1` + `@AGU pp_xor` 边界 + 连续高频改写同组 Shadow CSR + 单槽 `15/16` 令牌压测 | SVA 断言 FIFO 入队快照恒定、`LOOP_END` 零气泡跳转、满 `15` 反压置位 `EVENT_OVF` | `PVModel / RTL` 端到端比对 `CSU_IRQ_STATUS` 与多轮循环输出 `0-ULP` 一致 |
+| **2. AXI4 4KB 拆包、非对齐与排空原子性** | 跨 `4 KB` 页界突发锁死 ZynqMP 总线、`1 B` 非对齐拼接错位或 `BRESP` 未齐提前发 `SET_EVENT` 致跨层读脏 | 首尾 `1..31 B` 全偏移扫描 + 跨 `4 KB` 页界长突发 + 随机反压 `RVALID/WREADY/BVALID` 抖动注入 | SVA 强制校验每次 `AR/AW` 不跨 `4 KB`、`WSTRB` 精确保护尾块哨兵、`bresp_pending==0` 方可退休 | DDR 哨兵字节 `0xAA/0xCC` 零越界污染，随机总线延迟下跨层结果恒定 |
+| **3. L1 4-BG×4-SB 竖条组读与仲裁** | 同 BG 四子体未满行并发致带宽跌至 `12.5%/25%`，或多主端口同抢单 BG 饿死低优先级管道 | `MXU M3‖M4` 4-Line 组读叠加 `TMA/PPU/VEC` 同 BG 满载争用与异 BG 零冲突对照 | 监测单拍 4 子体并行片选覆盖率与轮询仲裁最大等待拍数上界 | `1.4 CA Model` 与 Verilator RTL 实测周期偏差满足校准门禁（`< 15%`） |
+| **4. MXU 时分折叠与双热寄存器交接** | `PHYS_K0=2/4/8` 折叠结果不一致，或 `K_t < 128` 排水未完提前覆写 `aux_reg` 踩坏部分和 | 同一 `.npub` 跨 `PHYS_K0=8/4/2` 三配置回归 + `K_t=8` 短归约与 `K_t=256` 长归约连续微块切换 | SVA 校验 `aux_reg` 刷完 16 拍前禁止二次快照覆盖、`acc_en=0/1` 切换拍数精确等于 `16/35` | 三档 `PHYS_K0` 输出逐字节全等，且与软件 `eval_graph_int8` `0-ULP` 吻合 |
+| **5. PPU 64b 舍入饱和与半行 WSTRB** | 32b 乘法中间溢出、`RNE` 半值奇偶舍入偏差，或非 16 对齐尾列写回踩脏相邻 L1 半行 | 极值累加器 `±2^31` × 最大 `scale_u16=65535` + `shift=0..47` 半值边界 + 奇偶半行尾列 `WSTRB` 检查 | 逐级比对 `S1 INT64 → S2 RNE/RTZ → S3 Sat` 中间信号与 `Port M6` 32b 字节掩码 | 全量化策略矩阵在 `eval_graph_int8 / PVModel / RTL` 三端 `0-ULP` 逐比特对齐 |
+| **6. 跨时钟/复位排空与异常停机** | 软复位或非法指令异常触发时直接切断在途 AXI 事务，导致系统互联挂死 | 在途 `16-Outstanding` AXI 读写高峰期注入 `CSU_SOFT_RESET`、`IRQ_ILLEGAL_INSN` 与 `IRQ_L1_OOB` | SVA 断言异常停取指后必须等 `axi_rd/wr_outstanding==0` 方可置位完成/错误中断并释放复位 | 故障注入后二次按门铃重跑正常模型 100% 无残留状态恢复成功 |
 

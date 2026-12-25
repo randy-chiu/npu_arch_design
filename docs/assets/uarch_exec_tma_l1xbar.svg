@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 656" width="1120" height="656">
+<defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/></marker></defs>
+<rect x="0.0" y="0.0" width="1120.0" height="656.0" rx="0" fill="#F8FAFC" stroke="none" stroke-width="0"/>
+<rect x="16.0" y="12.0" width="1088.0" height="46.0" rx="8" fill="#0F172A" stroke="#0F172A" stroke-width="0"/>
+<text x="32.0" y="33.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="13.5" font-weight="bold" fill="#FFFFFF" text-anchor="start">TMA 与 16-Bank L1 Crossbar 执行走查：TMA_LOAD_2D ‖ TMA_STORE_2D 全双工拆包与 4-BG 仲裁</text>
+<text x="32.0" y="50.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#CBD5E1" text-anchor="start">256b AXI4 (KV260: 128b) + 4KB 边界拆分 + 64B 对齐移位 + BRESP 排水栅栏 ‖ MXU 4-Line 原子组读</text>
+<rect x="16.0" y="68.0" width="1088.0" height="224.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.1"/>
+<text x="30.0" y="88.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E293B" text-anchor="start">上：全双工空间数据通路（Port M0 写 BG0/1 ‖ Port M1 读 BG2 ‖ Port M3/M4 4-Line 组读）</text>
+<rect x="30.0" y="100.0" width="239.5" height="174.0" rx="7" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.4"/>
+<rect x="30.0" y="100.0" width="239.5" height="28.0" rx="6" fill="#2563EB" stroke="#2563EB" stroke-width="0"/>
+<text x="40.0" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">4KB 拆分 &amp; AXI4 AR/R</text>
+<text x="40.0" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">非对齐 2D DDR 张量</text>
+<text x="40.0" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">自动拆 4KB 页边界</text>
+<text x="40.0" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">256b 读 (KV260 128b)</text>
+<text x="40.0" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">16-Outstd 并发发出</text>
+<text x="40.0" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">ltp ≤ 120 流控防溢</text>
+<line x1="271.5" y1="187.0" x2="301.5" y2="187.0" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="286.5" y="177.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.6" font-weight="normal" fill="#334155" text-anchor="middle">R-data</text>
+<rect x="303.5" y="100.0" width="239.5" height="174.0" rx="7" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.4"/>
+<rect x="303.5" y="100.0" width="239.5" height="28.0" rx="6" fill="#0D9488" stroke="#0D9488" stroke-width="0"/>
+<text x="313.5" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">ld_stage_q &amp; Pad</text>
+<text x="313.5" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">64 B 字节移位桶</text>
+<text x="313.5" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">处理任意列偏移对齐</text>
+<text x="313.5" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">行尾填充 pad_val=act_zp</text>
+<text x="313.5" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">经 Port M0 256b/cyc</text>
+<text x="313.5" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#134E4A" text-anchor="start">写入 L1 BG0 / BG1</text>
+<line x1="545.0" y1="187.0" x2="575.0" y2="187.0" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="560.0" y="177.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.6" font-weight="normal" fill="#334155" text-anchor="middle">M0</text>
+<rect x="577.0" y="100.0" width="239.5" height="174.0" rx="7" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.4"/>
+<rect x="577.0" y="100.0" width="239.5" height="28.0" rx="6" fill="#7C3AED" stroke="#7C3AED" stroke-width="0"/>
+<text x="587.0" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">16-Bank L1 Crossbar</text>
+<text x="587.0" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">4 BG × 4 Sub-Bank</text>
+<text x="587.0" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">32 B × 512 行竖切</text>
+<text x="587.0" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">M3/M4: 4-Line=1024b</text>
+<text x="587.0" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">128 B/cyc 原子组读</text>
+<text x="587.0" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#4C1D95" text-anchor="start">零 Bank 冲突并行仲裁</text>
+<line x1="818.5" y1="187.0" x2="848.5" y2="187.0" stroke="#475569" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="833.5" y="177.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.6" font-weight="normal" fill="#334155" text-anchor="middle">M1</text>
+<rect x="850.5" y="100.0" width="239.5" height="174.0" rx="7" fill="#FEF3C7" stroke="#D97706" stroke-width="1.4"/>
+<rect x="850.5" y="100.0" width="239.5" height="28.0" rx="6" fill="#D97706" stroke="#D97706" stroke-width="0"/>
+<text x="860.5" y="118.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#FFFFFF" text-anchor="start">st_stage_q &amp; BRESP</text>
+<text x="860.5" y="150.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">Port M1 读 L1 BG2</text>
+<text x="860.5" y="169.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">64 B 出站对齐桶</text>
+<text x="860.5" y="188.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">首/尾拍 WSTRB 掩码</text>
+<text x="860.5" y="207.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">AXI4 AW/W 写出 DDR</text>
+<text x="860.5" y="226.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#78350F" text-anchor="start">BRESP 排空才 SET_EVENT</text>
+<rect x="16.0" y="304.0" width="1088.0" height="308.0" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.1"/>
+<text x="30.0" y="326.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E293B" text-anchor="start">下：全双工并发与 Drain 语义时间轴（TMA Load/Store 与 MXU M3/M4 组读同拍推进）</text>
+<line x1="250.0" y1="346.0" x2="250.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="250.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C0</text>
+<line x1="414.4" y1="346.0" x2="414.4" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="414.4" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C4</text>
+<line x1="578.8" y1="346.0" x2="578.8" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="578.8" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C8</text>
+<line x1="743.2" y1="346.0" x2="743.2" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="743.2" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C12</text>
+<line x1="907.6" y1="346.0" x2="907.6" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="907.6" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C16</text>
+<line x1="1072.0" y1="346.0" x2="1072.0" y2="540.0" stroke="#E2E8F0" stroke-width="1"/>
+<text x="1072.0" y="341.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">C20</text>
+<text x="30.0" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">AXI4 AR/R (TMA_LD)</text>
+<rect x="250.0" y="356.0" width="82.2" height="22.0" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="291.1" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E3A8A" text-anchor="middle">4KB拆</text>
+<rect x="332.2" y="356.0" width="493.2" height="22.0" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="578.8" y="371.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E3A8A" text-anchor="middle">AR 16-Outstd + R 连续回包</text>
+<text x="30.0" y="402.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">Port M0 → BG0/BG1</text>
+<rect x="414.4" y="387.0" width="493.2" height="22.0" rx="4" fill="#CCFBF1" stroke="#0D9488" stroke-width="1.1"/>
+<text x="661.0" y="402.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#134E4A" text-anchor="middle">64B 移位 + 行尾 pad_val 写入</text>
+<text x="30.0" y="433.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">Port M3/M4 → MXU</text>
+<rect x="332.2" y="418.0" width="411.0" height="22.0" rx="4" fill="#FFE4E6" stroke="#E11D48" stroke-width="1.1"/>
+<text x="537.7" y="433.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#881337" text-anchor="middle">4-Line=1024b 原子组读 (BG0/1)</text>
+<text x="30.0" y="464.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">Port M1 ← BG2</text>
+<rect x="291.1" y="449.0" width="493.2" height="22.0" rx="4" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.1"/>
+<text x="537.7" y="464.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#4C1D95" text-anchor="middle">64B st_stage_q 读出</text>
+<text x="30.0" y="495.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E293B" text-anchor="start">AXI4 AW/W/BRESP</text>
+<rect x="373.3" y="480.0" width="493.2" height="22.0" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="619.9" y="495.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#78350F" text-anchor="middle">AW/W + 首尾 WSTRB 掩码</text>
+<rect x="866.5" y="480.0" width="164.4" height="22.0" rx="4" fill="#FFE4E6" stroke="#E11D48" stroke-width="1.1"/>
+<text x="948.7" y="495.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#881337" text-anchor="middle">BRESP 排空</text>
+<rect x="1030.9" y="480.0" width="41.1" height="22.0" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.1"/>
+<text x="1051.5" y="495.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#14532D" text-anchor="middle">SE</text>
+<rect x="30.0" y="548.0" width="520.0" height="52.0" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.1"/>
+<text x="42.0" y="566.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#991B1B" text-anchor="start">Iter-1 MVP 基线</text>
+<text x="42.0" y="585.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#7F1D1D" text-anchor="start">单 Burst FSM 串行等待，实测吞吐约 2.13 cyc/beat，未开并发。</text>
+<rect x="570.0" y="548.0" width="520.0" height="52.0" rx="6" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.1"/>
+<text x="582.0" y="566.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#166534" text-anchor="start">Phase 2A-1 OPT 目标</text>
+<text x="582.0" y="585.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#14532D" text-anchor="start">OPT-I2-01/03：16-Outstd 流水达 1.05 cyc/beat，ltp ≤ 120 稳定满载。</text>
+<text x="30.0" y="638.0" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Arial, sans-serif" font-size="8.8" font-weight="normal" fill="#64748B" text-anchor="start">注：TMA_STORE_2D 严格以 BRESP 返回并排空全部在途写事务为退休前提，防止后序主机或核间读到陈旧数据。</text>
+</svg>

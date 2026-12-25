@@ -60,6 +60,8 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 
 ### 2.2 统一 16-bit 片上地址空间
 
+本架构将片上 `L1`、`ACC` 双体累加器、`LUT_SRAM`、`@AGU0..7` 硬件指针别名与 `S0..S255` 通用标量寄存器统一编入同一张 16-bit 片上地址表，使所有搬运与计算指令共享一致的 `3×16b` 操作数编码并让向量单元在访问 `0xF000–0xF0FF` 时自动退化为单通道标量运算。硬件地址译码器对所有未实现区间与超出当前 SKU 物理容量的访问执行严格越界拦截（立即触发 `IRQ_L1_OOB` 或 `IRQ_ILLEGAL_INSN`，严禁静默地址回绕），各区间精确边界如下表所示：
+
 | 地址区间 (`16-bit` 架构窗口) | 逻辑别名 | 寻址粒度 | Gen-1 (4T) 物理有效区间 | 物理映射与越界保护行为 |
 | :--- | :--- | :---: | :--- | :--- |
 | `0x0000 – 0xBFFF` | `L1` | **32B / Line** | 默认 **`256 KB`**（`0x0000–0x1FFF`；可配 `512 KB` 至 `0x3FFF`） | **统一多 Bank `L1`（架构窗口上限 1.5 MB）**；访问超出当前 SKU 物理容量立即触发 `IRQ_L1_OOB`（严禁静默回绕） |
@@ -118,6 +120,8 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 ## 3. 64-bit 指令编码与 CSR 映射
 
 ### 3.1 通用 64-bit 指令格栅
+
+全指令集采用严格的 64-bit 定长对齐编码，高 10 位 `{CLASS[63:60], OPCODE[59:54]}` 在所有指令中位置固定，保证前端取指与译码单拍零气泡完成。根据操作载荷形态，64-bit 机器字仅划分为“携带 `DST/SRC0/SRC1` 三个 16-bit 片上操作数的通用执行格式”与“单拍直写完整 48-bit `IMM48` 的 `CFG_SETI` 控制寄存器立即数格式”两类正交格栅：
 
 ```text
 通用执行指令格式（CLASS = 0x0, 0x1, 0x4..0x9 及 CFG_SET / MOVI）:
@@ -297,6 +301,7 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 - **编码与归属**：`CLASS=0x1 (LOOP)` | `OPCODE=0x00` | **阶段**：`P1` (Core) | **管道**：Core Loop | **依赖 CSR**：无
 - **位域定义**：`FLAGS[1:0] = lvl`（`0..3`），`FLAGS[2] = dyn_sreg_cnt`，`FLAGS[5:3] = rsvd(0)`；`DST[15:0] = loop_cnt`（`dyn_sreg_cnt=1` 时为 `S0..S255` 地址）；`SRC0[15:0] = end_pc_off`（单位：**64-bit 指令字数**，`end_pc_off = body_len + 1`）；`SRC1 = rsvd(0)`。
 - **作用与译码契约**：启动第 `lvl` 级硬件循环，锁存 `start_pc = PC + 1` 与 `init_cnt`。若运行时计数 `== 0`，直接跳过循环体跳转至 `PC + 1 + end_pc_off`（即 `LOOP_END` 后的第一条指令）。嵌套深度超限或重复激活同层触发 `LOOP_STACK_ERR`。
+  > 硬件执行走查：见 [微架构详设](../../docs/microarchitecture_core_detail.md) §1.2.1（图 2-4）。
 
 ### 5.7 `LOOP_END`
 - **编码与归属**：`CLASS=0x1 (LOOP)` | `OPCODE=0x01` | **阶段**：`P1` (Core) | **管道**：Core Loop / AGU | **依赖 CSR**：无
@@ -332,6 +337,7 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 - **编码与归属**：`CLASS=0x4 (TMA_LD)` | `OPCODE=0x00` | **阶段**：`P1` (Core) | **管道**：`TMA_LD` (`0`) | **依赖 CSR**：`CSR_EXT_BASE_0..7`、`CSR_EXT_AXI_ATTR`、`CSR_TMA_LD_STRIDE/SHAPE/ATTR`
 - **位域定义**：`FLAGS[2:0] = base_id`，`FLAGS[3] = use_agu_ext`，`FLAGS[4] = bcast_en`，`FLAGS[5] = zero_pad_en`；`DST[15:0] = l1_or_lut_dst`（支持 `@AGU`）；`use_agu_ext=1` 时 `SRC0 = @AGU_ext`、`SRC1 = rsvd(0)`；`use_agu_ext=0` 时 `{SRC0, SRC1} = ext_off32`。
 - **作用与译码契约**：异步 2D 从 DDR/L2 搬入片上 L1（`DST` 落入 `0xE000–0xEEFF` 自动写入 LUT SRAM；`CSR_TMA_LD_ATTR.ld_dtype` 为 `INT4/UINT4` 时自动 W4 打包加载；`bcast_en=1` 在 Gen-2 20T 下启用多核共享权重广播读）。
+  > 硬件执行走查：见 [微架构详设](../../docs/microarchitecture_core_detail.md) §2.2.1（图 3-3）。
 
 ### 5.14 `TMA_LOAD_IM2COL`
 - **编码与归属**：`CLASS=0x4 (TMA_LD)` | `OPCODE=0x01` | **阶段**：`P2` (Core) | **管道**：`TMA_LD` (`0`) | **依赖 CSR**：`CSR_EXT_BASE_0..7`、`CSR_TMA_LD_SHAPE(pad_val)`、`CSR_TMA_LD_AUX0..2`（`IM2COL_FMAP/KERNEL/TILE`）
@@ -377,11 +383,13 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 - **编码与归属**：`CLASS=0x6 (MXU)` | `OPCODE=0x00` | **阶段**：`P1` (Core) | **管道**：`MXU` (`2`) | **依赖 CSR**：`CSR_MXU_SHAPE`（混精低比特时另读 `CSR_WGT_DEQUANT`）
 - **位域定义**：`FLAGS[3:0] = act_dtype`，`FLAGS[4] = acc_en`，`FLAGS[5] = wgt_same_as_act`；`DST[15:0] = acc_dst`（支持 `@AGU`）；`SRC0[15:0] = l1_a`（支持 `@AGU`）；`SRC1[15:0] = l1_b`（支持 `@AGU`）。
 - **作用与译码契约**：全芯片唯一核心矩阵乘累加指令，统一覆盖 Conv2D（Im2Col 后）、Linear、MatMul、Attention $QK^T/PV$、M=1 Decode GEMV（`CSR_MXU_SHAPE.gemv_fold_en=1`）、W4A8/W4A16 随路分组反量化、FP8 及 2:4 稀疏。`acc_en=0` 首块自动清零 `ACC`，`1` 原地累加；`wgt_same_as_act=0` 时权重精度取 `CSR_MXU_SHAPE.wgt_dtype`；内部累加精度由 `act_dtype[3]` 自动选 INT32 或 FP32。
+  > 硬件执行走查：见 [微架构详设](../../docs/microarchitecture_core_detail.md) §3.2.1（图 4-3）。
 
 ### 5.23 `PPU_STORE`
 - **编码与归属**：`CLASS=0x7 (PPU)` | `OPCODE=0x00` | **阶段**：`P1` (Core) | **管道**：`PPU` (`3`) | **依赖 CSR**：`CSR_MXU_SHAPE(M_tiles, N_tiles)`、`CSR_PPU_ATTR`、`CSR_QUANT_0..3`、`CSR_POSTOP_0..3`
 - **位域定义**：`FLAGS[3:0] = out_dtype`，`FLAGS[4] = bias_en`，`FLAGS[5] = acc_is_fp32`；`DST[15:0] = l1_dst`（支持 `@AGU`）；`SRC0[15:0] = acc_src`（支持 `@AGU`）；`SRC1[15:0] = l1_bias_addr`（`bias_en=0` 时忽略；`bias_en=1` 时数据类型固定跟随累加器：`acc_is_fp32=0` 为 `INT32`，`acc_is_fp32=1` 为 `FP32`）。
 - **作用与译码契约**：Issue 级按值快照 `(M_tiles, N_tiles)` 及 `CSR_PPU_ATTR / QUANT / POSTOP`（确保双 Bank `ACC` 乒乓期间后续 `MXU_GEMM` 改写 `CSR_MXU_SHAPE` 不干扰在途写回）。随路完成可选 Bias 加法、量化/反量化、激活与截断并按 `dst_l1_stride_lines` 写回 L1；残差加开关**唯一由 `CSR_POSTOP_0..3[37] (res_add_en)` 控制**（非由 `res_l1_addr == 0` 判定），开启时融合读取 `CSR_PPU_ATTR.res_l1_addr` 后写回 `DST`。
+  > 硬件执行走查：见 [微架构详设](../../docs/microarchitecture_core_detail.md) §3.3.1（图 4-5）。
 
 ### 5.24 `ACC_RESCALE`
 - **编码与归属**：`CLASS=0x7 (PPU)` | `OPCODE=0x01` | **阶段**：`P2` (Core) | **管道**：`PPU` (`3`) | **依赖 CSR**：`CSR_MXU_SHAPE(M_tiles, N_tiles)`
@@ -452,6 +460,7 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 - **编码与归属**：`CLASS=0x9 (VEC_EXT)` | `OPCODE=0x00` | **阶段**：`P1` *(P2 补 MIN/ARGMAX)* | **管道**：`VEC` (`4`) | **依赖 CSR**：`CSR_VEC_SHAPE`
 - **位域定义**：`FLAGS[3:0] = dtype`，`FLAGS[4] = acc_to_dst`，`FLAGS[5] = rsvd(0)`；`DST[15:0] = sreg_or_l1_dst`（支持 `@AGU`）；`SRC0[15:0] = l1_src`；`SRC1[3:0] = red_func_id`（见 3.3 节），`SRC1[15:4] = rsvd(0)`。
 - **作用与译码契约**：沿 `CSR_VEC_SHAPE.vec_len` 执行树形归约（`SUM/SQSUM` 内部强制 FP32 累加防溢出；`ARGMAX/ARGMIN` 连续输出 `(val, UINT16_idx)`）。`DST` 同样先解引用 `@AGU` 得 `EA`：`EA ∈ [0xF004, 0xF0FF]`（`S4..S255`）时要求 **`CSR_VEC_SHAPE.rows == 1`**（多行归约 `rows > 1` 必须写入 L1，否则触发 `IRQ_ILLEGAL_INSN`），且后续 Issue 级消费者（`LOOP_BEGIN` / `CFG_SET`）须通过 `WAIT_EVENT(PIPE_ISSUE)` 同步后再读；`acc_to_dst=1` 支持跨分块规约累加。
+  > 硬件执行走查：见 [微架构详设](../../docs/microarchitecture_core_detail.md) §3.4.1（图 4-6）。
 
 ### 5.38 `VEC_TOPK`
 - **编码与归属**：`CLASS=0x9 (VEC_EXT)` | `OPCODE=0x20` | **阶段**：`P3` (`CAP_TOPK`) | **管道**：`VEC` (`4`) | **依赖 CSR**：`CSR_VEC_SHAPE`
@@ -468,6 +477,8 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 ## 6. 业界 ISA 对标与算子溯源
 
 ### 6.1 裁剪项与 PPA 权衡说明
+
+在端侧 `4T–20T` 严苛的面积与功耗预算下，指令集不能盲目堆砌服务器 GPU 或云端训练加速器的重型特性，而必须围绕规则张量推理负载做精准减法。下表逐项列出本架构主动裁剪的五类业界常见硬件机制、代表对标芯片以及我方替代闭环与边界回退契约：
 
 | 业界常见设计 | 代表架构 | 舍弃理由与边界权衡 |
 | :--- | :--- | :--- |
@@ -522,6 +533,8 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 
 ### 6.3 指令来源与算法网络映射
 
+本指令集的 39 条原语均由具体端侧视觉、语音与大语言模型核心算子反向推导而来，确保没有任何一条悬空冗余指令，也没有任何一个主流 Transformer/CNN 主干算子被迫切碎回退 CPU。下表给出各指令家族与业界成熟加速器的对标关系及其承载的具体算法网络边界：
+
 | 指令家族 | 业界对标 | 驱动它的具体算法网络与算子需求（含明确边界） |
 | :--- | :--- | :--- |
 | **`CFG_SETI` / `CFG_SET` / `MOVI`** | 昇腾 `set_fmatrix/set_deqscale` SPR、Arm Ethos-U `NPU_SET_*`、RISC-V CSR/MOVI | 统一配置 6-bit 分组 Shadow CSR 与通用标量寄存器 `S0..S255`，解决单条 64b 指令装不下 200b 描述符的问题 |
@@ -542,7 +555,7 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 
 ### 7.1 入门示例：INT8 Linear + ReLU
 
-在看复杂的双缓冲循环之前，下面先用最直观的 **单块全连接层 `Y = ReLU(Quant(X × W + Bias))`**（输入 `X[16×64]`、权重 `W[64×16]`、输出 `Y[16×16]`，全 INT8）展示一段真实可执行的指令流，并逐条拆解每条指令在干什么：
+在进入双缓冲循环编排之前，本节先用最直观的**单块全连接层 `Y = ReLU(Quant(X × W + Bias))`**（输入 `X[16×64]`、权重 `W[64×16]`、输出 `Y[16×16]`，全 INT8）展示一段真实可执行的 21 条最小闭环指令流。通过该算例可以清晰看到前端 `CFG_SETI` 快照配置与 `TMA_LD → MXU → PPU → TMA_ST` 四条异步执行管道如何借 `EVT[0..2]` 信号量首尾咬合：
 
 ```asm
 // ── 前置条件：Host Runtime 已通过 CSU MMIO 填好外部 DDR 基址 ──
@@ -600,6 +613,8 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 > **一图看懂真实多算子子图怎么拼**：如果后面紧接着还有第二层 `Linear2`，编译器根本不会在第 20 行写回 DDR 并 `HALT`——而是把第 17 行的 `L1 0x00A0` 直接喂给下一层的 `MXU_GEMM`（放得进 L1 时零 DDR 往返），或者写到 `base1`（Activation Arena）后紧接着发起下一层的 `TMA_LOAD_2D`，整条子图上百层跑完才在最后放唯一一条 `HALT`。
 
 ### 7.2 进阶示例：W4A8 Conv2D 双缓冲循环
+
+当单层输入通道或特征图尺寸超出单块片上缓冲预算时，编译器利用 `LOOP_BEGIN/LOOP_END` 与 `@AGU0..5` 的 `pp_xor` 硬件异或翻转构建零气泡 Ping-Pong 双缓冲流水。下面展示一段 `640×640×64` `W4A8 Conv2D` 的完整三段式汇编序列（Prologue 预热两块 → 稳态硬件循环重叠 `TMA_LOAD_IM2COL/2D` 与 `MXU_GEMM(acc_en=1)` → Epilogue 排空末块并经 `PPU_STORE + TMA_STORE_2D` 落盘）：
 
 ```asm
 // 0. 外部基址绑定由 Host Runtime 在按门铃前通过 CSU MMIO（CSU_EXT_BASE_0/1/2）完成：
