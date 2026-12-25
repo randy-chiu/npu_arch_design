@@ -53,7 +53,7 @@ def _count_prose_sentences(lines: list[str]) -> int:
     return max(len(parts), 1 if len(joined) >= 45 else 0)
 
 
-_HYPE_RE = re.compile(r"惨遭|致命|暴跌|暴涨|飙至|平白|100% 永不|永不 OOM|！")
+_HYPE_RE = re.compile(r"惨遭|致命|暴跌|暴涨|飙至|平白|100% 永不|永不 OOM|！|台账|对拍")
 _INLINE_MATH_RE = re.compile(r"(?<!\$)\$([^$\n]+)\$(?!\$)")
 _MATH_OP_RE = re.compile(
     r"[=<>+\-*/]|\\(?:cdot|times|lceil|lfloor|oplus|ge|le|ne|ll|gg|mid|cap|in|frac)\b"

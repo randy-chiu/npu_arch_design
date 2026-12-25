@@ -1,0 +1,272 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640">
+<defs>
+  <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#475569"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#DC2626"/>
+  </marker>
+</defs>
+
+<!-- Outer canvas -->
+<rect x="0" y="0" width="1280" height="640" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+
+<!-- Top Banner -->
+<rect x="20" y="14" width="1240" height="56" rx="10" fill="#0F172A" stroke="#0F172A" stroke-width="1.6"/>
+<text x="640" y="38" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Linear(64, 192, 192) 分块瓶颈与重复搬运拆解：为何卡在 ACC、为何放大至 5.94×、如何归零</text>
+<text x="640" y="58" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="normal" fill="#CBD5E1" text-anchor="middle">基准档 GEN1_4T（L1 256 KB, 单 Bank ACC 16 KB）· 有效数据理论下限 = A(12,288) + B(36,864) + 参数(1,536) = 50,688 B (1.00×)</text>
+
+<!-- ==================== LEFT COLUMN: Why 60 KB fits L1 but cannot run in 1 GEMM ==================== -->
+<rect x="20" y="84" width="360" height="536" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>
+<rect x="28" y="92" width="344" height="40" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.2"/>
+<text x="200" y="109" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="bold" fill="#991B1B" text-anchor="middle">① 60 KB 装得进 L1，为何不能一条算完？</text>
+<text x="200" y="125" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#B91C1C" text-anchor="middle">硬件卡在 16 KB ACC，而不是 256 KB L1</text>
+
+<!-- L1 capacity box -->
+<rect x="34" y="144" width="332" height="122" rx="8" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="46" y="164" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#0F172A" text-anchor="start">片上 L1 SRAM（256 KB）：仅占 60 KB (23.4%)</text>
+
+<!-- Proportional bar for L1 -->
+<rect x="46" y="176" width="22" height="32" rx="2" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+<rect x="68" y="176" width="54" height="32" rx="2" fill="#D1FAE5" stroke="#059669" stroke-width="1.2"/>
+<rect x="122" y="176" width="22" height="32" rx="2" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.2"/>
+<rect x="144" y="176" width="210" height="32" rx="2" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1.2"/>
+<text x="249" y="196" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#475569" text-anchor="middle">空闲 196 KB (76.6%)</text>
+
+<!-- Legend for L1 bar -->
+<rect x="46" y="220" width="10" height="10" rx="2" fill="#DBEAFE" stroke="#2563EB" stroke-width="1"/>
+<text x="61" y="229" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E3A8A" text-anchor="start">A: 12 KB</text>
+<rect x="128" y="220" width="10" height="10" rx="2" fill="#D1FAE5" stroke="#059669" stroke-width="1"/>
+<text x="143" y="229" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#065F46" text-anchor="start">B: 36 KB</text>
+<rect x="210" y="220" width="10" height="10" rx="2" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1"/>
+<text x="225" y="229" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#5B21B6" text-anchor="start">C(INT8): 12 KB</text>
+
+<text x="46" y="253" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#047857" text-anchor="start">✓ A+B+C = 60 KB 远小于 256 KB，L1 绰绰有余</text>
+
+<!-- Down arrow -->
+<line x1="200" y1="268" x2="200" y2="294" stroke="#DC2626" stroke-width="1.6" marker-end="url(#arr-red)"/>
+<text x="212" y="285" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#DC2626" text-anchor="start">中间和为 INT32 (4 B/元素)</text>
+
+<!-- ACC bottleneck box -->
+<rect x="34" y="298" width="332" height="214" rx="8" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.3"/>
+<text x="46" y="318" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#9A3412" text-anchor="start">紧贴阵列的单 Bank ACC：仅 16 KB (16 微块)</text>
+<text x="46" y="336" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="normal" fill="#7C2D12" text-anchor="start">不切块需: 64×192×4 B = 48 KB (48 微块)</text>
+
+<!-- 3x overflow blocks -->
+<rect x="46" y="348" width="98" height="44" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.4"/>
+<text x="95" y="367" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#166534" text-anchor="middle">ACC 容量上限</text>
+<text x="95" y="383" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#15803D" text-anchor="middle">16 KB (16块)</text>
+
+<rect x="150" y="348" width="98" height="44" rx="4" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.3" stroke-dasharray="4,2"/>
+<text x="199" y="367" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#991B1B" text-anchor="middle">溢出 +16 KB</text>
+<text x="199" y="383" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#B91C1C" text-anchor="middle">(16 微块)</text>
+
+<rect x="254" y="348" width="98" height="44" rx="4" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.3" stroke-dasharray="4,2"/>
+<text x="303" y="367" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#991B1B" text-anchor="middle">溢出 +16 KB</text>
+<text x="303" y="383" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#B91C1C" text-anchor="middle">(16 微块)</text>
+
+<text x="200" y="410" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#DC2626" text-anchor="middle">▲ 48 KB 超出 16 KB 单 Bank ACC 上限 3.0 倍</text>
+
+<text x="46" y="434" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="normal" fill="#334155" text-anchor="start">• 单条 GEMM 输出须满足 m_t × n_t ≤ 16 微块</text>
+<text x="46" y="454" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="normal" fill="#334155" text-anchor="start">• 不切块为 4×12 = 48 微块，物理上无法容纳</text>
+<text x="46" y="474" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="normal" fill="#334155" text-anchor="start">• 双 Bank ACC 仅支持交替计算/排空，不可合并</text>
+<text x="46" y="496" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#9A3412" text-anchor="start">→ 结论：硬件强制必须沿 M 或 N 切块</text>
+
+<!-- Left bottom summary -->
+<rect x="34" y="524" width="332" height="82" rx="8" fill="#FEF2F2" stroke="#EF4444" stroke-width="1.2"/>
+<text x="48" y="546" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#991B1B" text-anchor="start">直觉误区澄清</text>
+<text x="48" y="568" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#334155" text-anchor="start">• L1 装得下 ≠ 一条 GEMM 算得完</text>
+<text x="48" y="589" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#334155" text-anchor="start">• 至少切成 ⌈48 / 16⌉ = 3 块输出（4 块更优）</text>
+
+
+<!-- ==================== MIDDLE COLUMN: Fragmented (16, 64, 16) -> 301,056 B (5.94x) ==================== -->
+<rect x="396" y="84" width="484" height="536" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>
+<rect x="404" y="92" width="468" height="40" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>
+<text x="638" y="109" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="bold" fill="#92400E" text-anchor="middle">② 碎片切法 (16, 64, 16) 为何重搬到 301,056 B (5.94×)？</text>
+<text x="638" y="125" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#B45309" text-anchor="middle">切为 4×3×12 = 144 子块：同一条 A 配 12 列 B，同一条 B 配 4 行 A</text>
+
+<!-- Matrix tiling diagram -->
+<rect x="410" y="144" width="456" height="224" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+
+<!-- B[192, 192] matrix: 3 rows (K) x 12 cols (N), x=572..716, y=160..226 -->
+<rect x="572" y="160" width="144" height="66" fill="#F8FAFC" stroke="#64748B" stroke-width="1.3"/>
+<!-- Highlight col 0 of B -->
+<rect x="572" y="160" width="12" height="66" fill="#D1FAE5" stroke="#059669" stroke-width="1.4"/>
+<!-- B internal grid: 2 horizontal lines (K=3), 11 vertical lines (N=12) -->
+<line x1="572" y1="182" x2="716" y2="182" stroke="#94A3B8" stroke-width="0.8"/>
+<line x1="572" y1="204" x2="716" y2="204" stroke="#94A3B8" stroke-width="0.8"/>
+<line x1="584" y1="160" x2="584" y2="226" stroke="#059669" stroke-width="1"/>
+<line x1="596" y1="160" x2="596" y2="226" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="608" y1="160" x2="608" y2="226" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="620" y1="160" x2="620" y2="226" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="632" y1="160" x2="632" y2="226" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="644" y1="160" x2="644" y2="226" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="656" y1="160" x2="656" y2="226" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="668" y1="160" x2="668" y2="226" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="680" y1="160" x2="680" y2="226" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="692" y1="160" x2="692" y2="226" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="704" y1="160" x2="704" y2="226" stroke="#CBD5E1" stroke-width="0.8"/>
+<text x="726" y="180" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#065F46" text-anchor="start">B[192, 192] (36 KB)</text>
+<text x="726" y="198" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#334155" text-anchor="start">切 12 条纵带 × 3 段 K</text>
+<text x="726" y="215" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.8" font-weight="normal" fill="#047857" text-anchor="start">每纵带 192×16 = 3 KB</text>
+
+<!-- A[64, 192] matrix: 4 rows (M) x 3 cols (K), x=424..538, y=246..334 -->
+<text x="481" y="238" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#1E3A8A" text-anchor="middle">A[64, 192] (12 KB)</text>
+<rect x="424" y="246" width="114" height="88" fill="#F8FAFC" stroke="#64748B" stroke-width="1.3"/>
+<!-- Highlight row 0 of A -->
+<rect x="424" y="246" width="114" height="22" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.4"/>
+<!-- A internal grid: 3 horizontal lines (M=4), 2 vertical lines (K=3) -->
+<line x1="424" y1="268" x2="538" y2="268" stroke="#2563EB" stroke-width="1"/>
+<line x1="424" y1="290" x2="538" y2="290" stroke="#94A3B8" stroke-width="0.8"/>
+<line x1="424" y1="312" x2="538" y2="312" stroke="#94A3B8" stroke-width="0.8"/>
+<line x1="462" y1="246" x2="462" y2="334" stroke="#94A3B8" stroke-width="0.8"/>
+<line x1="500" y1="246" x2="500" y2="334" stroke="#94A3B8" stroke-width="0.8"/>
+<text x="481" y="352" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#334155" text-anchor="middle">4 横带 × 3 段 K</text>
+
+<!-- Multiply sign -->
+<text x="555" y="296" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="bold" fill="#475569" text-anchor="middle">×</text>
+
+<!-- C[64, 192] output grid: 4 rows x 12 cols = 48 cells, x=572..716, y=246..334 -->
+<rect x="572" y="246" width="144" height="88" fill="#FFFFFF" stroke="#64748B" stroke-width="1.3"/>
+<!-- Row 0 highlight (A strip crosses 12 cols) -->
+<rect x="572" y="246" width="144" height="22" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1"/>
+<!-- Col 0 highlight (B strip crosses 4 rows) -->
+<rect x="572" y="246" width="12" height="88" fill="#ECFDF5" stroke="#059669" stroke-width="1"/>
+<!-- Intersection (0,0) -->
+<rect x="572" y="246" width="12" height="22" fill="#FDE68A" stroke="#D97706" stroke-width="1.2"/>
+<!-- C grid lines -->
+<line x1="572" y1="268" x2="716" y2="268" stroke="#94A3B8" stroke-width="0.8"/>
+<line x1="572" y1="290" x2="716" y2="290" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="572" y1="312" x2="716" y2="312" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="584" y1="246" x2="584" y2="334" stroke="#94A3B8" stroke-width="0.8"/>
+<line x1="596" y1="246" x2="596" y2="334" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="608" y1="246" x2="608" y2="334" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="620" y1="246" x2="620" y2="334" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="632" y1="246" x2="632" y2="334" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="644" y1="246" x2="644" y2="334" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="656" y1="246" x2="656" y2="334" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="668" y1="246" x2="668" y2="334" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="680" y1="246" x2="680" y2="334" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="692" y1="246" x2="692" y2="334" stroke="#CBD5E1" stroke-width="0.8"/>
+<line x1="704" y1="246" x2="704" y2="334" stroke="#CBD5E1" stroke-width="0.8"/>
+<text x="644" y="352" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#334155" text-anchor="middle">C: 4×12 = 48 输出格 (每格 3 段 K)</text>
+
+<!-- Right callouts inside middle diagram -->
+<rect x="726" y="246" width="130" height="39" rx="5" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.1"/>
+<text x="791" y="262" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#1E3A8A" text-anchor="middle">1 条 A 横带配 12 列 B</text>
+<text x="791" y="278" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#1D4ED8" text-anchor="middle">→ A 重搬 12 遍</text>
+
+<rect x="726" y="295" width="130" height="39" rx="5" fill="#ECFDF5" stroke="#059669" stroke-width="1.1"/>
+<text x="791" y="311" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#065F46" text-anchor="middle">1 条 B 纵带配 4 行 A</text>
+<text x="791" y="327" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#047857" text-anchor="middle">→ B 重搬 4 遍</text>
+
+<!-- Itemized repeat-DMA breakdown -->
+<rect x="410" y="380" width="456" height="132" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.2"/>
+<text x="424" y="400" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#92400E" text-anchor="start">片外 DDR 读取流量逐项拆解（k_chunks=3 无常驻）</text>
+
+<circle cx="430" cy="420" r="4" fill="#2563EB"/>
+<text x="440" y="424" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#334155" text-anchor="start">A 矩阵重搬 12 遍：</text>
+<text x="852" y="424" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#1E3A8A" text-anchor="end">12 × 12,288 = 147,456 B</text>
+
+<circle cx="430" cy="444" r="4" fill="#059669"/>
+<text x="440" y="448" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#334155" text-anchor="start">B 矩阵重搬 4 遍：</text>
+<text x="852" y="448" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#065F46" text-anchor="end">4 × 36,864 = 147,456 B</text>
+
+<circle cx="430" cy="468" r="4" fill="#7C3AED"/>
+<text x="440" y="472" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#334155" text-anchor="start">Bias/Scale/ZP 随输出重搬 4 遍：</text>
+<text x="852" y="472" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#5B21B6" text-anchor="end">4 × 1,536 = 6,144 B</text>
+
+<line x1="424" y1="484" x2="852" y2="484" stroke="#E2E8F0" stroke-width="1"/>
+<text x="424" y="502" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#0F172A" text-anchor="start">合计 DDR 读取流量（理论下限 50,688 B）</text>
+<text x="852" y="502" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="bold" fill="#DC2626" text-anchor="end">301,056 B (5.94×)</text>
+
+<!-- Middle bottom summary -->
+<rect x="410" y="524" width="456" height="82" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+<text x="424" y="546" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#92400E" text-anchor="start">碎片切法双重代价</text>
+<text x="424" y="568" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="normal" fill="#334155" text-anchor="start">• 重复搬运 4.94 遍无效流量（301,056 B vs 50,688 B 下限）</text>
+<text x="424" y="589" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="normal" fill="#334155" text-anchor="start">• 144 子块累加 16 拍启动税与 35 拍原地累加 → 15,840 cyc (MFU 7.3%)</text>
+
+
+<!-- ==================== RIGHT COLUMN: Optimal (64, 192, 48) -> 50,688 B (1.00x) ==================== -->
+<rect x="896" y="84" width="364" height="536" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>
+<rect x="904" y="92" width="348" height="40" rx="6" fill="#ECFDF5" stroke="#059669" stroke-width="1.2"/>
+<text x="1078" y="109" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="bold" fill="#065F46" text-anchor="middle">③ 最优切法 (64, 192, 48) 如何归零重搬？</text>
+<text x="1078" y="125" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#047857" text-anchor="middle">m_chunks=1, k_chunks=1, n_chunks=4 → 50,688 B (1.00×)</text>
+
+<!-- Optimal matrix tiling diagram -->
+<rect x="910" y="144" width="336" height="224" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+
+<!-- B label and 4-column B matrix -->
+<text x="1146" y="161" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#065F46" text-anchor="middle">B[192,192] 沿 N 切 4 块 (进 BG1 s0/s1)</text>
+<rect x="1058" y="170" width="44" height="60" fill="#D1FAE5" stroke="#059669" stroke-width="1.3"/>
+<text x="1080" y="196" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#065F46" text-anchor="middle">B0</text>
+<text x="1080" y="213" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.6" font-weight="normal" fill="#047857" text-anchor="middle">9 KB</text>
+
+<rect x="1102" y="170" width="44" height="60" fill="#A7F3D0" stroke="#059669" stroke-width="1.3"/>
+<text x="1124" y="196" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#065F46" text-anchor="middle">B1</text>
+<text x="1124" y="213" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.6" font-weight="normal" fill="#047857" text-anchor="middle">9 KB</text>
+
+<rect x="1146" y="170" width="44" height="60" fill="#D1FAE5" stroke="#059669" stroke-width="1.3"/>
+<text x="1168" y="196" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#065F46" text-anchor="middle">B2</text>
+<text x="1168" y="213" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.6" font-weight="normal" fill="#047857" text-anchor="middle">9 KB</text>
+
+<rect x="1190" y="170" width="44" height="60" fill="#A7F3D0" stroke="#059669" stroke-width="1.3"/>
+<text x="1212" y="196" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#065F46" text-anchor="middle">B3</text>
+<text x="1212" y="213" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.6" font-weight="normal" fill="#047857" text-anchor="middle">9 KB</text>
+
+<!-- Whole A matrix resident in BG0 -->
+<text x="973" y="238" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#1E3A8A" text-anchor="middle">整块 A 常驻 BG0</text>
+<rect x="922" y="246" width="102" height="88" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.6"/>
+<text x="973" y="274" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#1E3A8A" text-anchor="middle">A[64, 192]</text>
+<text x="973" y="294" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="normal" fill="#1D4ED8" text-anchor="middle">12 KB 一次搬入</text>
+<text x="973" y="314" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#047857" text-anchor="middle">4 列复用 · 1 遍</text>
+<text x="973" y="352" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="normal" fill="#334155" text-anchor="middle">m=1, k=1</text>
+
+<!-- Multiply sign -->
+<text x="1041" y="296" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="bold" fill="#475569" text-anchor="middle">×</text>
+
+<!-- Output C 4 blocks -->
+<rect x="1058" y="246" width="44" height="88" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.3"/>
+<text x="1080" y="284" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#5B21B6" text-anchor="middle">C0</text>
+<text x="1080" y="302" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.4" font-weight="normal" fill="#6D28D9" text-anchor="middle">12 KB</text>
+
+<rect x="1102" y="246" width="44" height="88" fill="#DDD6FE" stroke="#7C3AED" stroke-width="1.3"/>
+<text x="1124" y="284" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#5B21B6" text-anchor="middle">C1</text>
+<text x="1124" y="302" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.4" font-weight="normal" fill="#6D28D9" text-anchor="middle">12 KB</text>
+
+<rect x="1146" y="246" width="44" height="88" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.3"/>
+<text x="1168" y="284" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#5B21B6" text-anchor="middle">C2</text>
+<text x="1168" y="302" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.4" font-weight="normal" fill="#6D28D9" text-anchor="middle">12 KB</text>
+
+<rect x="1190" y="246" width="44" height="88" fill="#DDD6FE" stroke="#7C3AED" stroke-width="1.3"/>
+<text x="1212" y="284" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#5B21B6" text-anchor="middle">C3</text>
+<text x="1212" y="302" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.4" font-weight="normal" fill="#6D28D9" text-anchor="middle">12 KB</text>
+
+<text x="1146" y="352" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.8" font-weight="normal" fill="#334155" text-anchor="middle">每块 12 微块 ≤ 16 KB ACC · acc_en=0</text>
+
+<!-- Zero-repeat breakdown -->
+<rect x="910" y="380" width="336" height="132" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.2"/>
+<text x="924" y="400" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#065F46" text-anchor="start">片外 DDR 读取流量归零拆解</text>
+
+<circle cx="930" cy="420" r="4" fill="#2563EB"/>
+<text x="940" y="424" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="normal" fill="#334155" text-anchor="start">A 常驻 BG0，4 列复用 → 1 遍：</text>
+<text x="1232" y="424" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.4" font-weight="bold" fill="#1E3A8A" text-anchor="end">12,288 B</text>
+
+<circle cx="930" cy="444" r="4" fill="#059669"/>
+<text x="940" y="448" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="normal" fill="#334155" text-anchor="start">不切 M，B0..B3 流式 → 1 遍：</text>
+<text x="1232" y="448" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.4" font-weight="bold" fill="#065F46" text-anchor="end">36,864 B</text>
+
+<circle cx="930" cy="468" r="4" fill="#7C3AED"/>
+<text x="940" y="472" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="normal" fill="#334155" text-anchor="start">不切 M，参数随 B 读 → 1 遍：</text>
+<text x="1232" y="472" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.4" font-weight="bold" fill="#5B21B6" text-anchor="end">1,536 B</text>
+
+<line x1="924" y1="484" x2="1232" y2="484" stroke="#E2E8F0" stroke-width="1"/>
+<text x="924" y="502" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#0F172A" text-anchor="start">总读流量（重复搬运归零）</text>
+<text x="1232" y="502" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="bold" fill="#059669" text-anchor="end">50,688 B (1.00×)</text>
+
+<!-- Right bottom summary -->
+<rect x="910" y="524" width="336" height="82" rx="8" fill="#ECFDF5" stroke="#10B981" stroke-width="1.2"/>
+<text x="924" y="546" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#065F46" text-anchor="start">基准档最优收益（对比碎片切法）</text>
+<text x="924" y="568" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="normal" fill="#334155" text-anchor="start">• 读流量直降 83.2%（301,056 B → 50,688 B）</text>
+<text x="924" y="589" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="normal" fill="#334155" text-anchor="start">• 耗时 2,534 cyc（提速 6.25×），MFU 升至 45.5%</text>
+</svg>

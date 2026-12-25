@@ -2,7 +2,7 @@
 
 [TOC]
 
-Status: **Active Living Dashboard（`Iter-1 G2-Sim PASS` · `Wave 1–3` 全仓 22 份 L1/L2/L3 设计文档与 84 张白底专图三道防线 100% 冻结收口 · 下一活跃阶段：`Wave 4` 代码单向同步 `SW-ECO-01..03` 与 `Iter-2A Phase 2A-1` 硬件底座全流水化）**
+Status: **Active Living Dashboard（`Iter-1 G2-Sim PASS` · 全仓 L1/L2/L3 设计文档冻结 + 10 篇高密核心文档按 `npu-design-doc v3.8` 递归三段式升级收口 · 下一活跃阶段：`Wave 4` 代码单向同步 `SW-ECO-01..03` 与 `Phase 2A-1` 硬件底座全流水化 `OPT-I2-01..05`）**
 Master Navigation: **0. 项目管理（本页）** · [0.1 工程历史台账](engineering_ledger.md) · [1. 架构设计](architecture_rationale_4t_20t.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
 > **文档受众与动静分离说明**：本页是 **`0.1 PM`（与人类决策者、`5.1` 里程碑审计）专属的项目调度指挥台账**——一线业务席位开工无需通读本页（其工作规则与双模式纪律已完整落位在各自领域 `SKILL.md` 与岗位手册中，当期任务由 PM 提取自包含派工单下发）。历次迭代完成战报、24 项五维根因复盘、分模块 LOC 与覆盖率实测快照全部归档于 **[工程历史台账（docs/engineering_ledger.md）](engineering_ledger.md)**。
@@ -134,14 +134,15 @@ Master Navigation: **0. 项目管理（本页）** · [0.1 工程历史台账](e
 | **`OPT-I2-04`** | 硬件性能+面积 · **P0** | `2.1c MXU` + `2.2` | `IBUF_A (2 KB)` 由 FF 改造为 **`8` 块 `16×128b (256 B)` `1R1W` 斜向交错同步宏 + `64 B` 缓冲**（消除 `K_t>128` 悬崖、`64×256×64` 4T 压至 `~1,050 cyc` / KV260 `0` 气泡 + 净省 **`~55–65 kGE`**，终态 `38` 块主宏 / 含 `V_MASK` `39` 块） | **`Phase 2A-1`** | **设计已冻结（待 Wave 4 编码）** |
 | **`OPT-I2-03`** | 硬件性能 · **P1** | `2.1b TMA` + `1.4` | `TMA_ST` 改造为 16-beat 长突发流式写出 + 多在途 `BRESP`（提速 4×–5×） | **`Phase 2A-1`** | **待执行** |
 | **`OPT-I2-05`** | 硬件性能 · **P1** | `2.1c VEC` + `1.4` | `Vector ALU` 改造为 2 级流水 `16 elems/cyc`（为 DWConv / Softmax 铺路） | **`Phase 2A-1`** | **待执行** |
-| **`OPT-I2-06 / L1-XBG`** | 编译器调度 · **P1** | `3.2b` + `4.3` | 配合 `OPT-I2-04` 放开大 `K_t` 策略并在 `Aux` 轻量层将 `B_slot1` 映至空闲 `BG3` 消除 `8.32%` 同 BG 争用 | `Phase 2A-2` | 待执行 |
+| **`OPT-I2-06 / L1-XBG`** | 编译器调度 · **P1** | `3.2b` + `4.3` | 配合 `OPT-I2-04` 放开大 `K_t` 策略并在 `Aux` 轻量层将 `B_slot1` 映至空闲 `BG3` 消除 `8.32%` 同 BG 争用 | **`Wave 4 / Phase 2A-1`** | 待执行 |
 | **`OPT-EVAL-AI-LOOP`** | 自动寻优底座 · **P1** | `4.2` + `1.4` + `3.1` | 升级 `scripts/eval_kernel.py` 支持外部微核/子图切片、`--write-cache` 与瓶颈信号 JSON | `Phase 2A-2` | 已立项 |
 | **`GAP-PPA-STA-PWR`** | 后端指标 · **P1** | `2.2` + `2.3` + `1.4` | `G3-RTL` 阶段经 KV260 Vivado + 开源 OpenSTA 补齐主频/功耗；商业 MMMC STA/GLS 归 `G3-Tapeout` | Iter-2A / 2B | 跟踪中 |
 | **`G2-Board (WP-17b)`** | 实板门禁 · **异步** | `2.3` + `3.3` + `4.4` | KV260 到货后执行 x86 Vivado 出流（`PHYS_K0=2 @ 100 MHz`）与实板 `/dev/uio0` + CMA + ARM Cache 验机 | 到货后异步核销 | 待硬件采购 |
 | **`SW-ECO-01..03`** | 跨栈软件契约根治 · **P0** | `1.3` + `3.1 / 3.2a-c / 3.3` + `4.2–4.4` | Wave 2 已在 L1/L2 设计定稿冻结：① `SW-ECO-01` 微核虚拟局部事件 `local_evt(0..k-1)` + `3.2c` 全 16 槽 `EVT[0..15]` 干涉图着色（基于 `npu_isa_v1.md §5.2/§6.1` FIFO 队头退休保序前提）消除异构并发误唤醒；② `SW-ECO-02` `@AGU pp_xor` 无混叠充要不变式 `(a ^ b) < (pp_xor & -pp_xor)`（区分 `L1Slice` 规范序与 `AGU_INIT` 异相消费者，解锁全 6 对跨 BG 乒乓）与 `pong_bank_group` 解耦；③ `SW-ECO-03` `128 B NpubHeader` 启用偏移 `0x58–0x6F` 为 `uint64_t ext_io_min_bytes[3]` 闭合全 8 槽 `O(1)` DMA 物理围栏 + 分离 `act_zp` 尾块填充与 `relu_zp` | Wave 2–3 设计冻结 → Wave 4 代码单向同步 | **设计已冻结（待 Wave 4 代码同步）** |
 | **`WAVE-2A-SW-PILOT`** | 文档试点重构 · **P1** | `1.3`（L1 总设 + L2 `3.2` 总览）、`3.1`（L3）、`3.3`（L3）+ `5.1` | 由软件架构师 `1.3` 按 v3.7 统稿 L1 软件总设 v4.1 与 L2 `3.2` 编译器总览（并入 `SW-ECO-01..03`，完成图 3-2 端口并发/运行期 `outer N, inner K` 视觉主次与图 3-3 物理子 Bank 长条对比图重绘），再由研发 `3.1` 与 `3.3` 先精读上游 L1/L2 总设后零包袱重构各自 L3 详设，经三道防线 + 人类首轮审阅放行扩面 | `Iter-2A` 前置/并行 | **已闭环（含人类审阅反馈图 3-2/3-3 重绘落盘）** |
 | **`WAVE-2B-HW-VERIF`** | 文档全仓收口 · **P1** | `3.2a/b/c` + `1.1–1.4` + `2.1–2.3` + `4.1–4.4` + `5.1` | 全仓剩余 L1/L2 总设（`2.3 / 4.1`）与 14 篇 L3 详设（Batch B1 `3.2a/b/c`、Batch B2 `2.1a-c/2.2/2.3`、Batch B3 独立拆册 `4.0a PV Model` + `4.1–4.4` + `1.4 CA Model`）及跨栈微调，严格走完三道独立质量防线（`--reviewer` + PM 冷读 + `5.1` 红队 `100% PASS`），导出 `--doc-impact` 锁定 Wave 4 同步清单 | `Wave 1–3` 全仓冻结 | **已闭环（100% PASS · 解锁 Wave 4）** |
-| **`WAVE-4-CODE-SYNC`** | 代码单向同步 · **P0** | 全研发/验证席位（按 `--doc-impact` 清单） | 按已冻结 Wave 1–3 设计文档单向同步代码与头注释：① 软件 `SW-ECO-01..03`（`3.1/3.2a-c/3.3`，含 `layout`、`act_zp`、`pong_bank_group`、`static_gate.py`、`Makefile BUILD_DIR` 路径统一与 `estimate_t_ppu`）；② 硬件 `OPT-I2-01..05`（`2.1b/2.1c/2.2` + `mxu_top` 2 `UNUSEDSIGNAL` + `soc_top/fpga` 头注释）；③ 验证与模型（`4.1` `pv_model/*.py` 头注释迁移与 `0xFFFF` 17-bit 回绕向量、`npu_sim_bridge.h` 扩展 `cfg` 注释、`4.2` `eval_kernel.py` `0xDE` 哨兵、`4.3` `TC-CMP-ECO-01..08`、`4.4` `W4-E2E-*`、`1.4` `l1_model.py` 通用自碰撞方程 `ρ_self`） | **`Wave 4`（下一活跃主线）** | **就绪（已由 Wave 3 解锁）** |
+| **`WAVE-3R-V38-READABILITY`** | 人类可读性升级 · **P1** | `3.2b`（样板）+ 批次 1（`1.3 / 3.2a / 3.2c`）+ 批次 2（`1.4 / 2.1b / 2.1c`）+ 批次 3（`4.1 / 4.2 / 4.3`）+ `5.1` | 按人类签核的 `npu-design-doc v3.8`（递归“目标 → 分析 → 结论”、一页摘要、附录分层、零裸下划线、禁用内部口语）与 `npu-pm-governance v2.4`（模型分级 + Track A/B 双轨隔离），完成全仓全部 10 篇高/中密核心详设可读性升级与 2 张新增机理 SVG，技术结论与白盒/盲测用例表 100% 零漂移 | `Wave 4` 前置收口 | **已闭环（100% PASS）** |
+| **`WAVE-4-CODE-SYNC`** | 代码单向同步 · **P0** | 全研发/验证席位（见下表 5-4 分步拆解） | 按已冻结设计文档单向落地：`Phase 2A-1` 硬件全流水化（`OPT-I2-01..05`）+ 软件跨栈契约（`SW-ECO-01..03`）+ 周期模型重校准与独立盲测闭环 | **`Wave 4`（下一活跃主线）** | **就绪（表 5-4 已过 5.1 终审，待人类签核启动）** |
 | **`ECO-POOL-POST-G2B`** | 生态扩展池 · **冻结** | `3.3` + `4.4` | YOLOv8s / Qwen Web App、`llama.cpp / ONNX Runtime EP / vLLM` 适配与 Linux `drivers/accel/` DRM 驱动 | `Post-G2-Board / Iter-3+` | **冻结** |
 
 ### 5.1 各团队设计文档目标任务分解与三道防线验收规约（`WAVE-2A-SW-PILOT` → `WAVE-2B-HW-VERIF`）
@@ -179,3 +180,25 @@ Master Navigation: **0. 项目管理（本页）** · [0.1 工程历史台账](e
 3. **第二道防线 · `0.1 PM` 六项集成与冷启动读者 7 问实质核验**：PM 核查主笔层级与 `--doc-impact` 代码同步、架构师双审与门禁 `rc=0`、表 2-2 爆炸半径、冷启动读者 7 问通读（含全景图与底层冲突/交织专图分层清晰度、总体测试维度先行）、测试/PPA 对账与盲读包零源码隔离；不达标即退回原主笔席位返工。
 4. **第三道防线 · `5.1` 独立红队关键闸门对抗审计（只读）**：唤醒全新干净上下文的 `5.1` 先执行 Step 0 零源码盲读与硬件地址因果链审计；Wave 1–3 设计重构期禁拿未重构旧代码否决更优新设计；Wave 4 代码签核期以冻结设计文档为唯一“因”单向核查 `Code == Frozen Doc` 与跨栈死锁反例。
 5. **人工阶段签核**：`WAVE-2A-SW-PILOT` 全部 4 篇文档走完三道防线获 `PASS` 且全套门禁 `rc=0` 后呈交人类审阅确认体感，通过后再启动 `WAVE-2B-HW-VERIF`。
+
+---
+
+### 5.2 Wave 4 主线开发执行计划（`SW-ECO-01..03` + `Phase 2A-1` 硬件全流水化 `OPT-I2-01..05`）
+
+本节将 `WAVE-4-CODE-SYNC` 与 `Phase 2A-1` 拆解为按依赖顺序推进的 **4 个并行子波次（W4-1 → W4-4）**。硬纪律：**以已冻结设计文档为唯一依据单向改码**；若综合、时序或物理实现证明已冻结设计存在阻塞，严禁私下偏离文档，必须先发起 `[DESIGN-ECO]` 更新设计文档重冻后再改码；所有源码文件头 `# Sections:` 同步按各详设附录 C 新旧节号映射表刷新。
+
+**表 5-4：Wave 4 主线开发逐席位执行顺序、代码审查与验收分解表**
+
+| 执行子波次 | 归属席位 | 核心编码与改造任务（严格对齐冻结详设） | 前置依赖 | 第一道代码审查（只读） | 量化验收判据 |
+| :---: | :---: | :--- | :---: | :---: | :--- |
+| **W4-1 · 契约与共享原语先行** | **`1.3` ‖ `1.4`** | **`1.3`** 更新冻结软件契约：`sw/compiler/ir/{op_contract,schedule_ir,npub_format}.py`（落地 `BufferDemand/L1Slice.pong_bank_group`、充要乒乓校验 `(a ^ b) < (pp_xor & -pp_xor)`、`intra_event_count <= 16`、`TacticEnv/TileSpec.act_zp`、`128 B NpubHeader` `3Q16s` `ext_io_min_bytes[3]`）与 `sw/runtime/include/npu_hal.h` 同步，刷新 `test_ir_contracts.py`；**`1.4`** 同步更新 `sw/common/hw_cost_primitives.py`（补齐 `T_PPU,tgt` `+2 n_t` 与 `II_aux` 闭式），避免 `W4-2B` 二次返工 | 批次 3 收口与人类签核 | `1.3` 归 `1.2 + 3.2b/3.3`；`1.4` 原语归 `1.2 + 4.1 (+1.3 API 会签)` | `TC-IR-01..10` 全绿，旧包兼容与新围栏校验 100% 通过，原语单测全绿 |
+| **W4-2A · 硬件全流水化（与 W4-2B 并行）** | **`2.1b`** | 落地 **`OPT-I2-01` & `OPT-I2-03`**：`TMA_LD` 升级 16-Outstanding 深流水与关键路径三级拆拍（`ltp 248 → ≤ 120`，逼近 `1.05 cyc/beat`）；`TMA_ST` 升级 16-beat 长突发流式写回与多在途 `BRESP` 屏障；刷新 `rtl/{tma,l1_xbar}/*.sv` 头注释（同期 `2.1a / 2.3` 顺带刷新头注释，`2.2+1.2` 审） | 无（详设已冻结） | `2.2` + `1.2` | Verilator Lint 0 警告、`audit_rtl_depth.py` 0 Latch、`tma_top ltp ≤ 120` |
+| **W4-2A · 硬件全流水化（并行）** | **`2.1c`** | 落地 **`OPT-I2-02 / 04 / 05`**：`IBUF_A (2 KB)` 改为 8 块 `16×128b (256 B)` `1R1W` 斜向交错同步宏 + `64 B` 配对缓冲（净省 `~55–65 kGE`）；`PPU_STORE` 改 3 级真流水 `1 cyc/半行`；`Vector ALU` 改 2 级流水 `16 elems/cyc`；清理 `mxu_top` 2 处 `UNUSEDSIGNAL` 并刷新头注释 | 无（详设已冻结） | `2.2` + `1.2` | Yosys 0 Latch / `$mem_v2` 零退化、`64×256×64` 4T 收敛至 `~1,050 cyc`、L1 UT 三档 `PHYS_K0` 0-ULP |
+| **W4-2A · 综合与 SoC 核销** | **`2.2`** | 在 `2.1b/2.1c` 合入后重跑完整 4T Yosys 综合与逻辑深度核销，同步 `soc_top` 头注释与 `ppa/` 报告 | `2.1b` + `2.1c` | `1.2`（独立审 `2.2`） | 全片 `ltp ≤ 120`（算术内控 `≤ 90`）、逻辑面积净降 `~55–65 kGE`、0 Latch |
+| **W4-2B · 软件栈单向同步（与 W4-2A 并行）** | **`3.1`** | 对齐 `SW-ECO-01..03`：发射虚拟局部事件 `local_evt(0..k-1)`、`TMA_LOAD_2D` 尾块装入 `act_zp`、输出 `pong_bank_group` 供跨 BG 分配；同步 `k_chunks == 2` 静态展开与 `LOOP_BEGIN` 互斥 | `W4-1 (1.3/1.4)` | `1.3` | `test_p1_kernels.py` 全绿、虚拟事件与 `act_zp` 尾块 0-ULP |
+| **W4-2B · 软件栈单向同步（并行）** | **`3.2a` / `3.2b` / `3.2c`** | `3.2a` 显式写入 `OpNode.attrs["act_zp"]` 与 `relu_zp` 分离；`3.2b` 落地跨 BG 乒乓分配（`OPT-I2-06 / L1-XBG` 消 `BG1 8.32%` 争用）、充要校验与 `act_zp` 透传；`3.2c` 独立拆出 `static_gate.py`、落地全 16 槽干涉图着色与 `ext_io_min_bytes[3]` 编码；同步 14 份源码头注释 | `W4-1 (1.3/1.4)` + `3.1` | `1.3`（涉代价原语会同 `1.4`） | 研发白盒 `UT-32A` / `TC-32B` / `TC-32C` / `test_p1_compiler.py` 全绿、`BG1` 争用归 `0%`、`.npub` SHA-256 100% 确定 |
+| **W4-2B · 板端 Runtime 同步（并行）** | **`3.3`** | 升级 `.npub` C 加载器支持 `0x58–0x6F` 全 8 槽 `O(1)` 物理围栏与旧包兼容回退、统一 `Makefile BUILD_DIR` 路径并刷新头注释 | `W4-1 (1.3)` | `1.3` | `sw/runtime/tests/` 全绿、越界/回绕围栏 100% 拦截 |
+| **W4-3 · 性能模型重校准** | **`1.4`** | 同步 `l1_model.py` 通用自碰撞方程 `ρ_self` 及 `verif/ca_model/*.py` 头注释；在 `2.1b/2.1c` 全流水新 RTL 上重跑 24 点周期校准与 `mlp_64x192x192` 实测验收 | `W4-2A` + `W4-2B` | `1.2` + `4.1` | **`mlp_64x192x192 < 6,500` 拍**、`CA vs RTL` 均值 `≤ 5%` / 单点 `≤ 10%`（红线 `< 15%`） |
+| **W4-4 · 独立盲测与红队终验** | **`4.1` / `4.2` / `4.3` / `4.4` → `5.1`** | `4.1` 补 `0xFFFF` 17-bit 回绕向量、`pv_model` 与 `npu_sim_bridge.h` 注释同步及全流水 RTL DV 回归；`4.2` 升级 `TC-KRN-12` 充要 `pp_xor`、补 `PLAN-W4-ECO01..03`、统一 `eval_kernel.py` `0xDE` 哨兵并刷新 `verif/kernel_qa/*.py` 头注释；`4.3` 同步新 `header_crc32` 口径与 `TC-CMP-01..46 + TC-CMP-ECO-01..08` 全量回归；`4.4` 补齐 `W4-E2E-*` 全栈磁盘闭环；`5.1` 执行 Wave 4 闸门单向因果终审（`Code == Frozen Doc == Diagram`） | `W4-2A` + `W4-2B` + `W4-3` | `4.1` 审 `4.2–4.4`；`4.1` 分模块交叉审（`pv_model` 归 `1.2+4.2`、`ut/core_isg` 归 `4.2/4.4`、`npu_sim_bridge` 归 `3.3`）；`5.1` 终审 | `run_all_tests.py` 100% PASS（含全量 `TC-KRN / TC-CMP / W4-E2E`）、`Axi4ProtocolChecker` 0 违例、`G2-Sim` 零回归且通过 **`Phase 2A-1` 硬子闸门** |
+
+> **双轨衔接点**：当 `W4-2A / W4-2B` 全面进入编码自测、架构组（`1.1–1.4`）完成 `W4-1` 与第一轮评审后，由人类拍板决定是否择机启动 **Track B（`docs/arch_evolution/`）** 第一期前沿模型雷达。

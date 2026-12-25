@@ -1,241 +1,455 @@
 # `4.0a` 功能黄金模型（`PV Model`）详细设计（LLD）
 
-[TOC]
+> **文档层级**：L3 单模块详细设计（主笔席位：Seat `4.1` 芯片验证架构师；与 [`1.4 CA Model`](../ca_model/p1_ca_model_lld.md) 严格对称；经 `1.2` ISA 权威与 `4.2` 算子 QA 联合只读检视）
 
-**表 0-1：模块契约速查卡（`4.0a` PV Model Module Contract Quick-Reference Card）**
+> **上游真源**：[全栈测试总设](../../docs/test_design_master.md) · [ISA v1.0 规范](../../arch/specs/npu_isa_v1.md) · [核内全局 Pinlist](../../rtl/docs/p1_mas_pinlist.md) · [前端与全局控制单元详设](../../rtl/docs/2.1a_frontend_csu_lld.md) · [访存与 L1 互连详设](../../rtl/docs/2.1b_tma_l1xbar_lld.md) · [计算通路详设](../../rtl/docs/2.1c_mxu_ppu_vec_lld.md) · [主机运行时与 HAL 详设](../../sw/runtime/docs/p1_runtime_hal_lld.md)
 
-| 契约维度 | 冻结规格与唯一上游真源 |
-| :--- | :--- |
-| **文档定位与归属席位** | **Wave 3 独立成册 L3 详设**（与 [`1.4 CA Model`](../ca_model/p1_ca_model_lld.md) 严格对称）· 责任席位 **`4.1` 芯片验证架构师**（独立盲写；经 **`1.2` ISA 权威 + `4.2` 算子 QA** 联合只读检视） |
-| **覆盖源码边界** | `verif/pv_model/`（纯 Python 3 标准库实现，零第三方依赖、**严禁翻看或复用任何 `rtl/*.sv` 或编译器内部实现代码**）：`PVModel`、`PvConfig`、`AguState`、`PipeMicroOp`、`PvMemoryModel`、`ShmMappedMemoryModel`、`pv_worker.py` 与 `test_pv_model.py` |
-| **上游冻结真源（SSOT）** | [`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) · [`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc) · [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) · [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md) · [`rtl/docs/2.1a_frontend_csu_lld.md`](../../rtl/docs/2.1a_frontend_csu_lld.md) · [`docs/test_design_master.md`](../../docs/test_design_master.md) |
-| **核心建模粒度** | **5 管道异步按值快照位精确 ISA 功能引擎**（`TMA_LD / TMA_ST / MXU / PPU / VEC` + `16×4b` 对称事件计分板 + 4 级硬件循环 + 8 槽 `@AGU0..7` + `64×48b` Shadow CSR + `256×32b` Scalar RF）；**不建模微架构周期**（周期归 [`1.4 CA Model`](../ca_model/p1_ca_model_lld.md)） |
-| **跨栈硬契约与能力门控** | `rsvd(0)` 零容忍译码 + `19 → 23 → 35 → 39` 分期能力门控；**`SW-ECO-01`** 全 16 槽对称无标签计分板；**`SW-ECO-02`** `@AGU` 纯 XOR 满足 `(a^b) < (pp_xor & -pp_xor)` 原生支持 6 组跨 BG 乒乓；**`SW-ECO-03`** 行尾 `pad_val[7:0]=act_zp` 解耦填充；`PPU` 64-bit `RNE/RTZ` 与 `l1_zp=0x0000` 合法首址；`6/6` 异常对齐 `Global CSU` 双终态模型 |
-| **跨进程与全栈消费者** | ① 经 **`pv_worker.py`（POSIX `mmap` 零拷贝 + Little-Endian 定长帧 IPC）** 与 `inproc=1` 回调供 [`3.3 Host Runtime PVBackend`](../../sw/runtime/docs/p1_runtime_hal_lld.md) 调用；② 输出 `epoch_write_log` 与预期 `irq_status / fault_pc` 供 [`4.1 HW DV`](../docs/4.1_hw_dv_lld.md)、[`4.2 算子 QA`](../docs/4.2_kernel_qa_lld.md)、[`4.3 编译器 QA`](../docs/4.3_compiler_qa_lld.md) 与 [`4.4 E2E QA`](../docs/4.4_sys_e2e_qa_lld.md) 执行 `0-ULP` 对拍 |
-| **矩阵维度记法统一** | 全篇矩阵乘维度严格统一为 **`(M, K, N)`**（对齐硬件原子分形 **`M0×K0×N0 = 16×8×16`**：$A[M, K] \times B[K, N] = C[M, N]$） |
+> **参数与配置真源**：[ISA 参数真源](../../arch/configs/npu_isa_v1.jsonc) · [SKU 参数真源](../../arch/configs/npu_sku_params.jsonc)
 
-**表 0-2：本篇最小核心术语导引（深层机制随各章痛点当场展开）**
-
-| 术语 / 缩写 | 物理含义与在本模型中的工程角色 |
-| :--- | :--- |
-| **`PV Model`（Programmer's View）** | 程序员视角位精确功能黄金模型：仅按冻结 ISA 与片上存储契约逐比特计算数值、寄存器状态与异常码，不建模硬件时钟拍数与总线争用 |
-| **发射期按值快照（Snapshot-by-Value）** | 前端在指令离开 Issue 级压入 5 条管道 FIFO 的瞬间，立即解引用 `@AGU0..7` 有效地址并深拷贝该管道依赖的 Shadow CSR 字典，阻断后续 `CFG_SETI` 引发的写后读（WAR）串扰 |
-| **`0-ULP`（Zero Unit in the Last Place）** | 逐元素、逐比特完全相等（误差严格为 `0`），是锁定 `PV == RTL(K0=8/4/2) == KV260` 与定点 `Fraction` 精确有理数参考的硬判据 |
-| **`epoch_write_log`** | `PVModel` 在每次 `TMA_STORE_2D` 退休落盘时按序记录的 `(epoch_id, paddr48, bytes)` 黄金写账本，供 `4.1` L2 `EpochScoreboard` 与 RTL `B` 通道逐字节销账 |
-| **双终态排空模型** | 对齐 `Global CSU 2.1a` 的两类停机终态：核内故障进入 `ST_FAULT` 冻结 `fault_pc` 与中断现场供只读采集；宿主软复位进入 `ST_IDLE` 清零核内状态（`CORE_RST` 保 `G0`、`GLOBAL_RST` 全清） |
+> **矩阵维度记法**：全篇矩阵乘维度严格统一为 `(M, K, N)`，对应硬件逻辑原子分形 `16 × 8 × 16`（$A[M, K] \times B[K, N] = C[M, N]$）。
 
 ---
 
-## 1. 模块定位、硬约束与参考模型路线权衡
+## 一页摘要
 
-### 1.1 为什么必须独立构建“零 RTL 共享 + 五管道按值快照”的位精确功能模型
+**目标**：本模块是一套零外部依赖的位精确指令集功能黄金真值引擎（Programmer's View Model），仅依据冻结指令集规范与机器配置真源独立构建，不翻阅或复用任何 RTL 与编译器实现代码。它负责裁决任意已编译镜像或裸指令流的逐比特数值结果、片上越界行为、6 类硬件异常终态与外部内存写记录，并支持主机 C 运行时跨平台零拷贝调用。
 
-在 Edge-AI NPU 全栈验证体系（[`docs/test_design_master.md`](../../docs/test_design_master.md)）中，验证架构师必须同时回答两个本质正交的问题：**“芯片与软件算得对不对（逐比特数值与精确异常）”** 与 **“跑得快不快、瓶颈卡在哪条硬件通路上（周期与带宽）”**。本仓库在顶层架构上将两套参考标尺彻底物理隔离：
-- **`4.0a PV Model`（本模块，`4.1` 维护）**：只裁决功能与异常真值，完全不建模时钟拍数、L1 Bank 争用或 AXI 反压；
-- **`4.0b CA Model`（[`verif/ca_model/p1_ca_model_lld.md`](../ca_model/p1_ca_model_lld.md)，`1.4` 维护）**：只裁决拍数、管道忙碌与 Roofline 差距，严禁 `import` 本模块代码，也不分配任何张量数值缓冲。
+**结论**：我们采用“纯 Python 3 标准库 + 零容忍保留位译码 + 发射期按值快照 + 5 管道异步执行队列 + `16×4-bit` 对称事件计分板 + 双终态排空模型”的核心架构，并以“单一后备文件内存映射池 + Little-Endian 定长二进制帧”实现跨进程零拷贝通信。该方案以单一逻辑真值同时覆盖 `PHYS_K0 ∈ {8, 4, 2}` 三档折叠硬件，单次两层多层感知机（MLP）耗时约 `3 ms`，均摊跨进程开销低于 `0.8 ms/job`。
 
-这种双轨解耦避免了单一模型“既慢又难维护”，而 `PV Model` 自身则由四项底层物理与工程硬约束唯一决定了设计形态：
+```mermaid
+flowchart LR
+    IN["配置真源与 48-bit 内存\n+ 作业指令流"]
+    S1["1. 零容忍严格译码\n与发射期按值快照 (第 3 章)"]
+    S2["2. 五管道异步 FIFO\n与 16 槽事件计分板 (第 3 章)"]
+    S3["3. 片上越界护栏与\n四引擎位精确算术 (第 4 章)"]
+    S4["4. 6/6 精确异常\n与双终态排空 (第 5 章)"]
+    S5["5. mmap 零拷贝服务\n与全栈校验输出 (第 6 章)"]
+    OUT["就地 DDR 镜像 / PvRunResult\n+ epoch_write_log + IPC 帧"]
+    IN --> S1 --> S2 --> S3 --> S4 --> S5 --> OUT
+```
 
-1. **零 RTL 共享的盲测隔离约束（根除同源共错）**：如果功能参考模型翻看或照抄 `rtl/*.sv` 实现逻辑，一旦 RTL 对某个位域、半值舍入或越界边界理解有误，`PV` 与 `RTL` 会同时算错却在对拍中呈现出完美的 `0-ULP` 假绿。因此 `PV Model` 只能单向消费冻结规范（`npu_isa_v1.md`、`p1_mas_pinlist.md` 与 `.jsonc` SSOT），严禁复用任何 RTL 或编译器内部业务代码；在全栈验证中，`PV Model` 向下锁死 `RTL(K0=8/4/2)` 与 KV260 实板（`0-ULP`），向上接受 `4.2` 独立 `FP64 / Fraction` 数学真值的二次证伪，彻底封死同源共错。
-2. **No-SU 五管道异步解耦执行与发射快照约束**：本芯片没有核内标量 CPU，也没有硬件动态记分牌，5 条异步执行管道（`TMA_LD / TMA_ST / MXU / PPU / VEC`）完全依靠 `16×4-bit` 事件令牌与前端发射拍的 Shadow CSR / `@AGU` 按值快照协同。合法双缓冲指令流经常**先向 `MXU` 发射 `WAIT_EVENT(e0)`、再向 `TMA_LD` 发射生产 `e0` 的 `SET_EVENT(e0)`**，并在前序计算尚未完成时立即执行下一条 `CFG_SETI` 改写 Shadow CSR。任何顺序单线程立即执行的模拟器都会在此类合法指令流上当场误判死锁或读到被污染的 CSR。
-3. **跨 `PHYS_K0 ∈ {8, 4, 2}` 零重编等价与定点微语义约束**：同一份 `.npub` 二进制必须在 `GEN1_4T (K0=8)`、`KV260_ITER3A_K4 (K0=4)` 与 `KV260_ITER1_K2 (K0=2)` 三套物理网表上产出逐字节 `0-ULP` 一致的 DDR 输出。`PV Model` 作为与物理折叠度完全解耦的逻辑 `16×8×16` 黄金真值，必须精确守住 `INT64` 49-bit 防溢出乘积、`RNE/RTZ` 奇偶半值舍入、`act_zp` 行尾填充（`SW-ECO-03`）、`l1_zp_addr == 0x0000` 合法首址与 `6/6` 硬件异常双终态语义。
-4. **跨 macOS arm64 与 KV260 Linux aarch64 的零 ABI 崩溃跨语言对接约束**：`3.3` Host C Runtime 的 `PVBackend` 需要在开发机与实板上无缝拉起 `PV Model` 执行 `.npub` 作业并共享数十 MB 的 DMA 张量内存；若让 C Runtime 直接静态链接 `libpython` 嵌入解释器，在 macOS Homebrew Python 3.14 与 KV260 Ubuntu Python 3.10 之间极易触发动态库路径冲突与 GIL/ABI 崩溃。
+**图 0-1：`4.0a` 功能黄金模型五阶段核心执行与服务全景图。**
 
-#### 精确输入输出边界与明确非目标（Non-Goals）
+**表 0-1：按读者角色的推荐阅读路径**
 
-- **输入边界**：① 只读硬件 SSOT（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc` 派生的 Python 常量）；② `PvConfig` 能力门控与步数上限配置；③ 48-bit 稀疏物理内存视图（`PvMemoryModel` 字典内存或 `ShmMappedMemoryModel` 共享内存映射）；④ 作业参数 `cmd_paddr`（64B 对齐）、`cmd_len_bytes`（8B 倍数）与 8 槽 `48-bit` `CSU_EXT_BASE_0..7`。
-- **输出边界**：① 就地更新的 48-bit DDR 输出字节镜像；② 结构化 `PvRunResult`（含 `status`、`comp_code`、`irq_status`、`fault_pc`、`insns_executed`、`total_cycles/pipe_busy` 估算占位与 `epoch_write_log` 字节级退休写账本）；③ 面向 `3.3 PVBackend` 的 `pv_worker.py` 二进制帧响应。
-- **明确 Non-Goals**：① **不承担周期精确性能建模**（`PvRunResult` 中的 `total_cycles / pipe_busy` 仅为轻量指令数统计占位，绝不用于校准硬件拍数或评估 MFU，周期真值归 [`1.4 CA Model`](../ca_model/p1_ca_model_lld.md)）；② **不模拟 AXI4 总线握手波形、4 KB 拆包或 16-Bank L1 仲裁延迟**（归 `4.1` C++17 Verilator 桥接与 `Axi4ProtocolChecker`）；③ **不取代第三方数学参考真值**（定点公式是否误解了数学定义须由 `4.2` `FP64 / Fraction` 独立交叉裁判）。
+| 读者角色 | 推荐阅读顺序 | 重点关注内容 |
+| :--- | :--- | :--- |
+| 首次接触本模块的工程师 | 一页摘要 → 第 1 章 → 第 2 章 → 第 7 章 | 四重硬约束、路线权衡反转条件与顶层隔离边界 |
+| 指令集架构师与硬件验证工程师 | 第 3 章 → 第 5 章 → 附录 A / B | 发射按值快照、地址异或规则、双终态与白盒用例表 |
+| 算子与编译器开发者 | 第 3.2.2 节 → 第 4 章 → 附录 A | 跨折叠度恒等算术、六级后处理舍入序与尾块零点填充 |
+| 主机运行时与外部集成者 | 第 6 章 → 附录 A → 附录 C | 零拷贝跨进程帧协议、命令行排障与分阶段演进差异 |
 
-### 1.2 业界参考模型与跨语言对接流派对比（含可量化反转条件）
+---
 
-在冻结“纯 Python 3 标准库 SSOT 驱动 5 管道异步 FIFO + `pv_worker.py` POSIX `mmap` 零拷贝定长帧 IPC”之前，验证架构团队围绕语义保真度、迭代开发效率、跨平台 C Runtime 联调稳定性与仿真速度，横向对比了业界四类主流功能参考模型路线，并给出可量化的结论反转条件。
+## 1. 目标：功能黄金模型要解决什么问题
 
-**表 1-1：业界主流 NPU / 处理器功能参考模型流派对比与可量化反转条件**
+### 1.1 核心工程问题与四重物理硬约束
 
-| 技术流派与业界代表 | 核心建模与跨语言机制 | 真实优势 | 在本芯片（No-SU 5 管道异步 + 双平台 C Runtime）下的核心瓶颈 | 可量化反转条件（何时切换至该路线） |
+在端侧神经网络处理器（NPU）的全栈验证体系（[全栈测试总设](../../docs/test_design_master.md)）中，验证架构必须回答两个相互正交的核心问题：**“芯片与指令流算得对不对（逐比特数值与精确异常）”**与**“物理跑得快不快、瓶颈卡在哪条硬件通路上（时钟周期与总线争用）”**。
+
+本仓库在顶层将两套参考标尺物理隔离：功能黄金模型（本模块）只裁决数值与异常真值，周期精确模型（[1.4 CA Model](../ca_model/p1_ca_model_lld.md)）只裁决时钟拍数与带宽瓶颈，两者互不导入。围绕功能真值裁决这一单一职责，以下四重物理与工程硬约束唯一决定了本模块的设计形态：
+
+1. **零硬件源码共享的盲测隔离约束**
+   - 若功能模型翻看或照抄硬件描述源码，硬件对位域、舍入或边界的理解偏差会被同步带入参考模型，导致两者同时算错却在比对中呈现虚假的零误差通过。
+   - 本模块只能单向消费冻结指令集规范、引脚契约与配置真源；在全栈验证中向下约束多档 RTL 与实板输出逐比特一致，向上接受独立高精度浮点与有理数数学真值的二次证伪。
+2. **无标量核五管道异步解耦与发射快照约束**
+   - 芯片没有核内通用标量处理器（No-SU），也不设硬件动态指令重排，五条异步执行管道完全依靠 `16×4-bit` 事件令牌与前端发射拍状态快照协同。
+   - 合法双缓冲指令流常先向矩阵管道发射等待事件，再向搬运管道发射生产事件，且在前序计算未退休时立刻覆写共享影子配置寄存器（Shadow CSR）；顺序单线程立即执行模型会在此类合法流上误报死锁或读到被污染的配置。
+3. **跨物理折叠度零重编等价与定点微语义约束**
+   - 同一份 `.npub` 二进制必须在 `GEN1_4T`（`PHYS_K0 = 8`）、`KV260_ITER3A_K4`（`PHYS_K0 = 4`）与 `KV260_ITER1_K2`（`PHYS_K0 = 2`）三套网表上产出逐字节零误差一致的片外输出。
+   - 模型作为与折叠度解耦的逻辑 `16×8×16` 黄金真值，必须精确守住 49-bit 防溢出缩放乘法、奇偶半值舍入、行尾激活零点填充、`0x0000` 合法首址防呆与 6 类硬件异常双终态语义。
+4. **跨开发机与实板平台的零动态库崩溃对接约束**
+   - 主机 C 运行时的功能仿真后端需要在 macOS arm64 与 KV260 Linux aarch64 双平台上无缝拉起本模型，并共享数十 MB 的张量内存池。
+   - 若在 C 进程内直接静态链接 `libpython` 嵌入解释器，不同操作系统的 Python 动态库路径差异与全局解释器锁（GIL）极易诱发跨平台 ABI 崩溃。
+
+### 1.2 输入、输出与非目标边界
+
+表 1-1 界定了本模块精确的输入、输出边界与明确不承担的职责（Non-Goals）。完整的模块契约速查卡与公开数据结构字段全表集中收录于附录 A。
+
+**表 1-1：`4.0a` 功能黄金模型精确输入、输出与非目标边界**
+
+| 方向 / 边界 | 契约实体 | 来源或去向 | 关键语义与必须守住的不变量 |
+| :--- | :--- | :--- | :--- |
+| 输入 1 | 硬件配置真源常量 | ISA 与 SKU `.jsonc` 真源 | 派生全部操作码、64 槽配置寄存器地址与 7 位中断掩码，禁止手写魔数 |
+| 输入 2 | 门控配置 `PvConfig` | 验证脚本或 CLI 入口 | 控制保留位零容忍开关、分期指令白名单、能力掩码、片上容量与死锁步数上限 |
+| 输入 3 | 48-bit 稀疏外部内存视图 | `PvMemoryModel` 或 `ShmMappedMemoryModel` | 统一字节读写抽象，支持超过 4 GB 寻址，并支持精确注入总线错误地址区间 |
+| 输入 4 | 作业提交参数 | 单测、随机压测或主机运行时 | 64 B 对齐的指令起始地址 `cmd_paddr`、8 B 倍数长度 `cmd_len_bytes` 与 8 槽 48-bit 基址表 |
+| 输出 1 | 就地更新的外部内存镜像 | 48-bit 外部内存视图 | 按指令流语义逐字节写回张量输出，未涉及的哨兵区域严格保持原值 |
+| 输出 2 | 结构化真值 `PvRunResult` | 验证平台与算子/编译器/系统测试 | 输出状态码、完成码、中断掩码、故障指针及按退休序记录的写记录表 `epoch_write_log` |
+| 输出 3 | 二进制响应帧 | 主机 C 运行时 `PVBackend` | 通过 `pv_worker.py` 返回小端定长响应帧，硬件异常时不中断通道 |
+| 不做什么 | 周期建模与总线波形仿真 | 归属 `1.4 CA Model` 与 `4.1` 仿真桥 | 不评估真实时钟拍数、片上存储体冲突或 AXI4 握手波形；不替代独立高精度数学参考 |
+
+### 1.3 最小公共术语导引
+
+在进入总体分析前，表 1-2 按“参考模型定位—片上存储与执行管道—同步与状态机机制”三个层次统一本篇高频专有术语的中文全称与一句物理含义，避免后文在未定义的情况下直接使用缩写。将这组词汇独立成表，是因为本芯片无核内标量处理器且采用五管道显式事件协同，上下游研发与验证席位必须对同一物理概念保持零歧义共识。例如，片上 `L1` 按 32 B 一行编址且每行地址由 `@AGU` 指针与 `pp_xor` 掩码解耦生成，后续各章的越界护栏与双缓冲推演均直接建立在表 1-2 界定的概念边界之上。
+
+**表 1-2：核心术语与一句物理含义**
+
+| 术语 / 缩写 | 中文全称 | 一句物理含义 |
+| :--- | :--- | :--- |
+| **`PV Model`** | 程序员视角功能黄金模型 | 按冻结指令集与片上存储契约逐比特计算数值、寄存器状态与异常码，不建模硬件时钟拍数 |
+| **`CA Model`** | 周期精确性能模型 | 独立预测时钟周期、带宽与管道瓶颈的参考模型，与本模块物理隔离且互不导入 |
+| **发射期按值快照** | Snapshot-by-Value | 前端在指令压入五条异步管道队列当拍，立即解析地址槽并深拷贝依赖配置，阻断写后读串扰 |
+| **零误差一致（`0-ULP`）** | Zero Unit in the Last Place | 逐元素、逐比特完全相等（误差严格为 0），是锁定硬件网表与参考真值等价的硬判据 |
+| **片上 L1 / 累加器（ACC）** | 统一静态片上存储 / 双体累加存储 | 256 KB 片上 L1 按 32 B 一行编址（8,192 行）；两块 16 KB 累加器存放 32-bit 矩阵乘中间和 |
+| **五条异步执行管道** | `TMA_LD / TMA_ST / MXU / PPU / VEC` | 依次负责片外读、片外写与片内拷贝、矩阵乘、融合后处理、矢量与标量运算 |
+| **地址生成单元（`@AGU`）** | Address Generation Unit | 8 槽硬件指针，支持循环自动步进与输出端按位异或乒乓切换，免去核内标量算址 |
+| **影子配置寄存器（Shadow CSR）** | 核内分组配置寄存器 | 64 槽 48-bit 核内配置（`G0..G6`），驱动各执行管道形状、量化与后处理参数 |
+| **事件计分板（`EVT[0..15]`）** | 对称无标签计数信号量 | 16 槽 4-bit 无符号计数同步表（上限 15），用于跨管道显式生产与消费同步 |
+| **`epoch_write_log`** | 退休写记录表 | 每次 `TMA_STORE_2D` 退休时按序记录的 `(epoch_id, paddr48, bytes)` 黄金写记录，供记分牌逐字节核销 |
+| **双终态排空模型** | 故障冻结态 vs 复位归零态 | 核内异常停在 `ST_FAULT` 保留现场供宿主采集；宿主显式软复位后退回 `ST_IDLE` 归零核内状态 |
+| **物理折叠度（`PHYS_K0`）** | 矩阵阵列单拍内积并行度 | `PHYS_K0 ∈ {8, 4, 2}` 决定物理阵列宽窄，逻辑指令仍固定按 `16×8×16` 编码实现零重编通用 |
+
+---
+
+## 2. 总体分析：业界功能模拟路线权衡、物理隔离与全景架构
+
+**本层目标**：在第 1 章四重物理与工程硬约束下，选定功能参考模型的实现范式与跨语言通信架构，划清与周期模型的隔离边界，并确立全模块三大区域的组件分工。
+
+### 2.1 业界主流功能参考模型路线对比与可量化反转条件
+
+面向无标量核五管道异步 NPU 与跨平台主机 C 运行时联调需求，我们横向评估了业界四类主流功能参考模型路线，对比各自的前提、优势、瓶颈以及可量化的结论反转条件（表 2-1）。
+
+**表 2-1：业界主流功能参考模型流派对比与可量化反转条件**
+
+| 技术流派与代表 | 核心建模与跨语言机制 | 主要优势 | 在本芯片约束下的核心瓶颈 | 可量化反转条件（何时切换） |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. QEMU TCG 动态二进制翻译** | 将目标 ISA 翻译为宿主机机器码，在全系统虚拟机内跑内核与驱动 | 适合通用标量 CPU 与完整 OS 早期移植，吞吐高 | 极度厚重；TCG 面向顺序标量指令流，难以自然建模 5 管道异步 FIFO、发射期 Shadow CSR 快照与跨管道 `WAIT/SET` 死锁检测 | 仅当未来演进出带 MMU、中断嵌套与通用标量 OS 的片上核内标量 CPU（非当前 No-SU 架构）时考虑 |
-| **2. Spike 式单线程顺序 ISS**（RISC-V 标准） | 按 `PC` 逐条取指并当场同步算完全部算术与访存副作用后再取下一条 | 代码极简、执行快，适合顺序或硬件自动互锁 CPU | **语义致命失真**：遇到合法双缓冲先发 `WAIT_EVENT(MXU, e0)` 后发 `SET_EVENT(TMA_LD, e0)` 会当场误报死锁；无法检测 `CFG_SETI` WAR 快照与 `16` 令牌 `EVENT_OVF` | **零反转条件（架构不兼容）**：只要芯片保留 5 管道显式事件异步同步，顺序 ISS 即在语义上不成立 |
-| **3. SystemC TLM-2.0 / C++ DPI + 进程内 `libpython` 嵌入**（如 NVDLA CModel） | 用 C++/SystemC 写功能模型，或让 C Runtime 直接静态链接 `libpython` 同进程调用 | 单次大矩阵算术计算比纯 Python 快 `50×–200×`，零 IPC 进程切换 | SystemC 依赖重且与 Python SSOT/QA 生态割裂；C 侧嵌入 `libpython` 在 macOS Homebrew Python 3.14 与 KV260 Ubuntu Python 3.10 间极易因动态库路径与 GIL 崩溃 | 当整网大规模功能仿真（如 **Qwen2.5-3B 全 36 层长上下文 `> 10^9 MACs`**）导致纯 Python 内核单次推理耗时突破 **`> 30 s`** 拖慢 CI 回归时，**保持当前 `pv_worker` IPC 协议与 5 管道状态机架构不变**，仅将内层 `MXU/PPU/VEC` 数值热核下沉为无依赖 C/C++ 共享库加速 |
-| **4. 纯 Python SSOT 5 管道异步 FIFO + `pv_worker.py` `mmap` 零拷贝帧 IPC（我方方案）** | 直接消费 `.jsonc` 派生常量；用 5 条 `deque[PipeMicroOp]` 显式还原快照与异步排空；C/Python 进程隔离，经单一 POSIX `mmap` 共享 DMA 池 + 定长帧交互 | • 100% 忠实还原异步并发、WAR 快照、双终态与死锁语义<br>• 零第三方依赖，单次 MLP 仅 `~3 ms`、IPC 均摊 `< 0.8 ms/job`<br>• macOS / KV260 零 ABI/GIL 崩溃 | 纯 Python 逐元素循环不适合十亿级 MAC 全层大模型直跑（由上栏反转条件界定 C 加速边界） | 在微基准、ISG 随机压测、中型视觉/MLP 全栈对拍（单次 `< 10^7 MACs`）与跨平台快速迭代期具备压倒性综合性价比 |
+| **1. 动态二进制翻译**（QEMU TCG） | 将目标指令集实时翻译为宿主机机器码，整机模拟处理器与操作系统 | 适合通用标量 CPU 与完整操作系统早期移植，吞吐高 | 架构厚重；面向顺序标量流，难以自然刻画五管道异步队列、发射期配置快照与跨管道环路死锁 | 仅当未来芯片演进出带内存管理单元（MMU）、中断嵌套与通用操作系统的核内标量 CPU 时考虑 |
+| **2. 单线程顺序模拟器**（Spike 式 ISS） | 按程序计数器逐条取指，当场算完全部算术与访存副作用再取下一条 | 代码极简、执行快，适合顺序或硬件自动互锁处理器 | **语义根本失真**：遇到合法双缓冲先发等待后发生产指令会当场误判死锁，也无法暴露配置写后读污染与 16 令牌溢出 | **零反转条件（架构不兼容）**：只要芯片维持五管道显式事件异步同步，顺序执行在语义上即不成立 |
+| **3. C++/SystemC 模型或进程内嵌入 `libpython`**（NVDLA CModel 式） | 用 C++/SystemC 编写功能模型，或在 C 运行时中直接静态链接 `libpython` 同进程调用 | 大矩阵算术比纯 Python 快 `50×–200×`，零进程切换开销 | SystemC 依赖重且与 Python 配置真源生态割裂；嵌入 `libpython` 在 macOS 与 KV260 不同 Python 版本间极易触发动态库与 GIL 崩溃 | 当超大整网功能仿真（如 3B 模型 36 层超过 `10^9` 次乘加）导致纯 Python 单次推理耗时 **超过 `30 s`** 拖慢回归时，**保持当前 IPC 帧协议与五管道状态机不变**，仅将内层三引擎数值计算热核下沉为无依赖 C/C++ 共享库 |
+| **4. 纯 Python 五管道异步 FIFO + `mmap` 零拷贝帧 IPC（本方案）** | 消费配置真源常量；用五条队列显式还原快照与异步排空；C 与 Python 进程隔离，共享单一内存映射池并走定长帧 | 完整还原异步并发、快照、双终态与死锁；零第三方依赖，单次 MLP 约 `3 ms`，均摊通信低于 `0.8 ms/job`；双平台零 ABI 崩溃 | 纯 Python 逐元素循环不适合十亿级乘加整网直跑（已由上栏 `30 s` 阈值界定加速边界） | 在微基准、随机指令压测、中型视觉与多层感知机全栈校验（单次低于 `10^7` 次乘加）及跨平台演进期具备最优综合性价比 |
 
-### 1.3 全景架构拓扑与核心数据结构契约
+基于表 2-1 的权衡，在单次功能回归计算量低于 `10^7` 次乘加的主力验证场景下，纯 Python 标准库异步模型与进程隔离零拷贝帧方案兼顾语义保真、开发迭代效率与双平台稳定性；未来一旦触碰 `30 s` 耗时阈值，可无侵入局部替换内层数值计算核而不触动任何对外契约。
 
-**图 1-1** 呈现了 `4.0a PV Model` 的宏观全景结构：左侧承接冻结 SSOT、门控配置与 48-bit 稀疏存储视图；中区以“顺序严格译码 + 发射期按值快照 → 5 条异步执行队列与 `16×4b` 计分板 → 统一片上存储与双终态模型”闭环执行；右侧同时服务 `4.1–4.4` 零同源记分牌对拍与 `3.3 Host Runtime PVBackend`。
+### 2.2 为何必须与周期模型物理隔离并采用按值快照异步架构
+
+确立实现语言与进程边界后，还须回答两个顶层结构问题：**为什么不能把功能与性能揉进同一个模型？为什么功能模型不能简化为顺序执行？**
+
+1. **功能与周期模型物理隔离（防速度退化与同源盲区）**
+   - 性能模型面向千万至十亿拍整网剖析，要求不分配张量数值缓冲、以指令条数级跳跃积分毫秒出数；功能模型必须逐比特执行乘加、舍入与片上字节存取。
+   - 若将两者合体，性能分析将被逐元素算术拖慢两个数量级，且译码和循环控制逻辑若共享同一份代码会引入同源错漏；物理隔离后，两者分别独立消费冻结规范并交叉印证异常语义。
+2. **发射期按值快照加五管道异步队列（还原无标量核并发真语义）**
+   - 芯片指令流天然包含跨管道乱序完成与配置提前覆写：前端在发射拍就把地址指针与影子配置冻结进微操作副本，随后立刻修改全局寄存器服务下一分块。
+   - 仅当功能模型同样在发射拍做按值快照并维护五条独立异步队列，才能既放行全部合法双缓冲指令流，又精准捕获事件计数溢出与跨管道环路死锁。
+
+### 2.3 全景架构拓扑与三大区域组件职责
+
+图 2-1 展示了 `4.0a` 功能黄金模型的宏观全景拓扑：左侧承接冻结真源与输入边界，中区以四层核心模块闭环完成五管道位精确执行，右侧输出结构化真值并服务主机运行时与全仓零同源测试消费者。
 
 ![4.0a 功能黄金模型（PV Model）零同源五管道位精确全景架构图](../../docs/assets/verif_pv_arch.svg)
 
-**图 1-1：`4.0a` 功能黄金模型（`PV Model`）零同源五管道位精确全景架构图**
+**图 2-1：`4.0a` 功能黄金模型（`PV Model`）零同源五管道位精确全景架构图（图中 `SW-ECO-01`、`Iter-1` 等演进阶段注记详见附录 C）。**
 
-对照 **图 1-1** 左、中、右三区，逐框明确每个组件的精确职责：
-1. **左区（上游冻结输入边界）**：
-   - **`硬件配置单源（SSOT）`**：只读导入由 `arch/configs/{npu_isa_v1, npu_sku_params}.jsonc` 派生的枚举、位域与寄存器地址，彻底消除手写魔数漂移；
-   - **`PvConfig 能力与门控配置`**：通过 `strict_rsvd_zero`、`iter1_p1_profile`、能力掩码与 `max_steps` 精确控制 `19 → 23 → 35 → 39` 分期指令白名单与死锁保护上限；
-   - **`48-bit 稀疏外部存储视图`**：抽象统一字节读写协议，包含面向单测/ISG 的内存字典后端 `PvMemoryModel`（支持精确注入 `SLVERR` 故障地址区间）与面向 `pv_worker.py` 的零拷贝视图 `ShmMappedMemoryModel`；
-   - **`作业提交输入边界`**：接收 `64 B` 对齐的 `cmd_paddr`、`8 B` 倍数 `cmd_len_bytes` 与 8 槽 `48-bit` `CSU_EXT_BASE_0..7`，与硬件物理折叠度 `PHYS_K0` 完全解耦。
-2. **中区（`PVModel` 五管道位精确内核）**：
-   - **① `顺序取指、零容忍译码与发射期按值快照`**：`64b 零容忍严格译码器` 在取指拍即拦截一切非法 Opcode、非零 `rsvd(0)`、越权写 `G0 / S0..S3` 与未开放特性位；`四层架构状态镜像` 托管 MMIO、`64×48b` Shadow CSR、4 级 Loop、`8` 槽 `@AGU` 与 `256×32b` Scalar RF；`发射期按值快照打包` 在离开前端当拍将 `@AGU` 解引用地址与目标管道依赖 CSR 封装为不可变 `PipeMicroOp`；
-   - **② `五条独立异步执行管道 FIFO 与 16×4-bit 对称事件计分板`**：`Pipe 0 (TMA_LD)`、`Pipe 1 (TMA_ST / COPY_L1)`、`Pipe 2 (MXU)`、`Pipe 3 (PPU)`、`Pipe 4 (VEC)` 各自维护独立 FIFO，协同 `EVT[0..15]` 计分板（上限 15、满溢报 `EVENT_OVF`）完成乱序推进与跨管道环路死锁捕获；
-   - **③ `统一 16-bit 片上存储与越界护栏`**：严格模拟 `256 KB L1 (0x0000..0x1FFF)`、`32 KB Dual-Bank ACC (0xC000 / 0xC800)` 与未实现区间的零回绕边界检查，保障 `0x0000` 合法首址不被误判为空指针；
-   - **④ `6/6 硬件异常与双终态排空模型`**：全量还原 `CSU_IRQ_STATUS[6:1]` 异常码，并严格区分故障保留现场的 `ST_FAULT (2'b11)` 与宿主软复位归零的 `ST_IDLE (2'b00)`。
-3. **右区（输出产物与跨栈消费者）**：
-   - **`PvRunResult 结构化真值`**：返回状态码、完成码、中断掩码、`fault_pc` 与按 `TMA_STORE_2D` 退休顺序记录的 `epoch_write_log`；
-   - **`pv_worker.py 零拷贝服务`**：经 POSIX 单一后备文件 `mmap` + Little-Endian 定长帧协议（以及可选 `inproc=1` 进程内回调）无缝支撑 `3.3 Host Runtime PVBackend`；
-   - **`全仓零同源对拍消费者`**：供 `4.1 HW DV`、`4.2 算子 QA`、`4.3 编译器 QA`、`4.4 E2E QA` 共享为唯一功能黄金裁判，与 `1.4 CA Model` 物理隔离互不引用。
+对照图 2-1 左、中、右三大区域，逐框说明全部可见组件的精确职责：
 
-**表 1-2：`PV Model` 核心数据结构字段与不变量契约表**
+1. **左区（上游冻结输入边界）**
+   - **硬件配置单源（SSOT）**：只读导入由 `npu_isa_v1.jsonc` 与 `npu_sku_params.jsonc` 派生的操作码、64 槽配置寄存器、7 位中断掩码及分期指令门控表，消除手写魔数漂移。
+   - **`PvConfig` 能力与门控配置**：通过保留位零容忍开关、分期配置开关、能力掩码与步数上限 `max_steps`，精确控制分阶段指令白名单与死锁保护阈值。
+   - **48-bit 稀疏外部存储视图**：抽象统一字节读写契约，提供面向单测与随机压测的字典内存后端 `PvMemoryModel`（支持精确注入 `SLVERR` 故障区间）与面向跨进程服务的零拷贝视图 `ShmMappedMemoryModel`。
+   - **作业提交输入边界**：接收 64 B 对齐的 `cmd_paddr`、8 B 倍数的 `cmd_len_bytes` 与 8 槽 48-bit `CSU_EXT_BASE_0..7`，与硬件物理折叠度完全解耦。
+2. **中区（`PVModel` 五管道位精确内核）**
+   - **① 顺序取指、零容忍译码与发射期按值快照**：64-bit 严格译码器在取指拍拦截一切非法操作码、非零保留位、越权写入与未开放特性位；四层架构状态镜像统一管理 MMIO、Shadow CSR、4 级循环栈、8 槽 `@AGU` 与 256 槽 32-bit 标量寄存器；发射拍打包器生成不可变 `PipeMicroOp`。
+   - **② 五条独立异步执行管道 FIFO 与 16 槽对称事件计分板**：`Pipe 0 (TMA_LD)`、`Pipe 1 (TMA_ST / COPY_L1)`、`Pipe 2 (MXU)`、`Pipe 3 (PPU)`、`Pipe 4 (VEC)` 各持独立队列，协同 `EVT[0..15]` 计分板完成乱序退休与死锁捕获。
+   - **③ 统一 16-bit 片上存储与越界护栏**：精确模拟 256 KB 片上 L1、32 KB 双体累加器与未实现窗口，以无回绕扩位校验在写入前阻断越界并保护 `0x0000` 合法首址。
+   - **④ 全 6 类硬件异常与双终态排空模型**：完整对齐全局控制单元的异常中断位，严格区分冻结现场的故障终态与清零恢复的复位终态。
+3. **右区（输出产物与跨栈消费者）**
+   - **`PvRunResult` 结构化真值**：返回作业状态、完成码、中断掩码、故障指令指针与按退休序记录的写记录表 `epoch_write_log`。
+   - **`pv_worker.py` 零拷贝服务**：基于单一后备文件内存映射池与小端定长帧协议（另支持 `inproc=1` 进程内直调回调），对接主机 C 运行时 `PVBackend`。
+   - **全仓零同源校验消费者**：同时作为硬件验证（`4.1`）、算子测试（`4.2`）、编译器测试（`4.3`）与系统端到端测试（`4.4`）的唯一功能黄金裁判，并与 `1.4` 周期模型物理隔离。
 
-| 数据结构 | 所属职责 | 核心字段组成 | 冻结不变量约束 |
-| :--- | :--- | :--- | :--- |
-| **`PvConfig`** | 能力与门控配置 | `strict_rsvd_zero(True)`, `iter1_p1_profile(True)`, `cap_mask(u64)`, `l1_kb(256)`, `max_steps` | `iter1_p1_profile=True` 强制锁定 `19` 条活性 P1 指令与 `CAP_INT8`；非零 `rsvd(0)` 零容忍 |
-| **`AguState`** | 8 槽硬件指针状态 | `mode(0=EXT_32B, 1=L1_16B)`, `base_acc`, `init_saved`, `pp_xor`, `pp_phase(0/1)`, `pp_lvl_mask(4b)`, `reset_on_exit`, `reset_lvl`, `steps[4]` | L1 模式有效地址恒为 `(base_acc ^ (pp_xor if pp_phase else 0)) & 0xFFFF`，**`pp_xor` 绝不污染 `base_acc`** |
-| **`PipeMicroOp`** | 发射期不可变快照 | `pc`, `insn(DecodedInsn)`, `resolved_dst`, `resolved_src0`, `resolved_src1`, `csr_snap(dict[int, int])` | 前端 Issue 拍一次性解引用 `@AGU0..7`（`0xEF00..0xEF07`）并深拷贝目标管道所需 Shadow CSR，消除 WAR 串扰 |
-| **`PvMemoryModel` / `ShmMappedMemoryModel`** | 48-bit 外部内存视图 | `read_bytes(paddr48, n)`, `write_bytes(paddr48, data)`, `fault_ranges` / `add_fault_range()`, `regions[(dma_paddr, size, shm_off)]` | 支持 `> 4 GB` 48-bit 寻址；命中 `fault_ranges`（由 `add_fault_range()` 注入）或非法未映射区时抛总线错误触发 `IRQ_AXI_BUS_ERR` |
-| **`PvRunResult`** | 作业级黄金结果 | `status`, `total_cycles`, `pipe_busy[5]`, `comp_code`, `irq_status`, `fault_pc`, `insns_executed`, `epoch_write_log` | `epoch_write_log` 按 `TMA_STORE_2D` 退休顺序记录 `[(epoch_id, paddr48, bytes)]`，是 `EpochScoreboard` 唯一真值账本 |
+### 2.4 本章结论
+
+- 选用纯 Python 3 标准库五管道异步队列与进程隔离内存映射帧架构，以低于 `3 ms` 的单次推理速度与零动态库冲突覆盖主力验证场景，并以 `> 30 s` 明确界定未来局部 C 数值核加速的反转阈值。
+- 通过与周期模型物理隔离、与 RTL 源码零共享，从根源切断功能/性能耦合退化与同源共错两条风险路径。
+- 全模块划分为四个内核子模块与跨进程服务层，下文第 3 至第 6 章依次剖析五管道异步快照、四引擎位精确算术、异常双终态与零拷贝跨进程帧协议。
 
 ---
 
-## 2. 五管道异步执行、发射期按值快照与 `rsvd(0)` 零容忍译码
+## 3. 子模块一：五管道异步执行、发射期按值快照与零容忍译码
 
-### 2.1 原始痛点与发射期按值快照机制（`PipeMicroOp` 与 `SW-ECO-02`）
+### 3.1 目标
 
-在宏观拓扑确立之后，立刻追问最核心的微架构语义问题：**如果把 `PV Model` 写成传统的单线程顺序指令集模拟器，会在本芯片指令流上撞上哪些致命语义失真？发射期按值快照与 `@AGU` 异或分离又是如何彻底闭环这些痛点的？**
+**本节要解决的问题**：如何在单线程主机环境中，100% 忠实还原芯片无标量核五管道异步并发语义、前端配置写后读隔离、`@AGU` 硬件地址步进与异或乒乓规则，以及译码期保留位零容忍拦截？
 
-**图 2-1** 按“① 顺序 ISS 三大失真痛点 → ② Issue 拍 `PipeMicroOp` 按值快照与 `SW-ECO-02` `@AGU` 解引用 → ③ 主循环五管道异步退休与双终态收敛”三步展开完整底层因果链。
+- **输入**：64-bit 指令字流、`PvConfig` 能力门控配置与作业初始 8 槽 48-bit 外部基址表。
+- **输出**：压入五条执行队列的不可变微操作快照 `PipeMicroOp`、按退休序推进的事件计分板状态，或触发精确 `fault_pc` 的译码/事件/循环/死锁异常。
+- **不做什么**：不执行张量数值乘加与舍入算术（交第 4 章），不建模时钟拍数或队列长度反压（交 `1.4 CA Model`）。
 
-![PV Model 发射期按值快照、@AGU 异或解引用（SW-ECO-02）与 5 管道异步闭环机理](../../docs/assets/verif_pv_snapshot_async.svg)
+### 3.2 分析
 
-**图 2-1：`PV Model` 发射期按值快照、`@AGU` 异或解引用（`SW-ECO-02`）与 5 管道异步执行闭环机理专图**
+#### 3.2.1 痛点与发射期按值快照机理
 
-对照 **图 2-1**，逐环剖析四项核心机制：
+若直接按传统顺序指令集模拟器实现本芯片参考模型，会在三条基本场景上立刻失效：① 合法双缓冲先发矩阵等待事件再发搬运生产事件，顺序执行会直接卡死在第一条等待指令上误报死锁；② 前端发完当前分块计算指令后下一拍就覆写全局 Shadow CSR 与步进 `@AGU`，执行期回读会读到下一分块的污染参数；③ 顺序执行抹平了令牌积压，无法复现 16 连发生产事件触发的计数溢出。
 
-1. **发射期按值快照消除 Shadow CSR WAR 污染（图 2-1 ②）**：
-   前端 `CFG_SETI` 修改的是全局共享的 64 槽 `48-bit` Shadow CSR，而 `TMA_LD / TMA_ST / MXU / PPU / VEC` 均为异步延迟执行。当 `PC=11` 发射 `MXU_GEMM @AGU0` 时，前端立刻在 `issue_instruction()` 瞬间完成两件事：① 若 `DST / SRC0 / SRC1` 落入 `@AGU` 硬件别名窗 `0xEF00..0xEF07`（即 `addr[15:3] == 13'h1DE0`），单拍替换为对应 `agu[slot].eff_addr()`；② 深拷贝目标管道所依赖的 CSR 槽位（例如 `TMA_LD` 快照 `G3: 0x18..0x1A`；`MXU` 快照 `CSR_MXU_SHAPE + CSR_WGT_DEQUANT`；`PPU` 按 `CSR_PPU_ATTR` 中的 `quant_id / postop_id` 精确锁定对应 `CSR_QUANT_k` 与 `CSR_POSTOP_m`；`VEC` 快照 `CSR_VEC_SHAPE`）封装进不可变 `PipeMicroOp` 压入 `pipe_q[pid]`。即便下一拍 `PC=12` 立刻用 `CFG_SETI` 把全局 `CSR_MXU_SHAPE` 覆写为 `Tile 1`，已入队的 `Tile 0` 快照丝毫不受影响。
-2. **`@AGU0..7` 寻址解引用（`EXT_32B / L1_16B`）与 `SW-ECO-02` 跨 BG 乒乓对齐**：
-   硬件将线性步进累加器 `base_acc` 与输出端乒乓相位开关 `pp_phase ∈ {0, 1}` 物理隔离：
-   - **外部字节偏移模式（`mode == 0`, `EXT_32B`）**：有效地址恒为 $\text{eff\_addr} = \text{base\_acc} \mathbin{\&} \text{0xFFFF\_FFFF}$（32-bit 外部相对字节偏移，**不应用 `pp_xor` 异或翻转**），与 `G0: EXT_BASE[base_id]` 48-bit 基址相加构成完整物理地址；
-   - **片上行地址模式（`mode == 1`, `L1_16B`）**：有效行地址恒为 $\text{eff\_addr} = (\text{base\_acc} \oplus (\text{pp\_xor} \text{ if } \text{pp\_phase} \text{ else } 0)) \mathbin{\&} \text{0xFFFF}$；`LOOP_END` 命中 `agu_update_mask[slot]` 时，先执行线性累加 $\text{base\_acc} \leftarrow (\text{base\_acc} + \text{steps}[\text{lvl}]) \mathbin{\&} \text{0xFFFF}$，再在 `pp_lvl_mask[lvl] == 1` 时仅翻转 `pp_phase ^= 1`——因为异或发生在输出端，**`pp_xor` 绝不污染 `base_acc`**，彻底消除了奇数轮次循环退出后的相位漂移；
-   - **对齐 `SW-ECO-02` 跨 BG 异岛乒乓**：该纯 XOR 硬件语义天然不要求 `pp_xor` 为单比特。只要编译器切片首末行 $a = \text{base\_line}, b = \text{base\_line} + L - 1$ 满足无混叠充要不变式 $(a \oplus b) < (\text{pp\_xor} \mathbin{\&} -\text{pp\_xor})$（且双槽均不越 `L1_MAX_LINES`），`PV Model` 与 RTL 同步支持同 BG 单比特乒乓及 `BG1 (0x0800) ↔ BG2 (0x1000)`（`pp_xor = 0x1800`）等全部 **6 组跨 BG 多比特异岛乒乓**；
-   - **`AGU_STEP` 先于 `AGU_INIT`、`LOOP_BEGIN(cnt==0)` 跳过与退栈复位**：`AGU_STEP` 仅写入 `steps[lvl]` 而不清除基址，`AGU_INIT` 仅初始化 `base_acc / pp_xor / pp_lvl_mask / reset_on_exit / reset_lvl` 而不覆写既有 `steps[0..3]`；当 `LOOP_BEGIN` 解析出迭代次数 `cnt == 0`（静态立即数 `0` 或动态标量 `S[idx] == 0`）时，**不激活循环栈**而直接单拍跳转至 `PC + 1 + end_pc_off` 跳过整个循环体；当 `cnt > 0` 激活某层 `lvl` 时，凡配置了 `reset_on_exit == 1 && reset_lvl == lvl` 的 `@AGU` 槽位均在此刻快照 `init_saved = base_acc`，待该层 `LOOP_END` 计数归零退出时自动恢复 `base_acc = init_saved` 并归零 `pp_phase`，再叠加外层步长推进。
-3. **Doorbell 作业级自动清零不变量（对齐 `npu_isa_v1.md §3.5` 与 `2.1a`）**：
-   每次 `run_job()` 启动时，模型自动执行与硬件 `CSU_CORE_DOORBELL` 逐比特等价的发车自清零：清零 `EVT[0..15] = 0`、`loops[0..3].active = False`、`agu[0..7]` 全归零、`V_MASK = 0`、`comp_code = 0`，并将 `G1..G6` 全部 Shadow CSR 恢复为硬件默认复位值——特别注意 **`CSR_POSTOP_0..3 = 48'h0000_007F_FF80`**（即默认 `clamp_min = -128 (0xFF80), clamp_max = +127 (0x007F)`），其余 `G1..G6` 清 `0`；同时**完整保留 `G0: CSR_EXT_BASE_0..7`** 供本次作业使用。
+图 3-1 按“① 顺序执行三大失真痛点 → ② 发射拍按值快照与地址异或解引用 → ③ 五管道异步退休与双终态收敛”三步展示完整闭环机理。
 
-### 2.2 主循环异步推进逻辑、事件计分板（`SW-ECO-01`）与跨管道死锁捕获
+![PV Model 发射期按值快照、@AGU 异或解引用与 5 管道异步闭环机理](../../docs/assets/verif_pv_snapshot_async.svg)
 
-`PVModel` 的核心驱动循环不依赖全局周期计数，而是以确定性的“推进 5 条异步队列队头 + 推进前端发射”双相轮询忠实模拟硬件异步并发语义：
+**图 3-1：`PV Model` 发射期按值快照、`@AGU` 异或解引用与五管道异步执行闭环机理专图（图中 `SW-ECO-02` 目标态对齐及演进明细见附录 C）。**
+
+对照图 3-1 中区，前端在发射任意异步管道指令的当拍一次性完成两项不可变冻结操作，封装为 `PipeMicroOp` 压入对应管道队列：
+
+1. **地址生成槽即时解引用**：凡目标或源操作数落入硬件别名窗口 `0xEF00..0xEF07`（即高 13 位 `addr[15:3] == 13'h1DE0`），当拍以 `slot = addr[2:0]` 计算有效地址并固化进快照。
+2. **按管道依赖深拷贝影子配置**：仅快照该执行管道所消费的 Shadow CSR 槽位字典：
+   - `TMA_LD` 快照 `G3`（`0x18..0x1A`）搬运步长、形状与填充属性；
+   - `MXU` 快照 `CSR_MXU_SHAPE` 与 `CSR_WGT_DEQUANT`；
+   - `PPU` 依据 `CSR_PPU_ATTR` 中的 `quant_id` 与 `postop_id` 精确锁存对应 `CSR_QUANT_k` 与 `CSR_POSTOP_m`；
+   - `VEC` 快照 `CSR_VEC_SHAPE` 与标量源值。
+
+此后即便前端在紧邻的下一条指令用 `CFG_SETI` 覆写全局配置，或通过 `LOOP_END` 推进 `@AGU`，已入队的微操作副本均不受任何写后读（WAR）串扰。
+
+#### 3.2.2 `@AGU` 异或解引用、循环复位与作业级自动清零不变量
+
+硬件地址生成单元 `@AGU0..7` 将线性步进累加器 `base_acc` 与输出端乒乓相位开关 `pp_phase` 物理隔离，依据模式位区分两种寻址行为：
+
+$$\text{eff\_addr}_{\text{EXT}} = \text{base\_acc} \mathbin{\&} \text{0xFFFF\_FFFF}$$
+
+$$\text{eff\_addr}_{\text{L1}} = \big(\text{base\_acc} \oplus (\text{pp\_phase} \cdot \text{pp\_xor})\big) \mathbin{\&} \text{0xFFFF}$$
+
+上述两式中各符号物理含义如下：
+
+- `base_acc`：硬件指针线性累加器，外部模式下为 32-bit 相对字节偏移，片上模式下为 16-bit 行地址；
+- `pp_phase`：乒乓槽相位开关（取值 `{0, 1}`），仅在片上模式（`mode == 1`）生效，外部模式（`mode == 0`）不应用异或翻转；
+- `pp_xor`：16-bit 硬件异或翻转掩码，仅作用在输出端，绝不写回或污染线性累加器 `base_acc`。
+
+围绕该硬件指针机制，模型严格守住四项控制流与初始化不变量：
+
+1. **跨存储体组多比特异或乒乓兼容**：当片上切片首行 $a = \text{base\_line}$、末行 $b = \text{base\_line} + L - 1$ 满足无混叠充要条件且双槽均不越出片上上限时，纯异或语义天然支持同存储体组单比特乒乓与全部 6 组跨存储体组多比特异岛乒乓（例如 `BG1 (0x0800) ↔ BG2 (0x1000)` 对应 `pp_xor = 0x1800`）：
+
+$$(a \oplus b) < (\text{pp\_xor} \mathbin{\&} (-\text{pp\_xor}))$$
+
+2. **循环末尾先累加再翻相**：当 `LOOP_END` 的 `agu_update_mask` 命中某槽时，先执行线性步进 `base_acc = (base_acc + steps[lvl]) & 0xFFFF`，再在 `pp_lvl_mask[lvl] == 1` 时翻转 `pp_phase ^= 1`，消除奇数轮次退出时的相位漂移。
+3. **指令顺序解耦、零次跳过与退栈复位**：`AGU_STEP` 仅写 `steps[lvl]` 而不清基址，`AGU_INIT` 仅写初值与掩码而不覆写既有步长；`LOOP_BEGIN` 解析迭代数 `cnt == 0`（静态立即数 0 或动态标量 `S[idx] == 0`）时不压栈而直接跳转至 `PC + 1 + end_pc_off`；`cnt > 0` 激活 `lvl` 时，对配置了 `reset_on_exit == 1 && reset_lvl == lvl` 的槽位快照 `init_saved = base_acc`，待该层退出归零时自动恢复 `base_acc = init_saved` 并清零 `pp_phase`，再叠加外层步长。
+4. **门铃发车作业级自动清零**：对齐 [ISA v1.0 规范](../../arch/specs/npu_isa_v1.md) 与 [前端与全局控制单元详设](../../rtl/docs/2.1a_frontend_csu_lld.md)，每次启动作业自动清零 `EVT[0..15]`、`loops[0..3].active`、`agu[0..7]`、`V_MASK` 与 `comp_code`，将 `G1..G6` Shadow CSR 复位为初值——其中 **`CSR_POSTOP_0..3` 必须复位为 `48'h0000_007F_FF80`**（默认 `clamp_min = -128`、`clamp_max = +127`），其余 `G1..G6` 清 0，同时完整保留 `G0: CSR_EXT_BASE_0..7`。
+
+#### 3.2.3 主循环异步推进、全 16 槽对称记分板与环路死锁判定
+
+模型主循环不依赖全局时钟计数，而是以确定性的“轮询五条异步队列队头 + 推进前端发射”双相循环忠实刻画硬件异步语义：
 
 ```python
 while steps < core.cfg.max_steps:
     steps += 1; made_progress = False
-    for pid in range(5):                              # 轮询 5 条异步执行队列队头
+    for pid in range(5):                              # 轮询 5 条异步队列队头
         if pipe_q[pid] and try_retire_head(core, ddr, pid, pipe_q[pid]):
-            made_progress = True                      # 内部触发 L1_OOB / AXI_ERR / EVENT_OVF 即刻入 ST_FAULT
+            made_progress = True                      # 越界/总线错/事件溢出立即入 ST_FAULT
     if issue_wait_mask and events_ready(core, issue_wait_mask, issue_wait_consume):
-        issue_wait_mask = 0; made_progress = True     # PIPE_ISSUE(7) 等待 S0..S255 写回解除
+        issue_wait_mask = 0; made_progress = True     # PIPE_ISSUE(7) 标量写回同步解除
     if not core.halted_fetch and issue_wait_mask == 0:
-        insn = fetch_and_decode_strict(core, ddr)     # 非法码/保留位非零/越权写 -> ILLEGAL_INSN
-        issue_with_snapshot(core, insn, pipe_q)       # 解析 @AGU + 快照 Shadow CSR 压入对应队列
+        insn = fetch_and_decode_strict(core, ddr)     # 译码违例立即触发 ILLEGAL_INSN
+        issue_with_snapshot(core, insn, pipe_q)       # 解析 @AGU + 快照 CSR 入队
         made_progress = True
     if core.halted_fetch and all(not q for q in pipe_q):
-        return core.finish_halt()                     # 5 管道全部排空后置 ALL_DONE(bit0) 与 comp_code
+        return core.finish_halt()                     # 5 队列全空后置 ALL_DONE 与 comp_code
     if not made_progress:
-        return core.raise_fault(IRQ_WDT_TIMEOUT, core.pc)  # 精确捕获跨管道事件环路死锁
+        return core.raise_fault(IRQ_WDT_TIMEOUT, core.pc)  # 当步捕获跨管道环路死锁
 ```
 
-上述循环严格守住四项同步不变量：
-- **全 16 槽对称无标签计分板（`SW-ECO-01`）**：`EVT[0..15]` 全部 16 槽位物理等价、无任何硬件保留槽位；`SET_EVENT` 按源管道 `src_pipe_id (0..4)` 入队并在该管道队头真正退休时对 `event_mask` 置位槽执行 `+1`；若任一槽原值已达 **`15`**，再 `+1` 立即中止并触发 **`IRQ_EVENT_OVF (bit4)`**，绝不静默截断回绕。
-- **非阻塞下沉 `WAIT_EVENT`**：面向 `dst_pipe_id ∈ {0..4}` 的 `WAIT_EVENT` 直接压入目标管道私有队列，**绝不阻塞前端继续向其他无关管道发射指令**；仅当目标管道队头见到 `event_mask` 对应全部 `EVT[i] > 0` 时放行（`consume_en == 1` 则同拍原子 `-1`）。
-- **前端 `PIPE_ISSUE (7)` 同步**：当 `dst_pipe_id == 7` 时阻塞前端取指，直至 `VEC` 管道退休写回 `S4..S255` 并发出对应事件，保障动态 `LOOP_BEGIN (dyn_sreg=1)` 与未来 `CFG_SET` 零标量数据冒险。
-- **环路死锁确定性判定**：只要某步迭代中 5 条管道无一队头可退休、且前端或已 `HALT` 或卡在 `PIPE_ISSUE` 阻塞（即 `not made_progress`），模型无需空转数亿拍即可当步精准判定跨管道环路死锁，上报 **`IRQ_WDT_TIMEOUT (bit6)`**（对应返回码 `NPU_ERR_TIMEOUT = -5`）并锁定当前 `fault_pc`。
+该推进循环严格守住四项同步不变量：
 
-### 2.3 `rsvd(0)` 零容忍严格译码与 `19 → 23 → 35 → 39` 分阶段能力门控
+- **全 16 槽对称无标签记分板**：`EVT[0..15]` 全部 16 个 4-bit 槽位物理等价、无保留槽；`SET_EVENT` 随源管道 `src_pipe_id ∈ {0..4}` 入队，在队头真正退休时对掩码置位槽执行 `+1`；若原值已达 `15`，再加 1 立即中止并上报 `IRQ_EVENT_OVF`（`bit 4`），绝不静默回绕。
+- **非阻塞下沉 `WAIT_EVENT`**：面向 `dst_pipe_id ∈ {0..4}` 的等待指令直接入目标管道私有队列，不阻塞前端向其他管道继续发射；仅当掩码对应全部 `EVT[i] > 0` 时放行（若 `consume_en == 1` 则同拍原子 `-1`）。
+- **前端标量写回同步（`PIPE_ISSUE = 7`）**：当 `dst_pipe_id == 7` 时挂起前端取指，直至矢量管道写回 `S4..S255` 并发出对应事件，消除动态循环与动态配置的标量数据冒险。
+- **环路死锁当步捕获**：一旦某步迭代中五条队列均无队头可退休，且前端已停指或阻塞在 `PIPE_ISSUE`（`not made_progress`），模型无需空转即刻判定跨管道死锁，上报 `IRQ_WDT_TIMEOUT`（`bit 6`，返回码 `NPU_ERR_TIMEOUT = -5`）并冻结当前 `fault_pc`。
 
-依据 [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) 与 [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md) 表 2-2，硬件译码器严禁将未定义操作码或非零保留位静默当 `NOP` 放行。`PVModel` 在 `strict_rsvd_zero=True` 下对每条取出的 64-bit 指令字执行单拍零容忍硬拦截，且按 `PvConfig` 能力掩码精确匹配 `19 → 23 → 35 → 39` 分阶段演进（表 2-1）。
+#### 3.2.4 零容忍保留位译码与分阶段能力门控
 
-**表 2-1：`PVModel` 译码期硬拦截条件与 `19 → 23 → 35 → 39` 分阶段能力门控总表**
+硬件译码器严禁把未定义编码或非零保留位当作空操作静默放行。模型在 `strict_rsvd_zero = True` 下对每条 64-bit 指令字执行取指拍硬拦截，任一违例均当拍上报 `IRQ_ILLEGAL_INSN`（`bit 1`）并冻结故障指令字偏移 `fault_pc`：
 
-| 检查维度 | 精确拦截规则（任一命中即当拍报 `IRQ_ILLEGAL_INSN (bit1)` 并冻结 `fault_pc`） | 分阶段放开演进（`PvConfig` 门控） |
-| :--- | :--- | :--- |
-| **指令流边界与对齐** | `cmd_paddr[5:0] != 0`（非 64B 对齐）、`cmd_len_bytes == 0`、`cmd_len_bytes[2:0] != 0`（非 8B 倍数），或顺序取指未遇 `HALT` 跑出 `cmd_len_bytes` | 全代际永久强制 |
-| **`(CLASS, OPCODE)` 与分期白名单** | 未定义编码，或超出当前阶段活性白名单（如 `Iter-1` 放行 `19` 条活性 P1 指令，硬拦截 `VEC_FMA/CAST/REDUCE/SFU` 4 条未激活 P1 指令、全部 12 条 P2 及 4 条 P3 含 `BARRIER`） | `Iter-1 (19)` → `P1 完整 (23)` → `Iter-2B / Gen-1 (35)` → `Iter-3B / Gen-2 (39)` |
-| **全字段 `rsvd(0)` 保留位** | 指令字中任何规范标注 `rsvd(0)` 的位段非零（如 `NOP[53:0] != 0`、`SET/WAIT_EVENT[31:0] != 0`、`VEC_MAX[53] != 0`、`MOVI(fp16_low=1)` 时 `SRC0 != 0`、`TMA_LOAD/STORE(use_agu=1)` 时偏移字非零或源非 `@AGU0..7`） | 全代际永久强制（`strict_rsvd_zero=True`） |
-| **特权域与只读标量保护** | `CFG_SETI` 试图写 `G0 (0x00..0x07)` 或未定义 `CSR_ID`；`MOVI` / `VEC_*` 试图写只读硬连线标量 `S0..S3 (0xF000..0xF003)` 或访问 `> 0xF0FF`；`VEC_* (src1_scalar=1)` 解引用后 `SRC1` 落出 `[0xF000, 0xF0FF]` | 全代际永久强制 |
-| **CSR 非法位域与特性门控** | `CSR_QUANT`: `[47:43]!=0`、`shift_amt > 47`、`gran >= 2`、`scale_is_fp16 == 1` (`Iter-1`)；`CSR_POSTOP`: `[47:38]!=0`、`round_mode >= 2`、`act_type >= 4`；`CSR_MXU_SHAPE`: `sparse==1` 或 `gemv_fold==1` (`Iter-1`)；`TMA_LOAD_2D`: `bcast==1` (`Iter-1`)；`MXU / PPU / VEC` 传入未激活 `dtype`（如 `Iter-1` 拒 `UINT8 / FP16 / W4A8`） | 随 `CAP_MASK`（`FP16 / BF16 / W4A8 / MULTI_CORE / SPARSE_2_4`）按阶段解锁 |
+1. **指令流对齐与边界**：`cmd_paddr` 未 64 B 对齐、`cmd_len_bytes` 为 0 或非 8 B 倍数，或未遇 `HALT` 顺序跑出指令流末端。
+2. **分阶段指令白名单**：未定义 `(CLASS, OPCODE)` 或超出 `PvConfig` 当前激活集（随能力掩码按 `19 → 23 → 35 → 39` 四档解锁）。
+3. **全字段 `rsvd(0)` 零容忍**：任意规范标注为 `rsvd(0)` 的位段非零即拦截，无一例外。
+4. **特权域、只读标量与非法 CSR 位域**：禁止核内 `CFG_SETI` 写入 `G0 (0x00..0x07)` 或未定义槽位；禁止修改硬连线只读标量 `S0..S3` 或越出 `0xF0FF`；严查 `shift_amt > 47`、`gran >= 2`、`round_mode >= 2`、`act_type >= 4` 及未开放特性位。
 
----
+全部五类译码硬拦截明细与四档演进对照全表收录于附录 A 表 A-3。
 
-## 3. 片上存储护栏与 `MXU / PPU / TMA / VEC` 位精确数学契约
+### 3.3 逐步推演：双缓冲异步快照与 `@AGU` 跨组乒乓走查
 
-### 3.1 统一 16-bit 片上存储越界护栏与零指针防呆
+- **目的**：验证前端在“先发等待、紧邻覆写配置、异步翻转指针”的合法双缓冲序列下，如何避免假死锁与写后读污染，并校验无混叠充要式。
+- **计算**：
+  1. **初始配置**：置 `@AGU0` 为片上模式，`base_acc = 0x0010`（占 16 行 `0x0010..0x001F`，避开留给零点表的首行 `0x0000`），配 `pp_xor = 0x0200`、`pp_lvl_mask = 0b0001`。检验无混叠条件：
+     $$(0\text{x}0010 \oplus 0\text{x}001\text{F}) = 0\text{x}000\text{F} < (0\text{x}0200 \mathbin{\&} (-0\text{x}0200)) = 0\text{x}0200$$
+     两槽分别落于 Ping `0x0010..0x001F` 与 Pong `0x0210..0x021F`，完全无重叠且未越 `0x2000`。
+  2. **发射序列**：`PC=0` 设 `CSR_TMA_LD_SHAPE`（`rows=16, row_bytes=8, pad_val=0x00`）；`PC=1` 发射 `TMA_LOAD_2D(zpad=0, dst=@AGU0)`，当拍快照 `resolved_dst = 0x0010` 与 `row_bytes = 8` 压入 `pipe_q[TMA_LD]`；`PC=2` 压入 `SET_EVENT(TMA_LD, e0)`；`PC=3` 发射 `WAIT_EVENT(MXU, e0, consume=1)` 直接压入 `pipe_q[MXU]`（**不阻塞前端**）。
+  3. **零等待覆写与翻相**：`PC=4` 翻转 `@AGU0` 相位（有效地址变为 `0x0210`），立刻执行 `CFG_SETI` 把全局 `CSR_TMA_LD_SHAPE` 改写为尾块参数（`row_bytes=2, pad_val=0xEC`）并派发块 1 入 `pipe_q[TMA_LD]`。此时队头块 0 的不可变 `PipeMicroOp` 仍锁存 `0x0010` 与 `row_bytes=8`。
+  4. **异步退休**：`pipe_q[TMA_LD]` 先退休块 0 写满 Ping `0x0010`，再退休 `SET_EVENT` 置 `EVT[0] = 1`；下轮扫描唤醒 `pipe_q[MXU]` 队头并原子将 `EVT[0]` 减回 `0`，同时 `pipe_q[TMA_LD]` 继续装载块 1 至 Pong `0x0210`。
+- **结论**：发射期快照与非阻塞队列入队从根源消除了前置 `WAIT_EVENT` 假死锁与 `CFG_SETI` 写后读污染，两块地址与配置均精确隔离。
 
-`PVModel` 完整镜像 [统一 16-bit 片上地址空间](../../rtl/docs/p1_mas_pinlist.md#20-16-bit-片上地址空间与越界保护)（`L1: 0x0000..0x1FFF` 计 `8,192` 行 × `32 B` = `256 KB`；`ACC_BANK0: 0xC000..0xC1FF` 计 `16 KB`；`ACC_BANK1: 0xC800..0xC9FF` 计 `16 KB`，双体乒乓恒为 `XOR 0x0800`；`L2_WIN: 0xD000..0xDFFF` 与 `Iter-1` 下的 `LUT_SRAM: 0xE000..0xEEFF` 均未实现），并固化三条与 RTL `2.1b / 2.1c` 完全一致的边界护栏：
-1. **无回绕扩位越界检查（对齐 `2.1b` 17-bit 预检）**：所有指令的起始行号 `addr` 与区间跨度 `addr + span` 均在无限精度整数域（硬件等效 `17-bit` 无符号扩展）判断，杜绝 `16-bit` 截断回绕逃逸；任一访问触及 `>= L1_MAX_LINES (0x2000)`、超出 `ACC_BANK0/1` 512 行上限、或访问未实现窗口，均在写入前零脏写阻断并触发 **`IRQ_L1_OOB (bit2)`**。
-2. **`0x0000` 合法首址防呆铁律**：`0x0000` 是 `L1 BG0` 第 0 行完全合法的物理地址。在 Per-Channel（`gran == 1`）模式下读取 `CSR_QUANT.l1_zp_addr` 或在 `res_add_en == 1` 时读取 `CSR_PPU_ATTR.res_l1_addr`，**严禁对 `addr == 0x0000` 做空指针特判跳过**（该边界由 `TC-PV-04` 强制锁定）。
-3. **零维度空操作安全吞单**：`TMA_LOAD_2D / STORE_2D` 的 `rows == 0 || row_bytes == 0`、`TMA_COPY_L1` 的 `line_cnt == 0`、`MXU_GEMM` 的 `m_tiles/k_tiles/n_tiles` 任一为 `0`、`PPU_STORE` 的 `m_tiles/n_tiles` 任一为 `0`、`VEC_*`（L1 模式）的 `rows == 0 || vec_len == 0`，均属合法空操作，直接无副作用退休而不报错。
+### 3.4 结论
 
-### 3.2 `TMA` 行尾 `act_zp` 填充（`SW-ECO-03`）与 `MXU_GEMM` 跨 `K0` 恒等算术契约
-
-1. **`TMA_LOAD_2D` 非对齐尾块 `act_zp` 填充与部分行保留**：
-   对每行 `row_bytes` 字节，设末尾不足 `32 B` 的有效尾字节数为 $T_b = \text{row\_bytes} \bmod 32$（若 $T_b \in [1, 31]$）：
-   - 当 **`zero_pad_en == 1`** 时，模型将目标 L1 尾行的高位字节槽 $[T_b .. 31]$ 精确填充为 **`CSR_TMA_LD_SHAPE.pad_val[7:0]`**。依据 **`SW-ECO-03`** 跨栈契约，编译器在非对称 INT8 量化输入激活场景下将 `pad_val[7:0]` 设为**输入激活真实零点 `act_zp`**（与 `PPU` 输出侧的 `relu_zp` 彻底解耦），使填充列在去零点后的真实浮点值为 $0$，彻底消除传统补 `0` 导致的 $- \text{act\_zp} \cdot \sum W_{\text{tail}}$ 系统性偏置；
-   - 当 **`zero_pad_en == 0`** 时，模型仅改写尾行的低 $T_b$ 字节，**原封不动保留右侧 $[T_b .. 31]$ 的既有 L1 字节**；
-   - **`TMA_COPY_L1` 2D 尾掩码**：`mode_2d == 1` 时按 `(rows, row_bytes)` 与 `(l1_stride_lines, src_stride)` 逐行复制，仅覆盖每行有效字节，严禁覆写行尾剩余字节及行间间隙行（由 `TC-PV-06` 以 `0xA5` 哨兵锁定）。
-2. **`MXU_GEMM` 6D 分形乘加与跨 `PHYS_K0 ∈ {8, 4, 2}` 位精确恒等性**：
-   激活矩阵 $A[M_t, K_t]$ 按 2D 行主序存于 L1（行步长 $\lceil K_{\text{tiles}} \cdot 8 / 32 \rceil$ Lines）；权重矩阵 $B[K_t, N_t]$ 按 6D 分形布局 `(k_sub, n_sub, k0=8, n0=16)` 铺放，每个 `8×16` 微块占连续 `4` 条 L1 Line（`128 B`），元素 $(k_0, n_0)$ 精确位于行 `l1_b + (k_sub * N_tiles + n_sub) * 4 + (k0 >> 1)` 的第 `(k0 & 1) * 16 + n0` 字节。对每个输出微块 $(m_{\text{sub}}, n_{\text{sub}})$ 内的元素 $(m_0, n_0)$，模型执行二进制补码 32-bit 乘加：
-   $$\text{acc}[m, n] = \text{wrap\_i32}\!\left((\text{acc}_{\text{prev}}[m, n] \text{ if } \text{acc\_en} \text{ else } 0) + \sum_{k=0}^{K_{\text{tiles}} \cdot 8 - 1} \text{int32}(A[m, k]) \cdot \text{int32}(B[k, n])\right)$$
-   因为在模 $2^{32}$ 整数加法群上加法严格满足结合律与交换律，`GEN1_4T (K0=8)` 单拍累加 8 项、`KV260_K4 (K0=4)` 分 2 拍累加各 4 项与 `KV260_K2 (K0=2)` 分 4 拍累加各 2 项在数学上 **100% 逐比特恒等**——因此单一逻辑 `PV Model` 即可同时作为三套折叠度 RTL 网表的唯一 `0-ULP` 黄金真值。
-
-### 3.3 `PPU_STORE` Option A 六级 64-bit `RNE / RTZ` 数学方程与 `VEC` SIMD/标量语义
-
-1. **量化定点静态/动态量辨析**：仿射量化将实数复合乘子 $M_n = \frac{s_X s_{W,n}}{s_Y}$ 离散化为 $\frac{\text{scale\_u16}[n]}{2^{\text{shift}}}$。其中分形权重 $B$ 与含零点补偿的 `INT32` 偏置 $\text{bias}[n]$ 为编译期静态常量，`scale_u16 / shift / zp_i16` 为离线校准固化的先验标尺，而激活 $A$ 与残差 $\text{res\_i8}$ 为运行期未知动态输入。面对动态输入超出离线校准范围的极端大值，`PPU` 依靠首级 **`INT64` 宽化防回绕** 与末级 **`[-128, +127]` 饱和钳位** 守住数值安全底线。
-2. **`PPU_STORE` Option A 不可颠倒的六级物理计算序**（`TC-PV-02 / TC-PV-03` 严格锁定）：
-   - **Stage 1（`INT64` 宽化加偏置）**：$v = \text{int64}(\text{acc}_{\text{i32}}) + (\text{int64}(\text{bias}_{\text{i32}}[n]) \text{ if } \text{bias\_en} \text{ else } 0)$（`33-bit` 有符号，消除 `INT32` 加法溢出）；
-   - **Stage 2（49-bit 无溢出缩放乘法）**：$p = v \cdot \text{uint64}(\text{scale\_u16}[n])$（极端情况下 $|v| \le 2^{32}, \text{scale} \le 65535$，乘积最宽需 **49-bit 有符号**，在 `INT64` 内零截断）；
-   - **Stage 3（对称幅值右移舍入 `RNE / RTZ` 加零点）**：令 $s = \text{shift\_amt} \in [0, 47]$：
-     - 若 $s = 0$，无损直通 $r = p$；
-     - 若 $s > 0$，取符号 $\sigma = \text{sign}(p)$、绝对值 $a = |p|$、整商 $q_0 = a \gg s$、余数 $\text{rem} = a \mathbin{\&} ((1 \ll s) - 1)$ 与半值门限 $h = 1 \ll (s - 1)$：
-       - **`RNE`（`round_mode == 0`，向最近偶数舍入）**：当 $(\text{rem} > h)$ 或 $(\text{rem} == h \land (q_0 \mathbin{\&} 1) == 1)$ 时 $q_{\text{mag}} = q_0 + 1$，否则 $q_{\text{mag}} = q_0$；恢复符号 $r = \sigma \cdot q_{\text{mag}}$；
-       - **`RTZ`（`round_mode == 1`，向零截断）**：$r = \sigma \cdot q_0$（注意负数亦向零截断而非算术右移向 $-\infty$ 取整！）；
-     - 叠加输出零点：$q = r + \text{int64}(\text{zp\_i16}[n])$；
-   - **Stage 4（激活与截断 — 严格先于残差加！）**：`NONE` 保持 $u = q$；`RELU` 取 $u = \max(q, \text{zp\_i16}[n])$；`CLAMP / RELU6` 取 $u = \min(\max(q, c_{\min}), c_{\max})$；
-   - **Stage 5（可选残差累加）**：若 `CSR_POSTOP.res_add_en == 1`，从 `CSR_PPU_ATTR.res_l1_addr` 读取对应 `INT8` 残差并累加 $w = u + \text{int64}(\text{res\_i8})$（注意：激活后加残差是 Option A 硬件不可颠倒契约，确保负激活经 `RELU` 归零后再叠加负残差仍保留真实负残差值）；
-   - **Stage 6（末级 `INT8` 饱和写回 L1）**：$y = \min(\max(w, -128), +127)$，按有效行步长 `eff_stride = (dst_stride != 0) ? dst_stride : ceil(N_tiles * 16 * out_elem_B / 32)` 写回 L1（`INT8` 下 `out_elem_B = 1`，`Iter-2A/2B` `FP16/BF16` 出站下 `out_elem_B = 2`）。
-3. **`VEC_ADD / SUB / MUL / MAX` 统一 SIMD 与 1-Lane 标量语义**：
-   - 当 `DST` 解引用后落入标量区间 `[0xF004, 0xF0FF]` 时，自动退化为 **1-Lane 32-bit 标量运算** 并写回 `Scalar RF`；落入 L1 时按 `CSR_VEC_SHAPE` 的 `(rows, vec_len, row_stride_lines, row_bcast_en)` 执行 `INT8 / INT32` 逐元素运算；
-   - **饱和与回绕语义（`FLAGS[5] = sat_en`）**：对 `VEC_ADD / VEC_SUB / VEC_MUL`，`sat_en == 1` 时在更高位宽算术下按有符号范围饱和钳位（`INT8` 钳位至 `[-128, +127]`，`INT32` 钳位至 `[-2^31, 2^31-1]`）；`sat_en == 0` 时执行标准二进制补码低位截断回绕（`VEC_MAX` 无饱和标志位，`FLAGS[5]` 须为 `0`）；
-   - **`row_stride_lines == 0` 默认规则**：按每行有效字节紧凑步长 $\max(1, \lceil \text{vec\_len} \cdot \text{elem\_B} / 32 \rceil)$ 自动步进；
-   - **`row_bcast_en == 1` 行广播规则**：从 `SRC1` 紧凑 1D 数组取第 $r$ 个标量元素广播至第 $r$ 行全部 `vec_len` 个通道；每行末尾不足 `32 B` 的右侧字节严格保持 L1 原值零覆写（`TC-PV-06` 锁定）。
+- 发射期当拍解引用 `@AGU0..7` 并深拷贝目标管道 Shadow CSR，从结构上根除写后读串扰。
+- `@AGU` 将 `pp_xor` 隔离在输出端，天然满足 `(a ^ b) < (pp_xor & -pp_xor)` 充要式，支持同组与全 6 组跨组异岛乒乓。
+- 五管道轮询结合全 16 槽对称记分板与 `not made_progress` 活性判据，同时放行合法乱序流并当步捕获环路死锁。
+- 译码期对非零 `rsvd(0)`、特权写与超期指令实行零容忍硬拦截，并锁定门铃发车清零（含 `CSR_POSTOP = 48'h0000_007F_FF80`）不变量。
 
 ---
 
-## 4. 全 `6/6` 硬件异常、双终态模型与端到端数值/执行走查算例
+## 4. 子模块二：片上存储护栏与 `TMA / MXU / PPU / VEC` 位精确数学契约
 
-### 4.1 `6/6` 硬件异常语义与 `ST_FAULT_DRAIN → ST_FAULT` vs `ST_RESET_DRAIN → ST_IDLE` 双终态对齐
+### 4.1 目标
 
-为了使 Host Runtime、独立盲测套件与硬件验证在异常场景下观察到 **100% 一致的寄存器状态机语义**，`PVModel` 严格对齐 [`2.1a Global CSU`](../../rtl/docs/2.1a_frontend_csu_lld.md) 的两阶段排空双终态协议（对应 **图 2-1 ③** 右栏）：
+**本节要解决的问题**：在五条异步管道队头退休执行真实访存与算术操作时，如何保证片上地址永不回绕越界，并让 `TMA`、`MXU`、`PPU`、`VEC` 四个引擎在跨物理折叠度、非对齐尾块与定点极值输入下产出唯一逐比特黄金真值？
 
-1. **终态 A · 核内硬件异常（`ST_FAULT_DRAIN → ST_FAULT (2'b11)`）**：
-   一旦取指、译码、越界校验、外部访存、事件计数、循环栈或死锁判定触发表 4-1 中任意 1 类硬件异常，`PVModel` 立即停止后续取指与未提交的片上写操作（等效硬件排空期屏蔽 `l1_we` 抽干在途 AXI），将状态机切至 **`ST_FAULT (2'b11)`**，精确置位 `CSU_IRQ_STATUS` 对应错误位并冻结首次故障字索引 `fault_pc`；**严禁在故障当拍自动清核、自动清零 `G0` 或自动退回 `ST_IDLE`**，从而让 Host Runtime 与 `4.1` DV 能够像在真实硅片上一样安全读取 `fault_pc / irq_status / comp_code` 诊断现场。
-2. **终态 B · 宿主显式软复位（`ST_RESET_DRAIN → ST_IDLE (2'b00)`）**：
-   当 Host 调用 **`PVModel.reset(global_rst=...)`** 或经 `pv_worker.py` 发送 `MSG_SOFT_RESET` 时，模型按双粒度精确执行与 `Global CSU` 等价的复位语义：
-   - **`CORE_RST_MASK[0] = 1`（`global_rst=False`，单核热恢复）**：清空 5 条管道队列、Loop 栈、`@AGU`、`EVT[0..15]` 与 `G1..G6` Shadow CSR（恢复 `CSR_POSTOP_0..3 = 48'h0000_007F_FF80`），状态翻回 **`ST_IDLE (2'b00)`**，同时**完整保留 `G0: CSR_EXT_BASE_0..7`** 免除宿主重配；
-   - **`GLOBAL_RST = bit[31] = 1`（`global_rst=True`，全片冷复位）**：除执行上述核内清零外，同步清零 `G0: CSR_EXT_BASE_0..7`、`CSU_IRQ_STATUS / ENABLE`、`comp_code` 与 PMU 计数，使模型完全回到上电初始态。
+- **输入**：已通过译码并携带发射期快照的 `PipeMicroOp`、48-bit 外部内存视图与片上 L1/ACC/标量存储镜像。
+- **输出**：位精确更新的片上与片外字节镜像、`epoch_write_log` 退休记录，或零脏写拦截触发的 `IRQ_L1_OOB / IRQ_AXI_BUS_ERR`。
+- **不做什么**：不模拟 L1 16-Bank 仲裁冲突拍数，也不拆分 AXI4 4 KB 物理突发波形。
 
-**表 4-1：`PVModel` 全 6 类硬件异常触发源、返回码与精确 `fault_pc` 对齐表**
+### 4.2 分析
 
-| 异常中断位 | 掩码 | 精确触发场景（`PVModel` 与 RTL 双端 1:1 一致） | `PvRunResult.status` | `fault_pc` 冻结语义 |
+#### 4.2.1 统一 16-bit 片上存储、17-bit 无回绕越界检查与 `0x0000` 合法首址规则
+
+模型完整镜像 [核内全局 Pinlist](../../rtl/docs/p1_mas_pinlist.md) 定义的统一 16-bit 片上地址空间：
+
+- **片上 L1（`0x0000..0x1FFF`）**：8,192 行 × 32 B = 256 KB；
+- **双体累加器（`ACC_BANK0: 0xC000..0xC1FF`、`ACC_BANK1: 0xC800..0xC9FF`）**：每体 512 行（16 KB），双体乒乓恒为 `XOR 0x0800`；
+- **未实现与保留窗口**：`L2_WIN (0xD000..0xDFFF)` 及当前未启用配置下的 `LUT_SRAM (0xE000..0xEEFF)` 均属非法访问区间。
+
+围绕该地址空间，模型固化三条与硬件访存通路完全一致的边界护栏：
+
+1. **17-bit 无回绕扩位越界预检**：所有指令的起始行号 `addr` 与末端上界 `addr + span` 均在无限精度整数域（等效硬件 17-bit 无符号扩展）判断，阻断 16-bit 加法截断回绕逃逸（例如 `0xFFFF + 2` 在 16-bit 下会回绕为 `0x0001`，在 17-bit 扩位下为 `0x1_0001 >= 0x2000` 被当场拦截）。凡越出 L1/ACC 合法上界或落入未实现窗口，均在写入前零脏写阻断并触发 `IRQ_L1_OOB`（`bit 2`）。
+2. **`0x0000` 合法首址防呆铁律**：`0x0000` 是片上 L1 第 0 行的合法物理地址。读取逐通道零点地址 `CSR_QUANT.l1_zp_addr` 或残差地址 `CSR_PPU_ATTR.res_l1_addr` 时，严禁将 `0x0000` 误判为空指针跳过。
+3. **零维度空操作安全吞单**：搬运 `rows == 0 || row_bytes == 0`、片内拷贝 `line_cnt == 0`、矩阵乘 `m_tiles / k_tiles / n_tiles` 任一为 0、后处理 `m_tiles / n_tiles` 任一为 0、向量片上模式 `rows == 0 || vec_len == 0`，均按合法空操作无副作用退休。
+
+#### 4.2.2 `TMA` 行尾激活零点填充与 `MXU_GEMM` 跨折叠度恒等算术
+
+在非对齐张量搬运与分形矩阵乘中，两项微语义直接决定端到端逐比特精度：
+
+1. **`TMA_LOAD_2D` 非对齐尾块填充与 `TMA_COPY_L1` 尾字节保护**
+   - 对每行有效字节数 `row_bytes`，记末尾不足 32 B 的尾字节数为 $T_b = \text{row\_bytes} \bmod 32$。当 $T_b \in [1, 31]$ 时：
+   - 若 `zero_pad_en == 1`，模型将目标 L1 尾行的高位字节槽 `[T_b .. 31]` 精确填充为 `CSR_TMA_LD_SHAPE.pad_val[7:0]`。在非对称 INT8 量化激活下，该字段填入输入激活真实零点 `act_zp`（与后处理输出侧的 `relu_zp` 解耦），使填充列去零点后的实数值为 0，从而避免传统补 `0` 引入的系统性偏置 $-\text{act\_zp} \cdot \sum W_{\text{tail}}$。
+   - 若 `zero_pad_en == 0`，仅更新低 $T_b$ 字节，右侧 `[T_b .. 31]` 既有片上内容原样保留。
+   - `TMA_COPY_L1` 在 `mode_2d == 1` 下按 `(rows, row_bytes)` 与 `(l1_stride_lines, src_stride)` 逐行拷贝，严禁覆写行尾剩余字节与行间间隙行。
+2. **`MXU_GEMM` 六维分形寻址与跨 `PHYS_K0` 恒等性**
+   - 激活矩阵 $A$ 按 2D 行主序存于 L1，行步长为 $\lceil K_{\text{tiles}} \cdot 8 / 32 \rceil$ 行；权重矩阵 $B$ 按六维分形 `(k_sub, n_sub, k0=8, n0=16)` 铺放，每个 `8×16` 微块占连续 4 行（128 B）。
+   - 微块内元素 `(k0, n0)` 的片上行号与行内字节偏移由下式唯一确定：
+
+$$\text{line}_B = \text{l1\_b} + (k_{\text{sub}} \cdot N_{\text{tiles}} + n_{\text{sub}}) \cdot 4 + (k_0 \gg 1), \qquad \text{byte}_B = (k_0 \mathbin{\&} 1) \cdot 16 + n_0$$
+
+   - 对输出元素 `(m, n)`，模型在二进制补码 32-bit 整数环上执行乘加：
+
+$$\text{acc}[m, n] = \text{wrap\_i32}\!\left(\text{acc}_{\text{init}}[m, n] + \sum_{k=0}^{K_{\text{tiles}} \cdot 8 - 1} \text{int32}(A[m, k]) \cdot \text{int32}(B[k, n])\right)$$
+
+   - 其中 `acc_init` 在 `acc_en == 1` 时取既有累加器值，在 `acc_en == 0` 时取 `0`。因为在模 $2^{32}$ 整数加法群上加法严格满足结合律与交换律，`PHYS_K0 = 8` 单拍加 8 项、`PHYS_K0 = 4` 分 2 拍加 4 项、`PHYS_K0 = 2` 分 4 拍加 2 项在数学上逐比特完全恒等，因此单一逻辑功能模型即可作为三档网表的唯一真值。
+
+#### 4.2.3 `PPU_STORE` 六级 64-bit 舍入融合计算序
+
+仿射量化将实数复合乘子离散化为定点缩放因子与右移位宽：
+
+$$M_n = \frac{s_X \cdot s_{W,n}}{s_Y} \approx \frac{\text{scale\_u16}[n]}{2^{\text{shift}}}$$
+
+其中分形权重与偏置为编译期常量，缩放因子、移位量与零点为离线校准固化的先验标尺，而激活与残差为运行期动态输入。为防止极端动态输入引发中间溢出，后处理管道按 Option A 不可颠倒的六级顺序逐通道运算：
+
+$$\begin{aligned}
+\text{Stage 1 (INT64 加偏置):} &\quad v = \text{int64}(\text{acc}_{\text{i32}}) + \text{bias\_term}[n] \\
+\text{Stage 2 (49-bit 防溢出乘法):} &\quad p = v \cdot \text{uint64}(\text{scale\_u16}[n]) \\
+\text{Stage 3 (对称幅值舍入加零点):} &\quad q = \text{shift\_round}(p, s, \text{round\_mode}) + \text{int64}(\text{zp\_i16}[n]) \\
+\text{Stage 4 (激活先于残差加):} &\quad u = \text{act\_op}(q, \text{zp\_i16}[n], c_{\min}, c_{\max}) \\
+\text{Stage 5 (可选残差累加):} &\quad w = u + \text{res\_term} \\
+\text{Stage 6 (末级 INT8 饱和):} &\quad y = \min(\max(w, -128), +127)
+\end{aligned}$$
+
+上述六级方程中各符号与子规则精确定义如下：
+
+- `bias_term[n]`：`bias_en == 1` 时为 `int64(bias_i32[n])`，否则为 `0`；Stage 1 产生 33-bit 有符号结果 `v`，消除 `INT32` 加法溢出；
+- `p`：极端情况下 $|v| \le 2^{32}$ 且 $\text{scale\_u16}[n] \le 65535$，乘积最宽 49-bit 有符号，在 `INT64` 内零截断；
+- `s`：右移位宽 `shift_amt ∈ [0, 47]`；当 `s == 0` 时无损直通返回 `p`；
+- `act_op`：`NONE` 保持原值，`RELU` 取 $\max(q, \text{zp\_i16}[n])$，`CLAMP / RELU6` 钳位至 `[c_min, c_max]`；
+- `res_term`：`res_add_en == 1` 时从 `CSR_PPU_ATTR.res_l1_addr` 读取对应 `INT8` 残差并扩为 `int64`，否则为 `0`；激活严格先于残差加，确保负激活经 `RELU` 归零后叠加负残差仍保留真实负值。
+
+当移位量 `s > 0` 时，Stage 3 中的 `shift_round(p, s, round_mode)` 按对称幅值分解并依据舍入模式计算输出 `r`：
+
+$$\sigma = \text{sign}(p), \qquad a = |p|, \qquad q_0 = a \gg s, \qquad \text{rem} = a \mathbin{\&} ((1 \ll s) - 1), \qquad h = 1 \ll (s - 1)$$
+
+$$r = \begin{cases}
+\sigma \cdot (q_0 + 1), & \text{round\_mode} = 0\ (\text{RNE}) \land \big((\text{rem} > h) \lor (\text{rem} = h \land (q_0 \mathbin{\&} 1) = 1)\big) \\
+\sigma \cdot q_0, & \text{round\_mode} = 0\ (\text{RNE})\text{ 其余情形，或 }\text{round\_mode} = 1\ (\text{RTZ})
+\end{cases}$$
+
+上述舍入方程中各符号含义如下：
+
+- `σ` 与 `a`：输入 49-bit 乘积 `p` 的符号与非负绝对值，保证正负数舍入严格关于零点对称；
+- `q_0` 与 `rem`：绝对值右移 `s` 位后的整商与低 `s` 位余数；
+- `h`：半值平局门限 $2^{s-1}$；`RNE` 遇精确半值平局时奇商进偶、偶商保持，`RTZ` 则无论正负一律向零截断（不采用向负无穷取整的算术右移）。
+
+写回片上 L1 时，若 `dst_stride != 0` 则按显式步长步进，否则取默认紧凑步长 $\lceil N_{\text{tiles}} \cdot 16 \cdot \text{out\_elem\_B} / 32 \rceil$（`INT8` 下单元素 1 字节，`FP16/BF16` 扩展下为 2 字节）。
+
+#### 4.2.4 `VEC` 统一矢量与单通道标量语义
+
+`VEC_ADD / SUB / MUL / MAX` 共用一套地址路由与尾字节保护契约：
+
+- **标量与片上双模路由**：当 `DST` 解引用后落入 `[0xF004, 0xF0FF]` 时，自动退化为 1-Lane 32-bit 标量运算并写回标量寄存器堆；落入片上 L1 时按 `CSR_VEC_SHAPE` 的 `(rows, vec_len, row_stride_lines, row_bcast_en)` 执行 `INT8 / INT32` 逐元素运算。
+- **饱和与回绕控制**：对加、减、乘指令，`FLAGS[5] = sat_en == 1` 时在高位宽下按有符号范围饱和（`INT8` 为 `[-128, +127]`，`INT32` 为 `[-2^31, 2^31 - 1]`），`sat_en == 0` 时按二进制补码低位截断回绕；`VEC_MAX` 无饱和模式，`FLAGS[5]` 必须为 `0`。
+- **默认步长、行广播与尾字节保护**：`row_stride_lines == 0` 时按 $\max(1, \lceil \text{vec\_len} \cdot \text{elem\_B} / 32 \rceil)$ 自动步进；`row_bcast_en == 1` 时将 `SRC1` 第 `r` 个元素广播至第 `r` 行全部通道；每行末尾不足 32 B 的右侧片上字节严格保持原值不覆写。
+
+### 4.3 逐步数值推演：非对齐尾块填充与 `PPU` 关键边界通道核算
+
+- **目的**：在 $M = 16, K = 10, N = 16$（按 `K0 = 8` 补齐为 $K_{\text{pad}} = 16$、拆为两段 8 列）的小规模闭合算例上，逐项核验输入激活零点尾填充以及后处理 4 类高危数值边界（大规模负载下仅扩展块数与循环轮次，微观算术完全一致）。
+- **计算**：
+  1. **尾块激活零点填充校验**：设激活输入量化零点 `act_zp = -20`（`0xEC`）。块 1 搬运最后 2 列（`row_bytes = 2`）且 `zpad = 1`，片上尾行 `[2..31]` 全部填入 `-20`。矩阵乘消费前 8 字节（2 个有效列加 6 个填充列），设这 6 个填充列对应的权重和为 `+18`，则去零点后尾列净内积贡献为：
+     $$(-20 - (-20)) \times 18 = 0$$
+     若错误补 `0`，则会静默引入 `(0 - (-20)) × 18 = +360` 的系统性偏置。
+  2. **通道 0（偶数半值 `RNE` 边界 + `0x0000` 合法零点地址）**：设 `gran = 1`、`shift = 15`（$2^{15} = 32,768$）、零点表置于 L1 首行 `l1_zp_addr = 0x0000` 且 `zp[0] = 2`。给定 `acc + bias = 256`、`scale_u16 = 8,256`，乘积与商如下：
+     $$p = 256 \times 8{,}256 = 2{,}113{,}536, \qquad \frac{p}{32{,}768} = 64.5 \implies q_0 = 64,\ \text{rem} = 16{,}384 = h$$
+     因整商 64 为偶数，`RNE` 保持 `64`；读取 `0x0000` 首行零点 `+2` 得 `66`，经 `RELU(66, 2) = 66` 并加残差 `0`，饱和输出 **`66`**。
+  3. **通道 1（负奇数半值 `RNE` vs `RTZ` + 先激活后残差加）**：给定 `acc + bias = -256`、`scale_u16 = 8,384`、`zp[1] = 0`、`res = -5`。精确商为 `-65.5`：
+     - `RNE` 因奇商 65 进偶得 `-66`（对照：`RTZ` 向零截断得 `-65`）；
+     - Stage 4 先执行 `RELU(-66, 0) = 0`，Stage 5 再叠加残差 `-5` 得 **`-5`**（若颠倒顺序先加残差再 `RELU` 会错算为 `0`）。
+  4. **通道 2（49-bit 防溢出极限）**：给定 `acc = 2,147,483,647`、`bias = 0`、`scale_u16 = 65,535`、`shift = 41`。`INT64` 精确乘积为：
+     $$p = 2{,}147{,}483{,}647 \times 65{,}535 = 140{,}735{,}340{,}806{,}145 \approx 63.999023 \times 2^{41}$$
+     `RNE` 精确进位输出 **`64`**（若采用 32-bit 乘法会直接回绕出错）。
+- **结论**：非对齐激活零点填充将尾块偏置精确归零，后处理六级方程在 `0x0000` 首址、正负半值平局、Option A 激活序与 49-bit 极限乘积四类边界上全部逐比特闭合。
+
+### 4.4 结论
+
+- 片上越界检查统一采用 17-bit 无回绕整数扩展，零脏写阻断越界并严格把 `0x0000` 视为合法首址。
+- `TMA` 行尾以 `pad_val[7:0]` 填入输入激活零点，消除非对称量化尾块偏置；`MXU` 模 $2^{32}$ 乘加满足结合律，使单一逻辑模型天然等价于 `PHYS_K0 ∈ {8, 4, 2}` 三档网表。
+- `PPU` 固化“64-bit 加偏置 → 49-bit 缩放 → 对称幅值 `RNE/RTZ` 加零点 → 激活 → 残差加 → `INT8` 饱和”六级不可颠倒计算序。
+- `VEC` 统一覆盖 1-Lane 标量与片上多行广播运算，并严格保护非对齐行尾字节不被覆写。
+
+---
+
+## 5. 子模块三：全 6 类硬件异常、双终态排空模型与端到端执行走查
+
+### 5.1 目标
+
+**本节要解决的问题**：当指令流触发非法编码、片上越界、总线故障、事件溢出、循环栈错误或死锁时，功能模型如何与真实芯片控制单元保持 1:1 一致的寄存器冻结现场与软复位恢复语义？
+
+- **输入**：执行期任意模块抛出的 6 类硬件故障信号，以及宿主显式发起的核内软复位或全局冷复位请求。
+- **输出**：进入 `ST_FAULT` 保留现场的错误结果（含精确 `status`、`irq_status`、`fault_pc`），或进入 `ST_IDLE` 干净恢复就绪的状态机镜像。
+- **不做什么**：不模拟硬件物理排空期间的 AXI 在途握手拍数（由硬件仿真桥与协议断言守护）。
+
+### 5.2 分析
+
+#### 5.2.1 核内故障冻结终态与宿主软复位清零终态双轨对齐
+
+为了确保主机运行时、随机压测平台与 RTL 仿真观察到完全一致的状态机行为，模型严格对齐 [前端与全局控制单元详设](../../rtl/docs/2.1a_frontend_csu_lld.md) 的两阶段排空双终态模型（对应图 3-1 右栏 Step 3）：
+
+1. **终态 A · 核内硬件异常（`ST_FAULT_DRAIN → ST_FAULT (2'b11)`）**
+   - 任一异常触发当拍，模型立即停止后续取指并阻断未提交的片上写操作（等效硬件排空期屏蔽片上写使能并抽干在途总线事务）。
+   - 状态机切至 `ST_FAULT (2'b11)`，置位 `CSU_IRQ_STATUS` 对应错误位并冻结首次故障字偏移 `fault_pc`。
+   - **严禁自动清核、严禁清零 `G0` 基址表、严禁自动退回 `ST_IDLE`**，确保宿主能够像在硅片上一样安全读取完整故障现场。
+2. **终态 B · 宿主显式软复位（`ST_RESET_DRAIN → ST_IDLE (2'b00)`）**
+   - 当调用 `PVModel.reset(global_rst=...)` 或收到跨进程 `MSG_SOFT_RESET` 帧时，按双粒度复位：
+   - **单核热复位（`CORE_RST_MASK[0] = 1`，`global_rst = False`）**：清空五条队列、循环栈、`@AGU`、`EVT[0..15]`，并将 `G1..G6` Shadow CSR 恢复默认初值（`CSR_POSTOP_0..3 = 48'h0000_007F_FF80`），状态翻回 `ST_IDLE (2'b00)`，同时**完整保留 `G0: CSR_EXT_BASE_0..7`** 免去宿主重配。
+   - **全片冷复位（`GLOBAL_RST = bit[31] = 1`，`global_rst = True`）**：除上述核内清零外，同步清零 `G0`、`CSU_IRQ_STATUS / ENABLE`、`comp_code` 与性能计数，完全回到上电初始态。
+
+#### 5.2.2 全 6 类硬件异常触发源、返回码与故障指针冻结契约
+
+表 5-1 锁定了全部 6 类硬件异常的中断位掩码、精确触发条件、作业返回码以及 `fault_pc` 冻结语义，确保功能模型与 RTL 双端 1:1 对齐。
+
+**表 5-1：`PVModel` 全 6 类硬件异常触发源、返回码与精确 `fault_pc` 对齐表**
+
+| 异常中断位 | 掩码 | 精确触发场景（功能模型与 RTL 双端 1:1 一致） | `PvRunResult.status` | `fault_pc` 冻结语义 |
 | :--- | :---: | :--- | :---: | :--- |
-| **`IRQ_ILLEGAL_INSN`** | `0x02` (`bit1`) | 门铃未对齐/长度为 0；非法编码或未激活 P2/P3 指令；任意 `rsvd(0)!=0`；`CFG_SETI` 写 `G0` / 未定义槽 / 非法位；写只读 `S0..S3` 或 `>0xF0FF`；未遇 `HALT` 跑出 `cmd_len` | `NPU_ERR_HW_FAULT (-4)` | 门铃错为 `0`；其余为触发非法指令字偏移 `PC` |
-| **`IRQ_L1_OOB`** | `0x04` (`bit2`) | `TMA / MXU / PPU / VEC` 任一 L1 访问 `>= 0x2000`、`ACC` 越出 `[0xC000,0xC1FF] ∪ [0xC800,0xC9FF]` 或访问未实现 `L2_WIN / LUT_SRAM` | `NPU_ERR_HW_FAULT (-4)` | 触发越界微操作的发射 `PC` |
-| **`IRQ_AXI_BUS_ERR`** | `0x08` (`bit3`) | `IFETCH`、`TMA_LOAD_2D` 或 `TMA_STORE_2D` 访问命中 `PvMemoryModel` 故障区间或非法未映射 `shm` 地址 | `NPU_ERR_HW_FAULT (-4)` | 触发总线错指令的 `PC` |
-| **`IRQ_EVENT_OVF`** | `0x10` (`bit4`) | `SET_EVENT` 退休时对应槽位计数已为 `15`，再 `+1` 溢出 | `NPU_ERR_HW_FAULT (-4)` | 触发溢出的 `SET_EVENT` `PC` |
-| **`IRQ_LOOP_STACK_ERR`** | `0x20` (`bit5`) | `LOOP_BEGIN` 激活已 `active==1` 的同层 `lvl`，或孤立 `LOOP_END` 命中 `active==0` | `NPU_ERR_HW_FAULT (-4)` | 触发违例循环指令的精确 `PC` |
-| **`IRQ_WDT_TIMEOUT`** | `0x40` (`bit6`) | 5 管道全阻塞于 `WAIT_EVENT` 且前端停滞（`not made_progress`）或达 `max_steps` | `NPU_ERR_TIMEOUT (-5)` | 死锁停顿处前端 `PC` |
+| **`IRQ_ILLEGAL_INSN`** | `0x02` (`bit 1`) | 门铃未对齐或长度为 0；非法编码或未激活指令；任意 `rsvd(0)!=0`；越权写 `G0` / 未定义槽 / 非法位；写只读 `S0..S3` 或越出 `0xF0FF`；未遇 `HALT` 跑出 `cmd_len` | `NPU_ERR_HW_FAULT (-4)` | 门铃错为 `0`；其余为触发非法指令字偏移 `PC` |
+| **`IRQ_L1_OOB`** | `0x04` (`bit 2`) | `TMA / MXU / PPU / VEC` 任一 L1 访问 `>= 0x2000`、`ACC` 越出合法 512 行范围、17-bit 高址越界（如 `0xFFFF`）或访问未实现 `L2_WIN / LUT_SRAM` | `NPU_ERR_HW_FAULT (-4)` | 触发越界微操作的发射 `PC` |
+| **`IRQ_AXI_BUS_ERR`** | `0x08` (`bit 3`) | `IFETCH`、`TMA_LOAD_2D` 或 `TMA_STORE_2D` 命中 `PvMemoryModel` 故障区间或非法未映射 `shm` 地址 | `NPU_ERR_HW_FAULT (-4)` | 触发总线错指令的 `PC` |
+| **`IRQ_EVENT_OVF`** | `0x10` (`bit 4`) | `SET_EVENT` 退休时对应事件槽计数值已为 `15`，再加 1 溢出 | `NPU_ERR_HW_FAULT (-4)` | 触发溢出的 `SET_EVENT` `PC` |
+| **`IRQ_LOOP_STACK_ERR`** | `0x20` (`bit 5`) | `LOOP_BEGIN` 激活已 `active == 1` 的同层 `lvl`，或孤立 `LOOP_END` 命中 `active == 0` | `NPU_ERR_HW_FAULT (-4)` | 触发违例循环指令的精确 `PC` |
+| **`IRQ_WDT_TIMEOUT`** | `0x40` (`bit 6`) | 五管道全阻塞于 `WAIT_EVENT` 且前端停滞（`not made_progress`）或达 `max_steps` | `NPU_ERR_TIMEOUT (-5)` | 死锁停顿处前端 `PC` |
 
-### 4.2 综合数值与五管道异步执行走查算例（Worked Example）
+### 5.3 端到端走查：主路径闭合与越界故障软复位恢复对照
 
-下面以一组**小规模教学闭合算例**（输入逻辑维度 $M = 16, K = 10, N = 16$，非对齐 $K = 10$ 按 `K0 = 8` 硬件补齐为 $K_{\text{pad}} = 16$ 拆为 `2` 个 $K_{\text{chunk}} = 8$ 乒乓块；在大规模真实负载下编译器会按 L1 容量扩至如 $64\times 64\times 64$ 宏块与 `4–16` 轮硬件循环，底层机理完全一致）串联演示发射期快照、跨 BG `@AGU` 乒乓、`act_zp` 尾块填充、`PPU` 64-bit `RNE` 半值/49-bit 极值/Option A 级序以及双终态异常恢复：
+图 5-1 串联第 3 章异步快照与第 4 章数值边界，完整展示从前端发射到 `TMA_STORE_2D` 写回 `epoch_write_log` 并以 `HALT` 归零的端到端主路径。
 
 ```mermaid
 sequenceDiagram
@@ -253,52 +467,192 @@ sequenceDiagram
     PP-->>FE: "TMA_ST 写 256B 记 epoch_write_log，64B 0xA5 哨兵完好，HALT 归零"
 ```
 
-**图 4-1：双缓冲异步快照、`act_zp` 行尾填充与 `PPU` Option A 精确算术端到端走查时序图**
+**图 5-1：双缓冲异步快照、`act_zp` 行尾填充与 `PPU` 精确算术端到端走查时序图。**
 
-#### 1. 主路径：双缓冲异步快照 + `act_zp` 填充 + `PPU` 精确算术走查
-- **输入配置**：`EXT_BASE[4] = 0x0001_0020_0000`（`> 4 GB` 激活输入，`act_zp = -20 = 0xEC`）、`EXT_BASE[0] = 0x0001_0010_0000`（分形权重）、`EXT_BASE[5] = 0x0001_0030_0000`（输出区，末尾追加 `64 B 0xA5` 哨兵）；Per-Channel 非零输出零点表刻意常驻 L1 首行 **`l1_zp_addr = 0x0000`**（测试合法零首址防呆）；激活写指针 `@AGU0` 错开置位 **`base_acc = 0x0010`（`BG0` 占 `0x0010..0x001F`，`16` 行，与 `0x0000` 零地址冲突）**，配置 `pp_xor = 0x0200, pp_lvl_mask = 0b0001`（Pong 翻转落入 `0x0210..0x021F`），校验 `(0x0010 ^ 0x001F) = 0x000F < (0x0200 & -0x0200) = 0x0200` 严格满足 **`SW-ECO-02`** 无混叠充要式。
-- **步骤 1（异步发射期按值快照）**：
-  1. `PC=0`：`CFG_SETI CSR_TMA_LD_SHAPE = (rows=16, row_bytes=8, pad_val=0x0000)` → 前端全局 CSR 更新为 Chunk 0（列 `0..7`）；
-  2. `PC=1`：`TMA_LOAD_2D(zpad=0, dst=@AGU0)` → **发射拍快照**：`@AGU0` 解引用为 Ping `0x0010`，深拷贝 `CSR_TMA_LD_SHAPE(row_bytes=8)` 打包为 `PipeMicroOp` 压入 `pipe_q[TMA_LD]`；随后 `PC=2` 压入 `SET_EVENT(TMA_LD, e0)`；
-  3. `PC=3`：**先发 `WAIT_EVENT(MXU, e0, consume=1)`** 压入 `pipe_q[MXU]`（**不阻塞前端！**）；
-  4. `PC=4`：前端零等待将 `@AGU0` 翻至 Pong `0x0210`，立即执行 `CFG_SETI CSR_TMA_LD_SHAPE = (rows=16, row_bytes=2, pad_val=0x00EC)` 覆写全局 CSR 并派发 Chunk 1（尾块列 `8..9`，`zpad=1`）进入 `pipe_q[TMA_LD]`——此时 `pipe_q[TMA_LD]` 队头的 Chunk 0 快照仍锁存 `0x0010` 与 `row_bytes=8`，**零 WAR 污染**。
-- **步骤 2（`TMA_LD` Chunk 1 行尾 `act_zp` 填充 — `SW-ECO-03` 数值校验）**：
-  Chunk 0 退休装载 `16 行 × 8 B`（列 `0..7`）至 Ping `0x0010` 并置 `EVT[0] = 1`，唤醒 `MXU` 计算 Chunk 0（同时原子将 `EVT[0]` 减回 `0`）；随后 Chunk 1 退休装载最后 `2` 列（列 `8..9`，`row_bytes = 2`）至 Pong `0x0210`，因 `zpad = 1`，硬件与 `PVModel` 将该 `32 B` L1 行尾全部剩余槽 `[2..31]` 填入 **`pad_val[7:0] = -20 (0xEC)`**。`MXU` 执行 Chunk 1（`K0 = 8`）实际消费每行前 `8` 字节（有效列 `[0..1]` + 尾部 `6` 个填充列 `[2..7]`）；设该 `6` 列对应权重之和 $\sum W_{\text{tail}} = +18$，去零点后尾列净内积贡献为 $(-20 - (-20)) \times 18 = \mathbf{0}$（若误补 `0` 将静默引入 $+360$ 偏置！）。
-- **步骤 3（`PPU_STORE` Option A 关键边界通道数值核算）**：
-  设 `MXU_GEMM` 落入 `ACC_BANK0 (0xC000)`，随后 `PPU_STORE`（`gran=1, shift=15, l1_zp_addr=0x0000, act=RELU, res_add_en=1, round_mode=RNE`）逐通道精确运算：
-  - **通道 0（偶数半值 `RNE` 边界）**：`acc + bias = 256`、`scale_u16 = 8,256` → `p = 2,113,536`；$2^{15} = 32,768$，整商 $q_0 = 64$、余数 $\text{rem} = 16,384 = h$（精确 `64.5`），因 $q_0$ 为偶数，`RNE` 严格舍入为 **`64`**；加 `zp[0] = 2`（正确读取 `0x0000` 非空跳过！）得 `66` → `RELU(66, 2) = 66` → 加 `res = 0` → 饱和输出 **`66`**；
-  - **通道 1（负奇数半值 `RNE` vs `RTZ` 边界）**：`acc + bias = -256`、`scale_u16 = 8,384` → 精确商 `-65.5`；`RNE` 奇商进偶得 **`-66`**（`RTZ` 向零截断得 `-65`）；加 `zp[1] = 0` → `RELU(-66, 0) = 0` → 叠加 `res = -5`（**Option A 激活严格先于残差加**）→ 最终精确输出 **`-5`**（而非先加残差再 ReLU 错得 `0`！）；
-  - **通道 2（49-bit 防溢出极限边界）**：`acc = 2,147,483,647`、`bias = 0`、`scale_u16 = 65,535`、`shift = 41` → 精确 `INT64` 乘积 **`140,735,340,806,145`**（47-bit 无符号），右移 $2^{41}$ 得 `63.999023...` → `RNE` 精确输出 **`64`**（若用 `INT32` 中间乘积会直接回绕崩溃）。
-- **步骤 4（退休与账本闭环）**：`TMA_STORE_2D` 将 `16 × 16 = 256 B` 写回 `0x0001_0030_0000` 并向 `epoch_write_log` 追加 `(epoch=0, 0x0001_0030_0000, 256B)`；末尾 `64 B 0xA5` 哨兵完好无损；`HALT(comp_code=0x42)` 等 5 队列全空后返回 `status = NPU_OK, irq_status = 0x01, evt = [0]*16`。
+- **目的**：对比正常退休闭环与越界故障后的双终态恢复行为（涵盖 `0x2000` 边界与 `0xFFFF` 17-bit 防回绕场景）。
+- **计算**：
+  1. **正常主路径闭环**：作业配置 48-bit 高址 `EXT_BASE[4] = 0x0001_0020_0000`、`EXT_BASE[0] = 0x0001_0010_0000`、`EXT_BASE[5] = 0x0001_0030_0000`（输出区末尾追加 `64 B 0xA5` 哨兵）。完成图 5-1 全部计算后，`TMA_STORE_2D` 写出 256 B 并向 `epoch_write_log` 追加 `(epoch=0, 0x0001_0030_0000, 256B)`；尾部 64 B `0xA5` 哨兵完好无损；`HALT(comp_code=0x42)` 等待五条队列全空后返回 `status = NPU_OK`、`irq_status = 0x01` 与全零 `evt = [0]*16`。
+  2. **故障冻结对照（`0x2000` 边界与 `0xFFFF` 防回绕）**：若在 `PC=5` 注入越界指令 `TMA_LOAD_2D(dst=0x2000)` 或高址回绕攻击 `TMA_LOAD_2D(dst=0xFFFF, row_bytes=64)`，17-bit 扩位检查分别算出 `0x2000 >= 8192` 与 `0xFFFF + 2 = 0x1_0001 >= 8192`，均在零脏写状态下立即切入 `ST_FAULT (2'b11)`，返回 `status = NPU_ERR_HW_FAULT (-4)`、`irq_status = 0x04`、`fault_pc = 5`，同时完整保留 `G0` 基址表。
+  3. **单核热复位恢复**：宿主随后发送 `MSG_SOFT_RESET(0x0000_0001)`（`CORE_RST_MASK[0] = 1`），状态机清零核内队列、事件与 `G1..G6` 配置后退回 `ST_IDLE (2'b00)`；由于 `G0` 基址表保持有效，下一轮合法作业无需重新配置外部基址即可直接复跑并达成 `0-ULP` 一致。
+- **结论**：正常路径精确记录写账并归零事件，异常路径在写入前零污染冻结 `fault_pc` 并通过单核热复位无损恢复。
 
-#### 2. 边界对照：异常冻结 `ST_FAULT` 与 `CORE_RST` 恢复走查
-若将上述程序中 `PC=5` 替换为越界加载 `TMA_LOAD_2D(dst=0x2000)`：① `pipe_q[TMA_LD]` 执行前 17-bit 边界检查立判 `0x2000 >= 8192`，零脏写中止并进入 **`ST_FAULT (2'b11)`**，返回 `status = NPU_ERR_HW_FAULT (-4), irq_status = 0x04 (L1_OOB), fault_pc = 5`，且 **`G0 (EXT_BASE[0..7])` 完好保留**；② 随后 Host 下发 `MSG_SOFT_RESET(0x0000_0001)`（`CORE_RST`），状态机清零核内队列/CSR 返回 **`ST_IDLE (2'b00)`** 且保留 `G0`，下一轮合法推理无需重配基址表即可直接复跑达到 `0-ULP`。
+### 5.4 结论
+
+- 核内故障严格停在 `ST_FAULT` 保留 `fault_pc`、`irq_status` 与 `G0`，宿主复位严格退回 `ST_IDLE` 按 `CORE_RST / GLOBAL_RST` 双粒度清零。
+- 6 类硬件异常与全局控制单元中断位、返回码及 `fault_pc` 语义实现 1:1 锁定，并与 17-bit 无回绕越界检查闭合。
 
 ---
 
-## 5. `pv_worker.py` POSIX `mmap` 零拷贝 IPC 帧协议与使用指南
+## 6. 子模块四：`pv_worker.py` 零拷贝跨进程帧协议与集成使用指南
 
-### 5.1 进程隔离动机、`ShmMappedMemoryModel` 零拷贝池与四阶段交互时序
+### 6.1 目标
 
-为了在 macOS arm64 与 KV260 Linux aarch64 双平台上彻底规避 `libpython` 动态库版本碎片与 GIL 崩溃，同时避免每次提交作业把数 MB 权重与特征图通过匿名管道反复序列化拷贝，`3.3 Host C Runtime (pv_backend.c)` 与 `verif/pv_model/pv_worker.py` 采用 **“单一后备文件 POSIX `mmap` 共享 DMA 池 + 标准输入/输出定长二进制帧协议”** 的零拷贝双进程架构（同时保留 `inproc=1` 进程内直调回调扩展模式，供单进程 C 测试提速）。
+**本节要解决的问题**：主机 C 运行时如何在 macOS arm64 与 KV260 Linux aarch64 双平台上以低于 `1 ms` 的通信开销拉起纯 Python 功能模型并共享大张量内存，同时面向外部集成者提供零内部研发语境的命令行与排障闭环？
 
-之所以选用**单一普通后备文件 `open() + mmap()`** 而非 `shm_open()`，是因为 macOS 内核对 `shm_open` 路径名存在严格的 31 字节长度硬上限，且频繁为每次 `hal_alloc_dma` 创建独立共享对象会带来大量 IPC 往返与文件描述符泄漏风险。由 `pv_backend.c` 在初始化阶段一次性开辟固定大小的虚拟 DMA 池，每次下发 `MSG_SUBMIT_JOB` 时仅在帧尾附带 `N` 条活跃区间三元组 `(dma_paddr, size_bytes, shm_offset)`，`pv_worker.py` 用 `ShmMappedMemoryModel` 原地直接读写共享内存页，将均摊跨进程通信开销压至 **`< 0.8 ms/job`**。
+- **输入**：主机侧开辟的共享后备文件、标准输入小端二进制请求帧（或 `inproc=1` 进程内回调）。
+- **输出**：就地更新的共享内存输出页与标准输出小端二进制响应帧。
+- **不做什么**：不承担主机侧虚拟内存分配策略（归属主机运行时 `pv_backend.c`），也不引入任何第三方 RPC 框架。
+
+### 6.2 分析
+
+#### 6.2.1 进程隔离动机与单一后备文件内存映射池设计
+
+在 C 与 Python 跨语言联调中，静态链接 `libpython` 会因不同平台 Python 版本与 GIL 约束引发崩溃；而直接通过匿名管道序列化数 MB 权重与特征图又会产生显著的拷贝开销。因此，主机 C 运行时（`pv_backend.c`）与常驻子进程 `pv_worker.py` 采用**单一普通后备文件 `open() + mmap()` 共享 DMA 池 + 标准输入/输出定长二进制帧**架构（同时保留 `inproc=1` 进程内直调回调模式供单进程测试加速）。
+
+选用单一普通后备文件而非 `shm_open()` 的关键工程原因在于：macOS 内核对 `shm_open` 对象路径名施加严格的 31 字节长度上限，且若每次申请片外内存都创建独立共享对象，会带来额外系统调用与文件描述符泄漏风险。初始化阶段一次性映射固定大小内存池后，每次提交作业仅在帧尾携带 `N` 条活跃区间三元组 `(dma_paddr, size_bytes, shm_offset)`，`ShmMappedMemoryModel` 原地直接读写共享页，将均摊跨进程开销压缩至低于 `0.8 ms/job`。
 
 ![pv_worker.py POSIX mmap 零拷贝定长二进制帧 IPC 协议与交互时序](../../docs/assets/verif_pv_ipc_frame.svg)
 
-**图 5-1：`pv_worker.py` POSIX `mmap` 零拷贝定长二进制帧 IPC 协议四阶段交互时序与字节布局图**
+**图 6-1：`pv_worker.py` POSIX `mmap` 零拷贝定长二进制帧 IPC 协议四阶段交互时序与字节布局图。**
 
-对照 **图 5-1** 左半区，完整交互周期分为四阶段：
-- **阶段 1（建池与能力自发现）**：`pv_backend.c` 创建并 `mmap` 单一后备文件，`fork/exec` 拉起常驻 `pv_worker.py`，发送 `MSG_QUERY_CAPS (0x0001)` 校验 `isa_ver = 0x0101_0000`、`cap_mask = 0x1` 与 `sku_geom = 0x1040_0448`；
-- **阶段 2（DMA 零拷贝装填与区间表下发）**：C 侧直接向 `mmap` 页写入指令流、分形权重与输入激活，经管道仅发送 `88 + 24*N` 字节的轻量 `MSG_SUBMIT_JOB (0x0002)` 帧；
-- **阶段 3（原地零拷贝位精确执行）**：`pv_worker.py` 构造 `ShmMappedMemoryModel` 直接映射共享视图，`PVModel` 原地读取输入并直接将输出写回 `mmap` 页，零张量拷贝税；
-- **阶段 4（回包、软复位与优雅退出）**：Worker 回传 `44 B` 响应帧（含 `status / cycles / pipe_busy[5] / comp_code / irq_status / fault_pc`），C 侧零拷贝直读结果并按需执行 `MSG_SOFT_RESET (0x0003)` 或 `MSG_SHUTDOWN (0x0004)` 干净退出。
+#### 6.2.2 四阶段交互周期与线协议三条防断不变量
 
-### 5.2 定长二进制帧协议字节布局表与防断不变量
+对照图 6-1 左半区，完整交互周期分为四个阶段（全字段 Little-Endian 字节布局与 `struct` 格式完整定义见附录 A 表 A-4，与 [主机运行时与 HAL 详设](../../sw/runtime/docs/p1_runtime_hal_lld.md) `npu_pv_ipc.h` 逐字节锁定）：
 
-下表与 [`sw/runtime/docs/p1_runtime_hal_lld.md`](../../sw/runtime/docs/p1_runtime_hal_lld.md)（`sw/runtime/hal/npu_pv_ipc.h`）逐字节锁死，全字段采用 **Little-Endian** 编码（对应 **图 5-1** 右半区）：
+1. **阶段 1（建池与能力自发现）**：C 侧创建并映射单一后备文件，拉起常驻 `pv_worker.py`，发送空载荷 `MSG_QUERY_CAPS (0x0001)` 校验 32 B 响应中的 `isa_ver = 0x0101_0000`、`cap_mask = 0x1` 与 `sku_geom = 0x1040_0448`。
+2. **阶段 2（DMA 零拷贝装填与区间表下发）**：C 侧直接向映射页写入指令流、分形权重与输入激活，经管道发送 `88 + 24 × N` 字节的 `MSG_SUBMIT_JOB (0x0002)` 请求帧。
+3. **阶段 3（原地零拷贝执行）**：`pv_worker.py` 构造 `ShmMappedMemoryModel` 映射共享视图，`PVModel` 原地读取输入并将输出写回共享页，零张量拷贝。
+4. **阶段 4（回包、软复位与退出）**：Worker 回传 44 B 响应帧（含 `status`、`total_cycles`、`pipe_busy[5]`、`comp_code`、`irq_status`、`fault_pc`），C 侧零拷贝直读结果，并按需发送 `MSG_SOFT_RESET (0x0003)` 或 `MSG_SHUTDOWN (0x0004)` 干净退出。
 
-**表 5-1：`pv_worker.py` Little-Endian 定长二进制帧协议契约总表**
+整个线协议由三条防断硬不变量守护：
+
+- **响应首字镜像**：所有响应 8 B 帧头的首字恒为 `req_msg_type | 0x8000_0000`。
+- **提交载荷硬校验**：`MSG_SUBMIT_JOB` 强制核验 `core_mask == 0x1` 且 `payload_len == 88 + 24 * num_regions`，违者直接返回 `NPU_ERR_INVALID_ARG (-1)`。
+- **故障不断链不变量**：`PVModel` 捕获任意硬件异常或死锁后，IPC 通道保持连通，正常回传 44 B 响应帧，借 `status = -4` 或 `-5` 连同精确 `irq_status` 与 `fault_pc` 交由调用方诊断并软复位恢复。
+
+### 6.3 逐步帧走查与外部集成命令行排障指南
+
+#### 1. 逐步帧走查：`MSG_SUBMIT_JOB` 帧长与区间映射校验
+
+- **目的**：以带 3 段内存区间（指令流、权重、输入输出缓冲）的作业为例，核验 `MSG_SUBMIT_JOB` 线协议字节长度与地址映射闭环。
+- **计算**：
+  1. **帧头与固定载荷**：8 B 帧头填 `msg_type = 0x0002`、载荷长度 `payload_len = 88 + 24 × 3 = 160` B；固定头含 `core_mask = 0x1`（4 B）、`cmd_paddr = 0x0001_0000_0000`（8 B）、`cmd_len = 64`（4 B）、`timeout_ms = 5000`（4 B）、`ext_base[0..7]`（64 B）与 `num_regions = 3`（4 B），合计 88 B。
+  2. **区间表解析**：帧尾附带 3 条 24 B 三元组（共 72 B），例如 `(0x0001_0000_0000, 4096, 0)` 将大于 4 GB 的物理地址直接映射至后备文件偏移 `0` 起的 4 KB 页。
+  3. **校验与回包**：Worker 核验 `160 == 88 + 24 × 3` 且 `core_mask == 1` 通过后原地执行，回传 8 B 响应头（`0x8000_0002`, `44`）加 44 B 响应体，整帧总计 52 B。
+- **结论**：无论张量体量是几 KB 还是几十 MB，经管道传输的往返控制流量始终维持在百字节量级，实现零张量拷贝税。
+
+#### 2. 独立运行命令行与常见故障排障
+
+本模块仅依赖 Python 3 标准库，无需安装第三方包或商业 EDA 工具。集成工程师可通过以下命令自发现参数、独立启动常驻 Worker 或验证全链路：
+
+```bash
+# 1. 自发现 pv_worker.py 全部命令行参数与默认值
+python3 verif/pv_model/pv_worker.py --help
+
+# 2. 手动拉起常驻二进制帧 Worker（与主机 C 运行时联调）
+python3 verif/pv_model/pv_worker.py --shm /tmp/npu_dma.shm --shm-size 16777216 --iter1-p1
+
+# 3. 经主机 C 运行时端到端运行编译产物并核验 0-ULP
+./sw/runtime/build/npu_mlp_smoke --backend pv --dev "inproc=1" --npub mlp2_16x64x64_res.npub --verify
+
+# 4. 运行本模块全部 8 项独立白盒自动化单测
+python3 -m unittest discover -s verif/pv_model -p "test_*.py" -v
+```
+
+遇到参数拒绝、硬件故障码或死锁超时时，可按表 6-1 快速定位根因并修复。
+
+**表 6-1：`PV Model` 与 `pv_worker.py` 集成联调常见故障排障表**
+
+| 故障现象或错误码 | 高概率根因 | 定位方法与修复措施 |
+| :--- | :--- | :--- |
+| **`NPU_ERR_INVALID_ARG (-1)`** | `MSG_SUBMIT_JOB` 帧长不等于 `88 + 24 × N`、`core_mask != 0x1`、`cmd_paddr` 未 64 B 对齐或 `cmd_len` 非 8 B 倍数 | 核对 C 侧结构体打包无隐式填充且为 Little-Endian；校验 `cmd_paddr[5:0] == 0` |
+| **`NPU_ERR_HW_FAULT (-4)` + `irq_status = 0x02`** | 指令含非零保留位、在当前配置下触发未激活指令、尝试核内写 `G0` 或 `shift_amt > 47` | 按返回的 `fault_pc` 反汇编该 64-bit 指令字，对照附录 A 表 A-3 核查保留位与能力开关 |
+| **`NPU_ERR_HW_FAULT (-4)` + `irq_status = 0x04 / 0x08`** | 片上访问越出 L1（`0x0000..0x1FFF`）或 ACC 区间（`0x04`）；外部地址落出 `num_regions` 映射区（`0x08`） | 核对 `fault_pc` 对应指令的 `@AGU` 有效地址与请求帧中 `(dma_paddr, size_bytes, shm_offset)` 区间 |
+| **`NPU_ERR_TIMEOUT (-5)` + `irq_status = 0x40`** | 跨管道 `WAIT_EVENT` 环路死锁或缺失对应 `SET_EVENT`，全管道停滞无进展 | 核对循环体与收尾段中 `SET_EVENT` 与 `WAIT_EVENT` 是否净零配平 |
+
+### 6.4 结论
+
+- 进程隔离加单一后备文件 `mmap` 共享池完全规避了双平台 `libpython` 动态库与 GIL 风险，并将均摊跨进程开销控制在 `0.8 ms/job` 以内。
+- 定长小端二进制帧协议通过三条防断不变量保障异常现场完整透传，不因硬件故障造成管道断裂。
+- `--help` 自发现命令行与四类错误码排障表使外部集成者无需翻阅内部源码即可独立联调。
+
+---
+
+## 7. 验证维度与全篇结论
+
+### 7.1 模块边界验证维度与无自审盲区治理
+
+承接 [全栈测试总设](../../docs/test_design_master.md) 的架构级风险版图，本模块自身遵循“零自审盲区”治理纪律：除由 `1.2`（ISA 语义）与 `4.2`（算子 QA）执行详设与源码独立只读检视，并在硬件验证与算子测试中持续与 Verilator RTL 及独立 `Fraction / FP64` 数学真值双向交叉验证外，本模块第一层白盒套件聚焦五大验证维度（全部 8 项自动化单测映射表唯一维护于附录 B 表 B-1）：
+
+1. **寄存器标识与 48-bit 寻址守恒**：核验只读身份证寄存器抗写保护及超过 4 GB 的 48-bit 基址高低拼接。
+2. **定点舍入与后处理计算序**：锁定正负四象限半值平局的 `RNE / RTZ` 舍入、`shift = 0` 无损直通、Option A 激活先于残差加及 `INT8` 末级饱和。
+3. **跨栈全链路与 `0x0000` 首址防呆**：验证超过 4 GB 端到端矩阵乘加偏置与残差通路，特意将非零逐通道零点表置于 L1 `0x0000` 防空指针误判。
+4. **嵌套硬件循环、指针复位与非对齐尾保护**：覆盖 `AGU_STEP` 先于 `AGU_INIT`、内层退栈复位、2D 拷贝尾掩码与向量行广播 `0xA5` 哨兵保护。
+5. **全 6 类硬件异常、门铃清零与跨进程往返**：覆盖全部 9 类译码违例、其余 5 类运行期异常、门铃自动复位及 `pv_worker.py` 全四类消息帧往返。
+
+表 7-1 汇总上述五大验证维度与双层验证分工的对应关系，明确本模块第一层白盒自测与下游独立盲测各自防范的失效风险。例如，第 2 维度的定点舍入在白盒单测中覆盖四象限半值平局，同时由算子 QA 用独立高精度有理数参考执行交叉证伪。
+
+**表 7-1：`PV Model` 五大模块边界验证维度与双层测试分工矩阵**
+
+| 验证维度 | 防范的核心失效风险 | 本模块白盒覆盖重点（详见附录 B） | 上下游跨栈独立交叉验证 |
+| :--- | :--- | :--- | :--- |
+| **1. 寄存器与 48-bit 寻址** | 只读身份证遭篡改或 48-bit 地址高 16 位截断 | 只读寄存器写攻击与超过 4 GB 高低拼接回读 | 主机运行时与硬件单测 48-bit 高址核销 |
+| **2. 定点舍入与计算序** | 半值舍入偏向、49-bit 乘法回绕或激活残差颠倒 | 四象限半值平局、`shift=0` 与先激活后残差 | `4.2` 独立 `FP64 / Fraction` 数学真值证伪 |
+| **3. 端到端链路与 `0x0000` 防呆** | 误将 `l1_zp_addr = 0x0000` 视为空指针跳过 | `16×64×16` 全链路零点表置首行 `0x0000` | `4.1` 多折叠度 RTL 与 `4.4` 实板 `0-ULP` 校验 |
+| **4. 循环指针与尾字节保护** | 指针步进顺序耦合、退栈未复位或尾行踩脏邻域 | 嵌套循环退栈复位、2D 尾裁剪与 `0xA5` 哨兵 | `4.1` 四模板随机指令压测与哨兵销账 |
+| **5. 全 6 类异常与跨进程协议** | 保留位漏拦、死锁空转或异常导致 IPC 管道断裂 | 9 项译码错、5 类运行异常、门铃清零与 4 帧往返 | `4.1` RTL 双端异常软复位与 `3.3` 运行时联调 |
+
+使用本模块产出的黄金记录表对真实 RTL 多网表矩阵执行单元隔离单测、四模板随机压测、8 规则 AXI4 断言与覆盖率签核的完整方案，详见兄弟文档 [4.1 芯片硬件验证详设](../docs/4.1_hw_dv_lld.md)。
+
+### 7.2 全篇核心结论
+
+1. **零同源独立隔离**：本模块仅依据冻结指令集规范与配置真源独立构建，严禁复用任何硬件或编译器实现源码，并与 `1.4 CA Model` 物理隔离，从根源切断同源共错与功能/性能耦合。
+2. **五管道异步按值快照**：以发射拍 `@AGU` 解引用与 Shadow CSR 深拷贝结合五条异步队列、16 槽对称记分板及活性死锁判定，100% 忠实还原无标量核并发语义。
+3. **跨折叠度位精确数学真值**：依靠 17-bit 无回绕片上护栏、`0x0000` 合法首址规则、`act_zp` 行尾填充、模 $2^{32}$ 结合律乘加与六级 64-bit `RNE / RTZ` 后处理序，以单一逻辑模型统一覆盖 `PHYS_K0 ∈ {8, 4, 2}` 三档网表。
+4. **6/6 异常与双终态闭环**：全量对齐全局控制单元 6 类异常中断位与 `fault_pc` 冻结语义，严格区分故障冻结态 `ST_FAULT` 与双粒度软复位恢复态 `ST_IDLE`。
+5. **跨平台零拷贝服务与演进清晰**：以单一后备文件 `mmap` 池与小端定长帧服务主机 C 运行时，均摊开销低于 `0.8 ms/job`；分阶段能力演进、性能加速反转阈值与外部同步映射全部集中登记于附录 C。
+
+---
+
+## 附录 A：模块契约速查卡与公开数据结构 / IPC 帧全表
+
+### A.1 模块契约速查卡
+
+**表 A-1：`4.0a` 功能黄金模型模块契约速查卡**
+
+| 契约维度 | 冻结规格与唯一上游真源 |
+| :--- | :--- |
+| **文档定位与归属席位** | L3 独立成册详设（与 [`1.4 CA Model`](../ca_model/p1_ca_model_lld.md) 严格对称）· 责任席位 **`4.1` 芯片验证架构师**（独立盲写；经 **`1.2` ISA 权威 + `4.2` 算子 QA** 联合只读检视） |
+| **覆盖源码边界** | `verif/pv_model/`（纯 Python 3 标准库实现，零第三方依赖、**严禁翻看或复用任何 `rtl/*.sv` 或编译器内部实现代码**）：`PVModel`、`PvConfig`、`AguState`、`PipeMicroOp`、`PvMemoryModel`、`ShmMappedMemoryModel`、`pv_worker.py` 与 `test_pv_model.py` |
+| **上游冻结真源（SSOT）** | [`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) · [`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc) · [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) · [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md) · [`rtl/docs/2.1a_frontend_csu_lld.md`](../../rtl/docs/2.1a_frontend_csu_lld.md) · [`docs/test_design_master.md`](../../docs/test_design_master.md) |
+| **核心建模粒度** | **5 管道异步按值快照位精确 ISA 功能引擎**（`TMA_LD / TMA_ST / MXU / PPU / VEC` + `16×4b` 对称事件计分板 + 4 级硬件循环 + 8 槽 `@AGU0..7` + `64×48b` Shadow CSR + `256×32b` Scalar RF）；**不建模微架构周期**（周期归 [`1.4 CA Model`](../ca_model/p1_ca_model_lld.md)） |
+| **跨栈硬契约与能力门控** | `rsvd(0)` 零容忍译码 + `19 → 23 → 35 → 39` 分期能力门控；**`SW-ECO-01`** 全 16 槽对称无标签计分板；**`SW-ECO-02`** `@AGU` 纯 XOR 满足 `(a^b) < (pp_xor & -pp_xor)` 原生支持 6 组跨 BG 乒乓；**`SW-ECO-03`** 行尾 `pad_val[7:0]=act_zp` 解耦填充；`PPU` 64-bit `RNE/RTZ` 与 `l1_zp=0x0000` 合法首址；`6/6` 异常对齐 `Global CSU` 双终态模型 |
+| **跨进程与全栈消费者** | ① 经 **`pv_worker.py`（POSIX `mmap` 零拷贝 + Little-Endian 定长帧 IPC）** 与 `inproc=1` 回调供 [`3.3 Host Runtime PVBackend`](../../sw/runtime/docs/p1_runtime_hal_lld.md) 调用；② 输出 `epoch_write_log` 与预期 `irq_status / fault_pc` 供 [`4.1 HW DV`](../docs/4.1_hw_dv_lld.md)、[`4.2 算子 QA`](../docs/4.2_kernel_qa_lld.md)、[`4.3 编译器 QA`](../docs/4.3_compiler_qa_lld.md) 与 [`4.4 E2E QA`](../docs/4.4_sys_e2e_qa_lld.md) 执行 `0-ULP` 逐字节校验 |
+| **矩阵维度记法统一** | 全篇矩阵乘维度严格统一为 **`(M, K, N)`**（对齐硬件原子分形 **`M0×K0×N0 = 16×8×16`**：$A[M, K] \times B[K, N] = C[M, N]$） |
+
+### A.2 公开数据结构字段与不变量全表
+
+表 A-2 集中定义了 `verif/pv_model/` 对外暴露与跨组件交接的五类核心数据结构，每列依次列出结构名称、职责定位、核心字段清单及必须守住的冻结不变量。集中沉淀该全表旨在确保上下游测试与主机运行时在零源码阅读条件下即可完成对接，例如外部记分牌只需消费 `PvRunResult.epoch_write_log` 即可按退休顺序逐字节核销 `TMA_STORE_2D` 落盘数据，而无需感知内部队列实现。
+
+**表 A-2：`PV Model` 核心数据结构字段与不变量契约全表**
+
+| 数据结构 | 所属职责 | 核心字段组成 | 冻结不变量约束 |
+| :--- | :--- | :--- | :--- |
+| **`PvConfig`** | 能力与门控配置 | `strict_rsvd_zero(True)`, `iter1_p1_profile(True)`, `cap_mask(u64)`, `l1_kb(256)`, `max_steps` | `iter1_p1_profile=True` 强制锁定 `19` 条活性 P1 指令与 `CAP_INT8`；非零 `rsvd(0)` 零容忍 |
+| **`AguState`** | 8 槽硬件指针状态 | `mode(0=EXT_32B, 1=L1_16B)`, `base_acc`, `init_saved`, `pp_xor`, `pp_phase(0/1)`, `pp_lvl_mask(4b)`, `reset_on_exit`, `reset_lvl`, `steps[4]` | L1 模式有效地址恒为 `(base_acc ^ (pp_xor if pp_phase else 0)) & 0xFFFF`，**`pp_xor` 绝不污染 `base_acc`** |
+| **`PipeMicroOp`** | 发射期不可变快照 | `pc`, `insn(DecodedInsn)`, `resolved_dst`, `resolved_src0`, `resolved_src1`, `csr_snap(dict[int, int])` | 前端 Issue 拍一次性解引用 `@AGU0..7`（`0xEF00..0xEF07`）并深拷贝目标管道所需 Shadow CSR，消除 WAR 串扰 |
+| **`PvMemoryModel` / `ShmMappedMemoryModel`** | 48-bit 外部内存视图 | `read_bytes(paddr48, n)`, `write_bytes(paddr48, data)`, `fault_ranges` / `add_fault_range()`, `regions[(dma_paddr, size, shm_off)]` | 支持 `> 4 GB` 48-bit 寻址；命中 `fault_ranges`（由 `add_fault_range()` 注入）或非法未映射区时抛总线错误触发 `IRQ_AXI_BUS_ERR` |
+| **`PvRunResult`** | 作业级黄金结果 | `status`, `total_cycles`, `pipe_busy[5]`, `comp_code`, `irq_status`, `fault_pc`, `insns_executed`, `epoch_write_log` | `epoch_write_log` 按 `TMA_STORE_2D` 退休顺序记录 `[(epoch_id, paddr48, bytes)]`，是 `EpochScoreboard` 唯一真值记录表 |
+
+### A.3 译码期硬拦截条件与分阶段能力门控全表
+
+表 A-3 完整列出取指译码阶段的全部五类零容忍硬拦截维度、精确位域触发条件及随 `PvConfig` 能力掩码演进的分期解锁节奏。采用严格译码表而非静默放行，是为了确保任意非零保留位或超期指令在功能模型与 RTL 双端同步在发射拍触发 `IRQ_ILLEGAL_INSN`，例如 `Iter-1` 模式下执行 `NOP` 若低 54 位非零或尝试 `CFG_SETI` 写入 `G0` 基址槽，均在当拍冻结 `fault_pc` 中止运行。
+
+**表 A-3：`PVModel` 译码期硬拦截条件与 `19 → 23 → 35 → 39` 分阶段能力门控总表**
+
+| 检查维度 | 精确拦截规则（任一命中即当拍报 `IRQ_ILLEGAL_INSN (bit1)` 并冻结 `fault_pc`） | 分阶段放开演进（`PvConfig` 门控） |
+| :--- | :--- | :--- |
+| **指令流边界与对齐** | `cmd_paddr[5:0] != 0`（非 64 B 对齐）、`cmd_len_bytes == 0`、`cmd_len_bytes[2:0] != 0`（非 8 B 倍数），或顺序取指未遇 `HALT` 跑出 `cmd_len_bytes` | 全代际永久强制 |
+| **`(CLASS, OPCODE)` 与分期白名单** | 未定义编码，或超出当前阶段活性白名单（如 `Iter-1` 放行 `19` 条活性 P1 指令，硬拦截 `VEC_FMA/CAST/REDUCE/SFU` 4 条未激活 P1 指令、全部 12 条 P2 及 4 条 P3 含 `BARRIER`） | `Iter-1 (19)` → `P1 完整 (23)` → `Iter-2B / Gen-1 (35)` → `Iter-3B / Gen-2 (39)` |
+| **全字段 `rsvd(0)` 保留位** | 指令字中任何规范标注 `rsvd(0)` 的位段非零（如 `NOP[53:0] != 0`、`SET/WAIT_EVENT[31:0] != 0`、`VEC_MAX[53] != 0`、`MOVI(fp16_low=1)` 时 `SRC0 != 0`、`TMA_LOAD/STORE(use_agu=1)` 时偏移字非零或源非 `@AGU0..7`） | 全代际永久强制（`strict_rsvd_zero=True`） |
+| **特权域与只读标量保护** | `CFG_SETI` 试图写 `G0 (0x00..0x07)` 或未定义 `CSR_ID`；`MOVI` / `VEC_*` 试图写只读硬连线标量 `S0..S3 (0xF000..0xF003)` 或访问 `> 0xF0FF`；`VEC_* (src1_scalar=1)` 解引用后 `SRC1` 落出 `[0xF000, 0xF0FF]` | 全代际永久强制 |
+| **CSR 非法位域与特性门控** | `CSR_QUANT`: `[47:43]!=0`、`shift_amt > 47`、`gran >= 2`、`scale_is_fp16 == 1` (`Iter-1`)；`CSR_POSTOP`: `[47:38]!=0`、`round_mode >= 2`、`act_type >= 4`；`CSR_MXU_SHAPE`: `sparse==1` 或 `gemv_fold==1` (`Iter-1`)；`TMA_LOAD_2D`: `bcast==1` (`Iter-1`)；`MXU / PPU / VEC` 传入未激活 `dtype`（如 `Iter-1` 拒 `UINT8 / FP16 / W4A8`） | 随 `CAP_MASK`（`FP16 / BF16 / W4A8 / MULTI_CORE / SPARSE_2_4`）按阶段解锁 |
+
+### A.4 `pv_worker.py` Little-Endian 定长二进制帧协议字节布局全表
+
+表 A-4 按小端字节序精确定义通用 8 B 帧头及四类控制与作业消息的请求载荷、响应载荷与 Python `struct` 打包格式，与主机 C 运行时头文件 `sw/runtime/hal/npu_pv_ipc.h` 逐字节锁定。每一列严格固定字节宽与无隐式对齐边界，例如 `MSG_SUBMIT_JOB` 的请求体恒为 `88 + 24 × N` 字节、响应体恒为 `44` 字节，任何长度失配都会由协议层直接返回参数错误而不污染状态机。
+
+**表 A-4：`pv_worker.py` Little-Endian 定长二进制帧协议契约总表（对齐 `sw/runtime/hal/npu_pv_ipc.h`）**
 
 | 帧类型 / 消息名 | `msg_type` (`u32`) | Request Payload 结构（Python `struct` 格式与字节语义） | Response Payload 结构（Python `struct` 格式与字节语义） |
 | :--- | :---: | :--- | :--- |
@@ -308,44 +662,13 @@ sequenceDiagram
 | **`MSG_SOFT_RESET`** | `0x0003` | **`4 B`** `<I`：`[31] GLOBAL_RST`，`[3:0] CORE_RST_MASK` | **`4 B`** `<i`：`status(i32)`（`0 = NPU_OK`） |
 | **`MSG_SHUTDOWN`** | `0x0004` | 空载荷（`payload_len = 0`） | **`4 B`** `<i`：返回 `status(i32) = 0` 后冲刷管道并以退出码 `0` 干净退出 |
 
-> **线协议三条防断硬不变量**：① 所有响应帧头首字恒为 `req_msg_type | 0x8000_0000`；② `MSG_SUBMIT_JOB` 强制校验 `core_mask == 0x1`（Gen-1 单核）且 `payload_len == 88 + 24 * num_regions`，违者立即返回 `NPU_ERR_INVALID_ARG (-1)`；③ 当 `PVModel` 捕获任意硬件异常或死锁时，IPC 通道绝不断裂，仍正常回传 `44 B` 响应体，通过 `status = NPU_ERR_HW_FAULT (-4)` 或 `NPU_ERR_TIMEOUT (-5)` 连同精确 `irq_status` 与 `fault_pc` 交由调用方诊断恢复。
-
-### 5.3 独立运行、联调 CLI 指南与常见故障排障
-
-本模块完全基于 Python 3 标准库构建，无需任何第三方包或商业 EDA 工具。集成工程师可通过以下命令自发现参数、独立运行常驻 Worker 或验证全链路：
-
-```bash
-# 1. 自发现 pv_worker.py 命令行参数与默认选项
-python3 verif/pv_model/pv_worker.py --help
-
-# 2. 手动拉起常驻二进制帧 Worker（供 C Runtime PVBackend 联调）
-python3 verif/pv_model/pv_worker.py --shm /tmp/npu_dma.shm --shm-size 16777216 --iter1-p1
-
-# 3. 经 Host C Runtime CLI 端到端运行 .npub 并校验 0-ULP
-./sw/runtime/build/npu_mlp_smoke --backend pv --dev "inproc=1" --npub mlp2_16x64x64_res.npub --verify
-
-# 4. 运行 PV Model 全部 8 项独立白盒单测（TC-PV-01..08）
-python3 -m unittest discover -s verif/pv_model -p "test_*.py" -v
-```
-
-**表 5-2：`PV Model` 与 `pv_worker.py` 集成联调常见故障排障表**
-
-| 故障现象或错误码 | 高概率根因 | 定位方法与修复措施 |
-| :--- | :--- | :--- |
-| **`NPU_ERR_INVALID_ARG (-1)`** | `MSG_SUBMIT_JOB` 帧长不等于 `88 + 24*N`，或 `core_mask != 0x1`，或 `cmd_paddr` 未 64B 对齐 / `cmd_len` 非 8B 倍数 | 核对 C 侧 `struct` 对齐与打包字节序（必须无隐式 padding 且 Little-Endian）；检查 `cmd_paddr[5:0] == 0` |
-| **`NPU_ERR_HW_FAULT (-4)` + `irq_status = 0x02`** | 指令流包含非零 `rsvd(0)` 位、在 `--iter1-p1` 下使用了未激活 P2/P3 指令、试图 `CFG_SETI` 写 `G0` 或 `shift_amt > 47` | 按返回的 `fault_pc` 反汇编该 64-bit 指令字，对照表 2-1 排查保留位与阶段能力开关 |
-| **`NPU_ERR_HW_FAULT (-4)` + `irq_status = 0x04 / 0x08`** | 片上访问越出 `L1 (0x0000..0x1FFF)` 或 `ACC` 物理区间（`0x04`）；或外部 DMA 偏移落出 `num_regions` 映射区间（`0x08`） | 核对 `fault_pc` 对应指令的 `@AGU` 有效地址与 `MSG_SUBMIT_JOB` 中携带的 `(dma_paddr, size_bytes, shm_offset)` 区间范围 |
-| **`NPU_ERR_TIMEOUT (-5)` + `irq_status = 0x40`** | 跨管道 `WAIT_EVENT` 令牌环路死锁或 `SET_EVENT` 缺失，导致全管道停滞且无指令可推进 | 检查循环体与 Epilogue 中 `SET_EVENT` / `WAIT_EVENT` 是否严格净零配平，确保未遗漏生产者事件 |
-
 ---
 
-## 6. PV Model 白盒测试用例总表（`TC-PV-01..08`）与跨迭代演进
+## 附录 B：白盒单元测试映射总表（`TC-PV-01..08`）
 
-### 6.1 核心验证不变量与 `TC-PV-01..08` 白盒用例映射表
+下表完整保留 `verif/pv_model/test_pv_model.py`（测试类 `TestPvModel`）的全部 **8 项**白盒自动化单测映射，与 `scripts/check_workflow.py --all-llds --check-tc-tables` 门禁保持 1:1 双向锁定。
 
-`PV Model` 自身遵循“双层校验、无自审盲区”原则：除由 `1.2`（ISA 语义）+ `4.2`（算子 QA）执行代码与详设独立只读检视、以及在 `4.1` HW DV / `4.2` Kernel QA 中持续与 `Verilator RTL` 和独立 `Fraction / FP64` 数学真值双向对拍外，`verif/pv_model/test_pv_model.py`（测试类 `TestPvModel`）维护了 **8 项**覆盖全部核心架构不变量的独立白盒自动化单测：
-
-**表 6-1：`PV Model` 8 项白盒测试用例映射总表（`verif/pv_model/test_pv_model.py` · `TestPvModel`）**
+**表 B-1：`PV Model` 8 项白盒测试用例映射总表（`verif/pv_model/test_pv_model.py` · `TestPvModel`）**
 
 | 用例编号 | 精确测试函数名（`TestPvModel`） | 核心验证不变量与边界构造 | 量化通过判据 |
 | :--- | :--- | :--- | :--- |
@@ -358,12 +681,80 @@ python3 -m unittest discover -s verif/pv_model -p "test_*.py" -v
 | **`TC-PV-07`** | `test_all_fault_irqs_and_doorbell_csr_reset` | 注入 9 项译码期 `ILLEGAL_INSN`（越权写 `G0`、`shift=48`、`scale_is_fp16=1`、`gemv_fold=1`、`bcast_en=1`、`PPU UINT8`、`NOP rsvd!=0`、`MOVI` 写只读 `S0`、`VEC_ADD` 标量越界）、其余 5 类异常（`L1_OOB`、`AXI_BUS_ERR`、16 连发 `SET_EVENT` `EVENT_OVF`、孤立 `LOOP_END` `LOOP_STACK_ERR`、`WAIT_EVENT` 死锁 `WDT_TIMEOUT`）及 Doorbell Shadow CSR 自动复位 | 9 项译码错误均报 `NPU_ERR_HW_FAULT`、`ILLEGAL_INSN(0x02)` 且 `fault_pc == 0`；其余 5 类精确命中对应中断位（死锁报 `NPU_ERR_TIMEOUT`）；新作业启动后 `CSR_POSTOP_0 == 0x0000_007F_FF80` 且 `CSR_MXU_SHAPE == 0` |
 | **`TC-PV-08`** | `test_pv_worker_ipc_roundtrip` | 拉起 `pv_worker.py --shm <tmp> --shm-size 65536 --iter1-p1` 常驻子进程，顺序完成 `MSG_QUERY_CAPS`、`> 4 GB` 地址（`0x0001_0000_0000`）`mmap` 零拷贝 `MSG_SUBMIT_JOB`（`NOP + HALT(0x77)`）、`MSG_SOFT_RESET(0x8000_0000)` 与 `MSG_SHUTDOWN` 全协议往返 | 全部响应帧头匹配 `msg_type \| 0x8000_0000`；`QUERY_CAPS` 返回合法身份证与 `(1 core, 256 KB L1, 0 KB L2)`；`SUBMIT_JOB` 返回 `NPU_OK`、`total_cycles > 0`、`comp_code == 0x77`、`irq_status == 1`；`SHUTDOWN` 后子进程以退出码 `0` 干净退出 |
 
-### 6.2 已知设计边界与 `Iter-2A / 2B / 3B` 演进路线
+---
 
-1. **当前设计边界**：① 本模型严格定位于纯功能黄金真值，不估算真实硬件周期或 L1 Bank 冲突（周期评估请使用 [`1.4 CA Model`](../ca_model/p1_ca_model_lld.md)）；② 在纯 Python 算术内核下，对 `> 10^9 MACs` 超大整网推理耗时较长，触碰表 1-1 的 `> 30 s` 反转条件时将无侵入把内层 `MXU/PPU/VEC` 矩阵算术热核替换为零依赖 C 扩展，同时 100% 保持 5 管道调度与 `pv_worker.py` 帧协议不变。
-2. **跨迭代增量激活计划**：
-   - **`Iter-2A`（视觉 YOLOv8s，向 `P1 完整 23 条` 及视觉 P2 扩展）**：在 `PvConfig` 增开 `CAP_IM2COL / CAP_FP16`，实现 `TMA_LOAD_IM2COL`（非对称 `act_zp` 自动边界填充）、`TMA_RESIZE`、`PPU_STORE(out_dtype=UINT8/FP16)` 出站反量化以及 `VEC_FMA / VEC_CAST (FP16)`；
-   - **`Iter-2B`（3B LLM，激活 `P1 完整 23 条 → Gen-1 全量 35 条` ISA）**：增开 `CAP_W4A8 / CAP_BF16 / CAP_KV_APPEND / CAP_FP32_VEC`，补齐 `VEC_REDUCE / VEC_SFU`（含 `4 KB LUT_SRAM` 自定义查表）及全部 P2 指令（`MXU W4A8` 与 `gemv_fold=1`、`FP16/BF16→FP32`、`ACC_RESCALE`、`CFG_SET`、`TMA_KV_APPEND / TRANSPOSE`、`VEC_QUANT / PERM / CMP / SEL (V_MASK)`）；
-   - **`Iter-3B`（Gen-2 20T 四核集群，激活 `全量 39 条` ISA）**：扩展 4 核 `PVCluster` 实例、`2 MB Shared L2 (0xD000..0xDFFF)` 一致性视图、`TMA_LOAD_2D.bcast` 多播及跨核 `BARRIER` 同步屏障。
+## 附录 C：演进与当前态差异、残余局限、爆炸半径与新旧节号映射表
 
-> **下游验证衔接**：使用本模型产出黄金账本对真实 Verilator RTL 网表矩阵执行模块 UT、四模板随机压测、8 规则 AXI4 断言与四维覆盖率签核的完整设计，详见兄弟文档 **[`4.1` 芯片硬件验证详设（`verif/docs/4.1_hw_dv_lld.md`）](../docs/4.1_hw_dv_lld.md)**。
+本附录集中收录治理编号（`SW-ECO-01..03`）、分迭代能力演进（`Iter-1` / `Wave 4` / `Iter-2A` / `Iter-2B` / `Iter-3B`）、设计边界与残余局限、硬件/ISA 变更爆炸半径、Wave 4 同步清单以及本次重排的新旧节号映射表。
+
+### C.1 基线实现态 vs. 目标态与跨迭代演进矩阵
+
+表 C-1 对照记录了功能黄金模型在 `Iter-1` 代码基线、`Wave 4` 单向核验目标态以及后续 `Iter-2A / 2B / 3B` 演进阶段的能力边界，用于隔离正文设计与阶段治理元数据。每一行按指令门控、事件计分板、地址生成乒乓与行尾零点填充四个维度标清当前落地状态与后续增量计划，例如 `SW-ECO-02` 的纯异或输出语义已在基线天然支持跨组乒乓，Wave 4 仅需在单测中补齐 6 组跨组与 `0xFFFF` 高址防回绕回归断言。
+
+**表 C-1：`PV Model` 分阶段能力演进矩阵（`Iter-1` 基线 vs. `Wave 4` 目标态及后续演进）**
+
+| 演进维度 | 当前基线实现态（`Iter-1`） | `Wave 4` 目标态（单向核验同步） | `Iter-2A / 2B / 3B` 增量演进 |
+| :--- | :--- | :--- | :--- |
+| **指令白名单与能力门控** | `iter1_p1_profile=True` 锁定 `19` 条活性 P1 指令与 `CAP_INT8`；硬拦截 4 条未激活 P1、12 条 P2 与 4 条 P3 | 保持 `19` 条活性门控与 `strict_rsvd_zero=True` 不变，核验源码头注释与文档节号同步 | `Iter-2A` 激活 `CAP_IM2COL / CAP_FP16`（`TMA_LOAD_IM2COL`、`TMA_RESIZE`、`PPU UINT8/FP16`、`VEC_FMA/CAST`）；`Iter-2B` 开放全 35 条 Gen-1 指令（`W4A8`、`gemv_fold=1`、`BF16/FP32`、`ACC_RESCALE`、`CFG_SET`、`TMA_KV_APPEND/TRANSPOSE`、`VEC_REDUCE/SFU/QUANT/PERM/CMP/SEL` 与 `4 KB LUT_SRAM`）；`Iter-3B` 开放 39 条全量含 4 核 `PVCluster`、`2 MB Shared L2`、`bcast` 多播与 `BARRIER` |
+| **事件记分板（`SW-ECO-01`）** | 已原生实现全 16 槽对称无标签 `EVT[0..15]` 与满 15 溢出拦截 | 保持零变更，与编译器新着色器联调校验 | `Iter-3B` 在核外层增补跨核 `BARRIER` 屏障状态 |
+| **跨 BG `@AGU` 乒乓（`SW-ECO-02`）** | 硬件语义已采用纯输出端 `XOR`，天然支持单比特与多比特掩码 | 在白盒单测补充跨 BG 6 组异岛乒乓与 `0xFFFF` 17-bit 防回绕回归用例 | `Gen-2 (512 KB L1)` 按 `l1_kb` 自动缩放至 `16,384` 行 |
+| **行尾激活零点（`SW-ECO-03`）** | 已支持 `CSR_TMA_LD_SHAPE.pad_val[7:0]` 尾块填充与 `zero_pad_en=0` 原值保留 | 配合编译器端 `act_zp` 分离传播完成全链路非对称 INT8 回归校验 | `Iter-2A` 扩展至 `TMA_LOAD_IM2COL` 四向边缘 `act_zp` 自动填充 |
+
+### C.2 设计边界、残余局限与性能加速反转阈值
+
+表 C-2 透明披露本模块当前的功能边界、已知吞吐局限以及对应的可量化应对策略，避免跨栈使用者对纯功能模型的适用范围产生隐性误解。例如，面对超过 `10^9` 次乘加的 3B 大模型全 36 层功能回归，一旦纯 Python 单次执行耗时突破 `30 s` 阈值，即可在不改动五管道状态机与 IPC 帧协议的前提下将内层数值计算核下沉为无依赖 C/C++ 共享库。
+
+**表 C-2：`PV Model` 设计边界、残余局限与应对策略表**
+
+| 边界 / 局限项 | 当前精确约束与影响 | 演进应对与反转条件 |
+| :--- | :--- | :--- |
+| **非周期模型定位** | `PvRunResult.total_cycles / pipe_busy` 仅为轻量指令数占位，不反映 L1 Bank 冲突、AXI4 拆分或微架构流水拍数 | 任何周期评估与有效算力分析一律使用物理隔离的 [`1.4 CA Model`](../ca_model/p1_ca_model_lld.md) |
+| **超大整网纯 Python 吞吐上限** | 单次 `< 10^7` MAC 推理约 `3 ms`；面对 `> 10^9` MAC 的 3B LLM 全 36 层长上下文推理，纯 Python 逐元素循环耗时显著增长 | 一旦单次 CI 回归推理突破 **`> 30 s`** 反转阈值，保持 5 管道状态机与 `pv_worker.py` IPC 协议不变，仅将 `MXU / PPU / VEC` 内层数值热核替换为零依赖 C/C++ 共享库 |
+| **单核优先于 4 核集群共享视图** | 当前默认单核实例（`core_mask == 0x1`），`L2_WIN (0xD000..0xDFFF)` 视为未实现越界区 | `Iter-3B` 扩展 4 核 `PVCluster`、2 MB Shared L2 一致性视图与 `BARRIER` |
+| **不替代独立高精度数学参考** | 功能模型锁死 `PV == RTL == KV260` 逐比特一致，但若 ISA 理解偏差需第三方交叉证伪 | 由 `4.2` 算子 QA 独立维护 `FP64 / Fraction` 精确有理数参考完成双向证伪 |
+
+### C.3 硬件与 ISA 变更耦合级别与爆炸半径
+
+表 C-3 按 `L0 / L1 / L2` 三档耦合级别量化上游硬件微架构与指令集变更向 `verif/pv_model/` 传导的改动范围、估工与必跑门禁。由于功能模型与物理折叠度及微架构时序完全解耦，修改 `PHYS_K0`、主频或流水级数属于 `L0` 零代码改动，而变更后处理舍入序或 `pv_worker.py` 帧格式则属于 `L2` 跨栈高耦合变更，必须先经契约变更流程重冻再联动全仓回归。
+
+**表 C-3：上游硬件与 ISA 变更对 `PV Model` 的耦合级别与爆炸半径表**
+
+| 上游变更类别 | 耦合级别 | 受影响 `verif/pv_model/` 范围 | 改造成本与必跑门禁 |
+| :--- | :---: | :--- | :--- |
+| 物理折叠度 `PHYS_K0 ∈ {8, 4, 2}`、主频、AXI 位宽、流水深度或 `IBUF_A` 改型 | `L0 · 零改动` | 无（0 文件） | `0` 人日：功能语义与物理折叠/微架构时序完全解耦 |
+| 片上 `l1_kb`（256→512 KB）或 SKU 身份证常量扩展 | `L0 · 参数派生` | 无引擎代码改动，由 `PvConfig` 与 SSOT 自动派生 | `~0.2` 天：补跑 `TC-PV-01` 与越界上界断言 |
+| 新增阶段指令或新数据类型（`IM2COL`、`W4A8`、`FP16/BF16`、`SFU/LUT`） | `L1 · 增量扩展` | 译码白名单、对应管道执行函数与 `test_pv_model.py` | `1–3` 天：经 `1.2 + 4.2` 联合只读检视 + `TC-PV` 扩展 |
+| 修改 `PPU` 舍入/计算序、异常中断位、`@AGU` 语义或 `pv_worker.py` 帧布局 | `L2 · 跨栈高耦合` | 核心状态机、`pv_worker.py` 与 `3.3 npu_pv_ipc.h` 联锁同步 | `2–5` 天：须先走 `[CONTRACT-ECO]` 重冻，全仓 `run_all_tests.py` + `4.1–4.4` 联动复验 |
+
+### C.4 Wave 4 代码与单测单向同步清单
+
+表 C-4 列出本详设重排冻结后驱动 Wave 4 代码与单元测试单向核验的具体目标文件与待同步条目，严格贯彻“设计文档为因、代码为果”的交付纪律。该清单聚焦源码文件头章节号追溯刷新与新增边界白盒断言两类工作，例如核对 `verif/pv_model/test_pv_model.py` 在保持原有 8 项单测零退化的同时补齐 `0xFFFF` 高址越界与跨组 6 对乒乓验证。
+
+**表 C-4：Wave 4 代码与单测单向同步清单（由本详设驱动）**
+
+| 目标文件 | 待单向同步项 | 对应章节 |
+| :--- | :--- | :--- |
+| `verif/pv_model/{npu_pv_model,pv_worker,test_pv_model}.py` | 核验源码文件头 `# Sections:` 追溯注释与表 C-5 新节号 1:1 对齐；确认 17-bit 无回绕越界检查覆盖 `0xFFFF` 高址 | 第 3–6 章、附录 C.5 |
+| `verif/pv_model/test_pv_model.py` | 保持既有 `TC-PV-01..08` 全绿且逐项不退化；在 Wave 4 增补跨 BG 6 组 `pp_xor`、`0xFFFF` 高址越界与 `act_zp` 非对称尾填充白盒断言 | 第 3.2.2 / 4.2.1 / 4.2.2 节、附录 B |
+
+### C.5 新旧节号映射与外部待同步项清单
+
+本次可读性重构按“一页摘要 → 目标 → 总体分析 → 四大子模块递归 → 总结 → 附录 A/B/C”重排了章节，并将原开篇契约速查卡与 `TC-PV-01..08` 下沉至附录 A 与附录 B。表 C-5 锁定基线 `4d77e2a` 到本稿的全部新旧节号映射，供 Wave 4 `--doc-impact` 刷新源码头注释与跨文档引用。
+
+**表 C-5：新旧节号映射与 `--doc-impact` 外部待同步项清单（基线 `4d77e2a` → 本次重排稿）**
+
+| 外部文件 / 位置 | 原引用（基线 `4d77e2a`） | 重排后对应新位置 | 同步状态 / 责任席位 |
+| :--- | :--- | :--- | :---: |
+| 本文件原 `表 0-1`（模块契约速查卡） | 文首 `表 0-1` | 附录 A **`表 A-1`** | 已迁入本稿 |
+| 本文件原 `表 0-2`（术语导引） | 文首 `表 0-2` | 第 `1.3` 节 **`表 1-2`** | 已迁入本稿 |
+| 本文件原 `§1.1`（定位、硬约束、I/O 与 Non-Goals） | `§1.1` | 第 `1.1–1.2` 节与第 `2.2` 节 | `4.1`（Wave 4 同步源码头） |
+| 本文件原 `§1.2`（业界路线对比与反转条件） | `§1.2` / `表 1-1` | 第 `2.1` 节 / **`表 2-1`** | `4.1`（Wave 4 同步源码头） |
+| 本文件原 `§1.3`（全景图与数据结构表 `表 1-2`） | `§1.3` / `图 1-1` / `表 1-2` | 第 `2.3` 节 **`图 2-1`** 与附录 A **`表 A-2`** | `4.1`（Wave 4 同步源码头） |
+| 本文件原 `§2.1–§2.3`（快照、异步主循环、译码门控 `表 2-1`） | `§2.1–§2.3` / `图 2-1` / `表 2-1` | 第 `3` 章（`§3.1–§3.4`、`图 3-1`）与附录 A **`表 A-3`** | `4.1`（Wave 4 同步源码头） |
+| 本文件原 `§3.1–§3.3`（片上护栏、`TMA/MXU/PPU/VEC` 契约） | `§3.1–§3.3` | 第 `4` 章（`§4.1–§4.4`） | `4.1`（Wave 4 同步源码头） |
+| 本文件原 `§4.1–§4.2`（6/6 异常双终态 `表 4-1` 与端到端走查） | `§4.1–§4.2` / `表 4-1` / `图 4-1` | 第 `5` 章（`§5.1–§5.4`、`表 5-1`、`图 5-1`）及第 `3.3 / 4.3` 节 | `4.1`（Wave 4 同步源码头） |
+| 本文件原 `§5.1–§5.3`（`pv_worker.py` 帧协议 `表 5-1` 与 CLI 排障 `表 5-2`） | `§5.1–§5.3` / `图 5-1` / `表 5-1 / 5-2` | 第 `6` 章（`§6.1–§6.4`、`图 6-1`、`表 6-1`）与附录 A **`表 A-4`** | `4.1`（Wave 4 同步源码头） |
+| 本文件原 `§6.1–§6.2`（`TC-PV-01..08` `表 6-1` 与演进路线） | `§6.1–§6.2` / `表 6-1` | 第 `7.1` 节、附录 B **`表 B-1`** 与附录 C **`C.1–C.2`** | `4.1`（Wave 4 同步源码头） |
+| `docs/test_design_master.md:243` | `表 6-1` 与 `#61-核心验证不变量与-tc-pv-0108-白盒用例映射表` | **`附录 B 表 B-1`**（文件级链接） | 已由 `4.1` 在本批次同步 |
+| `verif/docs/4.1_hw_dv_lld.md:135` | `p1_pv_model_lld.md §1.3`（旧中文锚点） | **`附录 A 表 A-2`**（文件级链接） | 已由 `4.1` 在本批次同步 |
+| `verif/docs/4.1_hw_dv_lld.md:531` | `p1_pv_model_lld.md §6.1`（旧中文锚点） | **`附录 B 表 B-1`**（文件级链接） | 已由 `4.1` 在本批次同步 |

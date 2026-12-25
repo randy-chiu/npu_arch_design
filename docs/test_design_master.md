@@ -240,11 +240,11 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 | 测试板块 | 模块 / 责任席位 | 测试源码目录 | 唯一权威 `TC-ID` 明细表直达 |
 | :--- | :--- | :--- | :--- |
-| **核心参考模型** | `4.1` Bit-Exact `PV Model` | `verif/pv_model/` | [4.0a PV Model 详设 · 表 6-1 (`TC-PV-01..08`)](../verif/pv_model/p1_pv_model_lld.md#61-核心验证不变量与-tc-pv-0108-白盒用例映射表) |
+| **核心参考模型** | `4.1` Bit-Exact `PV Model` | `verif/pv_model/` | [4.0a PV Model 详设 · 附录 B 表 B-1 (`TC-PV-01..08`)](../verif/pv_model/p1_pv_model_lld.md) |
 | **核心参考模型** | `1.4` 周期精确 `CA Model` | `verif/ca_model/` | [4.0b CA Model 详设 · 附录 B 表 B-1 (`TC-CA-UT-01..17` + 24 点校准)](../verif/ca_model/p1_ca_model_lld.md) |
 | **独立盲测 QA** | `4.1` 芯片 L1 UT + L2 ISG | `verif/{ut,core_isg}/` | [4.1 HW DV 详设 · L1 (41 定向×5 网表) / L2 (80 种子+7 故障)](../verif/docs/4.1_hw_dv_lld.md) |
-| **独立盲测 QA** | `4.2` 独立算子 QA | `verif/kernel_qa/` | [4.2 详设 · 表 4-2 (`TC-KRN-01..14`, 含 56 次 RTL)](../verif/docs/4.2_kernel_qa_lld.md) |
-| **独立盲测 QA** | `4.3` 独立编译器 QA | `verif/compiler_qa/` | [4.3 详设 · 表 6-4 (`TC-CMP-01..46`, 23 负例+3 切片)](../verif/docs/4.3_compiler_qa_lld.md) |
+| **独立盲测 QA** | `4.2` 独立算子 QA | `verif/kernel_qa/` | [4.2 详设 · 附录 B 表 B-1 (`TC-KRN-01..14`, 含 56 次 RTL)](../verif/docs/4.2_kernel_qa_lld.md) |
+| **独立盲测 QA** | `4.3` 独立编译器 QA | `verif/compiler_qa/` | [4.3 详设 · 附录 B 表 B-1 (`TC-CMP-01..46`, 23 负例+3 切片)](../verif/docs/4.3_compiler_qa_lld.md) |
 | **独立盲测 QA** | `4.4` 驱动与系统 E2E QA | `verif/e2e/` | [4.4 详设 · 表 6-1 (磁盘 `.onnx` → C Runtime → RTL)](../verif/docs/4.4_sys_e2e_qa_lld.md) |
 | **研发白盒自测** | `1.3` 冻结 IR 与 Contract v2 | `sw/compiler/ir/` | [3.2 编译器总览 · 附录 B 表 B-1 (`TC-IR-01..10`)](../sw/compiler/docs/3.2_compiler_overview_lld.md) |
 | **研发白盒自测** | `3.1` NPU 算子微核库 | `sw/kernels/` | [3.1 详设 · 表 6-2 (`UT-KRN-01..06` 验证不变量与负例边界)](../sw/kernels/docs/p1_kernels_lld.md) |
