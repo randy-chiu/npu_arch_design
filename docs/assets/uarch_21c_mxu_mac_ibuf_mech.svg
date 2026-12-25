@@ -87,7 +87,7 @@
   <text class="small" x="918" y="190">平衡加法树 psum_s2（K0=2/4/8 分别深 1/2/3 级）</text>
   <text class="small" x="918" y="208">Z-Mux：s3_clear→0 | s3_load→aux_reg | 其余→PREG</text>
   <text class="small" x="918" y="226">锁入 acc_s3_q (1 KB PREG)，无 pre-PREG 组合抽头</text>
-  <text class="mono" x="918" y="243">ltp: mac_pe 37(K2)/62(K8) · mxu_top 57 (-52%)</text>
+  <text class="mono" x="918" y="243">ltp: mac_pe 37/62 · mxu_top 59(K2)/62(K8)</text>
 
   <!-- PHYS_K0 Folding Box -->
   <rect x="430" y="266" width="814" height="116" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
@@ -110,12 +110,12 @@
 
   <!-- Zone C: OPT-I2-04 IBUF_A Upgrade -->
   <rect x="20" y="414" width="1240" height="328" rx="10" fill="#F0FDF4" stroke="#15803D" stroke-width="1.5"/>
-  <text class="sec-title" x="36" y="438" fill="#14532D">③ 破局 2：OPT-I2-04 IBUF_A 存储重构对比（Iter-1 当前实现态 vs. Phase 2A-1 / Iter-2B 目标态）</text>
+  <text class="sec-title" x="36" y="438" fill="#14532D">③ 破局 2：OPT-I2-04 IBUF_A 存储重构对比（Iter-1 历史基线 vs. Phase 2A-1 已落地实测）</text>
 
   <!-- Left: Iter-1 Current State -->
   <rect x="36" y="452" width="560" height="274" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4"/>
   <rect x="36" y="452" width="560" height="26" rx="8" fill="#D97706"/>
-  <text class="badge" x="316" y="469" text-anchor="middle">Iter-1 当前实现态：ibuf_a_lines 2 KB FF 寄存器条带（64 × 256-bit）</text>
+  <text class="badge" x="316" y="469" text-anchor="middle">Iter-1 历史基线：ibuf_a_lines 2 KB FF 寄存器条带（64 × 256-bit）</text>
 
   <rect x="52" y="490" width="256" height="128" rx="6" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.1"/>
   <text class="card-title" x="64" y="510">快模式（K_t ≤ 128, stride ≤ 4）</text>
@@ -145,7 +145,7 @@
   <!-- Right: Phase 2A-1 Target State -->
   <rect x="676" y="452" width="568" height="274" rx="8" fill="#FFFFFF" stroke="#15803D" stroke-width="1.6"/>
   <rect x="676" y="452" width="568" height="26" rx="8" fill="#15803D"/>
-  <text class="badge" x="960" y="469" text-anchor="middle">Phase 2A-1 目标态（含 ECO-21C-04）：8 分体斜向交错 1R1W 宏（4 KB）+ 64 B 行配对转置前端</text>
+  <text class="badge" x="960" y="469" text-anchor="middle">Phase 2A-1 已落地（含 ECO-21C-04）：8 分体斜向交错 1R1W 宏（4 KB）+ 64 B 行配对转置前端</text>
 
   <rect x="692" y="490" width="260" height="106" rx="6" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
   <text class="card-title" x="704" y="510">8×(32×128b) 斜向交错 1R1W 宏</text>
@@ -159,11 +159,11 @@
   <text class="small" x="980" y="530">• K_t≤256：4 槽全驻留，n≥1 零重读</text>
   <text class="small" x="980" y="548">• 首列冷填：K≤64 耗 8c，K&gt;64 耗 16c</text>
   <text class="small" x="980" y="566">• K_t&gt;256：4 槽循环乒乓 (16c/切片)</text>
-  <text class="mono" x="980" y="584">4T(K8) 64×256×64≈600c(4.9×)</text>
+  <text class="mono" x="980" y="584">4T(K8) 64×256×64=626c (4.7×)</text>
 
   <rect x="692" y="608" width="536" height="104" rx="6" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.1"/>
   <text class="card-title" x="704" y="628">Phase 2A-1 实测演进与 ECO-21C-04 净收益</text>
-  <text class="small" x="704" y="648">1. 2 KB 过渡态在 K=192 驱逐重填 (mlp=8,021c)；扩 4 KB 后 mlp≈6,020c (&lt;6,500 门禁)。</text>
-  <text class="small" x="704" y="668">2. 较 2 KB 仅 +15–22 kGE (0 ltp / RAM32M 0 BRAM)，较 Iter-1 仍净省 ~95–105 kGE。</text>
+  <text class="small" x="704" y="648">1. 2 KB 过渡态在 K=192 驱逐 (mlp=8,021c)；扩 4 KB 实测 mlp=6,346c (&lt;6,500 门禁)。</text>
+  <text class="small" x="704" y="668">2. 逻辑仅 +1.88 kGE (4T ltp 62 / RAM32M 0 BRAM)，较 Iter-1 净省 ~102–112 kGE。</text>
   <text class="small" x="704" y="688">3. Iter-2B：IBUF_B 扩 2×1 KB + W4A8 解包 + gemv_fold (1×128×16)。</text>
 </svg>
