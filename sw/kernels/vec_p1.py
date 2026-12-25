@@ -1,7 +1,7 @@
 """Standalone P1 Vector Micro-Kernels: BiasAddInt8Kernel, ReluInt8Kernel, ResidualAddInt8Kernel.
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §1.3, §5.1, §5.3, §5.4, §5.5, §5.6
+Sections: §4.1, §4.3
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations

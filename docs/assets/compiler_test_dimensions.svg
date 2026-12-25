@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 490" width="1240" height="490">
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#334155"/>
+  </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#2563EB"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#DC2626"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#16A34A"/>
+  </marker>
+  <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#7C3AED"/>
+  </marker>
+</defs>
+<rect x="0" y="0" width="1240" height="490" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+<rect x="20" y="14" width="1200" height="52" rx="10" fill="#0F172A" stroke="#0F172A" stroke-width="1.6"/>
+<text x="620" y="38" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="17" font-weight="bold" fill="#FFFFFF" text-anchor="middle">离线编译器（3.2）六大总体架构测试维度与“研发白盒 ↔ 4.3/4.4 独立盲测”双层防线全景</text>
+<text x="620" y="56" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#CBD5E1" text-anchor="middle">从编译器总体架构风险出发划定 6 个必测维度，杜绝仅测局部冒烟或脱离硬件并发语义的空心验证</text>
+<rect x="24" y="80" width="212" height="36" rx="6" fill="#F1F5F9" stroke="#64748B" stroke-width="1.5"/>
+<text x="130.0" y="103" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#0F172A" text-anchor="middle">上游 ONNX + 校准集</text>
+<line x1="238" y1="98" x2="262" y2="98" stroke="#334155" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="264" y="80" width="212" height="36" rx="6" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.5"/>
+<text x="370.0" y="103" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#0F172A" text-anchor="middle">3.2a 图融合/切分/PTQ</text>
+<line x1="478" y1="98" x2="502" y2="98" stroke="#334155" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="504" y="80" width="212" height="36" rx="6" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.5"/>
+<text x="610.0" y="103" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#0F172A" text-anchor="middle">3.2b+3.1 全局调度/分块</text>
+<line x1="718" y1="98" x2="742" y2="98" stroke="#334155" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="744" y="80" width="212" height="36" rx="6" fill="#FFEDD5" stroke="#EA580C" stroke-width="1.5"/>
+<text x="850.0" y="103" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#0F172A" text-anchor="middle">3.2c 缝合/静态零死锁</text>
+<line x1="958" y1="98" x2="982" y2="98" stroke="#334155" stroke-width="1.8" marker-end="url(#arr)"/>
+<rect x="984" y="80" width="232" height="36" rx="6" fill="#F3E8FF" stroke="#9333EA" stroke-width="1.5"/>
+<text x="1100.0" y="103" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#0F172A" text-anchor="middle">.npub → 3.3 Runtime/RTL</text>
+<rect x="24" y="132" width="388" height="110" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+<text x="38" y="155" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#1E40AF" text-anchor="start">维度 1 · 图变换与量化数值等价性</text>
+<text x="38" y="180" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• Layer A/B 融合前后算术位精确/余弦&gt;0.9999</text>
+<text x="38" y="202" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• Union-Find 无环切分 &amp; NPU↔CPU Row-Major</text>
+<text x="38" y="224" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• PTQ per_channel/per_tensor 掉点受控 (&lt;1%)</text>
+<rect x="426" y="132" width="388" height="110" rx="8" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.5"/>
+<text x="440" y="155" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#166534" text-anchor="start">维度 2 · 全局调度、分块几何与资源边界</text>
+<text x="440" y="180" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 6D 分形打包位序 &amp; pp_xor 乒乓零进位混叠</text>
+<text x="440" y="202" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 6 维 TacticBudget 裁剪 &amp; pinned_roles 不漏不重</text>
+<text x="440" y="224" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• Joint DP 驻留择优 &amp; DDR Arena 着色零踩踏</text>
+<rect x="828" y="132" width="388" height="110" rx="8" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.5"/>
+<text x="842" y="155" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#9A3412" text-anchor="start">维度 3 · 5 管道异步并发与 16 槽事件安全</text>
+<text x="842" y="180" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 同区 L1 跨管道 RAW/WAR/WAW 必有事件偏序</text>
+<text x="842" y="202" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 4-bit 计数器全程 &lt;=15 防回绕，HALT 前全归零</text>
+<text x="842" y="224" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 两遍 Shadow CSR LICM 消冗余且不越同步屏障</text>
+<rect x="24" y="256" width="388" height="110" rx="8" fill="#FAF5FF" stroke="#9333EA" stroke-width="1.5"/>
+<text x="38" y="279" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#6B21A8" text-anchor="start">维度 4 · ISA 单源编码与跨 SKU 零重编确定性</text>
+<text x="38" y="304" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 39 条指令编解码往返一致、rsvd==0、禁写只读 G0</text>
+<text x="38" y="326" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 同输入编译 .npub 主载荷 SHA-256 100% 确定性</text>
+<text x="38" y="348" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 同一 .npub 跨 PHYS_K0=8/4/2 硬件折叠 0-ULP</text>
+<rect x="426" y="256" width="388" height="110" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
+<text x="440" y="279" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#991B1B" text-anchor="start">维度 5 · 全异常面负面故障注入与防御拦截</text>
+<text x="440" y="304" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 覆盖损坏模型/动态维/成环图/OOM/死锁/越界</text>
+<text x="440" y="326" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 23/23 CompilerError 稳定错误码 100% 精准触发</text>
+<text x="440" y="348" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 严禁对非法输入静默放行或产出带病 .npub</text>
+<rect x="828" y="256" width="388" height="110" rx="8" fill="#ECFEFF" stroke="#0891B2" stroke-width="1.5"/>
+<text x="842" y="279" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#155E75" text-anchor="start">维度 6 · 真磁盘 CLI → C Runtime → RTL 闭环</text>
+<text x="842" y="304" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 真文件 .onnx → npuc → .npub → C 加载器验双 CRC</text>
+<text x="842" y="326" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• 禁止仅在 Python 内存拆包绕过 npub_loader.h</text>
+<text x="842" y="348" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">• PV == Verilator RTL (及 KV260 实板) 端到端闭环</text>
+<rect x="24" y="388" width="584" height="84" rx="8" fill="#F8FAFC" stroke="#2563EB" stroke-width="1.6"/>
+<text x="40" y="412" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#1E40AF" text-anchor="start">第一层防线 · 编译器团队契约与白盒自测（快速守住接口不变量）</text>
+<text x="40" y="434" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="start">• sw/compiler/ir/test_ir_contracts.py (TC-IR-01..10 跨阶段冻结契约自测)</text>
+<text x="40" y="454" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="start">• sw/compiler/test_p1_compiler.py &amp; tests/test_32{a,b,c}_*.py (Pass 白盒回归)</text>
+<rect x="632" y="388" width="584" height="84" rx="8" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.6"/>
+<text x="648" y="412" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#9A3412" text-anchor="start">第二层防线 · 测试组零同源独立盲测（物理隔离，防同源共错）</text>
+<text x="648" y="434" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="start">• 4.3 编译器 QA (verif/docs/4.3_compiler_qa_lld.md)：23/23 负面轰炸 + 调度最优性 + Fuzz</text>
+<text x="648" y="454" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="start">• 4.4 系统 E2E QA (verif/docs/4.4_sys_e2e_qa_lld.md)：真磁盘 CLI → C Runtime → RTL 0-ULP</text>
+</svg>

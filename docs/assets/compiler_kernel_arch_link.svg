@@ -3,6 +3,15 @@
   <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
     <path d="M0,1 L9,5 L0,9 z" fill="#334155"/>
   </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#2563EB"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#DC2626"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#16A34A"/>
+  </marker>
   <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
     <path d="M0,1 L9,5 L0,9 z" fill="#7C3AED"/>
   </marker>
@@ -16,16 +25,16 @@
 <text x="353" y="113" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" text-anchor="middle">3.2a 前端与图优化（通用规范化/量化 + 30% 与时俱进 Macro-Pattern 插件）</text>
 <rect x="44" y="136" width="188" height="76" rx="6" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
 <text x="138" y="158" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#1E40AF" text-anchor="middle">① 通用导入与无环切分</text>
-<text x="138" y="178" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#334155" text-anchor="middle">.onnx / .gguf → 原语规范化</text>
-<text x="138" y="196" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#475569" text-anchor="middle">Union-Find CPU Fallback</text>
+<text x="138" y="178" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#334155" text-anchor="middle">.onnx → 静态形状与规范化</text>
+<text x="138" y="196" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#475569" text-anchor="middle">Union-Find 无环子图聚合</text>
 <rect x="246" y="136" width="212" height="76" rx="6" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
 <text x="352" y="158" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#1E40AF" text-anchor="middle">② 两类融合分家</text>
 <text x="352" y="178" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#15803D" text-anchor="middle">通用：硬件 PPU 尾融合</text>
 <text x="352" y="196" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#B45309" text-anchor="middle">插件(30%)：FlashAttn/RMSNorm</text>
 <rect x="472" y="136" width="192" height="76" rx="6" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
 <text x="568" y="158" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#1E40AF" text-anchor="middle">③ 可配置混合精度量化</text>
-<text x="568" y="178" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#334155" text-anchor="middle">--wgt-quant / 校准 / QAT</text>
-<text x="568" y="196" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#475569" text-anchor="middle">SmoothQuant + FP16 回退</text>
+<text x="568" y="178" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#334155" text-anchor="middle">per_channel / per_tensor</text>
+<text x="568" y="196" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="normal" fill="#475569" text-anchor="middle">act_zp 尾块填充分离 relu_zp</text>
 <line x1="353" y1="226" x2="353" y2="260" stroke="#2563EB" stroke-width="2.4" marker-end="url(#arr)"/>
 <text x="438" y="248" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#1D4ED8" text-anchor="middle">规范化混合精度 GraphIR</text>
 <rect x="28" y="262" width="650" height="176" rx="10" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.8"/>
@@ -53,44 +62,47 @@
 <text x="472" y="460" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#15803D" text-anchor="middle">ScheduleIR + 各算子独立 KernelSegment (类比 .o)</text>
 <rect x="28" y="474" width="650" height="144" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.8"/>
 <rect x="28" y="474" width="650" height="32" rx="10" fill="#EA580C" stroke="#EA580C" stroke-width="1.6"/>
-<text x="353" y="495" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" text-anchor="middle">3.2c 后端静态链接器与形式化验证器（100% 固定通用底座 · 类比 ld 链接器）</text>
+<text x="353" y="495" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" text-anchor="middle">3.2c 后端静态链接器与零死锁检查器（100% 固定通用底座 · 类比 ld 链接器）</text>
 <rect x="42" y="520" width="118" height="82" rx="6" fill="#FFFFFF" stroke="#FDBA74" stroke-width="1.2"/>
 <text x="101" y="548" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#9A3412" text-anchor="middle">1. 地址重定位</text>
 <text x="101" y="572" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="middle">绑定 L1/ACC/DDR</text>
 <line x1="160" y1="561" x2="168" y2="561" stroke="#EA580C" stroke-width="1.6" marker-end="url(#arr)"/>
 <rect x="168" y="520" width="118" height="82" rx="6" fill="#FFFFFF" stroke="#FDBA74" stroke-width="1.2"/>
-<text x="227" y="548" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#9A3412" text-anchor="middle">2. 跨段事件缝合</text>
-<text x="227" y="572" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="middle">EVT[6..14] RAW/WAR</text>
+<text x="227" y="548" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#9A3412" text-anchor="middle">2. 干涉图事件着色</text>
+<text x="227" y="572" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="middle">EVT[0..15] 全16槽池</text>
 <line x1="286" y1="561" x2="294" y2="561" stroke="#EA580C" stroke-width="1.6" marker-end="url(#arr)"/>
 <rect x="294" y="520" width="118" height="82" rx="6" fill="#FFFFFF" stroke="#FDBA74" stroke-width="1.2"/>
 <text x="353" y="548" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#9A3412" text-anchor="middle">3. 链接时优化</text>
 <text x="353" y="572" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="middle">跨层 Shadow CSR</text>
 <line x1="412" y1="561" x2="420" y2="561" stroke="#EA580C" stroke-width="1.6" marker-end="url(#arr)"/>
 <rect x="420" y="520" width="118" height="82" rx="6" fill="#FFFFFF" stroke="#FDBA74" stroke-width="1.2"/>
-<text x="479" y="548" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#9A3412" text-anchor="middle">4. 形式化证明</text>
-<text x="479" y="572" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="middle">0死锁 / 0溢出 / 0越界</text>
+<text x="479" y="548" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#9A3412" text-anchor="middle">4. 静态同步检查</text>
+<text x="479" y="572" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="middle">0死锁/0串扰/0越界</text>
 <line x1="538" y1="561" x2="546" y2="561" stroke="#EA580C" stroke-width="1.6" marker-end="url(#arr)"/>
 <rect x="546" y="520" width="118" height="82" rx="6" fill="#FFFFFF" stroke="#FDBA74" stroke-width="1.2"/>
 <text x="605" y="548" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#9A3412" text-anchor="middle">5. .npub 封装</text>
-<text x="605" y="572" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="middle">SSOT 64b + 双CRC32</text>
-<rect x="706" y="174" width="178" height="306" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2.0" stroke-dasharray="5,3"/>
-<rect x="706" y="174" width="178" height="34" rx="10" fill="#7C3AED" stroke="#7C3AED" stroke-width="1.6"/>
-<text x="795" y="196" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">5 项白盒契约 API</text>
-<rect x="718" y="220" width="154" height="42" rx="6" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2"/>
-<text x="795" y="238" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">① get_trait()</text>
-<text x="795" y="254" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">依赖 + Online归约</text>
-<rect x="718" y="270" width="154" height="42" rx="6" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2"/>
-<text x="795" y="288" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">② layout_dtype()</text>
-<text x="795" y="304" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">排布/精度/打包回调</text>
-<rect x="718" y="320" width="154" height="42" rx="6" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2"/>
-<text x="795" y="338" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">③ resources()</text>
-<text x="795" y="354" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">ACC/LUT/AGU/SRF</text>
-<rect x="718" y="370" width="154" height="42" rx="6" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2"/>
-<text x="795" y="388" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">④ query_tactics()</text>
-<text x="795" y="404" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">L1/DDR/5管道耗时</text>
-<rect x="718" y="420" width="154" height="42" rx="6" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2"/>
-<text x="795" y="438" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">⑤ emit_ops()</text>
-<text x="795" y="454" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">吐出 KernelSegment</text>
+<text x="605" y="572" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="middle">8槽围栏 + 双CRC32</text>
+<rect x="706" y="144" width="178" height="366" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="2.0" stroke-dasharray="5,3"/>
+<rect x="706" y="144" width="178" height="34" rx="10" fill="#7C3AED" stroke="#7C3AED" stroke-width="1.6"/>
+<text x="795" y="166" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">5 项白盒契约 + 发射</text>
+<rect x="718" y="190" width="154" height="42" rx="6" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2"/>
+<text x="795" y="208" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">① get_trait()</text>
+<text x="795" y="224" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">角色/依赖 + Online归约</text>
+<rect x="718" y="240" width="154" height="42" rx="6" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2"/>
+<text x="795" y="258" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">② layout_dtype()</text>
+<text x="795" y="274" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">排布/精度 + pack_weights</text>
+<rect x="718" y="290" width="154" height="42" rx="6" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2"/>
+<text x="795" y="308" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">③ resources()</text>
+<text x="795" y="324" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">6维预算 + pong_bg分摊</text>
+<rect x="718" y="340" width="154" height="42" rx="6" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2"/>
+<text x="795" y="358" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">④ query_tactics()</text>
+<text x="795" y="374" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">两级代价 + 候选Tactic</text>
+<rect x="718" y="390" width="154" height="42" rx="6" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.2"/>
+<text x="795" y="408" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">⑤ fusion_sharding()</text>
+<text x="795" y="424" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">PPU尾融合 + 多核切分</text>
+<rect x="718" y="448" width="154" height="46" rx="6" fill="#ECFDF5" stroke="#10B981" stroke-width="1.4"/>
+<text x="795" y="467" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#065F46" text-anchor="middle">emit_segment(spec)</text>
+<text x="795" y="484" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#047857" text-anchor="middle">虚拟local_evt+Anchor</text>
 <line x1="678" y1="326" x2="706" y2="326" stroke="#7C3AED" stroke-width="2.2" marker-end="url(#arr-purple)"/>
 <line x1="706" y1="366" x2="678" y2="366" stroke="#7C3AED" stroke-width="2.2" marker-end="url(#arr-purple)"/>
 <line x1="884" y1="326" x2="912" y2="326" stroke="#7C3AED" stroke-width="2.2" marker-end="url(#arr-purple)"/>

@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 620" width="1240" height="620" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif">
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309"/>
+    </marker>
+  </defs>
+
+  <rect width="1240" height="620" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <text x="620" y="32" text-anchor="middle" font-size="17.5" font-weight="700" fill="#0f172a">Host C Runtime 与 8 原语 HAL 三后端多态架构（无 QEMU 双产物构建）</text>
+  <text x="620" y="52" text-anchor="middle" font-size="11.5" fill="#475569">控制面：Global CSU MMIO (0xA000_0000) + IRQ · 数据面：48-bit DMA 8 槽物理围栏 (EXT_BASE[0..7]) · ABI 冻结：npu_hal.h / npub_loader.h</text>
+
+  <!-- Layer 1: Public C API -->
+  <rect x="40" y="70" width="1160" height="86" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+  <rect x="40" y="70" width="148" height="24" rx="6" fill="#1d4ed8"/>
+  <text x="114" y="86" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">L1 公开契约层</text>
+  <text x="204" y="87" font-size="11.5" font-weight="600" fill="#1e3a8a">6 个公开 C API（sw/runtime/include/npu_hal.h）— 面向应用与 CLI（npu_mlp_smoke）零后端感知</text>
+
+  <g font-size="11" font-weight="600" fill="#1e293b">
+    <rect x="64" y="104" width="170" height="38" rx="6" fill="#ffffff" stroke="#60a5fa" stroke-width="1.2"/>
+    <text x="149" y="127" text-anchor="middle">npu_ctx_create()</text>
+
+    <rect x="252" y="104" width="170" height="38" rx="6" fill="#ffffff" stroke="#60a5fa" stroke-width="1.2"/>
+    <text x="337" y="127" text-anchor="middle">npu_ctx_destroy()</text>
+
+    <rect x="440" y="104" width="170" height="38" rx="6" fill="#ffffff" stroke="#60a5fa" stroke-width="1.2"/>
+    <text x="525" y="127" text-anchor="middle">npu_model_load()</text>
+
+    <rect x="628" y="104" width="170" height="38" rx="6" fill="#ffffff" stroke="#60a5fa" stroke-width="1.2"/>
+    <text x="713" y="127" text-anchor="middle">npu_model_unload()</text>
+
+    <rect x="816" y="104" width="176" height="38" rx="6" fill="#ffffff" stroke="#60a5fa" stroke-width="1.2"/>
+    <text x="904" y="127" text-anchor="middle">npu_kv_bind_table()</text>
+
+    <rect x="1010" y="104" width="166" height="38" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="1.8"/>
+    <text x="1093" y="127" text-anchor="middle" fill="#1d4ed8">npu_session_run()</text>
+  </g>
+
+  <line x1="330" y1="156" x2="330" y2="178" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+  <line x1="910" y1="156" x2="910" y2="178" stroke="#1d4ed8" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+
+  <!-- Layer 2: Core Runtime -->
+  <rect x="40" y="180" width="1160" height="122" rx="10" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+  <rect x="40" y="180" width="148" height="24" rx="6" fill="#047857"/>
+  <text x="114" y="196" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">L2 运行时核心层</text>
+  <text x="204" y="197" font-size="11.5" font-weight="600" fill="#064e3b">sw/runtime/core/ — 与硬件后端完全解耦的状态机、双锁秩序与零信任镜像装载器</text>
+
+  <rect x="64" y="214" width="540" height="74" rx="8" fill="#ffffff" stroke="#34d399" stroke-width="1.3"/>
+  <text x="80" y="234" font-size="12" font-weight="700" fill="#065f46">npu_runtime.c（会话状态机 + 无环双锁 + 控制槽）</text>
+  <text x="80" y="254" font-size="10.5" fill="#334155">• 状态机：UNINIT → READY → RUNNING → FAULT → POISONED（排空超时永久隔离）</text>
+  <text x="80" y="272" font-size="10.5" fill="#334155">• 严格锁序：hw_lock → dma_lock（禁逆序/回调持锁） · 64B npu_ctrl_slot_t (EXT_BASE_3)</text>
+
+  <rect x="626" y="214" width="550" height="74" rx="8" fill="#ffffff" stroke="#34d399" stroke-width="1.3"/>
+  <text x="642" y="234" font-size="12" font-weight="700" fill="#065f46">npub_loader.h（零信任解析 + 三轴协商 + 8 槽围栏）</text>
+  <text x="642" y="254" font-size="10.5" fill="#334155">• 128B 双 CRC32（先验 header_crc32 &lt;1μs → 再验 payload_crc32）+ uint64 防回绕</text>
+  <text x="642" y="272" font-size="10.5" fill="#334155">• 三轴协商（ISA_VER / CAP_MASK / SKU_GEOM）· SW-ECO-03 全 8 槽 O(1) DMA 围栏</text>
+
+  <line x1="620" y1="302" x2="620" y2="324" stroke="#047857" stroke-width="1.8" marker-end="url(#arrow-emerald)"/>
+
+  <!-- Layer 3: HAL Abstract Interface -->
+  <rect x="40" y="326" width="1160" height="90" rx="10" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5"/>
+  <rect x="40" y="326" width="148" height="24" rx="6" fill="#b45309"/>
+  <text x="114" y="342" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">L3 抽象硬件层</text>
+  <text x="204" y="343" font-size="11.5" font-weight="600" fill="#78350f">npu_hal_ops_t（8 个最小正交原语）+ csu_mmio_helper.c（共用寄存器编程与两阶段排空）</text>
+
+  <g font-size="10.5" font-weight="600" fill="#78350f">
+    <rect x="64" y="360" width="102" height="32" rx="16" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.1"/>
+    <text x="115" y="380" text-anchor="middle">open()</text>
+
+    <rect x="174" y="360" width="102" height="32" rx="16" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.1"/>
+    <text x="225" y="380" text-anchor="middle">close()</text>
+
+    <rect x="284" y="360" width="120" height="32" rx="16" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.1"/>
+    <text x="344" y="380" text-anchor="middle">query_caps()</text>
+
+    <rect x="412" y="360" width="116" height="32" rx="16" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.1"/>
+    <text x="470" y="380" text-anchor="middle">alloc_dma()</text>
+
+    <rect x="536" y="360" width="112" height="32" rx="16" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.1"/>
+    <text x="592" y="380" text-anchor="middle">free_dma()</text>
+
+    <rect x="656" y="360" width="118" height="32" rx="16" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.1"/>
+    <text x="715" y="380" text-anchor="middle">sync_cache()</text>
+
+    <rect x="782" y="360" width="144" height="32" rx="16" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+    <text x="854" y="380" text-anchor="middle">submit_and_wait()</text>
+
+    <rect x="934" y="360" width="118" height="32" rx="16" fill="#fef3c7" stroke="#d97706" stroke-width="1.4"/>
+    <text x="993" y="380" text-anchor="middle">soft_reset()</text>
+  </g>
+  <rect x="1064" y="355" width="112" height="44" rx="6" fill="#ffffff" stroke="#d97706" stroke-width="1.2" stroke-dasharray="4 2"/>
+  <text x="1120" y="374" text-anchor="middle" font-size="10" font-weight="700" fill="#92400e">csu_mmio_</text>
+  <text x="1120" y="389" text-anchor="middle" font-size="10" font-weight="700" fill="#92400e">helper.c</text>
+
+  <line x1="270" y1="416" x2="270" y2="436" stroke="#b45309" stroke-width="1.6" marker-end="url(#arrow-amber)"/>
+  <line x1="620" y1="416" x2="620" y2="436" stroke="#b45309" stroke-width="1.6" marker-end="url(#arrow-amber)"/>
+  <line x1="970" y1="416" x2="970" y2="436" stroke="#b45309" stroke-width="1.6" marker-end="url(#arrow-amber)"/>
+
+  <!-- Layer 4: Makefile Dual Build Artifacts & 3 Backends -->
+  <rect x="40" y="444" width="690" height="148" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="1.5" stroke-dasharray="6 3"/>
+  <rect x="52" y="438" width="256" height="20" rx="4" fill="#334155"/>
+  <text x="180" y="452" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">Makefile 产物 1：lib_mac（macOS 主机研发）</text>
+
+  <rect x="58" y="468" width="320" height="110" rx="8" fill="#ffffff" stroke="#475569" stroke-width="1.4"/>
+  <rect x="58" y="468" width="320" height="26" rx="8" fill="#475569"/>
+  <text x="218" y="485" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">PVBackend（黄金功能模型）</text>
+  <text x="72" y="512" font-size="10.2" fill="#1e293b">• 子进程管道：npu_pv_ipc.h &lt;II&gt; 8B 帧头</text>
+  <text x="72" y="530" font-size="10.2" fill="#334155">  QUERY_CAPS(0x1) / SUBMIT(0x2) / RST(0x3)</text>
+  <text x="72" y="548" font-size="10.2" fill="#1e293b">• 零拷贝快轨：inproc=1 回调 + mem_view_t</text>
+  <text x="72" y="566" font-size="9.8" fill="#64748b">• 适用：秒级 L0 冒烟与 CI 回归</text>
+
+  <rect x="394" y="468" width="320" height="110" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.4"/>
+  <rect x="394" y="468" width="320" height="26" rx="8" fill="#0f766e"/>
+  <text x="554" y="485" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">SimBackend（Verilator RTL 周期仿真）</text>
+  <text x="408" y="512" font-size="10.2" fill="#1e293b">• 10 函数 C ABI：npu_sim_bridge.h (void *h)</text>
+  <text x="408" y="530" font-size="10.2" fill="#334155">  mmio_w/r32 · step_until_irq · set_axi_profile</text>
+  <text x="408" y="548" font-size="10.2" fill="#1e293b">• 配置：phys_k0=&lt;8|2&gt;, fst, axi_check=1</text>
+  <text x="408" y="566" font-size="9.8" fill="#64748b">• 适用：逐拍 RTL、SLVERR/DECERR 故障注入</text>
+
+  <rect x="750" y="444" width="450" height="148" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5" stroke-dasharray="6 3"/>
+  <rect x="762" y="438" width="298" height="20" rx="4" fill="#4338ca"/>
+  <text x="911" y="452" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">Makefile 产物 2：lib_kv260 / .so（aarch64 板级 · 无 QEMU）</text>
+
+  <rect x="768" y="468" width="290" height="110" rx="8" fill="#ffffff" stroke="#4338ca" stroke-width="1.5"/>
+  <rect x="768" y="468" width="290" height="26" rx="8" fill="#4338ca"/>
+  <text x="913" y="485" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">LinuxUioBackend（KV260 实板）</text>
+  <text x="782" y="512" font-size="10.2" fill="#1e293b">• /dev/uio0 MMIO (0xA000_0000, 64KB)</text>
+  <text x="782" y="530" font-size="10.2" fill="#1e293b">• CMA / udmabuf0（48b 物理连续页）</text>
+  <text x="782" y="548" font-size="10.2" fill="#1e293b">• EL0 DC CVAC/CIVAC + dsb sy 屏障</text>
+  <text x="782" y="566" font-size="9.8" fill="#4338ca">• 远期零重写切换 drivers/accel/ DRM</text>
+
+  <rect x="1070" y="468" width="114" height="110" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.2"/>
+  <text x="1127" y="498" text-anchor="middle" font-size="11" font-weight="700" fill="#334155">调试</text>
+  <text x="1127" y="516" text-anchor="middle" font-size="11" font-weight="700" fill="#334155">PVBackend</text>
+  <line x1="1086" y1="528" x2="1168" y2="528" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="1127" y="546" text-anchor="middle" font-size="9.8" fill="#475569">板端同机</text>
+  <text x="1127" y="561" text-anchor="middle" font-size="9.8" fill="#475569">基准比对</text>
+
+  <text x="620" y="608" text-anchor="middle" font-size="10" fill="#64748b">注：PVBackend 仅经 npu_pv_ipc.h、SimBackend 仅经 npu_sim_bridge.h 与 Runtime 通信；核心层禁止后端条件编译渗透。</text>
+</svg>

@@ -1,7 +1,7 @@
 """Frozen 5-Item White-Box Operator Contract v2 (Owned by 1.3; Shared by 3.1 / 3.2b / 3.2c).
 
 Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md
-Sections: §1.3, §1.4, §2.3
+Sections: §2.3, §4.2, §4.3, §5.1
 Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_sku_params.jsonc
 
 Centralizes the cross-module operator contract types, generalized N-D dimension model,

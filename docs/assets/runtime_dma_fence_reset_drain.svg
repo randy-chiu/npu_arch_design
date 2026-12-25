@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 680" width="1240" height="680">
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#334155"/>
+  </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#2563EB"/>
+  </marker>
+  <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#0D9488"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#D97706"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#059669"/>
+  </marker>
+  <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#7C3AED"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#DC2626"/>
+  </marker>
+</defs>
+<rect x="0" y="0" width="1240" height="680" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<rect x="24" y="14" width="1192" height="48" rx="10" fill="#0F172A" stroke="#0F172A" stroke-width="1.5"/>
+<text x="620" y="34" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle">无 SMMU / 非一致性异构 SoC 底层安全双闭环</text>
+<text x="620" y="52" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="normal" fill="#CBD5E1" text-anchor="middle">左栏：零信任 .npub 加载与全 8 槽 EXT_BASE[0..7] O(1) 物理围栏 · 右栏：ARM64 EL0 Cache 屏障与两阶段 AXI 排空防 CMA UAF</text>
+<rect x="28" y="74" width="576" height="574" rx="10" fill="#F8FAFC" stroke="#1E3A8A" stroke-width="1.6"/>
+<rect x="28" y="74" width="576" height="28" rx="8" fill="#1E3A8A" stroke="#1E3A8A" stroke-width="1.5"/>
+<text x="316" y="93" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle">左栏：零信任加载与全 8 槽 EXT_BASE[0..7] O(1) DMA 物理围栏</text>
+<rect x="46" y="114" width="540" height="66" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+<text x="316" y="134" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#991B1B" text-anchor="middle">硬件边界痛点（无片上 SMMU / 无长度寄存器）</text>
+<text x="58" y="153" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">• TMA 按 EXT_BASE[id] + ext_off32 直发 48b AXI 物理地址，无越界拦截</text>
+<text x="58" y="170" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#991B1B" text-anchor="start">• 篡改 .npub 或过小 IO 缓冲将直接踩踏宿主机邻接物理内存</text>
+<line x1="316" y1="180" x2="316" y2="200" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)"/>
+<rect x="46" y="202" width="540" height="68" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+<text x="316" y="222" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#1E40AF" text-anchor="middle">① 先验 Header CRC32 (&lt;1 μs) → 再验 Payload CRC32</text>
+<text x="58" y="241" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">• 校验 npub_size &gt;= 128B 与 magic==&#x27;NPUB&#x27; 后立即验 header_crc32</text>
+<text x="58" y="258" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#1E40AF" text-anchor="start">• 验头 CRC 前禁读 offset/size，阻断脏偏移寻址</text>
+<line x1="316" y1="270" x2="316" y2="290" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)"/>
+<rect x="46" y="292" width="540" height="72" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+<text x="316" y="312" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#1E40AF" text-anchor="middle">② 防 uint64_t 整数回绕段检查 + 三轴硬件协商</text>
+<text x="58" y="331" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#1E293B" text-anchor="start">• offset &lt;= npub_size &amp;&amp; size &lt;= npub_size - offset；段 64B、cmd 8B 对齐</text>
+<text x="58" y="349" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#334155" text-anchor="start">• ISA_VER(0x0000: 0x0101_0000 major=1,minor=0) / CAP_MASK / SKU_GEOM</text>
+<line x1="316" y1="364" x2="316" y2="384" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-green)"/>
+<rect x="46" y="386" width="540" height="186" rx="6" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+<text x="316" y="406" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#065F46" text-anchor="middle">③ SW-ECO-03：0x58–0x6F ext_io_min_bytes[3] + 全 8 槽 O(1) 围栏</text>
+<rect x="58" y="418" width="252" height="24" rx="4" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.1"/>
+<text x="184" y="434" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#0F172A" text-anchor="middle">[0] Weights &gt;= wgt_size</text>
+<rect x="322" y="418" width="252" height="24" rx="4" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.1"/>
+<text x="448" y="434" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#0F172A" text-anchor="middle">[4] Input0 &gt;= ext_io_min[0]</text>
+<rect x="58" y="448" width="252" height="24" rx="4" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.1"/>
+<text x="184" y="464" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#0F172A" text-anchor="middle">[1] Arena &gt;= arena_size</text>
+<rect x="322" y="448" width="252" height="24" rx="4" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.1"/>
+<text x="448" y="464" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#0F172A" text-anchor="middle">[5] Output &gt;= ext_io_min[1]</text>
+<rect x="58" y="478" width="252" height="24" rx="4" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.1"/>
+<text x="184" y="494" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#0F172A" text-anchor="middle">[2] KV &gt;= kv_size</text>
+<rect x="322" y="478" width="252" height="24" rx="4" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.1"/>
+<text x="448" y="494" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#0F172A" text-anchor="middle">[6] Const &gt;= const_size</text>
+<rect x="58" y="508" width="252" height="24" rx="4" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.1"/>
+<text x="184" y="524" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#0F172A" text-anchor="middle">[3] CtrlSlot &gt;= 64B</text>
+<rect x="322" y="508" width="252" height="24" rx="4" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.1"/>
+<text x="448" y="524" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#0F172A" text-anchor="middle">[7] Ext/L2 &gt;= ext_io_min[2]</text>
+<text x="316" y="555" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">启用槽必验：64B 对齐 &amp; paddr &lt; 2^48 &amp; paddr &lt;= 2^48 - size_bytes · 未用槽强制清 0</text>
+<rect x="46" y="584" width="540" height="50" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>
+<text x="316" y="603" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#92400E" text-anchor="middle">旧包兼容回退（Iter-1 .npub，ext_io_min_bytes[] == 0）</text>
+<text x="316" y="622" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="normal" fill="#475569" text-anchor="middle">保留 0x948a92c0 Header CRC 兼容，自动回退加载期静态指令扫描推导跨度</text>
+<rect x="636" y="74" width="576" height="574" rx="10" fill="#F8FAFC" stroke="#4338CA" stroke-width="1.6"/>
+<rect x="636" y="74" width="576" height="28" rx="8" fill="#4338CA" stroke="#4338CA" stroke-width="1.5"/>
+<text x="924" y="93" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle">右栏：ARM64 EL0 Cache 屏障与两阶段软复位排空防 UAF</text>
+<rect x="654" y="114" width="540" height="66" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+<text x="924" y="134" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#991B1B" text-anchor="middle">非一致性异构 SoC 痛点（PS Cache ↔ PL HP0 DDR）</text>
+<text x="666" y="153" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">• EL0 调 DC IVAC 触发 SIGILL；缺 dsb sy 使门铃早于脏行落 DDR</text>
+<text x="666" y="170" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#991B1B" text-anchor="start">• 单拍硬复位挂死 AXI，提前 free_dma 释放 CMA 页触发宿主机内核 UAF</text>
+<rect x="654" y="194" width="540" height="102" rx="6" fill="#F0FDF4" stroke="#059669" stroke-width="1.3"/>
+<text x="924" y="214" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#065F46" text-anchor="middle">正常态数据一致性闭环（DMA 首尾严格 64B Cache Line 隔离）</text>
+<rect x="666" y="228" width="116" height="54" rx="6" fill="#FFFFFF" stroke="#059669" stroke-width="1.2"/>
+<text x="724.0" y="249" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#065F46" text-anchor="middle">DC CVAC</text>
+<text x="724.0" y="268" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#334155" text-anchor="middle">+ dsb sy</text>
+<line x1="782" y1="255" x2="798" y2="255" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)"/>
+<rect x="798" y="228" width="118" height="54" rx="6" fill="#FFFFFF" stroke="#059669" stroke-width="1.2"/>
+<text x="857.0" y="249" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#065F46" text-anchor="middle">DOORBELL</text>
+<text x="857.0" y="268" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#334155" text-anchor="middle">0x004C = 1</text>
+<line x1="916" y1="255" x2="932" y2="255" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)"/>
+<rect x="932" y="228" width="118" height="54" rx="6" fill="#FFFFFF" stroke="#059669" stroke-width="1.2"/>
+<text x="991.0" y="249" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#065F46" text-anchor="middle">IRQ RW1C</text>
+<text x="991.0" y="268" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#334155" text-anchor="middle">0x0010 = 1</text>
+<line x1="1050" y1="255" x2="1066" y2="255" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)"/>
+<rect x="1066" y="228" width="116" height="54" rx="6" fill="#FFFFFF" stroke="#059669" stroke-width="1.2"/>
+<text x="1124.0" y="249" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#065F46" text-anchor="middle">DC CIVAC</text>
+<text x="1124.0" y="268" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#334155" text-anchor="middle">+ dsb sy</text>
+<rect x="654" y="310" width="540" height="324" rx="6" fill="#EEF2FF" stroke="#4338CA" stroke-width="1.4"/>
+<text x="924" y="330" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#312E81" text-anchor="middle">故障态两阶段软复位排空（ST_FAULT_DRAIN / ST_RESET_DRAIN）</text>
+<rect x="672" y="344" width="504" height="56" rx="6" fill="#FFFFFF" stroke="#6366F1" stroke-width="1.2"/>
+<text x="924" y="363" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#312E81" text-anchor="middle">① 只读快照 Crash Dump（复位前采集，严禁先写复位抹掉现场）</text>
+<text x="924" y="384" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.9" font-weight="normal" fill="#334155" text-anchor="middle">STATUS[29:0](fault_pc) · IRQ_STATUS(0x0010) · COMP_CODE(0x0054) · PIPE_BUSY[0..4]</text>
+<line x1="924" y1="400" x2="924" y2="418" stroke="#334155" stroke-width="1.6" marker-end="url(#arr)"/>
+<rect x="672" y="420" width="504" height="68" rx="6" fill="#FFFFFF" stroke="#4338CA" stroke-width="1.4"/>
+<text x="924" y="440" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#312E81" text-anchor="middle">② 写 CSU_SOFT_RESET(0x0018)：bit[0] 核复位(保 EXT_BASE) / bit[31] 全局复位</text>
+<text x="924" y="459" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.9" font-weight="normal" fill="#1E293B" text-anchor="middle">故障 ST_FAULT_DRAIN→FAULT(2&#x27;b11) · 写 0x0018 入 ST_RESET_DRAIN 抽干 AXI</text>
+<text x="924" y="477" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#DC2626" text-anchor="middle">安全不变式：!axi_inflight_any 达成前 STATUS[31:30] 恒报 RUN(2&#x27;b01)</text>
+<line x1="796" y1="488" x2="796" y2="514" stroke="#059669" stroke-width="1.6" marker-end="url(#arr-green)"/>
+<line x1="1052" y1="488" x2="1052" y2="514" stroke="#DC2626" stroke-width="1.6" marker-end="url(#arr-red)"/>
+<rect x="672" y="516" width="244" height="104" rx="6" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+<text x="794" y="536" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#065F46" text-anchor="middle">③ 归 IDLE(2&#x27;b00) 正常恢复</text>
+<text x="684" y="557" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#1E293B" text-anchor="start">• !axi_inflight_any 排空完成</text>
+<text x="684" y="576" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#1E293B" text-anchor="start">• 写 1 清 IRQ_STATUS (RW1C)</text>
+<text x="684" y="595" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#065F46" text-anchor="start">• 安全复跑或调 free_dma()</text>
+<rect x="932" y="516" width="244" height="104" rx="6" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.6"/>
+<text x="1054" y="536" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#991B1B" text-anchor="middle">排空超时 → POISONED 永久隔离</text>
+<text x="944" y="557" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#1E293B" text-anchor="start">• STATUS 仍卡 RUN(2&#x27;b01)</text>
+<text x="944" y="576" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#991B1B" text-anchor="start">• 总线存在孤儿在途 DMA</text>
+<text x="944" y="595" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#DC2626" text-anchor="start">• 严禁调 free_dma() 防 UAF!</text>
+<text x="620" y="666" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#475569" text-anchor="middle">注：SimBackend 通过 npu_sim_set_axi_profile(fault_addr_or_0) 或 ddr_read_fn/ddr_write_fn 返回 SLVERR(2)/DECERR(3) 注入故障；bresp_hook 仅作写完成观测。</text>
+</svg>

@@ -1,7 +1,7 @@
 """.npub Binary Container Format (128-Byte Header + Sections, Frozen G1 SSOT).
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md, docs/software_design_master.md
-Sections: §1.4, §2.3, §5.3, §5.4
+Sections: §3.1, §4.3, §5.1, §6.1
 Contracts: arch/specs/npu_isa_v1.md
 """
 from __future__ import annotations

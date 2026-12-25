@@ -1,7 +1,7 @@
 """Unit & Negative-Injection Test Suite for 3.1 P1 Micro-Kernel Templates & 5-Item White-Box Contracts v2.
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §1.3, §3.4, §3.5, §4.1, §5.1, §6.2
+Sections: §6.2
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py
 """
 from __future__ import annotations

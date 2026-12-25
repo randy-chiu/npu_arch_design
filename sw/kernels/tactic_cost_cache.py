@@ -1,7 +1,7 @@
 """CA-measured cycle calibration cache for 3.1 Tier-2 TacticPool strategies.
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §1.3, §3.4
+Sections: §2.2, §6.1
 Contracts: arch/configs/npu_sku_params.jsonc
 
 Measured `ca_model` cycles strictly override analytical primitive estimates when available,

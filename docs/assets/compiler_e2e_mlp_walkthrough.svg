@@ -1,0 +1,229 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 750" width="1240" height="750">
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#334155"/>
+  </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#2563EB"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#DC2626"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#16A34A"/>
+  </marker>
+  <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#7C3AED"/>
+  </marker>
+</defs>
+<rect x="0" y="0" width="1240" height="750" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+<rect x="20" y="14" width="1200" height="54" rx="10" fill="#0F172A" stroke="#0F172A" stroke-width="1.6"/>
+<text x="620" y="39" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="17" font-weight="bold" fill="#FFFFFF" text-anchor="middle">mlp_16x64x64_res 端到端四阶编译全景：图融合 → 6D 分形切块 → 片上 4-BG 驻留 → 5 管道事件缝合</text>
+<text x="620" y="58" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#CBD5E1" text-anchor="middle">输入形状 X[16, 64] · 两层权重 W1/W2[64, 64] · 默认 per_channel 量化 · 零 DDR 中间落盘 (arena_size = 0 B) · 9,920 B .npub</text>
+<rect x="20" y="82" width="588" height="286" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+<rect x="20" y="82" width="588" height="30" rx="10" fill="#2563EB" stroke="#2563EB" stroke-width="1.6"/>
+<text x="314" y="102" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Step 1 (3.2a) · 4 节点 ONNX 折叠为 2 个融合 OpNode + 定点量化标注</text>
+<rect x="36" y="124" width="556" height="78" rx="6" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="48" y="143" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E40AF" text-anchor="start">原始 ONNX (4 节点，未融合时需 3 次片上/片外中间读写)：</text>
+<rect x="48" y="154" width="84" height="34" rx="5" fill="#F1F5F9" stroke="#64748B" stroke-width="1.2"/>
+<text x="90" y="175" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#0F172A" text-anchor="middle">X [16,64]</text>
+<line x1="133" y1="171" x2="144" y2="171" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="146" y="154" width="92" height="34" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+<text x="192" y="175" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#0F172A" text-anchor="middle">fc1 Linear</text>
+<line x1="239" y1="171" x2="248" y2="171" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="250" y="154" width="92" height="34" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+<text x="296" y="175" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#0F172A" text-anchor="middle">relu1 Relu</text>
+<line x1="343" y1="171" x2="352" y2="171" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="354" y="154" width="92" height="34" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+<text x="400" y="175" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#0F172A" text-anchor="middle">fc2 Linear</text>
+<line x1="447" y1="171" x2="460" y2="171" stroke="#475569" stroke-width="1.5" marker-end="url(#arr)"/>
+<rect x="462" y="154" width="92" height="34" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
+<text x="508" y="175" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#0F172A" text-anchor="middle">res_add (+X)</text>
+<line x1="314" y1="204" x2="314" y2="224" stroke="#2563EB" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+<rect x="36" y="226" width="556" height="128" rx="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.5"/>
+<text x="48" y="246" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#15803D" text-anchor="start">3.2a 输出 GraphIR (Layer A PPU 尾融合后仅剩 2 个 OpNode)：</text>
+<rect x="48" y="258" width="246" height="56" rx="6" fill="#ECFDF5" stroke="#16A34A" stroke-width="1.5"/>
+<text x="171" y="278" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#065F46" text-anchor="middle">Node 0: fc1+relu1 (Linear)</text>
+<text x="171" y="298" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="middle">bias_en=1 · act=RELU · shift_u8=26</text>
+<line x1="294" y1="286" x2="330" y2="286" stroke="#16A34A" stroke-width="2.0" marker-end="url(#arr-green)"/>
+<rect x="332" y="258" width="246" height="56" rx="6" fill="#ECFDF5" stroke="#16A34A" stroke-width="1.5"/>
+<text x="455" y="278" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#065F46" text-anchor="middle">Node 1: fc2+res_add (Linear)</text>
+<text x="455" y="298" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="middle">bias_en=1 · res_add=1(+X) · shift=26</text>
+<text x="314" y="338" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="normal" fill="#334155" text-anchor="middle">per_channel: 每层 64 通道独立 scale_u16[64] (如层0: 54292..58567) + zp_i16[64]=0</text>
+<rect x="628" y="82" width="592" height="286" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.6"/>
+<rect x="628" y="82" width="592" height="30" rx="10" fill="#D97706" stroke="#D97706" stroke-width="1.6"/>
+<text x="924" y="102" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Step 2 (3.1) · A/W 不对称切分、L1 分区独立装载与离线 WeightBlob 边界</text>
+<rect x="638" y="120" width="274" height="240" rx="6" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.3"/>
+<text x="775" y="135" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#92400E" text-anchor="middle">A/W 排布对照（详拆见图 3-2）</text>
+<rect x="646" y="142" width="258" height="20" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.1"/>
+<text x="775" y="156" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.5" font-weight="bold" fill="#1E3A8A" text-anchor="middle">X/A[16,64] : 2D Row-Major (1,024B = 32L → BG0)</text>
+<text x="775" y="176" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.5" font-weight="bold" fill="#92400E" text-anchor="middle">W[64,64] 8×4 分形微块 (虚线横向落盘 / 红框纵向取数)</text>
+<text x="708" y="190" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.5" font-weight="bold" fill="#92400E" text-anchor="middle">n0</text>
+<text x="760" y="190" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.5" font-weight="bold" fill="#92400E" text-anchor="middle">n1</text>
+<text x="812" y="190" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.5" font-weight="bold" fill="#92400E" text-anchor="middle">n2</text>
+<text x="864" y="190" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.5" font-weight="bold" fill="#92400E" text-anchor="middle">n3</text>
+<line x1="652" y1="198" x2="652" y2="318" stroke="#DC2626" stroke-width="1.6" marker-end="url(#arr-red)"/>
+<text x="670" y="204" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="bold" fill="#92400E" text-anchor="middle">k0</text>
+<rect x="684" y="194" width="48" height="13.5" rx="2" fill="#FDE68A" stroke="#D97706" stroke-width="1.0"/>
+<text x="708" y="204" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="bold" fill="#78350F" text-anchor="middle">(k0,n0)</text>
+<rect x="736" y="194" width="48" height="13.5" rx="2" fill="#FDE68A" stroke="#D97706" stroke-width="1.0"/>
+<text x="760" y="204" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="bold" fill="#78350F" text-anchor="middle">(k0,n1)</text>
+<rect x="788" y="194" width="48" height="13.5" rx="2" fill="#FDE68A" stroke="#D97706" stroke-width="1.0"/>
+<text x="812" y="204" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="bold" fill="#78350F" text-anchor="middle">(k0,n2)</text>
+<rect x="840" y="194" width="48" height="13.5" rx="2" fill="#FDE68A" stroke="#D97706" stroke-width="1.0"/>
+<text x="864" y="204" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="bold" fill="#78350F" text-anchor="middle">(k0,n3)</text>
+<text x="670" y="220" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="bold" fill="#92400E" text-anchor="middle">k1</text>
+<rect x="684" y="210" width="48" height="13.5" rx="2" fill="#FEF3C7" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="708" y="220" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k1,n0)</text>
+<rect x="736" y="210" width="48" height="13.5" rx="2" fill="#FEF3C7" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="760" y="220" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k1,n1)</text>
+<rect x="788" y="210" width="48" height="13.5" rx="2" fill="#FEF3C7" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="812" y="220" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k1,n2)</text>
+<rect x="840" y="210" width="48" height="13.5" rx="2" fill="#FEF3C7" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="864" y="220" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k1,n3)</text>
+<text x="670" y="236" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="bold" fill="#92400E" text-anchor="middle">k2</text>
+<rect x="684" y="226" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="708" y="236" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k2,n0)</text>
+<rect x="736" y="226" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="760" y="236" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k2,n1)</text>
+<rect x="788" y="226" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="812" y="236" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k2,n2)</text>
+<rect x="840" y="226" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="864" y="236" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k2,n3)</text>
+<text x="670" y="252" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="bold" fill="#92400E" text-anchor="middle">k3</text>
+<rect x="684" y="242" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="708" y="252" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k3,n0)</text>
+<rect x="736" y="242" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="760" y="252" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k3,n1)</text>
+<rect x="788" y="242" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="812" y="252" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k3,n2)</text>
+<rect x="840" y="242" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="864" y="252" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k3,n3)</text>
+<text x="670" y="268" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="bold" fill="#92400E" text-anchor="middle">k4</text>
+<rect x="684" y="258" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="708" y="268" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k4,n0)</text>
+<rect x="736" y="258" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="760" y="268" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k4,n1)</text>
+<rect x="788" y="258" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="812" y="268" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k4,n2)</text>
+<rect x="840" y="258" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="864" y="268" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k4,n3)</text>
+<text x="670" y="284" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="bold" fill="#92400E" text-anchor="middle">k5</text>
+<rect x="684" y="274" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="708" y="284" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k5,n0)</text>
+<rect x="736" y="274" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="760" y="284" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k5,n1)</text>
+<rect x="788" y="274" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="812" y="284" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k5,n2)</text>
+<rect x="840" y="274" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="864" y="284" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k5,n3)</text>
+<text x="670" y="300" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="bold" fill="#92400E" text-anchor="middle">k6</text>
+<rect x="684" y="290" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="708" y="300" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k6,n0)</text>
+<rect x="736" y="290" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="760" y="300" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k6,n1)</text>
+<rect x="788" y="290" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="812" y="300" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k6,n2)</text>
+<rect x="840" y="290" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="864" y="300" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k6,n3)</text>
+<text x="670" y="316" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="bold" fill="#92400E" text-anchor="middle">k7</text>
+<rect x="684" y="306" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="708" y="316" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k7,n0)</text>
+<rect x="736" y="306" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="760" y="316" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k7,n1)</text>
+<rect x="788" y="306" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="812" y="316" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k7,n2)</text>
+<rect x="840" y="306" width="48" height="13.5" rx="2" fill="#FFF7ED" stroke="#F59E0B" stroke-width="0.8"/>
+<text x="864" y="316" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.5" font-weight="normal" fill="#78350F" text-anchor="middle">(k7,n3)</text>
+<rect x="682" y="192" width="52" height="131" rx="3" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="3,2"/>
+<text x="775" y="336" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="bold" fill="#B45309" text-anchor="middle">离线横向：外k_sub→内n_sub | 运行纵向：定n0跨+16L</text>
+<text x="775" y="351" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.5" font-weight="normal" fill="#475569" text-anchor="middle">单微块 K0×N0 = 8×16 = 128 B (4 Lines)</text>
+<line x1="913" y1="238" x2="936" y2="238" stroke="#D97706" stroke-width="1.8" marker-end="url(#arr)"/>
+<text x="924.5" y="226" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.5" font-weight="bold" fill="#92400E" text-anchor="middle">装载</text>
+<rect x="938" y="120" width="272" height="240" rx="6" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
+<text x="1074" y="135" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#92400E" text-anchor="middle">单层 L1 分区装载（严禁混装）vs 离线拼接</text>
+<rect x="946" y="141" width="256" height="130" rx="4" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>
+<rect x="953" y="145" width="242" height="14" rx="2" fill="#FDE68A" stroke="#D97706" stroke-width="0.9"/>
+<text x="1074" y="155.08" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="bold" fill="#0F172A" text-anchor="middle">L0..3   : (k0,n0) · 128 B</text>
+<rect x="953" y="161" width="242" height="14" rx="2" fill="#FDE68A" stroke="#D97706" stroke-width="0.9"/>
+<text x="1074" y="171.08" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="normal" fill="#0F172A" text-anchor="middle">L4..7   : (k0,n1) · 128 B</text>
+<rect x="953" y="177" width="242" height="14" rx="2" fill="#FDE68A" stroke="#D97706" stroke-width="0.9"/>
+<text x="1074" y="187.08" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="normal" fill="#0F172A" text-anchor="middle">L8..11  : (k0,n2) · 128 B</text>
+<rect x="953" y="193" width="242" height="14" rx="2" fill="#FDE68A" stroke="#D97706" stroke-width="0.9"/>
+<text x="1074" y="203.08" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="normal" fill="#0F172A" text-anchor="middle">L12..15 : (k0,n3) · 128 B</text>
+<rect x="953" y="210" width="242" height="21" rx="2" fill="#FEF3C7" stroke="#D97706" stroke-width="0.9"/>
+<text x="1074" y="225.12" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="normal" fill="#0F172A" text-anchor="middle">L16..31 : (k1,n0..n3) · 512 B (4×128B)</text>
+<rect x="953" y="234" width="242" height="18" rx="2" fill="#FFF7ED" stroke="#D97706" stroke-width="0.9"/>
+<text x="1074" y="246.96" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="normal" fill="#0F172A" text-anchor="middle">… L112..127: (k7,n0..n3) · 512 B</text>
+<text x="1074" y="265" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.5" font-weight="bold" fill="#92400E" text-anchor="middle">单层分形 W1 = 4,096 B (128L) → 突发写 BG1</text>
+<rect x="946" y="275" width="256" height="39" rx="4" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.2"/>
+<text x="1074" y="290" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="bold" fill="#065F46" text-anchor="middle">Aux1: bias 256B + scale 128B + zp 128B = 512 B (16L)</text>
+<text x="1074" y="305" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.8" font-weight="bold" fill="#0F766E" text-anchor="middle">→ 独立写 BG3[6144..6160)，绝不进 BG1 (per_tensor: 256B/8L)</text>
+<rect x="946" y="318" width="256" height="37" rx="4" fill="#F1F5F9" stroke="#64748B" stroke-width="1.1" stroke-dasharray="4,3"/>
+<text x="1074" y="332" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8" font-weight="bold" fill="#334155" text-anchor="middle">离线 .npub WeightBlob 镜像拼接（非单次 L1 装载）：</text>
+<text x="1074" y="347" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="7.8" font-weight="normal" fill="#475569" text-anchor="middle">[W1 4096B|Aux1 512B] + [W2|Aux2] = 9,216 B (per_tensor: 8,704B)</text>
+<rect x="20" y="384" width="588" height="350" rx="10" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.6"/>
+<rect x="20" y="384" width="588" height="30" rx="10" fill="#16A34A" stroke="#16A34A" stroke-width="1.6"/>
+<text x="314" y="404" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Step 3 (3.2b) · 片上 4-Bank-Group L1 (32B/Line) 与双 ACC 零落盘排布</text>
+<rect x="36" y="426" width="556" height="46" rx="6" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.3"/>
+<text x="48" y="444" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A" text-anchor="start">BG0 (Line 0..2047)</text>
+<text x="48" y="462" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">[0..32) 1KB: Tile 0 读输入 X  ──(跨层事件偏序隔离后复用)──▶  Tile 1 写输出 Y</text>
+<rect x="36" y="480" width="556" height="46" rx="6" fill="#FEF3C7" stroke="#D97706" stroke-width="1.3"/>
+<text x="48" y="498" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A" text-anchor="start">BG1 (Line 2048..4095)</text>
+<text x="48" y="516" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">[2048..2176) 4KB: Tile 0 载入分形 W1 ──(EVT 7 WAR 隔离)──▶ Tile 1 覆写 W2</text>
+<rect x="36" y="534" width="556" height="46" rx="6" fill="#BBF7D0" stroke="#16A34A" stroke-width="1.3"/>
+<text x="48" y="552" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A" text-anchor="start">BG2 (Line 4096..6143)</text>
+<text x="48" y="570" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">[4096..4128) 1KB: relu1_out 原地驻留 (keep_in_l1=True, 0 DDR 往返!)</text>
+<rect x="36" y="588" width="556" height="46" rx="6" fill="#F3E8FF" stroke="#9333EA" stroke-width="1.3"/>
+<text x="48" y="606" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A" text-anchor="start">BG3 (Line 6144..8191)</text>
+<text x="48" y="624" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#1E293B" text-anchor="start">[6144..6160) Bias/Scale/ZP (EVT 8 复用)  |  [6160..6192) Tile 1 残差输入 X</text>
+<rect x="36" y="646" width="270" height="74" rx="6" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.4"/>
+<text x="171" y="668" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#166534" text-anchor="middle">ACC_BANK0 (16 KB · acc_bank_id=0)</text>
+<text x="171" y="688" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="middle">承载 Tile 0 (fc1) INT32 乘加</text>
+<text x="171" y="706" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#15803D" text-anchor="middle">PPU 排空至 BG2[4096..4128)</text>
+<rect x="322" y="646" width="270" height="74" rx="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+<text x="457" y="668" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E40AF" text-anchor="middle">ACC_BANK1 (16 KB · acc_bank_id=1)</text>
+<text x="457" y="688" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="middle">承载 Tile 1 (fc2) INT32 乘加</text>
+<text x="457" y="706" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#1D4ED8" text-anchor="middle">与 Bank0 物理隔离，免排空清零等待</text>
+<rect x="628" y="384" width="592" height="350" rx="10" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.6"/>
+<rect x="628" y="384" width="592" height="30" rx="10" fill="#EA580C" stroke="#EA580C" stroke-width="1.6"/>
+<text x="924" y="404" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Step 4 (3.2c) · 五管道并发时间轴与 EVT[0..15] 统一干涉图着色 (SW-ECO-01)</text>
+<rect x="642" y="436" width="68" height="42" rx="5" fill="#FFEDD5" stroke="#FB923C" stroke-width="1.2"/>
+<text x="676" y="461" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#9A3412" text-anchor="middle">TMA_LD</text>
+<line x1="712" y1="457" x2="1202" y2="457" stroke="#CBD5E1" stroke-width="1.1" stroke-dasharray="4,3"/>
+<rect x="642" y="494" width="68" height="42" rx="5" fill="#FFEDD5" stroke="#FB923C" stroke-width="1.2"/>
+<text x="676" y="519" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#9A3412" text-anchor="middle">MXU</text>
+<line x1="712" y1="515" x2="1202" y2="515" stroke="#CBD5E1" stroke-width="1.1" stroke-dasharray="4,3"/>
+<rect x="642" y="552" width="68" height="42" rx="5" fill="#FFEDD5" stroke="#FB923C" stroke-width="1.2"/>
+<text x="676" y="577" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#9A3412" text-anchor="middle">PPU</text>
+<line x1="712" y1="573" x2="1202" y2="573" stroke="#CBD5E1" stroke-width="1.1" stroke-dasharray="4,3"/>
+<rect x="642" y="610" width="68" height="42" rx="5" fill="#FFEDD5" stroke="#FB923C" stroke-width="1.2"/>
+<text x="676" y="635" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#9A3412" text-anchor="middle">TMA_ST</text>
+<line x1="712" y1="631" x2="1202" y2="631" stroke="#CBD5E1" stroke-width="1.1" stroke-dasharray="4,3"/>
+<rect x="720" y="438" width="118" height="38" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.3"/>
+<text x="779" y="455" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#1E3A8A" text-anchor="middle">LD X, W1, Aux1</text>
+<text x="779" y="470" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#1D4ED8" text-anchor="middle">SET EVT 0, 4</text>
+<rect x="816" y="496" width="108" height="38" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.3"/>
+<text x="870" y="513" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#92400E" text-anchor="middle">Tile0 MXU(ACC0)</text>
+<text x="870" y="528" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#B45309" text-anchor="middle">SET EVT 2, 7</text>
+<rect x="896" y="554" width="114" height="38" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.3"/>
+<text x="953" y="571" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#166534" text-anchor="middle">Tile0 PPU→BG2</text>
+<text x="953" y="586" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#DC2626" text-anchor="middle">SET EVT 12, 8</text>
+<rect x="938" y="438" width="120" height="38" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.3"/>
+<text x="998" y="455" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#1E3A8A" text-anchor="middle">WAIT 7,8 · LD W2,X</text>
+<text x="998" y="470" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#1D4ED8" text-anchor="middle">SET EVT 0, 4</text>
+<rect x="1024" y="496" width="110" height="38" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.3"/>
+<text x="1079" y="513" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#92400E" text-anchor="middle">WAIT 0,12 · MXU1</text>
+<text x="1079" y="528" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#B45309" text-anchor="middle">读 BG2 写 ACC1</text>
+<rect x="1082" y="554" width="96" height="38" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.3"/>
+<text x="1130" y="571" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#166534" text-anchor="middle">Tile1 PPU→BG0</text>
+<text x="1130" y="586" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="normal" fill="#15803D" text-anchor="middle">SET EVT 3</text>
+<rect x="1118" y="612" width="84" height="38" rx="5" fill="#F3E8FF" stroke="#9333EA" stroke-width="1.3"/>
+<text x="1160" y="629" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#581C87" text-anchor="middle">WAIT 3 · ST Y</text>
+<text x="1160" y="644" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#7E22CE" text-anchor="middle">→ HALT</text>
+<line x1="924" y1="508" x2="938" y2="464" stroke="#DC2626" stroke-width="1.8" marker-end="url(#arr-red)"/>
+<line x1="1010" y1="566" x2="1024" y2="522" stroke="#DC2626" stroke-width="2.0" marker-end="url(#arr-red)"/>
+<rect x="642" y="662" width="564" height="58" rx="6" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.3"/>
+<text x="654" y="682" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#334155" text-anchor="start">• EVT[0..15] 统一干涉图着色：本例同构 GEMM 链复用 → EVT[0,2,3,4] (异构并发重叠严禁复用)</text>
+<text x="654" y="700" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#9A3412" text-anchor="start">• 跨 Tile RAW/WAR → EVT 12/7/8 | max_line_end: 6,192/6,184L | HALT 前全归零 (9,920 B)</text>
+</svg>

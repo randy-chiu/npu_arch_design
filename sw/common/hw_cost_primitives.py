@@ -1,7 +1,7 @@
 """Single-source hardware primitive latency library (shared by 3.1, 3.2b, and 1.4 CA Model).
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §1.3, §4.4, §5.3, §5.4, §5.5
+Sections: §2.2
 Contracts: arch/configs/npu_sku_params.jsonc
 
 Eliminates three-way drift between compiler cost_model, kernel query_tactics(), and ca_model

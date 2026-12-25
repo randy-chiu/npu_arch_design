@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 540" width="1240" height="540">
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#334155"/>
+  </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#2563EB"/>
+  </marker>
+  <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#0D9488"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#D97706"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#059669"/>
+  </marker>
+  <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#7C3AED"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#DC2626"/>
+  </marker>
+</defs>
+<rect x="0" y="0" width="1240" height="540" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+<rect x="24" y="14" width="1192" height="50" rx="10" fill="#0F172A" stroke="#0F172A" stroke-width="1.5"/>
+<text x="620" y="35" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Contract v2 白盒解耦与策略寻优架构（3.2b ↔ 3.1 ↔ 3.2c 正交三层）</text>
+<text x="620" y="54" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="normal" fill="#CBD5E1" text-anchor="middle">SW-ECO-01 局部虚拟事件 local_evt · SW-ECO-02 跨 BG 双槽拆分 · SW-ECO-03 act_zp/relu_zp 零点分离</text>
+<rect x="24" y="78" width="236" height="364" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+<rect x="24" y="78" width="236" height="28" rx="8" fill="#2563EB" stroke="#2563EB" stroke-width="1.5"/>
+<text x="142" y="97" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">3.2b 全局调度器</text>
+<rect x="36" y="116" width="212" height="68" rx="6" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="142" y="135" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#1E40AF" text-anchor="middle">TacticEnv 构建</text>
+<text x="46" y="155" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E293B" text-anchor="start">• act_zp · relu_zp 显式分离</text>
+<text x="46" y="172" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#334155" text-anchor="start">• TacticBudget (4×BG, &lt;=16 EVT)</text>
+<rect x="36" y="194" width="212" height="68" rx="6" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="142" y="213" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#1E40AF" text-anchor="middle">跨算子级联决策</text>
+<text x="46" y="233" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E293B" text-anchor="start">• pinned_roles · L1 原地驻留</text>
+<text x="46" y="250" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#334155" text-anchor="start">• fits_budget() 跨 BG 分摊</text>
+<rect x="36" y="272" width="212" height="68" rx="6" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="142" y="291" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#1E40AF" text-anchor="middle">策略选型与绑定</text>
+<text x="46" y="311" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E293B" text-anchor="start">• 最小周期 / DDR 带宽择优</text>
+<text x="46" y="328" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#334155" text-anchor="start">• 绑定 L1Slice (规范序)</text>
+<rect x="36" y="350" width="212" height="78" rx="6" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="142" y="369" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#1E40AF" text-anchor="middle">构造 TileSpec</text>
+<text x="46" y="389" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1E293B" text-anchor="start">• 携带 tensor_bindings</text>
+<text x="46" y="406" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#334155" text-anchor="start">• emit_kernel_segment(spec)</text>
+<line x1="260" y1="152" x2="318" y2="152" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+<text x="289" y="143" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#1E40AF" text-anchor="middle">5项查询</text>
+<line x1="260" y1="256" x2="318" y2="256" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-green)"/>
+<text x="289" y="247" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#065F46" text-anchor="middle">TileSpec</text>
+<rect x="320" y="78" width="336" height="206" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="1.6"/>
+<rect x="320" y="78" width="336" height="28" rx="8" fill="#059669" stroke="#059669" stroke-width="1.5"/>
+<text x="488" y="97" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle">3.1 OpFamily (op_contract.py / registry.py)</text>
+<rect x="332" y="114" width="312" height="118" rx="6" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.2"/>
+<text x="488" y="131" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#065F46" text-anchor="middle">5 项白盒查询契约</text>
+<text x="344" y="149" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">1. get_trait(op_attrs) -&gt; OpTrait</text>
+<text x="344" y="166" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">2. layout_dtype() + pack_weights(...)</text>
+<text x="344" y="183" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">3. resources(...) / resources_for_axes(...)</text>
+<text x="344" y="200" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">4. query_tactics(env, cost_cache, ...)</text>
+<text x="344" y="217" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">5. fusion_sharding() -&gt; FusionShardingSpec</text>
+<rect x="332" y="240" width="312" height="34" rx="6" fill="#FFFFFF" stroke="#059669" stroke-width="1.3"/>
+<text x="488" y="261" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#065F46" text-anchor="middle">bind_roles / emit_ops / emit_segment(spec)</text>
+<rect x="320" y="308" width="162" height="134" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
+<rect x="320" y="308" width="162" height="26" rx="6" fill="#D97706" stroke="#D97706" stroke-width="1.5"/>
+<text x="401" y="325" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">TACTIC_POOL</text>
+<rect x="330" y="342" width="142" height="38" rx="5" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.1"/>
+<text x="401" y="365" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#92400E" text-anchor="middle">Tier-1 通用保底策略</text>
+<rect x="330" y="388" width="142" height="44" rx="5" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.2"/>
+<text x="401" y="406" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#92400E" text-anchor="middle">Tier-2 热点策略</text>
+<text x="401" y="422" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.5" font-weight="normal" fill="#475569" text-anchor="middle">@register_tactic(tier=2)</text>
+<line x1="401" y1="308" x2="401" y2="286" stroke="#D97706" stroke-width="1.6" marker-end="url(#arr-amber)"/>
+<rect x="494" y="308" width="162" height="134" rx="8" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
+<rect x="494" y="308" width="162" height="26" rx="6" fill="#7C3AED" stroke="#7C3AED" stroke-width="1.5"/>
+<text x="575" y="325" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">两级代价体系</text>
+<rect x="504" y="342" width="142" height="38" rx="5" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.1"/>
+<text x="575" y="358" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#5B21B6" text-anchor="middle">Level-1 解析原语</text>
+<text x="575" y="372" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.3" font-weight="normal" fill="#475569" text-anchor="middle">hw_cost_primitives.py</text>
+<rect x="504" y="388" width="142" height="44" rx="5" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1.2"/>
+<text x="575" y="405" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#5B21B6" text-anchor="middle">Level-2 CA 实测缓存</text>
+<text x="575" y="421" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.3" font-weight="normal" fill="#475569" text-anchor="middle">TacticCostCache (3.08%)</text>
+<line x1="575" y1="308" x2="575" y2="286" stroke="#7C3AED" stroke-width="1.6" marker-end="url(#arr-purple)"/>
+<polyline points="575,442 575,456 142,456 142,444" fill="none" stroke="#7C3AED" stroke-width="1.5" marker-end="url(#arr-purple)" stroke-dasharray="5,3"/>
+<text x="735" y="456" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#5B21B6" text-anchor="middle">ca_cache 命中强制覆盖 analytical</text>
+<line x1="656" y1="256" x2="708" y2="256" stroke="#DC2626" stroke-width="1.8" marker-end="url(#arr-red)"/>
+<text x="682" y="247" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9" font-weight="bold" fill="#991B1B" text-anchor="middle">emit</text>
+<rect x="710" y="128" width="194" height="236" rx="10" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.6" stroke-dasharray="6,3"/>
+<rect x="710" y="128" width="194" height="26" rx="6" fill="#DC2626" stroke="#DC2626" stroke-width="1.5"/>
+<text x="807" y="145" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#FFFFFF" text-anchor="middle">KernelSegment 契约</text>
+<rect x="722" y="166" width="170" height="52" rx="6" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.1"/>
+<text x="807" y="186" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#991B1B" text-anchor="middle">ops: 指令微核序列</text>
+<text x="807" y="204" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.8" font-weight="normal" fill="#334155" text-anchor="middle">禁硬编码物理 EVT[0..5]</text>
+<rect x="722" y="228" width="170" height="60" rx="6" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.1"/>
+<text x="807" y="247" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#991B1B" text-anchor="middle">local_evt(0..k-1)</text>
+<text x="807" y="264" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.8" font-weight="normal" fill="#334155" text-anchor="middle">intra_event_count &lt;= 16</text>
+<text x="807" y="279" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.8" font-weight="bold" fill="#065F46" text-anchor="middle">严格配平 #SET == #WAIT</text>
+<rect x="722" y="298" width="170" height="52" rx="6" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.1"/>
+<text x="807" y="318" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#991B1B" text-anchor="middle">4 类 SyncAnchor</text>
+<text x="807" y="336" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.8" font-weight="normal" fill="#334155" text-anchor="middle">read/write × start/end</text>
+<line x1="904" y1="256" x2="958" y2="256" stroke="#0D9488" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+<text x="931" y="247" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.8" font-weight="bold" fill="#0F766E" text-anchor="middle">虚拟锚点</text>
+<rect x="960" y="78" width="256" height="364" rx="10" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.6"/>
+<rect x="960" y="78" width="256" height="28" rx="8" fill="#0D9488" stroke="#0D9488" stroke-width="1.5"/>
+<text x="1088" y="97" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">3.2c 干涉图事件着色器</text>
+<rect x="972" y="116" width="232" height="68" rx="6" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.2"/>
+<text x="1088" y="135" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#0F766E" text-anchor="middle">5 管道偏序干涉图</text>
+<text x="984" y="155" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">• TMA_LD · TMA_ST · MXU</text>
+<text x="984" y="172" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#334155" text-anchor="start">• PPU · VEC · CTRL 生命周期</text>
+<rect x="972" y="194" width="232" height="68" rx="6" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.2"/>
+<text x="1088" y="213" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#0F766E" text-anchor="middle">全 16 槽统一着色</text>
+<text x="984" y="233" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">• EVT[0..15] 对称无标签 4-bit</text>
+<text x="984" y="250" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#334155" text-anchor="start">• 单槽峰值 &lt;= 15 (MAX=15)</text>
+<rect x="972" y="272" width="232" height="68" rx="6" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.2"/>
+<text x="1088" y="291" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#0F766E" text-anchor="middle">跨段同队列复用前提</text>
+<text x="984" y="311" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">• 核内无分支跳过 WAIT_EVENT</text>
+<text x="984" y="328" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#334155" text-anchor="start">• 命令 FIFO 队头退休序发 SET</text>
+<rect x="972" y="350" width="232" height="78" rx="6" fill="#FFFFFF" stroke="#5EEAD4" stroke-width="1.2"/>
+<text x="1088" y="369" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#0F766E" text-anchor="middle">输出 .npub 指令流</text>
+<text x="984" y="389" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">• 含 CSR_TMA_LD_SHAPE.pad_val</text>
+<text x="984" y="406" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#334155" text-anchor="start">• 向量时钟静态证明 0 死锁</text>
+<rect x="24" y="474" width="1192" height="50" rx="8" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="620" y="496" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#334155" text-anchor="middle">Iter-1 → Wave 4 单向同步注记：存量 used_events ⊆ EVT[0..5] 与 avail_event_slots=(0..5,13) 将在 Wave 4 单向升级为 local_evt(0..k-1) 与全 16 槽干涉图着色。</text>
+<text x="620" y="514" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#475569" text-anchor="middle">新增 Tier-2 策略仅需在算子侧挂载 @register_tactic(op_kind, tactic_id, tier=2)，对 3.2b 调度主干与 3.2c 着色器源码零侵入。</text>
+</svg>

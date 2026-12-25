@@ -1,7 +1,7 @@
 """Base classes, 5-item OpFamily white-box contracts (re-exported from op_contract), TensorBinding parser & CSR packers.
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §1.3, §3.3, §3.4, §3.5
+Sections: §2.1, §3.1, §3.3, §5.3
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 
 Strictly consumes frozen `sw.compiler.ir.op_contract` and `sw.compiler.ir.schedule_ir`

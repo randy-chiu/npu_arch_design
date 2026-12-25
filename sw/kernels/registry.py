@@ -1,7 +1,7 @@
 """Micro-kernel & OpFamily registry (3.1 -> 3.2b/3.2c single entrypoint).
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §1.2, §1.3, §2.4
+Sections: §2.1, §5.1, §5.2
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py
 """
 from __future__ import annotations

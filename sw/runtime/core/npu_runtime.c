@@ -1,6 +1,6 @@
 /* sw/runtime/core/npu_runtime.c — Host Runtime C API (Frozen sw/runtime/include/npu_hal.h)
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
- * Sections: §1.1, §1.3, §1.5, §2.4, §3.4, §4.3, §5.3, §5.5
+ * Sections: §1.1, §1.2, §5, §7.3
  * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/include/npu_isa_v1.h
  */
 #include "npu_hal.h"

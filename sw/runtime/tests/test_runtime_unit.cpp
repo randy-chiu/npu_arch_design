@@ -1,6 +1,6 @@
 /* sw/runtime/tests/test_runtime_unit.cpp — Comprehensive 3.3 White-Box Unit & Parity Self-Tests
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
- * Sections: §1.5, §2.4, §3.4, §4.3, §4.4, §5.3, §6.3
+ * Sections: §2.2, §3.2, §4.2, §5
  * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/hal/npu_sim_bridge.h, sw/runtime/hal/npu_pv_ipc.h
  *
  * Covers:

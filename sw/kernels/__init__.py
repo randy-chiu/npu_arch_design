@@ -1,7 +1,7 @@
 """3.1 NPU Micro-Kernel Templates & 5-Item White-Box OpFamily Contracts v2 (Iter-1 P1).
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §1.2, §1.3, §3.4
+Sections: §2.1, §4.1
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py
 """
 from .base import (

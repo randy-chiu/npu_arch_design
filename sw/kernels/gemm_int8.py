@@ -1,7 +1,7 @@
 """GemmInt8Kernel (op_kind='gemm_int8') — P1 INT8 GEMM + fused PPU_STORE + 5-item OpFamily contracts v2.
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §1.3, §3.4, §4.1, §4.3, §4.4
+Sections: §4.1, §4.2, §3.2
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
