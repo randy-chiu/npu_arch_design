@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1260 680" width="1260" height="680">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11.5px; fill: #475569; }
+      .badge { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11.5px; font-weight: 700; fill: #ffffff; }
+      .sec-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .card-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #0f172a; }
+      .card-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; fill: #334155; }
+      .pill-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #065f46; }
+      .pill-blue { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #1e40af; }
+      .pill-amber { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #92400e; }
+      .pill-purple { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #5b21b6; }
+    </style>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1260" height="680" fill="#ffffff"/>
+
+  <!-- Header -->
+  <text x="630" y="32" text-anchor="middle" class="title">算子独立盲测闭环与 FP64/Fraction ↔ PV ↔ RTL(K0=8/2/4) 四方真值全景图</text>
+  <text x="630" y="52" text-anchor="middle" class="subtitle">零同源物理隔离架构：左列四维正交出题 → 中上独立数学真值向上破同源 → 中下三端靶机同源执行 → 右列四方 0-ULP 与充分度门禁</text>
+
+  <!-- ==================== LEFT: STRESS VECTOR FACTORY ==================== -->
+  <rect x="20" y="72" width="268" height="588" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="1.6"/>
+  <rect x="34" y="86" width="240" height="26" rx="6" fill="#d97706"/>
+  <text x="154" y="103" text-anchor="middle" class="badge">① 四维正交压测工厂</text>
+  <text x="154" y="128" text-anchor="middle" class="card-sub">op_stress_vectors.py（固定种子可复现）</text>
+
+  <rect x="34" y="142" width="240" height="98" rx="7" fill="#ffffff" stroke="#fcd34d" stroke-width="1.3"/>
+  <text x="154" y="164" text-anchor="middle" class="card-title">轴 1：k_chunks 控制流分支</text>
+  <text x="154" y="185" text-anchor="middle" class="card-sub">k_chunks ∈ {1, 2, 3, 5}</text>
+  <text x="154" y="203" text-anchor="middle" class="card-sub">单块直通 / 双块乒乓 / 循环</text>
+  <text x="154" y="221" text-anchor="middle" class="pill-amber">末块 Loop Peeling 剥离重配</text>
+
+  <rect x="34" y="252" width="240" height="98" rx="7" fill="#ffffff" stroke="#fcd34d" stroke-width="1.3"/>
+  <text x="154" y="274" text-anchor="middle" class="card-title">轴 2：(M, K, N) 奇偶素数残尾</text>
+  <text x="154" y="295" text-anchor="middle" class="card-sub">M ∈ {1, 7, 13, 16, 32}</text>
+  <text x="154" y="313" text-anchor="middle" class="card-sub">K ∈ {11, 27, 73, 75} · N ∈ {5, 25}</text>
+  <text x="154" y="331" text-anchor="middle" class="pill-amber">含 Wave 4 act_zp 尾填充验证</text>
+
+  <rect x="34" y="362" width="240" height="98" rx="7" fill="#ffffff" stroke="#fcd34d" stroke-width="1.3"/>
+  <text x="154" y="384" text-anchor="middle" class="card-title">轴 3：极端定点与 RNE 四象限</text>
+  <text x="154" y="405" text-anchor="middle" class="card-sub">激活/权重取 {-128, 0, +127}</text>
+  <text x="154" y="423" text-anchor="middle" class="card-sub">Bias ±0x7FFF_0000 冲破 INT32</text>
+  <text x="154" y="441" text-anchor="middle" class="pill-amber">±0.5 ~ ±3.5 奇偶半途平局矩阵</text>
+
+  <rect x="34" y="472" width="240" height="98" rx="7" fill="#ffffff" stroke="#fcd34d" stroke-width="1.3"/>
+  <text x="154" y="494" text-anchor="middle" class="card-title">轴 4：8/8 后处理 &amp; 3 独立 VEC</text>
+  <text x="154" y="515" text-anchor="middle" class="card-sub">Bias × {NONE, RELU} × ResAdd</text>
+  <text x="154" y="533" text-anchor="middle" class="card-sub">覆盖 CLAMP/RTZ + ACC0/ACC1</text>
+  <text x="154" y="551" text-anchor="middle" class="pill-amber">Bias / ReLU / ResAdd 独立尾块</text>
+
+  <rect x="34" y="584" width="240" height="60" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+  <text x="154" y="608" text-anchor="middle" class="pill-amber">输出：原始逻辑张量 (A, B, Bias, Res)</text>
+  <text x="154" y="628" text-anchor="middle" class="card-sub">同时喂入双轨真值与生产微核链路</text>
+
+  <!-- ==================== CENTER-TOP: INDEPENDENT ORACLE ==================== -->
+  <rect x="322" y="72" width="564" height="196" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+  <rect x="338" y="86" width="214" height="26" rx="6" fill="#059669"/>
+  <text x="445" y="103" text-anchor="middle" class="badge">② 第 1 方：独立双轨数学真值</text>
+  <text x="720" y="103" text-anchor="middle" class="pill-green">零代码共享 · 不碰 ISA / 不分块 / 无移位</text>
+
+  <rect x="338" y="124" width="260" height="128" rx="7" fill="#ffffff" stroke="#34d399" stroke-width="1.4"/>
+  <text x="468" y="146" text-anchor="middle" class="card-title">轨 1：定点 0-ULP 精确真值</text>
+  <text x="468" y="168" text-anchor="middle" class="card-sub">• FP64 内积求和（53b 尾数零损失）</text>
+  <text x="468" y="187" text-anchor="middle" class="card-sub">• Python 无限精度整数叠加 INT32 偏置</text>
+  <text x="468" y="206" text-anchor="middle" class="card-sub">• fractions.Fraction 原生 RNE / RTZ</text>
+  <text x="468" y="229" text-anchor="middle" class="pill-green">向上击穿：微核模板 + 移位 + 溢出盲区</text>
+
+  <rect x="610" y="124" width="260" height="128" rx="7" fill="#ffffff" stroke="#34d399" stroke-width="1.4"/>
+  <text x="740" y="146" text-anchor="middle" class="card-title">轨 2：实数反量化与逻辑维真值</text>
+  <text x="740" y="168" text-anchor="middle" class="card-sub">• 直接按逻辑 (M, K, N) 原始尺寸计算</text>
+  <text x="740" y="187" text-anchor="middle" class="card-sub">• 完全不感知硬件补齐与 6D 分形打包</text>
+  <text x="740" y="206" text-anchor="middle" class="card-sub">• 实数域 FP64 矩阵乘校核反量化精度</text>
+  <text x="740" y="229" text-anchor="middle" class="pill-green">门限：定点 0-ULP · 实数 Cosine ≥ 0.995</text>
+
+  <!-- ==================== CENTER-BOTTOM: KERNEL + 3 TARGETS ==================== -->
+  <rect x="322" y="286" width="564" height="374" rx="10" fill="#f8fafc" stroke="#2563eb" stroke-width="1.8"/>
+  <rect x="338" y="300" width="222" height="26" rx="6" fill="#2563eb"/>
+  <text x="449" y="317" text-anchor="middle" class="badge">③ 生产微核链路与三端靶机</text>
+  <text x="720" y="317" text-anchor="middle" class="pill-blue">同一份 64b 指令流与 6D 权重 · 零修改</text>
+
+  <!-- Production Kernel Emission Bar -->
+  <rect x="338" y="338" width="532" height="78" rx="7" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.4"/>
+  <text x="604" y="360" text-anchor="middle" class="card-title">生产微核发射与测试夹具（sw/kernels + weight_packer）</text>
+  <text x="604" y="380" text-anchor="middle" class="card-sub">TileSpec → emit_kernel() / emit_segment() → assemble_ops() 产出 64b 机器指令流</text>
+  <text x="604" y="400" text-anchor="middle" class="pill-blue">48-bit 高位地址 (&gt;4GB) · bout 预填 64B 0xDE 尾哨兵 · 随机 AXI 反压 max_stall=4</text>
+
+  <!-- Down arrows from Emission Bar to 3 targets -->
+  <line x1="422" y1="416" x2="422" y2="444" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <line x1="604" y1="416" x2="604" y2="444" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <line x1="786" y1="416" x2="786" y2="444" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <!-- Target 2: PVModel -->
+  <rect x="338" y="446" width="168" height="198" rx="7" fill="#ffffff" stroke="#0f766e" stroke-width="1.5"/>
+  <rect x="350" y="458" width="144" height="24" rx="5" fill="#0f766e"/>
+  <text x="422" y="474" text-anchor="middle" class="badge">第 2 方：PVModel</text>
+  <text x="422" y="502" text-anchor="middle" class="card-sub">4.1 独立功能黄金模型</text>
+  <text x="422" y="522" text-anchor="middle" class="card-sub">Shadow CSR 按值快照</text>
+  <text x="422" y="542" text-anchor="middle" class="card-sub">48b 高位 DDR 基址</text>
+  <text x="422" y="562" text-anchor="middle" class="card-sub">验证 L1 四级级联</text>
+  <text x="422" y="582" text-anchor="middle" class="card-sub">与大维度非 ACC VEC</text>
+  <rect x="350" y="600" width="144" height="30" rx="5" fill="#d1fae5"/>
+  <text x="422" y="619" text-anchor="middle" class="pill-green">秒级全边界快检</text>
+
+  <!-- Target 3: RTL K0=8 -->
+  <rect x="520" y="446" width="168" height="198" rx="7" fill="#ffffff" stroke="#0284c7" stroke-width="1.5"/>
+  <rect x="532" y="458" width="144" height="24" rx="5" fill="#0284c7"/>
+  <text x="604" y="474" text-anchor="middle" class="badge">第 3 方：RTL K0=8</text>
+  <text x="604" y="502" text-anchor="middle" class="card-sub">GEN1_4T 完整网表</text>
+  <text x="604" y="522" text-anchor="middle" class="card-sub">16×8×16 3 级 mac_pe</text>
+  <text x="604" y="542" text-anchor="middle" class="card-sub">256-bit AXI (32B/beat)</text>
+  <text x="604" y="562" text-anchor="middle" class="card-sub">2048 MAC · 无折叠</text>
+  <text x="604" y="582" text-anchor="middle" class="card-sub">28 组算子包全量实跑</text>
+  <rect x="532" y="600" width="144" height="30" rx="5" fill="#dbeafe"/>
+  <text x="604" y="619" text-anchor="middle" class="pill-blue">基准周期 T(K0=8)</text>
+
+  <!-- Target 4: RTL K0=2 (Iter-3A K0=4) -->
+  <rect x="702" y="446" width="168" height="198" rx="7" fill="#ffffff" stroke="#4f46e5" stroke-width="1.5"/>
+  <rect x="714" y="458" width="144" height="24" rx="5" fill="#4f46e5"/>
+  <text x="786" y="474" text-anchor="middle" class="badge">第 4 方：RTL K0=2</text>
+  <text x="786" y="502" text-anchor="middle" class="card-sub">KV260 4× 折叠网表</text>
+  <text x="786" y="522" text-anchor="middle" class="card-sub">16×2×16 时分折叠</text>
+  <text x="786" y="542" text-anchor="middle" class="card-sub">128-bit AXI (16B/beat)</text>
+  <text x="786" y="562" text-anchor="middle" class="card-sub">512 MAC · 28 组全跑</text>
+  <text x="786" y="582" text-anchor="middle" class="card-sub">Iter-3A 演进增 K0=4</text>
+  <rect x="714" y="600" width="144" height="30" rx="5" fill="#ede9fe"/>
+  <text x="786" y="619" text-anchor="middle" class="pill-purple">折叠周期 T(K0=2)</text>
+
+  <!-- ==================== RIGHT: 4-WAY VERDICT & SCORECARD ==================== -->
+  <rect x="920" y="72" width="320" height="588" rx="10" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.8"/>
+  <rect x="936" y="86" width="288" height="26" rx="6" fill="#7c3aed"/>
+  <text x="1080" y="103" text-anchor="middle" class="badge">④ 四方 0-ULP 对拍与充分度门禁</text>
+  <text x="1080" y="128" text-anchor="middle" class="card-sub">test_kernel_qa.py（TC-KRN-01..14）</text>
+
+  <rect x="936" y="144" width="288" height="114" rx="7" fill="#ffffff" stroke="#c4b5fd" stroke-width="1.4"/>
+  <text x="1080" y="167" text-anchor="middle" class="card-title">防线 ②：四方逐字节 0-ULP 全等</text>
+  <text x="1080" y="188" text-anchor="middle" class="card-sub">FP64/Fraction == PV == RTL(K0=8) == RTL(K0=2)</text>
+  <text x="1080" y="208" text-anchor="middle" class="card-sub">单次回归 28 组算子包 × 双网表 = 56 次实跑</text>
+  <rect x="952" y="220" width="256" height="26" rx="5" fill="#d1fae5"/>
+  <text x="1080" y="237" text-anchor="middle" class="pill-green">有效输出区每字节严格 0-ULP 误差</text>
+
+  <rect x="936" y="272" width="288" height="110" rx="7" fill="#ffffff" stroke="#c4b5fd" stroke-width="1.4"/>
+  <text x="1080" y="295" text-anchor="middle" class="card-title">64B 0xDE 尾哨兵 &amp; AXI4 零违例</text>
+  <text x="1080" y="316" text-anchor="middle" class="card-sub">紧贴有效区末尾预埋 64 字节 0xDE 哨兵</text>
+  <text x="1080" y="336" text-anchor="middle" class="card-sub">拦截 WSTRB 失灵、对齐误填与尾行踩踏</text>
+  <rect x="952" y="348" width="256" height="24" rx="5" fill="#dbeafe"/>
+  <text x="1080" y="364" text-anchor="middle" class="pill-blue">64B 0xDE 零污染 · axi_violations == 0</text>
+
+  <rect x="936" y="396" width="288" height="114" rx="7" fill="#ffffff" stroke="#c4b5fd" stroke-width="1.4"/>
+  <text x="1080" y="419" text-anchor="middle" class="card-title">周期单调不变量 &amp; 稳态 MFU 红线</text>
+  <text x="1080" y="440" text-anchor="middle" class="card-sub">采集硬件 PMU CSU_PERF_CYCLE / PIPE_BUSY</text>
+  <text x="1080" y="460" text-anchor="middle" class="card-sub">硬断言：所有有效用例 T(K0=2) &gt; T(K0=8)</text>
+  <rect x="952" y="474" width="256" height="24" rx="5" fill="#ede9fe"/>
+  <text x="1080" y="490" text-anchor="middle" class="pill-purple">Iter-2A+ 全流水稳态 MFU(K0=8) ≥ 55%</text>
+
+  <rect x="936" y="524" width="288" height="120" rx="7" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="1080" y="547" text-anchor="middle" class="card-title">充分度计分卡 Scorecard 强制阻断</text>
+  <text x="1080" y="568" text-anchor="middle" class="card-sub">自动审计：k_chunks / M,K,N / 尾块剥离</text>
+  <text x="1080" y="588" text-anchor="middle" class="card-sub">8/8 后处理 / 极值 / 双 ACC / 3 VEC / 双 K0</text>
+  <rect x="952" y="604" width="256" height="28" rx="5" fill="#f3e8ff"/>
+  <text x="1080" y="622" text-anchor="middle" class="pill-purple">TC-KRN-08 缺任一覆盖轴即直接判 FAIL</text>
+
+  <!-- ==================== CONNECTORS (CLEAN CORRIDORS) ==================== -->
+  <!-- Left -> Center-Top (Oracle) -->
+  <path d="M 288 210 L 304 210 L 304 170 L 320 170" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+  <!-- Left -> Center-Bottom (Kernel Emission) -->
+  <path d="M 288 377 L 320 377" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <!-- Center-Top -> Right (Verdict) -->
+  <path d="M 886 170 L 903 170 L 903 190 L 918 190" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+  <!-- Center-Bottom -> Right (Verdict) -->
+  <path d="M 886 520 L 903 520 L 903 220 L 918 220" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <!-- Center-Bottom -> Right (PMU/Scorecard) -->
+  <path d="M 886 565 L 903 565 L 903 455 L 918 455" fill="none" stroke="#7c3aed" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#arr-purple)"/>
+</svg>

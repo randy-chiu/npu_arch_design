@@ -143,9 +143,9 @@ Gen-1 单输入模型下 `Slot 7` 的 `ext_io_min_bytes[2] == 0`，`EXT_BASE[7]`
 | 消息名 (`msg_type`) | 请求载荷 | 响应载荷 | 说明 |
 | :--- | :--- | :--- | :--- |
 | **`QUERY_CAPS (0x1)`** | `0 B` | `32 B` (`<iIQIIII`) | 三轴协商查询 |
-| **`SUBMIT_JOB (0x2)`** | `88 B` (`<IQII8QI`) + `24 B*N` (`<QQQ`) + 原始段 | `44 B` (`<iQ5IIII`) | 下发作业与回传 |
+| **`SUBMIT_JOB (0x2)`** | `88 B` (`<IQII8QI`) + `24 B*N` (`<QQQ`) | `44 B` (`<iQ5IIII`) | 下发作业与回传 |
 | **`SOFT_RESET (0x3)`** | `4 B` (`<I`) | `4 B` (`<i`) | 复位状态清理 |
-| **`SHUTDOWN (0x4)`** | `0 B` | 无 | 优雅退出子进程 |
+| **`SHUTDOWN (0x4)`** | `0 B` | `4 B` (`<i`) | `status=0` 后优雅退出子进程 |
 
 **2. `SimBackend`（`npu_sim_bridge.h`）**：句柄类型为 `void *h`，提供精确 **10 个 C 函数**驱动 Verilator RTL（配置键：`phys_k0=<8|2>,fst=<path>,seed=<u32>,max_stall=<u32>,axi_check=<0|1>`；枚举：`NPU_SIM_AXI_OKAY=0, SLVERR=2, DECERR=3`）。其中 `npu_sim_bresp_hook_fn` 返回 `void`，仅作为 **AXI B 通道写完成观测钩子**（供 L2 记分牌监听落盘）；**AXI `SLVERR(2)/DECERR(3)` 故障注入**必须通过 `npu_sim_set_axi_profile(h, seed, max_stall_cyc, fault_addr_or_0)` 指定故障物理地址，或由 `ddr_read_fn / ddr_write_fn` 直接返回 `NPU_SIM_AXI_SLVERR(2) / NPU_SIM_AXI_DECERR(3)` 实现。
 

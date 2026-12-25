@@ -1,0 +1,200 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 760" width="1320" height="760">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#7C3AED"/>
+    </marker>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1320" height="760" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Main Header Banner -->
+  <rect x="20" y="16" width="1280" height="54" rx="10" fill="#0F172A"/>
+  <text x="660" y="39" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="17" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Seat 4.3 编译器独立盲测平台全景架构（零同源物理隔离与三段夹击）</text>
+  <text x="660" y="59" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" fill="#CBD5E1" text-anchor="middle">严禁共享被测编译器实现代码 · 仅经冻结 IR / JSONC 单源耦合 · 五大独立支柱全链路夹击 3.2a / 3.2b / 3.2c</text>
+
+  <!-- ==================== LEFT COLUMN: INPUTS & SSOT ==================== -->
+  <rect x="20" y="84" width="268" height="656" rx="10" fill="#F8FAFC" stroke="#64748B" stroke-width="1.5"/>
+  <rect x="20" y="84" width="268" height="30" rx="8" fill="#334155"/>
+  <text x="154" y="104" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">① 盲测激励与冻结真源输入</text>
+
+  <!-- Input 1: Positive workloads -->
+  <rect x="34" y="128" width="240" height="172" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.4"/>
+  <text x="154" y="150" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#1E3A8A" text-anchor="middle">正向多拓扑与极值激励集</text>
+  <text x="46" y="174" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• 规整 / 全素数奇数三维尾块 .onnx</text>
+  <text x="46" y="196" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• Pre/Post-Residual ReLU 级序图</text>
+  <text x="46" y="218" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• 跨 CPU 4 类反成环陷阱拓扑</text>
+  <text x="46" y="240" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• 6 类大中小负载与 3 类复杂切片</text>
+  <text x="46" y="262" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• 独立未见动态样本 + 校准集</text>
+  <text x="46" y="284" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#1D4ED8">覆盖 L1 驻留 (arena=0) 与 DDR 溢出</text>
+
+  <!-- Input 2: Negative Fault Injection -->
+  <rect x="34" y="316" width="240" height="196" rx="8" fill="#FEF2F2" stroke="#EF4444" stroke-width="1.4"/>
+  <text x="154" y="338" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#991B1B" text-anchor="middle">手术刀式负面故障注入载荷</text>
+  <text x="46" y="362" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• 源码实时扫描锁定全量错误码分母</text>
+  <text x="46" y="384" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• 基线 23/23 CompilerError 定向破坏</text>
+  <text x="46" y="406" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• 12 类 TileSpec / .npub 容器篡改</text>
+  <text x="46" y="428" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#991B1B">• [ECO-01] 异构共槽与 χ(G)&gt;16</text>
+  <text x="46" y="450" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#991B1B">• [ECO-02] pp_xor 内部翻转反例</text>
+  <text x="46" y="472" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#991B1B">• [ECO-03] act_zp 偏置与围栏越界</text>
+  <text x="46" y="496" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#B91C1C">新增未测错误码自动触发红灯拦截</text>
+
+  <!-- Input 3: Frozen SSOT Contracts -->
+  <rect x="34" y="528" width="240" height="196" rx="8" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.4"/>
+  <text x="154" y="550" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="bold" fill="#854D0E" text-anchor="middle">冻结硬件 SSOT 与公开 IR 契约</text>
+  <text x="46" y="574" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• arch/configs/npu_isa_v1.jsonc</text>
+  <text x="46" y="596" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• arch/configs/npu_sku_params.jsonc</text>
+  <text x="46" y="618" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• sw/compiler/ir/graph_ir.py</text>
+  <text x="46" y="640" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• sw/compiler/ir/schedule_ir.py</text>
+  <text x="46" y="662" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" fill="#1E293B">• sw/compiler/ir/op_contract.py</text>
+  <text x="46" y="684" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" fill="#1E293B">• sw/compiler/ir/{machine_ir,npub_format}.py</text>
+  <text x="46" y="708" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#A16207">QA 唯一允许读取的编译器只读接口</text>
+
+  <!-- ==================== CENTER TOP: DUT (3.2 COMPILER) ==================== -->
+  <rect x="312" y="84" width="604" height="170" rx="10" fill="#F8FAFC" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="312" y="84" width="604" height="30" rx="8" fill="#1D4ED8"/>
+  <text x="614" y="104" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">② 被测对象（DUT）：3.2 离线编译器三段全链路（黑盒受测，零实现代码共享）</text>
+
+  <!-- 3.2a box -->
+  <rect x="326" y="128" width="176" height="110" rx="8" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.4"/>
+  <text x="414" y="148" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E40AF" text-anchor="middle">3.2a 前端与量化</text>
+  <text x="414" y="168" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155" text-anchor="middle">ONNX 解析与 (M,K,N)</text>
+  <text x="414" y="186" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155" text-anchor="middle">无环切分 · 两层融合</text>
+  <text x="414" y="204" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155" text-anchor="middle">PTQ / QAT 量化求解</text>
+  <text x="414" y="224" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#0F766E" text-anchor="middle">输出 GraphIR (act/relu_zp)</text>
+
+  <line x1="502" y1="183" x2="524" y2="183" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <!-- 3.2b box -->
+  <rect x="526" y="128" width="176" height="110" rx="8" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.4"/>
+  <text x="614" y="148" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E40AF" text-anchor="middle">3.2b 调度与 L1 规划</text>
+  <text x="614" y="168" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155" text-anchor="middle">联合 DP · 条带级联</text>
+  <text x="614" y="186" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155" text-anchor="middle">6D 分形权重后置打包</text>
+  <text x="614" y="204" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155" text-anchor="middle">pp_xor 跨 BG · DDR 着色</text>
+  <text x="614" y="224" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#0F766E" text-anchor="middle">输出 ScheduleIR + 权重</text>
+
+  <line x1="702" y1="183" x2="724" y2="183" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <!-- 3.2c box -->
+  <rect x="726" y="128" width="176" height="110" rx="8" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.4"/>
+  <text x="814" y="148" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E40AF" text-anchor="middle">3.2c 链接与打包</text>
+  <text x="814" y="168" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155" text-anchor="middle">16 槽干涉图统一着色</text>
+  <text x="814" y="186" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155" text-anchor="middle">循环感知 CSR LICM</text>
+  <text x="814" y="204" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155" text-anchor="middle">VC[5] 门禁与 8 槽围栏</text>
+  <text x="814" y="224" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#0F766E" text-anchor="middle">输出 .npub + GateReport</text>
+
+  <!-- Vertical Arrows from DUT to QA Pillars (routed cleanly around firewall pill without crossing text) -->
+  <line x1="414" y1="254" x2="414" y2="296" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-green)"/>
+  <line x1="614" y1="254" x2="614" y2="262" stroke="#059669" stroke-width="1.8"/>
+  <line x1="614" y1="286" x2="614" y2="296" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-green)"/>
+  <line x1="814" y1="254" x2="814" y2="296" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-green)"/>
+
+  <!-- Isolation Firewall -->
+  <line x1="312" y1="274" x2="916" y2="274" stroke="#DC2626" stroke-width="2" stroke-dasharray="8,5"/>
+  <rect x="444" y="262" width="340" height="24" rx="12" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.2"/>
+  <text x="614" y="278" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#B91C1C" text-anchor="middle">零同源物理隔离墙（仅交换冻结 IR / .npub / CompilerError）</text>
+
+  <!-- ==================== CENTER BOTTOM: 5 QA PILLARS ==================== -->
+  <rect x="312" y="298" width="604" height="442" rx="10" fill="#F0FDF4" stroke="#059669" stroke-width="1.6"/>
+  <rect x="312" y="298" width="604" height="30" rx="8" fill="#047857"/>
+  <text x="614" y="318" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">③ Seat 4.3 五大独立盲测支柱（verif/compiler_qa/ · 46 项基线 + ECO 增量）</text>
+
+  <!-- Pillar 1 -->
+  <rect x="326" y="340" width="282" height="122" rx="8" fill="#FFFFFF" stroke="#10B981" stroke-width="1.4"/>
+  <text x="467" y="361" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#065F46" text-anchor="middle">支柱 ① 零共享 GraphIR 解释器与精度</text>
+  <text x="338" y="382" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 独立 eval_graph_ir_fp64 融合误差 &lt;1e-12</text>
+  <text x="338" y="400" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 4 类跨 CPU 反成环商图与 Post-Res 守卫</text>
+  <text x="338" y="418" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 残差等价类锁零与 act_zp/relu_zp 解耦</text>
+  <text x="338" y="438" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#047857">红线：Top-1 掉点 &lt;1.0% · Cos &gt;=0.99</text>
+
+  <!-- Pillar 2 -->
+  <rect x="620" y="340" width="282" height="122" rx="8" fill="#FFFFFF" stroke="#EF4444" stroke-width="1.4"/>
+  <text x="761" y="361" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#991B1B" text-anchor="middle">支柱 ② 全量负面错误码与 ECO 门禁</text>
+  <text x="632" y="382" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 动态扫描锁定 23/23 错误码 100% 命中</text>
+  <text x="632" y="400" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• [ECO-01] 异构分槽与 χ(G)&gt;16 回溯释放</text>
+  <text x="632" y="418" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• [ECO-02] (a^b)&gt;=(p&amp;-p) 翻转必拦</text>
+  <text x="632" y="438" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#B91C1C">红线：0 静默放行 · 0 未捕获原始崩溃</text>
+
+  <!-- Pillar 3 -->
+  <rect x="326" y="474" width="282" height="122" rx="8" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.4"/>
+  <text x="467" y="495" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E40AF" text-anchor="middle">支柱 ③ 双路径级联、尾块与复杂切片</text>
+  <text x="338" y="516" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• Path A (arena==0) vs Path B (arena&gt;0)</text>
+  <text x="338" y="534" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 四维全素数奇数尾块 + 64B 0xDE 哨兵</text>
+  <text x="338" y="552" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 切片 A/B/C：条带级联 / QKV / 外部族</text>
+  <text x="338" y="572" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#1D4ED8">覆盖 6 组跨 BG 乒乓与 0 字节越界踩踏</text>
+
+  <!-- Pillar 4 -->
+  <rect x="620" y="474" width="282" height="122" rx="8" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1.4"/>
+  <text x="761" y="495" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">支柱 ④ 三角双射、VC[5] 与确定性</text>
+  <text x="632" y="516" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 19/39 条指令 asm↔disasm↔PV 0-bit 偏差</text>
+  <text x="632" y="534" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 独立复算 VC[5] 偏序与 #SET==#WAIT</text>
+  <text x="632" y="552" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 三连编 SHA-256 恒等与双口径 CRC32</text>
+  <text x="632" y="572" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#6D28D9">核销 mlp2 9,920B: 0x948a92c0 / 0x4e401961</text>
+
+  <!-- Pillar 5 (Full Width Bottom) -->
+  <rect x="326" y="608" width="576" height="118" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.5"/>
+  <text x="614" y="630" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="bold" fill="#92400E" text-anchor="middle">支柱 ⑤ 独立调度最优性（CaModel 13 组枚举）与实机 Verilator RTL 对拍闭环</text>
+  <text x="342" y="654" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#1E293B">• 6 类代表性负载强制枚举 13 组竞争切法送入 1.4 独立 CaModel 评分，彻底打破 3.2b 自证循环</text>
+  <text x="342" y="676" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" fill="#1E293B">• 定量门禁：距枚举最优 &lt;= 5%（实测 0.13%）· DDR 读降 &gt;= 40%（-62.4%）· MFU &gt;= 55%（68.1%）</text>
+  <text x="342" y="698" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#B45309">• 跨 SKU 实机核销：同一 .npub 零重编在 PV + Verilator RTL (K0=8/2) 达成 4 路 0-ULP 与 0 AXI 违例</text>
+
+  <!-- ==================== RIGHT COLUMN: ORTHOGONAL ORACLES & STATUS ==================== -->
+  <rect x="940" y="84" width="360" height="656" rx="10" fill="#F8FAFC" stroke="#7C3AED" stroke-width="1.5"/>
+  <rect x="940" y="84" width="360" height="30" rx="8" fill="#6D28D9"/>
+  <text x="1120" y="104" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">④ 第三方正交裁判锚点与演进状态</text>
+
+  <!-- Oracle 1: 4.1 PV -->
+  <rect x="956" y="128" width="328" height="106" rx="8" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1.3"/>
+  <text x="1120" y="149" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">锚点 A · 4.1 独立 PVModel 与盲写译码</text>
+  <text x="970" y="170" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 独立 pv_decode_u64 打破编译器自编自解盲区</text>
+  <text x="970" y="190" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 在 &gt;4GB 物理基址 0x1_0000_0000 运行 .npub</text>
+  <text x="970" y="210" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 校验 0-ULP 输出与尾后 64B 0xDE 哨兵无污染</text>
+
+  <!-- Oracle 2: 1.4 CA -->
+  <rect x="956" y="248" width="328" height="106" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="1120" y="269" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E40AF" text-anchor="middle">锚点 B · 1.4 独立周期模型 CaModel</text>
+  <text x="970" y="290" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• VERILATOR 全流水 &amp; RTL_CALIBRATED 双标尺</text>
+  <text x="970" y="310" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 客观量化总周期、AXI 读流量、16-Bank L1 冲突</text>
+  <text x="970" y="330" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 提供真实 TacticCostCache 注入驱动选型测试</text>
+
+  <!-- Oracle 3: 4.2 Math -->
+  <rect x="956" y="368" width="328" height="102" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.3"/>
+  <text x="1120" y="389" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#065F46" text-anchor="middle">锚点 C · 4.2 FP64 / Fraction 数学真值</text>
+  <text x="970" y="410" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 完全脱离 ISA 与分形排布，按未填充逻辑维直算</text>
+  <text x="970" y="430" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 向上击穿编译器与 PV 共用错误理解的同源盲区</text>
+  <text x="970" y="450" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 捕获 RNE 1-ULP 漂移与 act_zp 漏填偏置</text>
+
+  <!-- Oracle 4: 4.4 Verilator RTL -->
+  <rect x="956" y="484" width="328" height="102" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.3"/>
+  <text x="1120" y="505" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#92400E" text-anchor="middle">锚点 D · 4.4 Verilator RTL (K0=8/2)</text>
+  <text x="970" y="526" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 真实 C Runtime (libnpu_runtime) 加载 .npub</text>
+  <text x="970" y="546" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 启用 strict_cache=1、axi_check=1 与随机背压</text>
+  <text x="970" y="566" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">• 验证软复位后二次复跑一致与跨 SKU 0-ULP</text>
+
+  <!-- Status Box: Baseline vs Wave 4 -->
+  <rect x="956" y="600" width="328" height="126" rx="8" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.5" stroke-dasharray="5,3"/>
+  <text x="1120" y="622" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#92400E" text-anchor="middle">分阶段实现态对照（严禁混为一谈）</text>
+  <text x="968" y="646" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#065F46">• 当前实现态 (Iter-1 基线)：</text>
+  <text x="978" y="664" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" fill="#334155">5 套件 46 项 TC-CMP-01..46 · 23/23 错误码</text>
+  <text x="968" y="688" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#B45309">• Wave 4 目标态 (SW-ECO-01..03 增量)：</text>
+  <text x="978" y="706" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" fill="#334155">补齐 16 槽着色 / 跨 BG 6 组 / 8 槽围栏增量盲测</text>
+
+  <!-- Connecting Arrows between Columns -->
+  <line x1="288" y1="184" x2="310" y2="184" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="288" y1="410" x2="310" y2="410" stroke="#DC2626" stroke-width="2" marker-end="url(#arr-red)"/>
+  <line x1="288" y1="620" x2="310" y2="620" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <line x1="916" y1="400" x2="938" y2="400" stroke="#7C3AED" stroke-width="2" marker-start="url(#arr-purple)" marker-end="url(#arr-purple)"/>
+  <line x1="916" y1="540" x2="938" y2="540" stroke="#7C3AED" stroke-width="2" marker-start="url(#arr-purple)" marker-end="url(#arr-purple)"/>
+</svg>

@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 740" width="1280" height="740">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #0f172a; }
+      .box-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.8px; fill: #334155; }
+      .mono { font-family: Menlo, Monaco, Consolas, monospace; font-size: 10.2px; fill: #0f172a; }
+      .badge { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #ffffff; }
+    </style>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1280" height="740" fill="#ffffff"/>
+
+  <!-- Header -->
+  <rect x="18" y="12" width="1244" height="56" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="640" y="35" text-anchor="middle" class="title">Seat 4.1 芯片硬件验证（HW DV）平台全景与五套编译网表闭环架构图</text>
+  <text x="640" y="55" text-anchor="middle" class="subtitle">纯 C++17 Verilator 原生热循环 + 内联 8 规则 AXI4 断言 + L1 五网表隔离 UT + L2 四模板随机 ISG + 字节级 SCB 与四维覆盖率计分卡</text>
+
+  <!-- ==================== TOP BAR: FROZEN CONTRACTS & 4.0a PV LINK ==================== -->
+  <rect x="18" y="80" width="844" height="82" rx="8" fill="#fefce8" stroke="#ca8a04" stroke-width="1.4"/>
+  <text x="32" y="100" class="box-title">上游只读冻结真源（严守零 RTL 共享盲测隔离）</text>
+  <rect x="32" y="110" width="256" height="40" rx="5" fill="#ffffff" stroke="#eab308" stroke-width="1.1"/>
+  <text x="160" y="127" text-anchor="middle" class="mono">npu_isa_v1 / sku_params.jsonc</text>
+  <text x="160" y="143" text-anchor="middle" class="box-sub">39 ISA / 64 CSR / 7 IRQ / K0=8,4,2</text>
+  <rect x="302" y="110" width="268" height="40" rx="5" fill="#ffffff" stroke="#eab308" stroke-width="1.1"/>
+  <text x="436" y="127" text-anchor="middle" class="mono">p1_mas_pinlist &amp; 2.1a/b/c/2.2</text>
+  <text x="436" y="143" text-anchor="middle" class="box-sub">双终态排空 / 3 级 mac_pe / 17b OOB</text>
+  <rect x="584" y="110" width="264" height="40" rx="5" fill="#ffffff" stroke="#eab308" stroke-width="1.1"/>
+  <text x="716" y="127" text-anchor="middle" class="mono">sw/runtime/hal/npu_sim_bridge.h</text>
+  <text x="716" y="143" text-anchor="middle" class="box-sub">唯一冻结 10 函数 C ABI（供 3.3 共用）</text>
+
+  <rect x="880" y="80" width="382" height="82" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <text x="1071" y="102" text-anchor="middle" class="box-title">4.0a 独立黄金真值模型（PV Model 独立成册）</text>
+  <text x="1071" y="122" text-anchor="middle" class="mono">verif/pv_model/p1_pv_model_lld.md</text>
+  <text x="1071" y="142" text-anchor="middle" class="box-sub">产出 epoch_write_log / 预期 IRQ / fault_pc 黄金账本</text>
+
+  <!-- ==================== MIDDLE LEFT: STIMULUS LAYER ==================== -->
+  <rect x="18" y="180" width="318" height="390" rx="10" fill="#f8fafc" stroke="#2563eb" stroke-width="1.5"/>
+  <rect x="32" y="192" width="136" height="22" rx="5" fill="#2563eb"/>
+  <text x="100" y="207" text-anchor="middle" class="badge">① 分层测试激励源</text>
+
+  <!-- L1 UT Stimulus -->
+  <rect x="32" y="226" width="290" height="156" rx="7" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="177" y="246" text-anchor="middle" class="box-title">L1 隔离边界 UT（41 项定向用例）</text>
+  <text x="44" y="266" class="mono">verif/ut/ut_l1_suite.cpp</text>
+  <text x="44" y="284" class="box-sub">• 7 核心模块：CSU / FE / L1X / TMA /</text>
+  <text x="44" y="300" class="box-sub">  MXU(3级mac_pe) / PPU / VEC 边界</text>
+  <text x="44" y="318" class="box-sub">• npu_kv260_top 顶层壳 48b/4KB 冒烟</text>
+  <text x="44" y="336" class="box-sub">• 8 组初态 X-Prop + 双向互质 CDC</text>
+  <text x="44" y="354" class="box-sub">• OPT-I2-04/01/03 目标态演进钩子</text>
+  <text x="44" y="372" class="mono">verif/ut/run_l1_ut.py (8 unittest)</text>
+
+  <!-- L2 ISG Stimulus -->
+  <rect x="32" y="396" width="290" height="160" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.3"/>
+  <text x="177" y="416" text-anchor="middle" class="box-title">L2 四模板正交随机 ISG + 故障包</text>
+  <text x="44" y="436" class="mono">verif/core_isg/npu_isg.py</text>
+  <text x="44" y="454" class="box-sub">• 虚拟状态账本（BG / pp_xor / EVT）</text>
+  <text x="44" y="472" class="box-sub">• 模板 A(GEMM/PPU) · B(真并发乒乓)</text>
+  <text x="44" y="490" class="box-sub">• 模板 C(2-4级Loop) · D(VEC/COPY)</text>
+  <text x="44" y="508" class="box-sub">• 6/6 硬件异常 + P3 陷阱 + 同句柄恢复</text>
+  <text x="44" y="526" class="box-sub">• 60+ 种子（Nightly 可扩至万级）</text>
+  <text x="44" y="544" class="mono">test_l2_core_isg.py (3 unittest)</text>
+
+  <!-- ==================== MIDDLE CENTER: C++17 VERILATOR BRIDGE ==================== -->
+  <rect x="358" y="180" width="446" height="390" rx="10" fill="#ffffff" stroke="#0f766e" stroke-width="1.8"/>
+  <rect x="372" y="192" width="194" height="22" rx="5" fill="#0f766e"/>
+  <text x="469" y="207" text-anchor="middle" class="badge">② C++17 Verilator 仿真桥接</text>
+  <text x="576" y="208" class="mono">npu_sim_bridge.cpp</text>
+
+  <rect x="372" y="226" width="418" height="74" rx="7" fill="#f0fdf4" stroke="#0f766e" stroke-width="1.3"/>
+  <text x="581" y="246" text-anchor="middle" class="box-title">四相单拍 Pre-Posedge 步进 + 离散事件双时钟引擎</text>
+  <text x="581" y="266" text-anchor="middle" class="box-sub">• 严格在 clk=0→1 前 Pre-Posedge 窗口锁存握手，根绝漏采单拍 READY</text>
+  <text x="581" y="284" text-anchor="middle" class="box-sub">• core_freq≠axi_freq 时按 min(next_core, next_axi) 精确扫互质相位</text>
+
+  <rect x="372" y="312" width="418" height="84" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-width="1.3"/>
+  <text x="581" y="332" text-anchor="middle" class="box-title">16-Outstanding 五通道随机反压从机与故障注入器</text>
+  <text x="581" y="352" text-anchor="middle" class="box-sub">• PRNG 随机拉低 AR/AW/W READY 与 R/B VALID（0..8 拍）</text>
+  <text x="581" y="370" text-anchor="middle" class="box-sub">• 单址或区间注入 RRESP/BRESP=SLVERR(2) / DECERR(3)</text>
+  <text x="581" y="386" text-anchor="middle" class="box-sub">• WSTRB 拆分为连续 WrSpan，仅在 BVALID&amp;&amp;BREADY 触发 bresp_hook</text>
+
+  <rect x="372" y="408" width="418" height="76" rx="7" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4"/>
+  <text x="581" y="428" text-anchor="middle" class="box-title">内联 8 规则 Axi4ProtocolChecker（每拍零开销硬拦截）</text>
+  <text x="581" y="448" text-anchor="middle" class="mono">P1 4KB · P2 VALID稳 · P3 WLAST · P4 Resp</text>
+  <text x="581" y="468" text-anchor="middle" class="mono">P5 Size · P6 Addr48 · P7 Halt排空 · P8 Fault排空</text>
+
+  <rect x="372" y="496" width="418" height="60" rx="7" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2"/>
+  <text x="581" y="516" text-anchor="middle" class="box-title">同源复用：直供 3.3 Host Runtime SimBackend 链接</text>
+  <text x="581" y="536" text-anchor="middle" class="box-sub">零 VPI 协程税（200k–1M cyc/s）· 统一 FST 波形导出与 .dat 覆盖率采集</text>
+
+  <!-- ==================== MIDDLE RIGHT: 5-NETLIST + XSIM MATRIX ==================== -->
+  <rect x="826" y="180" width="436" height="390" rx="10" fill="#f8fafc" stroke="#d97706" stroke-width="1.5"/>
+  <rect x="840" y="192" width="214" height="22" rx="5" fill="#d97706"/>
+  <text x="947" y="207" text-anchor="middle" class="badge">③ 五套编译网表 + 顶层壳矩阵</text>
+
+  <rect x="840" y="226" width="198" height="64" rx="6" fill="#ffffff" stroke="#d97706" stroke-width="1.2"/>
+  <text x="939" y="246" text-anchor="middle" class="box-title">网表 1: GEN1_4T (K0=8)</text>
+  <text x="939" y="264" text-anchor="middle" class="mono">256-bit AXI · 2048 MAC</text>
+  <text x="939" y="280" text-anchor="middle" class="box-sub">主对拍 / L1 34 项 / 60 种子</text>
+
+  <rect x="1050" y="226" width="198" height="64" rx="6" fill="#ffffff" stroke="#d97706" stroke-width="1.2"/>
+  <text x="1149" y="246" text-anchor="middle" class="box-title">网表 2: KV260_K4 (K0=4)</text>
+  <text x="1149" y="264" text-anchor="middle" class="mono">128-bit AXI · 1024 MAC</text>
+  <text x="1149" y="280" text-anchor="middle" class="box-sub">2 拍折叠归约 + 8 初态 X-Prop</text>
+
+  <rect x="840" y="302" width="198" height="64" rx="6" fill="#ffffff" stroke="#d97706" stroke-width="1.2"/>
+  <text x="939" y="322" text-anchor="middle" class="box-title">网表 3: KV260_K2 (K0=2)</text>
+  <text x="939" y="340" text-anchor="middle" class="mono">128-bit AXI · 512 MAC</text>
+  <text x="939" y="356" text-anchor="middle" class="box-sub">4 拍折叠 + 20 种子 0-ULP 交叉</text>
+
+  <rect x="1050" y="302" width="198" height="64" rx="6" fill="#ffffff" stroke="#dc2626" stroke-width="1.2"/>
+  <text x="1149" y="322" text-anchor="middle" class="box-title">网表 4: WDT=512 短看门狗</text>
+  <text x="1149" y="340" text-anchor="middle" class="mono">-GWDT_TIMEOUT_CYC=512</text>
+  <text x="1149" y="356" text-anchor="middle" class="box-sub">毫秒实测真硬件死锁切断恢复</text>
+
+  <rect x="840" y="378" width="408" height="64" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.3"/>
+  <text x="1044" y="398" text-anchor="middle" class="box-title">网表 5: ASYNC_AXI_CDC=1 互质双时钟（100:173 / 173:100）</text>
+  <text x="1044" y="416" text-anchor="middle" class="box-sub">10 通道 async_fifo_gray + irq_sync_q · 512 MMIO + 4KB DMA + SLVERR</text>
+  <text x="1044" y="432" text-anchor="middle" class="box-sub">实测 async_fifo_gray Line 100% / Branch 100%，零丢拍零违例</text>
+
+  <rect x="840" y="454" width="408" height="102" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.3"/>
+  <text x="1044" y="474" text-anchor="middle" class="box-title">顶层封装壳与四态抽查闭环</text>
+  <text x="854" y="494" class="box-sub">• npu_kv260_top 独立编译冒烟（ap_rst_n 极性 / 48b bit[47] / 跨 4KB）</text>
+  <text x="854" y="514" class="box-sub">• 全网表强制 --x-initial unique（8 组初态压测无复位 3 级 mac_pe）</text>
+  <text x="854" y="534" class="box-sub">• verif/ut/xsim/ 真四态 SV 台架（Vivado xsim 上板前 BRAM/DSP 抽查）</text>
+
+  <!-- ==================== BOTTOM BAR: SCOREBOARD & COVERAGE CLOSURE ==================== -->
+  <rect x="18" y="588" width="1244" height="136" rx="10" fill="#f8fafc" stroke="#1e40af" stroke-width="1.6"/>
+  <rect x="32" y="598" width="194" height="22" rx="5" fill="#1e40af"/>
+  <text x="129" y="613" text-anchor="middle" class="badge">④ 字节级销账与四维覆盖率闭环</text>
+
+  <rect x="32" y="630" width="388" height="80" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-width="1.3"/>
+  <text x="226" y="650" text-anchor="middle" class="box-title">EpochScoreboard 字节级自动销账</text>
+  <text x="226" y="670" text-anchor="middle" class="box-sub">PV epoch_write_log ↔ RTL B 通道 WSTRB 流</text>
+  <text x="226" y="688" text-anchor="middle" class="box-sub">含外延 64 B (0xA5) 尾哨兵 · 失配自动触发 .fst 波形</text>
+
+  <rect x="442" y="630" width="398" height="80" rx="7" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.3"/>
+  <text x="641" y="650" text-anchor="middle" class="box-title">Verilator 四维结构覆盖率计分卡（run_coverage.py）</text>
+  <text x="641" y="670" text-anchor="middle" class="box-sub">Iter-1 实测：Line 92.87% · Branch 91.19% · Toggle 69.31%</text>
+  <text x="641" y="688" text-anchor="middle" class="box-sub">G3-RTL 红线：Line ≥95% · Branch ≥90% · Toggle ≥90% · FSM 100%</text>
+
+  <rect x="862" y="630" width="386" height="80" rx="7" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
+  <text x="1055" y="650" text-anchor="middle" class="box-title">活性 ISA 与 6/6 故障双端签核门禁</text>
+  <text x="1055" y="670" text-anchor="middle" class="box-sub">19/19 活性 ISA RTL 动态命中（0 漏测）· 0 AXI 违例</text>
+  <text x="1055" y="688" text-anchor="middle" class="box-sub">6/6 硬件异常 + P3 陷阱同句柄软复位后 0-ULP 恢复推理</text>
+
+  <!-- Connecting Arrows -->
+  <line x1="177" y1="162" x2="177" y2="178" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <line x1="581" y1="162" x2="581" y2="178" stroke="#475569" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <line x1="336" y1="310" x2="356" y2="310" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="336" y1="470" x2="356" y2="470" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr-purple)"/>
+  <line x1="804" y1="375" x2="824" y2="375" stroke="#0f766e" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <line x1="581" y1="570" x2="581" y2="586" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="1044" y1="570" x2="1044" y2="586" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <path d="M 1071 162 L 1071 172 L 1270 172 L 1270 670 L 1250 670" fill="none" stroke="#059669" stroke-width="1.6" stroke-dasharray="5,3" marker-end="url(#arr-teal)"/>
+</svg>

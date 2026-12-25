@@ -1,0 +1,226 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 740" width="1280" height="740">
+  <defs>
+    <style>
+      .bg { fill: #FFFFFF; }
+      .title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 13.5px; font-weight: 700; }
+      .card-title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #0F172A; }
+      .body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 11px; fill: #1E293B; }
+      .small { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10px; fill: #334155; }
+      .mono { font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 600; fill: #0F172A; }
+      .badge { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #FFFFFF; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6D28D9"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1280" height="740"/>
+
+  <!-- Header -->
+  <text class="title" x="640" y="30" text-anchor="middle">1.4 CA Model 离散事件性能引擎与 PV / RTL PMU / Roofline / TacticCostCache 全栈闭环</text>
+  <text class="subtitle" x="640" y="50" text-anchor="middle">物理隔离零张量仿真 · Layer-1 SSOT 与 Layer-2 时序画像解耦 · 反过拟合校准闭环反哺编译器与微核自动寻优</text>
+
+  <!-- LEFT COLUMN: Upstream SSOT & Isolation -->
+  <rect x="20" y="68" width="290" height="588" rx="10" fill="#F8FAFC" stroke="#64748B" stroke-width="1.5"/>
+  <text class="sec-title" x="36" y="92" fill="#334155">上游冻结真源与正交隔离边界</text>
+
+  <!-- Card L1: SSOT -->
+  <rect x="34" y="106" width="262" height="106" rx="7" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <rect x="34" y="106" width="262" height="24" rx="7" fill="#334155"/>
+  <text class="badge" x="165" y="122" text-anchor="middle">机器配置真源 (SSOT .jsonc)</text>
+  <text class="mono" x="46" y="148">npu_isa_v1.jsonc (39 条 ISA)</text>
+  <text class="mono" x="46" y="166">npu_sku_params.jsonc (4 SKU)</text>
+  <text class="small" x="46" y="185">自动派生 SHA-256 校验，零魔数手抄</text>
+  <text class="small" x="46" y="201">GEN1_4T / GEN2_20T / KV260_K2 / K4</text>
+
+  <!-- Card L2: Binary input -->
+  <rect x="34" y="226" width="262" height="104" rx="7" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.2"/>
+  <rect x="34" y="226" width="262" height="24" rx="7" fill="#0369A1"/>
+  <text class="badge" x="165" y="242" text-anchor="middle">待评估二进制与负载元信息</text>
+  <text class="mono" x="46" y="268">.npub 镜像 / 64b 裸指令流</text>
+  <text class="small" x="46" y="286">双 IEEE CRC32 校验 (npub_format.py)</text>
+  <text class="small" x="46" y="303">WorkloadMeta: effective_macs、</text>
+  <text class="small" x="46" y="319">ext_base_addrs[8] 与 initial_sregs</text>
+
+  <!-- Card L3: Shared Primitives -->
+  <rect x="34" y="344" width="262" height="104" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.3"/>
+  <rect x="34" y="344" width="262" height="24" rx="7" fill="#0F766E"/>
+  <text class="badge" x="165" y="360" text-anchor="middle">共享原语延迟库 (单源同步)</text>
+  <text class="mono" x="46" y="386">sw/common/hw_cost_primitives.py</text>
+  <text class="small" x="46" y="404">MXU_PIPE_DRAIN_CYC = 3 (D_pipe)</text>
+  <text class="small" x="46" y="421">PPU_PIPE_DRAIN_CYC = 3 · AXI +16</text>
+  <text class="small" x="46" y="437">消除 3.1 / 3.2b / 1.4 三轨公式漂移</text>
+
+  <!-- Card L4: Strict PV Isolation -->
+  <rect x="34" y="464" width="262" height="176" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.6" stroke-dasharray="6,3"/>
+  <rect x="46" y="476" width="238" height="24" rx="5" fill="#DC2626"/>
+  <text class="badge" x="165" y="492" text-anchor="middle">物理正交红线：与 4.1 PV Model 零耦合</text>
+  <text class="card-title" x="46" y="520" fill="#991B1B">严禁 import verif/pv_model/</text>
+  <text class="body" x="46" y="540">• 不分配张量数值缓冲，0 次 MAC 运算</text>
+  <text class="body" x="46" y="559">• 独立维护轻量控制态与 64b 译码器</text>
+  <text class="body" x="46" y="578">• 彻底阻断功能与性能模型的同源共错</text>
+  <text class="body" x="46" y="597">• 单次 MLP 仿真仅耗时 &lt; 3 ms</text>
+  <text class="small" x="46" y="622" fill="#B91C1C">由单测 TC-CA-DECOUPLE AST 静态强锁</text>
+
+  <!-- CENTER COLUMN: CA Model Core Engine -->
+  <rect x="344" y="68" width="592" height="588" rx="10" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.6"/>
+  <text class="sec-title" x="362" y="92" fill="#1E3A8A">1.4 CA Model 纯 Python 标准库离散事件内核 (verif/ca_model/ · 零第三方依赖)</text>
+
+  <!-- Layer-1 & Layer-2 Config Strip -->
+  <rect x="360" y="106" width="272" height="72" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.3"/>
+  <rect x="360" y="106" width="272" height="22" rx="7" fill="#1D4ED8"/>
+  <text class="badge" x="496" y="121" text-anchor="middle">Layer-1: SkuHardwareConfig (SSOT)</text>
+  <text class="small" x="372" y="144">phys_k0 ∈ {8,4,2} · F_K=8/phys_k0 · l1_kb</text>
+  <text class="small" x="372" y="160">axi_data_bits · axi_outstanding · freq_mhz</text>
+  <text class="small" x="372" y="174" fill="#1D4ED8">sku_config.py 纯派生，核心引擎 0 特判</text>
+
+  <rect x="648" y="106" width="272" height="72" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.3"/>
+  <rect x="648" y="106" width="272" height="22" rx="7" fill="#2563EB"/>
+  <text class="badge" x="784" y="121" text-anchor="middle">Layer-2: MicroarchTimingProfile</text>
+  <text class="small" x="660" y="144">4 套确定性预设：verilator / rtl_cal /</text>
+  <text class="small" x="660" y="160">asic (LPDDR5 100c/32GB/s) / kv260</text>
+  <text class="small" x="660" y="174" fill="#1D4ED8">隔离全流水目标态与 Iter-1 串行 FSM</text>
+
+  <!-- Decoder -->
+  <rect x="360" y="194" width="560" height="60" rx="7" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.3"/>
+  <text class="card-title" x="374" y="213">decoder.py：零魔数 64-bit 译码与硬件异常拦截</text>
+  <text class="small" x="374" y="231">反向索引 npu_isa_v1；单拍查 rsvd(0)==0、禁写 G0/S0..S3 及特性门控</text>
+  <text class="small" x="374" y="247" fill="#B91C1C">异常 1:1 映射 CSU_IRQ_BITS (IllegalInsn / L1Oob / LoopStack / EventOvf)</text>
+
+  <!-- Engine Core -->
+  <rect x="360" y="268" width="560" height="108" rx="8" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="1.5"/>
+  <rect x="360" y="268" width="560" height="24" rx="8" fill="#1E40AF"/>
+  <text class="badge" x="640" y="284" text-anchor="middle">engine.py：单发射控制前端 + 5 管道离散事件跳跃积分引擎 O(N_dyn_insn)</text>
+  <text class="small" x="374" y="308">• 轻量控制镜像：PC · 4 级 HW Loop · @AGU0..7 (SW-ECO-02 跨 BG) · Shadow CSR 快照</text>
+  <text class="small" x="374" y="326">• 5×8 命令 FIFO (满则前端停顿) + 16×4b 记分牌 (SW-ECO-01 队头保序退休)</text>
+  <text class="small" x="374" y="344">• 离散时间轴：Step A 不动点 → B 排空 → C/D 速率 ρ 与 t_next → E 一步积分</text>
+  <text class="small" x="374" y="362" fill="#1E3A8A">pipe_busy[0..4] 对齐 RTL CSU_PERF_PIPE_BUSY（不含队头 WAIT_EVENT 空等拍）</text>
+
+  <!-- Three Coupled Physical Sub-models -->
+  <rect x="360" y="392" width="178" height="122" rx="7" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.3"/>
+  <rect x="360" y="392" width="178" height="22" rx="7" fill="#0284C7"/>
+  <text class="badge" x="449" y="407" text-anchor="middle">l1_model.py (16-Bank)</text>
+  <text class="small" x="370" y="430">• 4-BG×4-Bank 地址译码</text>
+  <text class="small" x="370" y="446">• O(1) 2D 访问直方图</text>
+  <text class="small" x="370" y="462">• Per-Bank RR 速率 ρ_p</text>
+  <text class="small" x="370" y="478">• 跨 BG 0% vs 撞车 50%</text>
+  <text class="small" x="370" y="494">• 仅等 BRESP 退争用集</text>
+  <text class="small" x="370" y="508" fill="#0369A1">越界零拍报 L1_OOB</text>
+
+  <rect x="551" y="392" width="178" height="122" rx="7" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.3"/>
+  <rect x="551" y="392" width="178" height="22" rx="7" fill="#0284C7"/>
+  <text class="badge" x="640" y="407" text-anchor="middle">axi_model.py (AXI4)</text>
+  <text class="small" x="561" y="430">• 4KB 页边界硬拆包</text>
+  <text class="small" x="561" y="446">• 扣 f_off 防 17-beat</text>
+  <text class="small" x="561" y="462">• Outst=16/8 最小堆</text>
+  <text class="small" x="561" y="478">• 双口 32GB/s 令牌桶</text>
+  <text class="small" x="561" y="494">• KV260 1.6/6.4 GB/s</text>
+  <text class="small" x="561" y="508" fill="#0369A1">BRESP 排空栅栏同步</text>
+
+  <rect x="742" y="392" width="178" height="122" rx="7" fill="#FFFFFF" stroke="#0284C7" stroke-width="1.3"/>
+  <rect x="742" y="392" width="178" height="22" rx="7" fill="#0284C7"/>
+  <text class="badge" x="831" y="407" text-anchor="middle">三引擎闭式周期方程</text>
+  <text class="small" x="752" y="430">• MXU: D_pipe=3, F_K 折叠</text>
+  <text class="small" x="752" y="446">• ACC 单口 16 / 35 拍下限</text>
+  <text class="small" x="752" y="462">• OPT-I2-04 8 块斜向宏</text>
+  <text class="small" x="752" y="478">• PPU 3 级真流水 1c/半行</text>
+  <text class="small" x="752" y="494">• VEC 16-Lane / 8-Lane SFU</text>
+  <text class="small" x="752" y="508" fill="#0369A1">同源 hw_cost_primitives</text>
+
+  <!-- Roofline & Calibration Bar -->
+  <rect x="360" y="532" width="272" height="108" rx="7" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.4"/>
+  <rect x="360" y="532" width="272" height="22" rx="7" fill="#6D28D9"/>
+  <text class="badge" x="496" y="547" text-anchor="middle">roofline.py：理论屋顶物理标尺</text>
+  <text class="small" x="372" y="570">• 4T: 32 GB/s · 拐点 128 Ops/B</text>
+  <text class="small" x="372" y="586">• 20T: 100 GB/s · 拐点 204.8 Ops/B</text>
+  <text class="small" x="372" y="602">• KV260: K2 1.6 / K4 6.4 GB/s (64 Ops/B)</text>
+  <text class="small" x="372" y="618">• 输出 T_roofline 与 % of Roofline</text>
+  <text class="small" x="372" y="633" fill="#6D28D9">原生支持 W4A8 (0.5B) 与 FP16 (D_type=2)</text>
+
+  <rect x="648" y="532" width="272" height="108" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
+  <rect x="648" y="532" width="272" height="22" rx="7" fill="#B45309"/>
+  <text class="badge" x="784" y="547" text-anchor="middle">calibration.py：双配置与误差门禁</text>
+  <text class="small" x="660" y="570">• compare_dual_config: K8 vs K2</text>
+  <text class="small" x="660" y="586">• 自动验 8 项二进制守恒与单调缩放</text>
+  <text class="small" x="660" y="602">• calibrate_against_rtl: 总误差 &lt;15%</text>
+  <text class="small" x="660" y="618">• Iter-2A 收紧：单点 ≤10% / 热点 ≤5%</text>
+  <text class="small" x="660" y="633" fill="#B45309">输出 5 管道归一化误差与根因诊断</text>
+
+  <!-- RIGHT COLUMN: Closed-Loop Consumers -->
+  <rect x="970" y="68" width="290" height="588" rx="10" fill="#F0FDF4" stroke="#15803D" stroke-width="1.5"/>
+  <text class="sec-title" x="986" y="92" fill="#166534">下游交付与全栈 PPA 闭环反哺</text>
+
+  <!-- Card R1: External CLI User -->
+  <rect x="984" y="106" width="262" height="148" rx="7" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.3"/>
+  <rect x="984" y="106" width="262" height="24" rx="7" fill="#15803D"/>
+  <text class="badge" x="1115" y="122" text-anchor="middle">1. 无板评估用户 (ca_model.cli)</text>
+  <text class="mono" x="996" y="148">CaSimResult + Perfetto trace.json</text>
+  <text class="small" x="996" y="167">• 毫秒级输出 total_cycles / wall_time_us</text>
+  <text class="small" x="996" y="184">• 5 管道忙碌分布与 L1 冲突率直方图</text>
+  <text class="small" x="996" y="201">• mfu_hw_peak vs mfu_effective 尾块诊断</text>
+  <text class="small" x="996" y="218">• 七大 BottleneckClass 指导模型对齐调优</text>
+  <text class="small" x="996" y="238" fill="#15803D">零内部黑话独立手册（见第二章）</text>
+
+  <!-- Card R2: RTL / FPGA PMU Calibration -->
+  <rect x="984" y="272" width="262" height="164" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-width="1.3"/>
+  <rect x="984" y="272" width="262" height="24" rx="7" fill="#B45309"/>
+  <text class="badge" x="1115" y="288" text-anchor="middle">2. RTL / FPGA PMU 对拍标定</text>
+  <text class="mono" x="996" y="314">CSU_PERF_CYCLE / PIPE_BUSY[0..4]</text>
+  <text class="small" x="996" y="333">• 接入 4.1 Verilator / 4.4 KV260 快照</text>
+  <text class="small" x="996" y="350">• Iter-1 24/24 点盲测全部 PASS：</text>
+  <text class="small" x="996" y="367">  MAE = 3.08% · Max = 9.08% (&lt;15%)</text>
+  <text class="small" x="996" y="384">• 严禁魔数过拟合：先孤立微基准锁参数，</text>
+  <text class="small" x="996" y="401">  再冻结零改参盲测真实编译 .npub 整网</text>
+  <text class="small" x="996" y="421" fill="#B45309">RTL 流水变更必同步重标定（L1 耦合）</text>
+
+  <!-- Card R3: Feedback to Compiler & HW PPA -->
+  <rect x="984" y="454" width="262" height="186" rx="7" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.3"/>
+  <rect x="984" y="454" width="262" height="24" rx="7" fill="#6D28D9"/>
+  <text class="badge" x="1115" y="470" text-anchor="middle">3. 反哺寻优与 PPA 守门闭环</text>
+  <text class="mono" x="996" y="496">scripts/eval_kernel.py → Cache</text>
+  <text class="small" x="996" y="515">• 回填 TacticCostCache（ca_cache 优先</text>
+  <text class="small" x="996" y="532">  覆盖 3.2b 解析估算，驱动 3.1 自动寻优）</text>
+  <text class="small" x="996" y="551">• 对比 rtl_cal vs verilator 照出 2.91×–</text>
+  <text class="small" x="996" y="568">  3.85× 提速矿脉，派发 OPT-I2-01..06</text>
+  <text class="small" x="996" y="587">• 联动 2.2 五维 PPA：2,535 kGE 预算、</text>
+  <text class="small" x="996" y="604">  38/39 宏 (301 KB) 与全片 ltp ≤ 120</text>
+  <text class="small" x="996" y="625" fill="#6D28D9">算力 / 带宽 / 面积 / 深度全栈量化守门</text>
+
+  <!-- Connecting Arrows -->
+  <line x1="296" y1="158" x2="356" y2="142" stroke="#1D4ED8" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <line x1="296" y1="278" x2="356" y2="224" stroke="#1D4ED8" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <line x1="296" y1="396" x2="356" y2="396" stroke="#0F766E" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+
+  <line x1="496" y1="178" x2="496" y2="192" stroke="#1D4ED8" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+  <line x1="784" y1="178" x2="784" y2="192" stroke="#1D4ED8" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+  <line x1="640" y1="252" x2="640" y2="266" stroke="#1D4ED8" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+
+  <line x1="449" y1="374" x2="449" y2="390" stroke="#1D4ED8" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+  <line x1="640" y1="374" x2="640" y2="390" stroke="#1D4ED8" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+  <line x1="831" y1="374" x2="831" y2="390" stroke="#1D4ED8" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+
+  <line x1="496" y1="514" x2="496" y2="530" stroke="#6D28D9" stroke-width="1.5" marker-end="url(#arr-purple)"/>
+  <line x1="784" y1="514" x2="784" y2="530" stroke="#B45309" stroke-width="1.5" marker-end="url(#arr-amber)"/>
+
+  <!-- Output Arrows -->
+  <line x1="920" y1="312" x2="980" y2="180" stroke="#0F766E" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+  <line x1="920" y1="572" x2="980" y2="356" stroke="#B45309" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+  <line x1="984" y1="376" x2="924" y2="592" stroke="#B45309" stroke-width="1.6" stroke-dasharray="5,3" marker-end="url(#arr-amber)"/>
+  <line x1="920" y1="608" x2="980" y2="544" stroke="#6D28D9" stroke-width="1.8" marker-end="url(#arr-purple)"/>
+
+  <!-- Footer Banner -->
+  <rect x="20" y="672" width="1240" height="48" rx="8" fill="#0F172A"/>
+  <text class="badge" x="640" y="693" text-anchor="middle">全栈同源承诺：唯一真源 npu_sku_params.jsonc + sw/common/hw_cost_primitives.py 驱动 CA Model / Roofline / 3.2b CostModel</text>
+  <text class="small" x="640" y="710" text-anchor="middle" fill="#CBD5E1">当前态 (Iter-1 24/24 PASS, 3.08% MAE) 与目标态 (Phase 2A-1 全流水 + Iter-2A/2B 混合精度 + Gen-2 集群) 在 Layer-2 预设中显式隔离</text>
+</svg>

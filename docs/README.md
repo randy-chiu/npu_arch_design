@@ -42,7 +42,7 @@
 | **3. 软件设计** | └ [3.2b 调度与 L1 规划详设](../sw/compiler/docs/3.2b_scheduler_l1_lld.md) | `3.2b` | 承接 `3.2` L1 与分形布局契约 | 6 维全局优化、Joint DP、Multi-Tile 条带级联、多消费者共享 L1 与 6 要素 Tiling SVG |
 | **3. 软件设计** | └ [3.2c 代码生成与打包详设](../sw/compiler/docs/3.2c_codegen_npub_lld.md) | `3.2c` | **含 `npuc inspect/disasm` 指南** | 类比 `ld` 静态链接器、`SyncAnchor` 缝合、形式化 0 死锁证明与唯一权威 `.npub` 容器 Schema |
 | **3. 软件设计** | **[3.3 板端 C Runtime SDK 与 HAL 详设](../sw/runtime/docs/p1_runtime_hal_lld.md)** | `3.3` | **含板端 C SDK 与 `npu_mlp_smoke` 手册** | 唯一权威 8 原语 `NpuHal` / `.npub` C 加载器、三轴语义版本与 KV260 6 项真板自检 |
-| **4. 测试设计** | **[4.0a 功能黄金模型详设 (PV Model)](../verif/docs/4.1_hw_dv_lld.md#2-bit-exact-pv-model-与帧协议)** | `4.1` | `pv_worker.py` IPC 帧协议契约 | 独立 5 管道异步按值快照 ISA 位精确模拟器、`MXU/PPU` 数学契约与 `TC-PV-01..08`（`WAVE-2B` 物理拆分为 `verif/pv_model/p1_pv_model_lld.md`） |
+| **4. 测试设计** | **[4.0a 功能黄金模型详设 (PV Model)](../verif/pv_model/p1_pv_model_lld.md)** | `4.1` | `pv_worker.py` IPC 帧协议契约 | 独立 5 管道异步按值快照 ISA 位精确模拟器、`MXU/PPU` 数学契约、`6/6` 异常双终态与 `TC-PV-01..08`（独立成册，与 `1.4 CA Model` 严格对称） |
 | **4. 测试设计** | **[4.1 芯片硬件验证详设 (HW DV)](../verif/docs/4.1_hw_dv_lld.md)** | `4.1` | DV 回归与覆盖率运行手册 | 纯 C++17 Verilator L1 UT / L2 四模板 ISG + 内联 `Axi4ProtocolChecker` + Verilator 三维覆盖率 |
 | **4. 测试设计** | **[4.2 算子独立测试详设 (Kernel QA)](../verif/docs/4.2_kernel_qa_lld.md)** | `4.2` | 算子压测与新微核准入 SOP | `FP64 + Fraction` 双轨真值、56 组 RTL 0-ULP 与 Contract v2 盲测 |
 | **4. 测试设计** | **[4.3 编译器独立测试详设 (Compiler QA)](../verif/docs/4.3_compiler_qa_lld.md)** | `4.3` | 编译器回归、最优性与错误码门禁手册 | `23/23` 负面注入、6 类调度最优性与 3 类复杂计算图切片压测 |

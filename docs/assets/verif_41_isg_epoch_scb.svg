@@ -1,0 +1,217 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" width="1280" height="760">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #0f172a; }
+      .box-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.6px; fill: #334155; }
+      .mono { font-family: Menlo, Monaco, Consolas, monospace; font-size: 10.1px; fill: #0f172a; }
+      .badge { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #ffffff; }
+      .bar-lbl { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #ffffff; }
+      .bar-dark { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #0f172a; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1280" height="760" fill="#ffffff"/>
+
+  <!-- Header -->
+  <rect x="18" y="12" width="1244" height="56" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="640" y="35" text-anchor="middle" class="title">L2 四模板正交随机 ISG（Template B 并发抢跑）与 EpochScoreboard 字节级销账时间轴</text>
+  <text x="640" y="55" text-anchor="middle" class="subtitle">确定性状态账本 100% 命中 19/19 活性 ISA → 5 管道非阻塞物理周期重叠 → AXI B 通道 WSTRB 字节销账 + 64B 哨兵 + 6 初态 X-init 全等</text>
+
+  <!-- ==================== TOP LEFT: 4 ORTHOGONAL TEMPLATES ==================== -->
+  <rect x="18" y="82" width="430" height="354" rx="10" fill="#f8fafc" stroke="#7c3aed" stroke-width="1.5"/>
+  <rect x="32" y="94" width="166" height="22" rx="5" fill="#7c3aed"/>
+  <text x="115" y="109" text-anchor="middle" class="badge">① 确定性账本四正交模板</text>
+  <text x="208" y="110" class="mono">npu_isg.py (&lt;0.5 ms/seed)</text>
+
+  <rect x="32" y="128" width="402" height="58" rx="6" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="44" y="147" class="box-title">Template A · gemm_ppu（算术与尾块组合）</text>
+  <text x="44" y="166" class="box-sub">非对齐 (M,K,N) · PerCh l1_zp=0x0000 · RNE/RTZ · 4 Act · ResAdd</text>
+
+  <rect x="32" y="196" width="402" height="62" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="44" y="215" class="box-title">Template B · pingpong_overlap（真并发重叠）★ 右图走查</text>
+  <text x="44" y="234" class="box-sub">6 路 @AGU · pp_xor=0x0200 自动翻转 · e0(RAW)/e1(WAR) 互锁</text>
+  <text x="44" y="250" class="box-sub">BG0/BG1 物理周期重叠（TMA_LD 预取 Pong ‖ MXU 算 Ping）</text>
+
+  <rect x="32" y="268" width="402" height="58" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.2"/>
+  <text x="44" y="287" class="box-title">Template C · nested_loop（2–4 级硬件循环）</text>
+  <text x="44" y="306" class="box-sub">cnt=0 / S6=0 跳非法陷阱 · S7 动态循环 · reset_on_exit · 负步长</text>
+
+  <rect x="32" y="336" width="402" height="58" rx="6" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.2"/>
+  <text x="44" y="355" class="box-title">Template D · vec_copy_mixed（全 VEC + COPY_L1）</text>
+  <text x="44" y="374" class="box-sub">1D/2D COPY_L1 尾掩码 · MOVI · VEC_ADD/SUB/MUL/MAX · 标量</text>
+
+  <rect x="32" y="402" width="402" height="24" rx="4" fill="#fee2e2" stroke="#ef4444" stroke-width="1"/>
+  <text x="233" y="418" text-anchor="middle" class="box-sub">+ 7 项双端故障包（6/6 硬件异常 + P3 陷阱 + 同句柄软复位 0-ULP 恢复）</text>
+
+  <!-- ==================== TOP RIGHT: TEMPLATE B TIMELINE ==================== -->
+  <rect x="466" y="82" width="796" height="354" rx="10" fill="#ffffff" stroke="#0f766e" stroke-width="1.6"/>
+  <rect x="480" y="94" width="218" height="22" rx="5" fill="#0f766e"/>
+  <text x="589" y="109" text-anchor="middle" class="badge">② Template B 五管道异步抢跑时间轴</text>
+  <text x="710" y="110" class="box-sub">以 seed=2 (M=29, K=64, N=16, 4 chunks) 为例</text>
+
+  <!-- Time phase headers -->
+  <rect x="596" y="128" width="180" height="24" rx="4" fill="#e0f2fe"/>
+  <text x="686" y="144" text-anchor="middle" class="box-title">Prologue 非阻塞抢跑</text>
+  <rect x="784" y="128" width="276" height="24" rx="4" fill="#dcfce7"/>
+  <text x="922" y="144" text-anchor="middle" class="box-title">Steady Loop (k_chunks-2 轮 · pp_xor 自动翻转)</text>
+  <rect x="1068" y="128" width="180" height="24" rx="4" fill="#ede9fe"/>
+  <text x="1158" y="144" text-anchor="middle" class="box-title">Epilogue 归零与落盘</text>
+
+  <!-- Row 1: Frontend Issue -->
+  <rect x="480" y="162" width="108" height="42" rx="5" fill="#f1f5f9" stroke="#64748b" stroke-width="1.1"/>
+  <text x="534" y="180" text-anchor="middle" class="box-title">Frontend</text>
+  <text x="534" y="196" text-anchor="middle" class="box-sub">(Issue 派单)</text>
+
+  <rect x="596" y="162" width="180" height="42" rx="5" fill="#2563eb"/>
+  <text x="686" y="180" text-anchor="middle" class="bar-lbl">发 Ld C0 → WAIT(MXU,e0)</text>
+  <text x="686" y="196" text-anchor="middle" class="bar-lbl">不停顿立发 Ld C1 + GEMM C0</text>
+
+  <rect x="784" y="162" width="276" height="42" rx="5" fill="#3b82f6"/>
+  <text x="922" y="180" text-anchor="middle" class="bar-lbl">LOOP_BEGIN..END 0 气泡回跳</text>
+  <text x="922" y="196" text-anchor="middle" class="bar-lbl">LOOP_END 单拍翻转 4 路 @AGU pp_phase</text>
+
+  <rect x="1068" y="162" width="180" height="42" rx="5" fill="#64748b"/>
+  <text x="1158" y="180" text-anchor="middle" class="bar-lbl">发末块 PPU/ST + HALT</text>
+  <text x="1158" y="196" text-anchor="middle" class="bar-lbl">停取指等 5 管全空</text>
+
+  <!-- Row 2: Pipe 0 TMA_LD -->
+  <rect x="480" y="216" width="108" height="42" rx="5" fill="#ecfdf5" stroke="#059669" stroke-width="1.1"/>
+  <text x="534" y="234" text-anchor="middle" class="box-title">Pipe 0</text>
+  <text x="534" y="250" text-anchor="middle" class="box-sub">TMA_LD</text>
+
+  <rect x="596" y="216" width="90" height="42" rx="5" fill="#059669"/>
+  <text x="641" y="234" text-anchor="middle" class="bar-lbl">Ld C0→Ping</text>
+  <text x="641" y="250" text-anchor="middle" class="bar-lbl">SET(e0)</text>
+
+  <rect x="692" y="216" width="120" height="42" rx="5" fill="#10b981"/>
+  <text x="752" y="234" text-anchor="middle" class="bar-lbl">Ld C1→Pong</text>
+  <text x="752" y="250" text-anchor="middle" class="bar-lbl">SET(e0) ★并跑</text>
+
+  <rect x="820" y="216" width="114" height="42" rx="5" fill="#059669"/>
+  <text x="877" y="234" text-anchor="middle" class="bar-lbl">WAIT(e1) Ld C2</text>
+  <text x="877" y="250" text-anchor="middle" class="bar-lbl">Ping · SET(e0)</text>
+
+  <rect x="942" y="216" width="118" height="42" rx="5" fill="#10b981"/>
+  <text x="1001" y="234" text-anchor="middle" class="bar-lbl">WAIT(e1) Ld C3</text>
+  <text x="1001" y="250" text-anchor="middle" class="bar-lbl">Pong · SET(e0)</text>
+
+  <rect x="1068" y="216" width="180" height="42" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+  <text x="1158" y="234" text-anchor="middle" class="bar-dark">WAIT(TMA_LD, e1)</text>
+  <text x="1158" y="250" text-anchor="middle" class="box-sub">消耗末个 WAR 保 EVT=0</text>
+
+  <!-- Row 3: Pipe 2 MXU -->
+  <rect x="480" y="270" width="108" height="42" rx="5" fill="#fffbeb" stroke="#d97706" stroke-width="1.1"/>
+  <text x="534" y="288" text-anchor="middle" class="box-title">Pipe 2</text>
+  <text x="534" y="304" text-anchor="middle" class="box-sub">MXU</text>
+
+  <rect x="596" y="270" width="90" height="42" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.1"/>
+  <text x="641" y="295" text-anchor="middle" class="bar-dark">WAIT(e0)</text>
+
+  <rect x="692" y="270" width="120" height="42" rx="5" fill="#d97706"/>
+  <text x="752" y="288" text-anchor="middle" class="bar-lbl">GEMM C0(Ping)</text>
+  <text x="752" y="304" text-anchor="middle" class="bar-lbl">acc=0 · SET(e1)</text>
+
+  <rect x="820" y="270" width="114" height="42" rx="5" fill="#f59e0b"/>
+  <text x="877" y="288" text-anchor="middle" class="bar-lbl">W(e0) GEMM C1</text>
+  <text x="877" y="304" text-anchor="middle" class="bar-lbl">Pong · SET(e1)</text>
+
+  <rect x="942" y="270" width="118" height="42" rx="5" fill="#d97706"/>
+  <text x="1001" y="288" text-anchor="middle" class="bar-lbl">W(e0) GEMM C2</text>
+  <text x="1001" y="304" text-anchor="middle" class="bar-lbl">Ping · SET(e1)</text>
+
+  <rect x="1068" y="270" width="100" height="42" rx="5" fill="#f59e0b"/>
+  <text x="1118" y="288" text-anchor="middle" class="bar-lbl">W(e0) GEMM C3</text>
+  <text x="1118" y="304" text-anchor="middle" class="bar-lbl">SET(e2)</text>
+
+  <!-- Row 4: Pipe 3/1 PPU -> TMA_ST -->
+  <rect x="480" y="324" width="108" height="42" rx="5" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.1"/>
+  <text x="534" y="342" text-anchor="middle" class="box-title">Pipe 3 / 1</text>
+  <text x="534" y="358" text-anchor="middle" class="box-sub">PPU→TMA_ST</text>
+
+  <rect x="596" y="324" width="464" height="42" rx="5" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.1"/>
+  <text x="828" y="349" text-anchor="middle" class="box-sub">WAIT(PPU, e2) 静候累加完成（期间不占前端发射，零阻塞）</text>
+
+  <rect x="1068" y="324" width="84" height="42" rx="5" fill="#7c3aed"/>
+  <text x="1110" y="342" text-anchor="middle" class="bar-lbl">PPU_ST</text>
+  <text x="1110" y="358" text-anchor="middle" class="bar-lbl">SET(e3)</text>
+
+  <rect x="1158" y="324" width="90" height="42" rx="5" fill="#4f46e5"/>
+  <text x="1203" y="342" text-anchor="middle" class="bar-lbl">W(e3) TMA_ST</text>
+  <text x="1203" y="358" text-anchor="middle" class="bar-lbl">B 通道落盘</text>
+
+  <!-- Overlap highlight note -->
+  <rect x="480" y="378" width="768" height="46" rx="6" fill="#fefce8" stroke="#ca8a04" stroke-width="1.2"/>
+  <text x="864" y="397" text-anchor="middle" class="box-title">为什么不会伪串行？WAIT_EVENT(MXU, e0) 仅压入 MXU 私有 FIFO，绝不阻塞前端继续发 TMA_LD C1</text>
+  <text x="864" y="415" text-anchor="middle" class="box-sub">退场时 4 次 SET(e0)/WAIT(e0) 与 3 次 SET(e1)/WAIT(e1) 严格净零配平（EVT[0..15] == 0），无残留事件泄漏</text>
+
+  <!-- ==================== BOTTOM: ZONE 3 EPOCH SCOREBOARD ==================== -->
+  <rect x="18" y="454" width="1244" height="290" rx="10" fill="#f8fafc" stroke="#1e40af" stroke-width="1.6"/>
+  <rect x="32" y="466" width="246" height="22" rx="5" fill="#1e40af"/>
+  <text x="155" y="481" text-anchor="middle" class="badge">③ EpochScoreboard 字节级销账闭环</text>
+  <text x="290" y="482" class="sec-title">以 seed=2 输出区 0x0003_0030_0000（464 B 有效 + 64 B 0xA5 哨兵 = 528 B）为例</text>
+
+  <!-- Track 1: PV Golden -->
+  <rect x="32" y="502" width="358" height="106" rx="7" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+  <text x="211" y="522" text-anchor="middle" class="box-title">真值轨：4.0a PVModel（epoch_write_log）</text>
+  <text x="44" y="544" class="box-sub">1. 用 ddr_init（含末尾 64 B 0xA5 哨兵）播种 _expected</text>
+  <text x="44" y="562" class="box-sub">2. 按 TMA_STORE_2D 退休序回放 29 行 × 16 B 有效写回</text>
+  <text x="44" y="580" class="mono">有效区 [0x0000..0x01CF] (464B) · 哨兵 [0x01D0..0x020F]</text>
+  <text x="44" y="598" class="box-sub">3. 断言 evt==[0]*16 且 status==NPU_OK</text>
+
+  <!-- Track 2: RTL K0=8 / K0=2 -->
+  <rect x="32" y="620" width="358" height="110" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="211" y="640" text-anchor="middle" class="box-title">电路轨：RTL K0=8 &amp; K0=2（B 通道 WSTRB 流）</text>
+  <text x="44" y="660" class="box-sub">• max_stall=6 随机反压，仅在 BVALID&amp;&amp;BREADY 提交 WrSpan</text>
+  <text x="44" y="678" class="mono">K0=8: 29笔单拍(LEN=0) 偶0xFFFF / 奇0xFFFF0000</text>
+  <text x="44" y="696" class="mono">K0=2: 29笔逐行单拍满宽(LEN=0, WSTRB=0xFFFF)</text>
+  <text x="44" y="714" class="box-sub">• 高位 16 B 掩码精确关闭，绝不踩脏 0xA5 哨兵带</text>
+
+  <!-- Center Comparator -->
+  <rect x="430" y="520" width="366" height="194" rx="8" fill="#ffffff" stroke="#1e40af" stroke-width="1.6"/>
+  <text x="613" y="544" text-anchor="middle" class="box-title">EpochScoreboard.compare_regions()</text>
+  <rect x="446" y="558" width="334" height="50" rx="6" fill="#dbeafe" stroke="#2563eb" stroke-width="1.2"/>
+  <text x="613" y="578" text-anchor="middle" class="mono">528 / 528 B 逐字节比对: _expected[a] == _actual[a]</text>
+  <text x="613" y="596" text-anchor="middle" class="box-sub">前 464 B 有效张量 + 后 64 B 0xA5 尾哨兵 0-bit 差异</text>
+
+  <rect x="446" y="618" width="334" height="40" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.2"/>
+  <text x="613" y="636" text-anchor="middle" class="box-title">PV == RTL(K0=8) == RTL(K0=2) 0-ULP 全等</text>
+  <text x="613" y="652" text-anchor="middle" class="box-sub">同步断言 total_axi_violations == 0 与 19/19 ISA 全命中</text>
+
+  <rect x="446" y="666" width="334" height="36" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.1"/>
+  <text x="613" y="689" text-anchor="middle" class="box-sub">任 1 字节失配 → 精确报首个物理地址 + 自触发 FST 波形</text>
+
+  <!-- Right Box: 6-Profile X-Init Closure -->
+  <rect x="830" y="502" width="418" height="228" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+  <text x="1039" y="524" text-anchor="middle" class="box-title">多随机种子 X 初态闭环（--x-initial unique）</text>
+  <text x="844" y="548" class="box-sub">对 seed=77 覆盖全部 A / B / C / D 四模板，在 K0=8 上运行 6 组初态：</text>
+  <rect x="844" y="560" width="390" height="58" rx="6" fill="#ffffff" stroke="#f59e0b" stroke-width="1.1"/>
+  <text x="856" y="580" class="mono">• rand_reset=0 (全 0) · rand_reset=1 (全 1)</text>
+  <text x="856" y="600" class="mono">• rand_reset=2 × 4 随机哈希种子 (1337 / 20260416 /</text>
+  <text x="856" y="614" class="mono">  0x5A5A5A5A / 0x9E3779B9)</text>
+
+  <rect x="844" y="630" width="390" height="86" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+  <text x="1039" y="652" text-anchor="middle" class="box-title">双维强断言：防未复位寄存器/SRAM 漏毒</text>
+  <text x="1039" y="672" text-anchor="middle" class="box-sub">1. 6 组脏初态的 DDR 输出字节流 100% 逐比特全等</text>
+  <text x="1039" y="690" text-anchor="middle" class="box-sub">2. 6 组脏初态的硬件 total_cycles 精确相等（0 拍漂移）</text>
+  <text x="1039" y="706" text-anchor="middle" class="box-sub">彻底证实无复位 3 级 mac_pe 与 301 KB SRAM 零 X 态泄漏</text>
+
+  <!-- Arrows -->
+  <line x1="390" y1="555" x2="428" y2="585" stroke="#059669" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <line x1="390" y1="675" x2="428" y2="645" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="796" y1="617" x2="828" y2="617" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+</svg>

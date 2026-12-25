@@ -62,7 +62,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 从第一性原理出发，全仓测试体系按“**统一裁判标尺、物理隔离盲测、敏捷白盒反馈、非功能物理闭环**”四个正交职责，MECE 划分为**四大核心板块**（与左侧文档树 1-to-1 对应）：
 
 1. **板块一 · 核心参考模型与共享验证底座（全仓唯一裁判与共用标尺）**：
-   - **功能黄金模型（`PV Model`）**：由 `4.1` 仅凭冻结 `ISA v1.0` 与 `MAS Pinlist` 独立构建，裁决“电路与指令流算得对不对”（当前权威章节见 [4.1 详设 §2](../verif/docs/4.1_hw_dv_lld.md#2-bit-exact-pv-model-与帧协议)，后续将独立成册为 `verif/pv_model/p1_pv_model_lld.md`）；
+   - **功能黄金模型（`PV Model`）**：由 `4.1` 仅凭冻结 `ISA v1.0` 与 `MAS Pinlist` 独立构建，裁决“电路与指令流算得对不对”（独立详设见 [p1_pv_model_lld.md](../verif/pv_model/p1_pv_model_lld.md)）；
    - **周期精确性能模型（`CA Model` + `Roofline`）**：由架构席位 `1.4` 独立建模 5 管道并发、16-Bank L1 仲裁、AXI4 4KB 拆包与 3 级 `mac_pe (D_pipe=3)` 拍数并与 Verilator 硬件 PMU 校准，裁决“跑得快不快、距物理极限差多远”（独立详设见 [p1_ca_model_lld.md](../verif/ca_model/p1_ca_model_lld.md) · [Iter-1 校准报告](../verif/ca_model/iter1_ca_calibration_report.md)）；
    - **共享验证底座**：C++17 `npu_sim_bridge`（同时充当 `4.1` DV 驱动与 `3.3 SimBackend` 仿真后端，彻底避免两套仿真外壳漂移）、内联 8 规则 `Axi4ProtocolChecker`、独立 `FP64 / Fraction` 数学真值引擎、单命令算子评测 Harness（`scripts/eval_kernel.py`）、全仓唯一一键回归入口（`scripts/run_all_tests.py`）以及 Verilator 覆盖率采集器。
 2. **板块二 · 分层独立盲测 QA（`4.1 ~ 4.4`，物理隔离、逐层夹击）**：
@@ -108,7 +108,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 | 所属分组 | 文档入口（唯一权威详设） | 责任席位 | 源码目录 | 核心承载内容 |
 | :---: | :--- | :---: | :--- | :--- |
-| **核心参考模型** | **[4.0a 功能黄金模型详设 (PV Model)](../verif/docs/4.1_hw_dv_lld.md#2-bit-exact-pv-model-与帧协议)** | `4.1` | `verif/pv_model/` | 独立 5 管道异步按值快照 ISA 位精确模拟器、`pv_worker.py` 零拷贝 IPC 帧协议与 `TC-PV-01..08`（后续将独立成册为 `verif/pv_model/p1_pv_model_lld.md`） |
+| **核心参考模型** | **[4.0a 功能黄金模型详设 (PV Model) ↗](../verif/pv_model/p1_pv_model_lld.md)** | `4.1` | `verif/pv_model/` | 独立 5 管道异步按值快照 ISA 位精确模拟器、`pv_worker.py` 零拷贝 IPC 帧协议与 `TC-PV-01..08` |
 | **核心参考模型** | **[4.0b 周期精确性能模型详设 (CA Model) ↗](../verif/ca_model/p1_ca_model_lld.md)**<br>└ [Iter-1 RTL 校准实测报告 ↗](../verif/ca_model/iter1_ca_calibration_report.md) | `1.4` *(架构协同)* | `verif/ca_model/` | 独立 5 管道/16-Bank L1/AXI4 周期模型、4T/20T Roofline 标尺、`TC-CA-UT-01..17` 与 24 点 PMU 实测校准报告 |
 | **分层独立盲测** | **[4.1 芯片硬件验证详设 (HW DV)](../verif/docs/4.1_hw_dv_lld.md)** | `4.1` | `verif/{ut,core_isg}/` | 7 模块 + `npu_kv260_top` L1 UT（5 网表 + X-Prop + 互质 CDC）、L2 四模板 ISG + 内联 8 规则 `Axi4ProtocolChecker` 与覆盖率计分卡 |
 | **分层独立盲测** | **[4.2 算子独立测试详设 (Kernel QA)](../verif/docs/4.2_kernel_qa_lld.md)** | `4.2` | `verif/kernel_qa/` | 奇偶尾块 + 64B `0xDE` 哨兵、`FP64/Fraction` vs `PV` vs `RTL(K0=8/2)` 56 次 0-ULP 对拍、Contract v2 盲测与 `eval_kernel.py` |
@@ -152,7 +152,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 **表 3-1：三大独立参考模型（`FP64/Fraction`、`PV Model`、`CA Model`）定位、仿真机理与证伪基准对照表**
 
-| 对比维度 | 独立数学真值（`FP64 / Fraction` · `4.2`） | `PV Model`（[4.0a 详设](../verif/docs/4.1_hw_dv_lld.md#2-bit-exact-pv-model-与帧协议) · `4.1`） | `CA Model`（[4.0b 独立详设](../verif/ca_model/p1_ca_model_lld.md) · `1.4`） |
+| 对比维度 | 独立数学真值（`FP64 / Fraction` · `4.2`） | `PV Model`（[4.0a 独立详设](../verif/pv_model/p1_pv_model_lld.md) · `4.1`） | `CA Model`（[4.0b 独立详设](../verif/ca_model/p1_ca_model_lld.md) · `1.4`） |
 | :--- | :--- | :--- | :--- |
 | **物理隔离原则** | 零 ISA 耦合、零 RTL 耦合、零编译器代码复用；按未填充逻辑张量直算 | 仅读冻结 ISA 与 Pinlist 独立编码，**严禁翻看或复制 `rtl/*.sv`** | 独立微架构离散事件仿真器，**不计算张量数值、不复用 RTL 逻辑** |
 | **核心仿真机理** | `Fraction` 无限精度有理数算术（消除中间舍入与溢出）+ `FP64` 浮点参考 | 逐条执行 64-bit 指令、Shadow CSR 快照、L1/ACC/DDR 字节算术、RNE/RTZ 与 6 类异常；**不建模周期** | 解码同一份 `.npub`，仿真 5 管道并发、16-Bank L1 仲裁、AXI4 4KB 拆包与 `D_pipe=3` 拍数 |
@@ -240,12 +240,12 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 | 测试板块 | 模块 / 责任席位 | 测试源码目录 | 唯一权威 `TC-ID` 明细表直达 |
 | :--- | :--- | :--- | :--- |
-| **核心参考模型** | `4.1` Bit-Exact `PV Model` | `verif/pv_model/` | [4.0a PV Model 详设 · 表 2-3 (`TC-PV-01..08`)](../verif/docs/4.1_hw_dv_lld.md#25-pv-model-白盒测试用例表) |
-| **核心参考模型** | `1.4` 周期精确 `CA Model` | `verif/ca_model/` | [4.0b CA Model 详设 · 表 6-3 (`TC-CA-UT-01..17` + 24 点校准)](../verif/ca_model/p1_ca_model_lld.md) |
+| **核心参考模型** | `4.1` Bit-Exact `PV Model` | `verif/pv_model/` | [4.0a PV Model 详设 · 表 6-1 (`TC-PV-01..08`)](../verif/pv_model/p1_pv_model_lld.md#61-核心验证不变量与-tc-pv-0108-白盒用例映射表) |
+| **核心参考模型** | `1.4` 周期精确 `CA Model` | `verif/ca_model/` | [4.0b CA Model 详设 · 表 6-2 (`TC-CA-UT-01..17` + 24 点校准)](../verif/ca_model/p1_ca_model_lld.md) |
 | **独立盲测 QA** | `4.1` 芯片 L1 UT + L2 ISG | `verif/{ut,core_isg}/` | [4.1 HW DV 详设 · L1 (41 定向×5 网表) / L2 (80 种子+7 故障)](../verif/docs/4.1_hw_dv_lld.md) |
-| **独立盲测 QA** | `4.2` 独立算子 QA | `verif/kernel_qa/` | [4.2 详设 · 表 4-5 (`TC-KRN-01..14`, 含 56 次 RTL)](../verif/docs/4.2_kernel_qa_lld.md) |
-| **独立盲测 QA** | `4.3` 独立编译器 QA | `verif/compiler_qa/` | [4.3 详设 · 表 6-5 (`TC-CMP-01..46`, 23 负例+3 切片)](../verif/docs/4.3_compiler_qa_lld.md) |
-| **独立盲测 QA** | `4.4` 驱动与系统 E2E QA | `verif/e2e/` | [4.4 详设 · 表 6-2 (磁盘 `.onnx` → C Runtime → RTL)](../verif/docs/4.4_sys_e2e_qa_lld.md) |
+| **独立盲测 QA** | `4.2` 独立算子 QA | `verif/kernel_qa/` | [4.2 详设 · 表 4-2 (`TC-KRN-01..14`, 含 56 次 RTL)](../verif/docs/4.2_kernel_qa_lld.md) |
+| **独立盲测 QA** | `4.3` 独立编译器 QA | `verif/compiler_qa/` | [4.3 详设 · 表 6-4 (`TC-CMP-01..46`, 23 负例+3 切片)](../verif/docs/4.3_compiler_qa_lld.md) |
+| **独立盲测 QA** | `4.4` 驱动与系统 E2E QA | `verif/e2e/` | [4.4 详设 · 表 6-1 (磁盘 `.onnx` → C Runtime → RTL)](../verif/docs/4.4_sys_e2e_qa_lld.md) |
 | **研发白盒自测** | `1.3` 冻结 IR 与 Contract v2 | `sw/compiler/ir/` | [3.2 编译器总览 · 表 6-2 (`TC-IR-01..10`)](../sw/compiler/docs/3.2_compiler_overview_lld.md) |
 | **研发白盒自测** | `3.1` NPU 算子微核库 | `sw/kernels/` | [3.1 详设 · 表 6-2 (`UT-KRN-01..06` 验证不变量与负例边界)](../sw/kernels/docs/p1_kernels_lld.md) |
 | **研发白盒自测** | `3.2a` 编译器前端与量化 | `sw/compiler/tests/` | [3.2a 详设 · 表 7-3 (`UT-32A-01..21`)](../sw/compiler/docs/3.2a_frontend_quant_lld.md) |
@@ -265,7 +265,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 1. **多 Seed 四态未知态穿透专项（`X-Prop`）**：因 3 级 `mac_pe` 数据通路不接异步复位且 `301 KB` 片上 SRAM 无全阵列清零复位，Verilator 默认二态归零会彻底掩盖控制面门控漏网问题。测试平台强制以多组随机初值种子（Verilator `--x-initial unique` + Vivado `xsim` 四态抽查）对寄存器和未写 SRAM 注入随机初值，确认复位释放后 `valid / wstrb / irq_out / m_axi_*` 全程零 `X/Z` 泄露、计算输出与理想初值 `0-ULP` 一致。
 2. **互质异步双时钟域专项（`ASYNC_AXI_CDC = 1`）**：核内 `clk_core` 与总线 `clk_axi` 经 10 通道格雷码异步 FIFO 隔离。若仅测 `2:1` 或 `4:1` 等整数倍频比，读写指针相位会锁死在少数固定偏移上，掩盖亚稳态与满/空临界翻转缺陷。专项回归在 `4.1` L1 UT 中强制锁定**双向互质频比（`100 : 173` 与 `173 : 100`）**，并在高主频场景扩展覆盖 `1000 : 333 MHz`、`137 : 250 MHz` 叠加双端突发背压，同步要求 Vivado `report_cdc` 0 严重告警且 XDC `set_max_delay -datapath_only` 严禁使用 `-quiet` 静默掩盖。
-3. **AXI4 极端反压与内联 8 规则协议压力专项**：在 `npu_sim_bridge` 虚拟 DDR 侧随机拉低 `ARREADY / RVALID / AWREADY / WREADY / BVALID`（覆盖单拍毛刺、百拍长阻塞与跨 `4 KB` 页界非对齐突发），同时每拍运行内联 8 规则 `Axi4ProtocolChecker`（与 [4.1 HW DV 详设](../verif/docs/4.1_hw_dv_lld.md) 表 3-2 逐条对齐）：① `P1_4KB_BOUNDARY`（`AR/AW` 突发不跨 `4 KB` 页界）、② `P2_VALID_STABLE`（`AR/AW/W` 反压下 `VALID` 与载荷零变化）、③ `P3_WLAST_EXACT`（`WLAST` 精确落在第 `AWLEN + 1` 个 `W` 握手拍）、④ `P4_RESP_READY_STABLE`（无孤儿 `RLAST / BVALID`，且无 `AW` 先行孤儿 `W` 拍 `<= 64`）、⑤ `P5_ALIGNED_SIZE`（`(1 << ARSIZE/AWSIZE) <= AXI_DATA_W / 8`）、⑥ `P6_ADDR48_RANGE`（`BURST == INCR(1)` 且 `(addr >> 48) == 0`）、⑦ `P7_DRAIN_ON_HALT`（`ALL_DONE` 置位时 `rd_outstanding == 0 && wr_outstanding == 0`）、⑧ `P8_DRAIN_ON_FAULT`（故障中断或 `CSU_SOFT_RESET` 归 `IDLE` 时 `rd_outstanding == 0 && wr_outstanding == 0`）。与此同时，由 **SCB 字节级记分牌与 `4.1` L1 UT 专项断言**协同守住 `WSTRB` 首尾哨兵防越界污染、`TMA_ST` 收齐 `BRESP` 前不提前拉高 `pipe_idle`、以及多拍 `SLVERR/DECERR` 丢弃抽干过程恒保持 `RREADY = 1`。
+3. **AXI4 极端反压与内联 8 规则协议压力专项**：在 `npu_sim_bridge` 虚拟 DDR 侧随机拉低 `ARREADY / RVALID / AWREADY / WREADY / BVALID`（覆盖单拍毛刺、百拍长阻塞与跨 `4 KB` 页界非对齐突发），同时每拍运行内联 8 规则 `Axi4ProtocolChecker`（与 [4.1 HW DV 详设](../verif/docs/4.1_hw_dv_lld.md) 表 2-2 逐条对齐）：① `P1_4KB_BOUNDARY`（`AR/AW` 突发不跨 `4 KB` 页界）、② `P2_VALID_STABLE`（`AR/AW/W` 反压下 `VALID` 与载荷零变化）、③ `P3_WLAST_EXACT`（`WLAST` 精确落在第 `AWLEN + 1` 个 `W` 握手拍）、④ `P4_RESP_READY_STABLE`（无孤儿 `RLAST / BVALID`，且无 `AW` 先行孤儿 `W` 拍 `<= 64`）、⑤ `P5_ALIGNED_SIZE`（`(1 << ARSIZE/AWSIZE) <= AXI_DATA_W / 8`）、⑥ `P6_ADDR48_RANGE`（`BURST == INCR(1)` 且 `(addr >> 48) == 0`）、⑦ `P7_DRAIN_ON_HALT`（`ALL_DONE` 置位时 `rd_outstanding == 0 && wr_outstanding == 0`）、⑧ `P8_DRAIN_ON_FAULT`（故障中断或 `CSU_SOFT_RESET` 归 `IDLE` 时 `rd_outstanding == 0 && wr_outstanding == 0`）。与此同时，由 **SCB 字节级记分牌与 `4.1` L1 UT 专项断言**协同守住 `WSTRB` 首尾哨兵防越界污染、`TMA_ST` 收齐 `BRESP` 前不提前拉高 `pipe_idle`、以及多拍 `SLVERR/DECERR` 丢弃抽干过程恒保持 `RREADY = 1`。
 4. **主机内存安全与 ARM64 双向脏 Cache 毒化专项**：C Runtime 全部回归强制开启 `-fsanitize=address,undefined`（ASan + UBSan）消灭缓冲区越界与未定义行为；在 `4.4` 专项中人为向输入与输出 DMA 缓冲区的宿主 Cache 行注入脏数据，验证发车前遗漏 `DC CVAC + dsb sy` 或回读前遗漏 `DC CIVAC + dsb sy`（严禁 EL0 执行 `DC IVAC`）必然立即触发比对报错，从而正向证明实板 Cache 一致性屏障有效。
 5. **可综合性、20 块存储宏零退化与 MFU 防退化专项**：每次 RTL 或编译器大改后，联动 Yosys 0.71 审计确认全网表 **`0 $_DLATCH`**、**`0` 条 `Replacing memory ... with list of registers`** 告警、20 块大容量存储 100% 推断为 `$mem_v2` 且 `Phase 2A-1` 拆拍后全模块 `ltp -noff ≤ 120`；同时通过 `scripts/eval_kernel.py` 监控代表微核与整网有效算力，防止优化某算子时静默引入跨层回退。
 

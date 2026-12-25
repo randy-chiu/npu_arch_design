@@ -1,0 +1,226 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12.5px; font-weight: 700; fill: #0f172a; }
+      .box-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; fill: #334155; }
+      .mono { font-family: Menlo, Monaco, Consolas, monospace; font-size: 10.5px; fill: #1e293b; }
+      .badge { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #ffffff; }
+      .edge-lbl { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 600; fill: #1e40af; }
+    </style>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1280" height="720" fill="#ffffff"/>
+
+  <!-- Header -->
+  <rect x="18" y="14" width="1244" height="58" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="640" y="38" text-anchor="middle" class="title">4.0a 功能黄金模型（PV Model）零同源五管道位精确全景架构图</text>
+  <text x="640" y="58" text-anchor="middle" class="subtitle">严禁翻抄 RTL 源码 · 仅依据冻结 ISA v1.0 与 SSOT JSONC 独立构建 · 5 管道异步按值快照执行 · 双轨支撑 L2 记分牌与 3.3 PVBackend</text>
+
+  <!-- ==================== LEFT ZONE: FROZEN INPUTS ==================== -->
+  <rect x="18" y="88" width="236" height="614" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4"/>
+  <rect x="30" y="100" width="96" height="24" rx="5" fill="#334155"/>
+  <text x="78" y="116" text-anchor="middle" class="badge">上游冻结真源</text>
+
+  <!-- SSOT -->
+  <rect x="30" y="138" width="212" height="106" rx="8" fill="#fefce8" stroke="#ca8a04" stroke-width="1.5"/>
+  <text x="136" y="160" text-anchor="middle" class="box-title">硬件配置单源（SSOT）</text>
+  <text x="136" y="180" text-anchor="middle" class="mono">npu_isa_v1.jsonc</text>
+  <text x="136" y="198" text-anchor="middle" class="mono">npu_sku_params.jsonc</text>
+  <text x="136" y="218" text-anchor="middle" class="box-sub">39 ISA / 64 CSR / 7 IRQ</text>
+  <text x="136" y="234" text-anchor="middle" class="box-sub">19→23→35→39 分期门控</text>
+
+  <!-- PvConfig -->
+  <rect x="30" y="262" width="212" height="104" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="136" y="284" text-anchor="middle" class="box-title">PvConfig 能力与门控配置</text>
+  <text x="136" y="304" text-anchor="middle" class="mono">strict_rsvd_zero=True</text>
+  <text x="136" y="322" text-anchor="middle" class="mono">iter1_p1_profile=True</text>
+  <text x="136" y="340" text-anchor="middle" class="box-sub">支持 CAP_INT8 / FP16 / W4A8</text>
+  <text x="136" y="356" text-anchor="middle" class="box-sub">独立 max_steps 死锁门限</text>
+
+  <!-- Memory Model -->
+  <rect x="30" y="384" width="212" height="140" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="136" y="406" text-anchor="middle" class="box-title">48-bit 稀疏外部存储视图</text>
+  <text x="136" y="426" text-anchor="middle" class="mono">PvMemoryModel (字典内存)</text>
+  <text x="136" y="444" text-anchor="middle" class="mono">ShmMappedMemoryModel</text>
+  <text x="136" y="464" text-anchor="middle" class="box-sub">支持 &gt;4 GB 48-bit 物理寻址</text>
+  <text x="136" y="482" text-anchor="middle" class="box-sub">可注入 SLVERR 故障地址区间</text>
+  <text x="136" y="500" text-anchor="middle" class="box-sub">零拷贝直通 POSIX mmap 池</text>
+  <text x="136" y="516" text-anchor="middle" class="box-sub">8 槽 ext_base[0..7] 基址表</text>
+
+  <!-- Job Input -->
+  <rect x="30" y="542" width="212" height="142" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="136" y="564" text-anchor="middle" class="box-title">作业提交输入边界</text>
+  <text x="136" y="586" text-anchor="middle" class="mono">cmd_paddr (64B 对齐)</text>
+  <text x="136" y="604" text-anchor="middle" class="mono">cmd_len_bytes (8B 倍数)</text>
+  <text x="136" y="622" text-anchor="middle" class="mono">CSU_EXT_BASE_0..7 (G0)</text>
+  <text x="136" y="642" text-anchor="middle" class="box-sub">支持 .npub 解包或裸指令流</text>
+  <text x="136" y="660" text-anchor="middle" class="box-sub">与物理折叠度 K0 完全解耦</text>
+  <text x="136" y="676" text-anchor="middle" class="box-sub">（跨 K0=8/4/2 唯一真值）</text>
+
+  <!-- ==================== CENTER ZONE: PV MODEL ENGINE ==================== -->
+  <rect x="278" y="88" width="714" height="614" rx="10" fill="#ffffff" stroke="#0f766e" stroke-width="1.8"/>
+  <rect x="292" y="100" width="176" height="24" rx="5" fill="#0f766e"/>
+  <text x="380" y="116" text-anchor="middle" class="badge">PVModel 五管道位精确内核</text>
+  <text x="480" y="117" class="sec-title">顺序按值快照发射 → 5 管道异步执行 → 精确异常双终态</text>
+
+  <!-- Top Box: Front-End + 4-Layer Architectural State -->
+  <rect x="292" y="136" width="686" height="156" rx="8" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.5"/>
+  <text x="306" y="156" class="box-title">① 顺序取指、零容忍译码与发射期按值快照（Issue Stage）</text>
+
+  <!-- Strict Decoder -->
+  <rect x="306" y="168" width="206" height="110" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1.2"/>
+  <text x="409" y="188" text-anchor="middle" class="box-title">64b 零容忍严格译码器</text>
+  <text x="409" y="208" text-anchor="middle" class="box-sub">• 任意 rsvd(0)!=0 即报故障</text>
+  <text x="409" y="226" text-anchor="middle" class="box-sub">• 禁写 G0(0x00..07) 与 S0..S3</text>
+  <text x="409" y="244" text-anchor="middle" class="box-sub">• 未激活 P2/P3 与越限位硬拦截</text>
+  <text x="409" y="262" text-anchor="middle" class="box-sub">• 立即触发 IRQ_ILLEGAL_INSN</text>
+
+  <!-- 4-Layer Arch State -->
+  <rect x="526" y="168" width="234" height="110" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>
+  <text x="643" y="188" text-anchor="middle" class="box-title">四层架构状态镜像（Doorbell 复位）</text>
+  <text x="643" y="208" text-anchor="middle" class="box-sub">• Global CSU MMIO + G0 基址表</text>
+  <text x="643" y="226" text-anchor="middle" class="box-sub">• 64×48b Shadow CSR (POSTOP=7FFF80)</text>
+  <text x="643" y="244" text-anchor="middle" class="box-sub">• 4 级 Loop 栈 + 8 槽 @AGU0..7</text>
+  <text x="643" y="262" text-anchor="middle" class="box-sub">• 256×32b Scalar RF (S0..S3 只读)</text>
+
+  <!-- Issue Snapshot Packer -->
+  <rect x="774" y="168" width="190" height="110" rx="6" fill="#e0f2fe" stroke="#0369a1" stroke-width="1.4"/>
+  <text x="869" y="188" text-anchor="middle" class="box-title">发射期按值快照打包</text>
+  <text x="869" y="208" text-anchor="middle" class="mono">PipeMicroOp</text>
+  <text x="869" y="226" text-anchor="middle" class="box-sub">当拍解引用 @AGU 有效址</text>
+  <text x="869" y="244" text-anchor="middle" class="box-sub">深拷贝目标管道 Shadow CSR</text>
+  <text x="869" y="262" text-anchor="middle" class="box-sub">根绝后续 CFG_SETI WAR 串扰</text>
+
+  <line x1="512" y1="223" x2="524" y2="223" stroke="#0284c7" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <line x1="760" y1="223" x2="772" y2="223" stroke="#0284c7" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <!-- Middle Box: 5 Async Pipe FIFOs + Event Scoreboard -->
+  <rect x="292" y="310" width="686" height="164" rx="8" fill="#f0fdf4" stroke="#0f766e" stroke-width="1.5"/>
+  <text x="306" y="330" class="box-title">② 五条独立异步执行管道 FIFO 与 16×4-bit 对称事件计分板（SW-ECO-01）</text>
+
+  <!-- 5 Pipes -->
+  <rect x="306" y="344" width="124" height="72" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.3"/>
+  <text x="368" y="363" text-anchor="middle" class="box-title">Pipe 0: TMA_LD</text>
+  <text x="368" y="381" text-anchor="middle" class="box-sub">DDR→L1/LUT(2B)</text>
+  <text x="368" y="398" text-anchor="middle" class="box-sub">尾块填 act_zp</text>
+
+  <rect x="440" y="344" width="124" height="72" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.3"/>
+  <text x="502" y="363" text-anchor="middle" class="box-title">Pipe 1: TMA_ST</text>
+  <text x="502" y="381" text-anchor="middle" class="box-sub">L1 → DDR / COPY</text>
+  <text x="502" y="398" text-anchor="middle" class="box-sub">记 epoch_write</text>
+
+  <rect x="574" y="344" width="124" height="72" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.3"/>
+  <text x="636" y="363" text-anchor="middle" class="box-title">Pipe 2: MXU</text>
+  <text x="636" y="381" text-anchor="middle" class="box-sub">INT8×INT8→INT32</text>
+  <text x="636" y="398" text-anchor="middle" class="box-sub">6D 分形精确乘加</text>
+
+  <rect x="708" y="344" width="124" height="72" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.3"/>
+  <text x="770" y="363" text-anchor="middle" class="box-title">Pipe 3: PPU</text>
+  <text x="770" y="381" text-anchor="middle" class="box-sub">INT64 49b 缩放</text>
+  <text x="770" y="398" text-anchor="middle" class="box-sub">RNE/RTZ→Act→Res</text>
+
+  <rect x="842" y="344" width="124" height="72" rx="6" fill="#ffffff" stroke="#0f766e" stroke-width="1.3"/>
+  <text x="904" y="363" text-anchor="middle" class="box-title">Pipe 4: VEC</text>
+  <text x="904" y="381" text-anchor="middle" class="box-sub">INT8/INT32 SIMD</text>
+  <text x="904" y="398" text-anchor="middle" class="box-sub">兼 1-Lane 标量</text>
+
+  <!-- Event Scoreboard bar -->
+  <rect x="306" y="426" width="660" height="36" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.3"/>
+  <text x="636" y="449" text-anchor="middle" class="box-title">16×4-bit 对称事件计分板 EVT[0..15]（上限 15，满溢报 EVENT_OVF · 全管停滞报 WDT_TIMEOUT · PIPE_ISSUE=7 前端同步）</text>
+
+  <!-- Arrows from Issue Snapshot to 5 Pipes -->
+  <line x1="869" y1="278" x2="869" y2="308" stroke="#0f766e" stroke-width="2" marker-end="url(#arr-teal)"/>
+
+  <!-- Bottom Box: On-Chip Memory + Fault/Drain State Machine -->
+  <rect x="292" y="492" width="336" height="194" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+  <text x="306" y="514" class="box-title">③ 统一 16-bit 片上存储与越界护栏</text>
+  <rect x="306" y="528" width="308" height="44" rx="6" fill="#ffffff" stroke="#f59e0b" stroke-width="1.2"/>
+  <text x="460" y="547" text-anchor="middle" class="box-title">L1 Scratchpad (256 KB · 0x0000..0x1FFF)</text>
+  <text x="460" y="564" text-anchor="middle" class="box-sub">32 B/Line · 零回绕校验 · 0x0000 合法地址禁判空</text>
+  <rect x="306" y="580" width="308" height="44" rx="6" fill="#ffffff" stroke="#f59e0b" stroke-width="1.2"/>
+  <text x="460" y="599" text-anchor="middle" class="box-title">Dual-Bank ACC (32 KB · 0xC000 / 0xC800)</text>
+  <text x="460" y="616" text-anchor="middle" class="box-sub">Bank0/1 各 16 KB (512 Lines) · XOR 0x0800 乒乓</text>
+  <rect x="306" y="632" width="308" height="42" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+  <text x="460" y="651" text-anchor="middle" class="box-sub">L2_WIN / LUT(Iter-1 未启用) 及超界访问</text>
+  <text x="460" y="667" text-anchor="middle" class="box-sub">当拍零脏写阻断 → 精准触发 IRQ_L1_OOB</text>
+
+  <rect x="642" y="492" width="336" height="194" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="656" y="514" class="box-title">④ 6/6 硬件异常与双终态排空模型</text>
+  <rect x="656" y="528" width="308" height="44" rx="6" fill="#ffffff" stroke="#ef4444" stroke-width="1.2"/>
+  <text x="810" y="547" text-anchor="middle" class="box-title">全 6 类精确异常对齐 CSU_IRQ_STATUS[6:1]</text>
+  <text x="810" y="564" text-anchor="middle" class="box-sub">ILLEGAL / L1_OOB / AXI_ERR / OVF / LOOP / WDT</text>
+  <rect x="656" y="580" width="308" height="44" rx="6" fill="#ffffff" stroke="#dc2626" stroke-width="1.2"/>
+  <text x="810" y="599" text-anchor="middle" class="box-title">终态 A：ST_FAULT_DRAIN → ST_FAULT (2'b11)</text>
+  <text x="810" y="616" text-anchor="middle" class="box-sub">冻结 fault_pc 与 IRQ，保留现场待 Host 采集</text>
+  <rect x="656" y="632" width="308" height="42" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.2"/>
+  <text x="810" y="651" text-anchor="middle" class="box-title">终态 B：ST_RESET_DRAIN → ST_IDLE (2'b00)</text>
+  <text x="810" y="667" text-anchor="middle" class="box-sub">CORE_RST 保 G0 / GLOBAL_RST 全清归零</text>
+
+  <!-- Vertical connectors between Zone 2 middle and bottom -->
+  <line x1="460" y1="474" x2="460" y2="490" stroke="#d97706" stroke-width="1.8" marker-end="url(#arr-amber)"/>
+  <line x1="810" y1="474" x2="810" y2="490" stroke="#dc2626" stroke-width="1.8" marker-end="url(#arr-red)"/>
+
+  <!-- ==================== RIGHT ZONE: OUTPUTS & CONSUMERS ==================== -->
+  <rect x="1016" y="88" width="246" height="614" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.4"/>
+  <rect x="1028" y="100" width="118" height="24" rx="5" fill="#1e40af"/>
+  <text x="1087" y="116" text-anchor="middle" class="badge">输出产物与消费者</text>
+
+  <!-- PvRunResult -->
+  <rect x="1028" y="138" width="222" height="148" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="1139" y="160" text-anchor="middle" class="box-title">PvRunResult 结构化真值</text>
+  <text x="1139" y="182" text-anchor="middle" class="mono">status / comp_code</text>
+  <text x="1139" y="200" text-anchor="middle" class="mono">irq_status / fault_pc</text>
+  <text x="1139" y="218" text-anchor="middle" class="mono">epoch_write_log[]</text>
+  <text x="1139" y="238" text-anchor="middle" class="box-sub">记录每次 TMA_STORE_2D 退休</text>
+  <text x="1139" y="256" text-anchor="middle" class="box-sub">(epoch_id, paddr48, bytes)</text>
+  <text x="1139" y="274" text-anchor="middle" class="box-sub">供 4.1 L2 记分牌逐字节销账</text>
+
+  <!-- pv_worker.py IPC -->
+  <rect x="1028" y="304" width="222" height="164" rx="8" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="1139" y="326" text-anchor="middle" class="box-title">pv_worker.py 零拷贝服务</text>
+  <text x="1139" y="346" text-anchor="middle" class="mono">POSIX mmap + 定长帧 IPC</text>
+  <text x="1139" y="366" text-anchor="middle" class="box-sub">• 跨 macOS / KV260 零 ABI 风险</text>
+  <text x="1139" y="384" text-anchor="middle" class="box-sub">• 4 类小端帧 QUERY/SUBMIT/</text>
+  <text x="1139" y="400" text-anchor="middle" class="box-sub">  SOFT_RESET/SHUTDOWN</text>
+  <text x="1139" y="420" text-anchor="middle" class="box-sub">• 另支持 inproc=1 直调回调</text>
+  <text x="1139" y="438" text-anchor="middle" class="box-sub">• 对接 3.3 Host C PVBackend</text>
+  <text x="1139" y="456" text-anchor="middle" class="box-sub">  均摊 IPC 开销 &lt; 0.8 ms/job</text>
+
+  <!-- Cross-Stack Consumers -->
+  <rect x="1028" y="486" width="222" height="198" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="1139" y="508" text-anchor="middle" class="box-title">全仓零同源对拍消费者</text>
+  <text x="1139" y="532" text-anchor="middle" class="box-sub">• 4.1 HW DV：PV == RTL(K8/K4/K2)</text>
+  <text x="1139" y="552" text-anchor="middle" class="box-sub">• 4.2 算子 QA：Fraction ↔ PV ↔ RTL</text>
+  <text x="1139" y="572" text-anchor="middle" class="box-sub">• 4.3 编译 QA：GraphIR ↔ PV 差分</text>
+  <text x="1139" y="592" text-anchor="middle" class="box-sub">• 4.4 E2E QA：PV == Sim == KV260</text>
+  <rect x="1042" y="610" width="194" height="58" rx="6" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+  <text x="1139" y="630" text-anchor="middle" class="box-title">与 1.4 CA Model 物理隔离</text>
+  <text x="1139" y="648" text-anchor="middle" class="box-sub">PV 仅裁数值与异常（0-ULP）</text>
+  <text x="1139" y="662" text-anchor="middle" class="box-sub">CA 仅裁拍数与瓶颈（不互引）</text>
+
+  <!-- Cross-zone horizontal arrows -->
+  <line x1="254" y1="210" x2="276" y2="210" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <line x1="254" y1="454" x2="276" y2="454" stroke="#0f766e" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <line x1="992" y1="212" x2="1014" y2="212" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="992" y1="386" x2="1014" y2="386" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <line x1="992" y1="585" x2="1014" y2="585" stroke="#0f766e" stroke-width="2" marker-end="url(#arr-teal)"/>
+</svg>

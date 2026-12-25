@@ -1,0 +1,186 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1260 680" width="1260" height="680">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11.5px; fill: #475569; }
+      .bar-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #ffffff; }
+      .card-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #0f172a; }
+      .sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; fill: #334155; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10px; font-weight: 700; fill: #0f172a; }
+      .pill-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #065f46; }
+      .pill-blue { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #1e40af; }
+      .pill-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #991b1b; }
+      .pill-purple { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #5b21b6; }
+      .pill-amber { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #92400e; }
+    </style>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+    </marker>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1260" height="680" fill="#ffffff"/>
+
+  <!-- Main Header -->
+  <text x="630" y="32" text-anchor="middle" class="title">TensorBinding 四级 L1 级联、Contract v2 盲测与 eval_kernel.py 自动评测闭环专图</text>
+  <text x="630" y="52" text-anchor="middle" class="subtitle">上半区：剥离旧开关的 L1 片上级联与 Contract v2 / SW-ECO-01..03 边界盲测 → 下半区：单命令评测与 TacticCostCache 寻优反哺</text>
+
+  <!-- ==================== TOP LEFT: TENSORBINDING 4-STAGE L1 CASCADE ==================== -->
+  <rect x="20" y="72" width="716" height="292" rx="10" fill="#ecfdf5" stroke="#059669" stroke-width="1.7"/>
+  <rect x="20" y="72" width="716" height="26" rx="8" fill="#059669"/>
+  <text x="378" y="89" text-anchor="middle" class="bar-title">① TC-KRN-10：纯 TensorBinding 驱动的四级 L1 级联零 DDR 往返盲测（M=13, K=32, N=25）</text>
+
+  <!-- On-Chip L1 Residency Envelope -->
+  <rect x="34" y="110" width="688" height="196" rx="8" fill="#ffffff" stroke="#34d399" stroke-width="1.4" stroke-dasharray="6,3"/>
+  <text x="378" y="129" text-anchor="middle" class="pill-green">片上 L1 驻留域（extra 零旧 *_in_l1 / out_to_ddr 开关 · 全程仅靠 TensorBinding 语义控制搬运）</text>
+
+  <!-- Stage 1: gemm_int8 -->
+  <rect x="46" y="144" width="148" height="148" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="120" y="165" text-anchor="middle" class="card-title">1. gemm_int8</text>
+  <text x="120" y="185" text-anchor="middle" class="sub">a: already_loaded</text>
+  <text x="120" y="202" text-anchor="middle" class="sub">(外部预载至 BG0)</text>
+  <text x="120" y="222" text-anchor="middle" class="sub">out: keep_in_l1=T</text>
+  <rect x="56" y="236" width="128" height="44" rx="5" fill="#dbeafe"/>
+  <text x="120" y="255" text-anchor="middle" class="pill-blue">硬断言：</text>
+  <text x="120" y="272" text-anchor="middle" class="pill-blue">0 条 TMA_STORE</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="194" y1="214" x2="216" y2="214" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+
+  <!-- Stage 2: bias_add_int8 -->
+  <rect x="218" y="144" width="148" height="148" rx="7" fill="#f0fdf4" stroke="#059669" stroke-width="1.4"/>
+  <text x="292" y="165" text-anchor="middle" class="card-title">2. bias_add_int8</text>
+  <text x="292" y="185" text-anchor="middle" class="sub">a: already_loaded</text>
+  <text x="292" y="202" text-anchor="middle" class="sub">(直读上游 L1 槽)</text>
+  <text x="292" y="222" text-anchor="middle" class="sub">out: keep_in_l1=T</text>
+  <rect x="228" y="236" width="128" height="44" rx="5" fill="#d1fae5"/>
+  <text x="292" y="255" text-anchor="middle" class="pill-green">硬断言：</text>
+  <text x="292" y="272" text-anchor="middle" class="pill-green">0 条 TMA_STORE</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="366" y1="214" x2="388" y2="214" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+
+  <!-- Stage 3: relu_int8 -->
+  <rect x="390" y="144" width="148" height="148" rx="7" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
+  <text x="464" y="165" text-anchor="middle" class="card-title">3. relu_int8</text>
+  <text x="464" y="185" text-anchor="middle" class="sub">纯 L1 → L1 执行</text>
+  <text x="464" y="202" text-anchor="middle" class="sub">ext_base_ids = {}</text>
+  <text x="464" y="222" text-anchor="middle" class="sub">零外部基址依赖</text>
+  <rect x="400" y="236" width="128" height="44" rx="5" fill="#fef3c7"/>
+  <text x="464" y="255" text-anchor="middle" class="pill-amber">硬断言：</text>
+  <text x="464" y="272" text-anchor="middle" class="pill-amber">0 LD 且 0 ST</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="538" y1="214" x2="560" y2="214" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+
+  <!-- Stage 4: residual_add_int8 -->
+  <rect x="562" y="144" width="148" height="148" rx="7" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.4"/>
+  <text x="636" y="165" text-anchor="middle" class="card-title">4. residual_add</text>
+  <text x="636" y="185" text-anchor="middle" class="sub">a: already_loaded</text>
+  <text x="636" y="202" text-anchor="middle" class="sub">res: DDR 载入</text>
+  <text x="636" y="222" text-anchor="middle" class="sub">out: 唯一写回 DDR</text>
+  <rect x="572" y="236" width="128" height="44" rx="5" fill="#ede9fe"/>
+  <text x="636" y="255" text-anchor="middle" class="pill-purple">325B 0-ULP</text>
+  <text x="636" y="272" text-anchor="middle" class="pill-purple">+ 64B 0xDE 完好</text>
+
+  <!-- Bottom Assertion Bar in Top Left -->
+  <rect x="34" y="316" width="688" height="36" rx="6" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+  <text x="378" y="339" text-anchor="middle" class="pill-green">联动 TC-KRN-13：校验全 4 算子 KernelSegment.validate()、role_specs 与 SyncAnchor(loop_depth==0)</text>
+
+  <!-- ==================== TOP RIGHT: CONTRACT V2 & SW-ECO BOUNDARIES ==================== -->
+  <rect x="752" y="72" width="488" height="292" rx="10" fill="#f8fafc" stroke="#2563eb" stroke-width="1.7"/>
+  <rect x="752" y="72" width="488" height="26" rx="8" fill="#2563eb"/>
+  <text x="996" y="89" text-anchor="middle" class="bar-title">② Contract v2 边界拦截（TC-KRN-11/12/14）与 SW-ECO 增量盲测面</text>
+
+  <rect x="768" y="110" width="456" height="72" rx="7" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+  <text x="996" y="130" text-anchor="middle" class="card-title">大维度非 ACC 向量放行（TC-KRN-11）</text>
+  <text x="996" y="150" text-anchor="middle" class="sub">3 个 VEC 算子跑 (129, 160) → 有效输出 20,640 B &gt; 16 KB ACC Bank 上限</text>
+  <text x="996" y="169" text-anchor="middle" class="pill-blue">uses_acc() is False · TileSpec.validate() 合法放行 · PV == FP64 0-ULP</text>
+
+  <rect x="768" y="192" width="456" height="76" rx="7" fill="#ffffff" stroke="#fca5a5" stroke-width="1.3"/>
+  <text x="996" y="212" text-anchor="middle" class="card-title">多维预算裁剪与全异常负例拦截（TC-KRN-12 / TC-KRN-14）</text>
+  <text x="996" y="232" text-anchor="middle" class="sub">• pinned_inputs 不双扣 L1 · external_tile_constraints={M:16} · 超 ACC/Loop/LUT 过滤</text>
+  <text x="996" y="252" text-anchor="middle" class="pill-red">• 非法 Shape/L1/ACC/loc 及非 2 幂 pp_xor（Iter-1；W4 升充要式）</text>
+
+  <rect x="768" y="278" width="456" height="74" rx="7" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
+  <text x="996" y="298" text-anchor="middle" class="pill-amber">Wave 4 SW-ECO-01..03 新增盲测面（目标态升级）</text>
+  <text x="996" y="318" text-anchor="middle" class="sub">• ECO-01：禁硬编码 EVT，校验 local_evt(0..k-1) 守恒与 intra_event_count ≤ 16</text>
+  <text x="996" y="337" text-anchor="middle" class="sub">• ECO-02/03：跨 BG 乒乓 (a^b)&lt;(pp_xor&amp;-pp_xor) 反例拦截 + act_zp 尾填充核验</text>
+
+  <!-- ==================== BOTTOM: EVAL_KERNEL.PY AUTOMATED LOOP ==================== -->
+  <rect x="20" y="382" width="1220" height="278" rx="10" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.8"/>
+  <rect x="20" y="382" width="1220" height="26" rx="8" fill="#7c3aed"/>
+  <text x="630" y="399" text-anchor="middle" class="bar-title">③ scripts/eval_kernel.py 单命令微核评测闭环与 TacticCostCache 自动寻优反哺（TC-KRN-09）</text>
+
+  <!-- Stage 0: Input -->
+  <rect x="34" y="424" width="196" height="162" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/>
+  <rect x="46" y="436" width="172" height="24" rx="5" fill="#2563eb"/>
+  <text x="132" y="452" text-anchor="middle" class="bar-title">输入：候选微核 / .npub</text>
+  <text x="132" y="482" text-anchor="middle" class="sub">Tier-1 通用保底策略</text>
+  <text x="132" y="502" text-anchor="middle" class="sub">或 @register_tactic</text>
+  <text x="132" y="520" text-anchor="middle" class="sub">Tier-2 热点特化策略</text>
+  <text x="132" y="544" text-anchor="middle" class="mono">--op --shape --sku</text>
+  <text x="132" y="568" text-anchor="middle" class="pill-blue">--help 自发现入口</text>
+
+  <line x1="230" y1="505" x2="256" y2="505" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+
+  <!-- Stage 1: Static Safety Gate -->
+  <rect x="258" y="424" width="206" height="162" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.5"/>
+  <rect x="270" y="436" width="182" height="24" rx="5" fill="#d97706"/>
+  <text x="361" y="452" text-anchor="middle" class="bar-title">阶段 1：静态安全门禁</text>
+  <text x="361" y="482" text-anchor="middle" class="sub">TileSpec / OpContract 校验</text>
+  <text x="361" y="502" text-anchor="middle" class="sub">3.2c StaticGate 静态证明</text>
+  <text x="361" y="522" text-anchor="middle" class="sub">#SET == #WAIT 事件守恒</text>
+  <text x="361" y="542" text-anchor="middle" class="sub">0 死锁 · 0 越界 · 0 保留位</text>
+  <text x="361" y="568" text-anchor="middle" class="pill-amber">违规立即拒测并报错误码</text>
+
+  <line x1="464" y1="505" x2="490" y2="505" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+
+  <!-- Stage 2: Functional Oracle -->
+  <rect x="492" y="424" width="218" height="162" rx="8" fill="#ffffff" stroke="#059669" stroke-width="1.5"/>
+  <rect x="504" y="436" width="194" height="24" rx="5" fill="#059669"/>
+  <text x="601" y="452" text-anchor="middle" class="bar-title">阶段 2：独立数值对拍</text>
+  <text x="601" y="482" text-anchor="middle" class="sub">Iter-1: PVModel 0-ULP 对拍</text>
+  <text x="601" y="502" text-anchor="middle" class="sub">W4/2A-2 目标: 直连 RTL(K0=8/2)</text>
+  <text x="601" y="522" text-anchor="middle" class="sub">对比独立 FP64 / Fraction</text>
+  <text x="601" y="542" text-anchor="middle" class="sub">校验 64B 0xDE 尾哨兵</text>
+  <text x="601" y="568" text-anchor="middle" class="pill-green">定点 0-ULP / 浮点容差达标</text>
+
+  <line x1="710" y1="505" x2="736" y2="505" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+
+  <!-- Stage 3: CA & Roofline -->
+  <rect x="738" y="424" width="224" height="162" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+  <rect x="750" y="436" width="200" height="24" rx="5" fill="#7c3aed"/>
+  <text x="850" y="452" text-anchor="middle" class="bar-title">阶段 3：周期与 Roofline 剖析</text>
+  <text x="850" y="482" text-anchor="middle" class="sub">CA Model 5 管道离散仿真</text>
+  <text x="850" y="502" text-anchor="middle" class="sub">对照 RTL 硬件 PMU 拍数</text>
+  <text x="850" y="522" text-anchor="middle" class="sub">计算 MFU 与 % of Roofline</text>
+  <text x="850" y="542" text-anchor="middle" class="sub">归因 Compute / Mem 瓶颈</text>
+  <text x="850" y="568" text-anchor="middle" class="pill-purple">24 点实测校准 MAE 3.08%</text>
+
+  <line x1="962" y1="505" x2="988" y2="505" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr-purple)"/>
+
+  <!-- Stage 4: TacticCostCache Feedback -->
+  <rect x="990" y="424" width="236" height="162" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+  <rect x="1002" y="436" width="212" height="24" rx="5" fill="#1d4ed8"/>
+  <text x="1108" y="452" text-anchor="middle" class="bar-title">TacticCostCache 反哺寻优</text>
+  <text x="1108" y="482" text-anchor="middle" class="sub">JSON 持久化 CalibratedCost</text>
+  <text x="1108" y="502" text-anchor="middle" class="sub">命中 "ca_cache" 覆写解析值</text>
+  <text x="1108" y="522" text-anchor="middle" class="sub">改写 TACTIC_POOL 择优排序</text>
+  <text x="1108" y="544" text-anchor="middle" class="pill-blue">TC-KRN-09 零侵入注册/卸载</text>
+  <text x="1108" y="568" text-anchor="middle" class="sub">注：--write-cache 属 Phase 2A-2</text>
+
+  <!-- Bottom Rule Strip -->
+  <rect x="34" y="604" width="1192" height="42" rx="7" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.3"/>
+  <text x="630" y="622" text-anchor="middle" class="pill-purple">两档策略池双轨准入红线：Tier-1 守任意奇偶素数尾块与 2-Pass Online 100% 算对零 OOM；</text>
+  <text x="630" y="639" text-anchor="middle" class="sub">Tier-2 特化策略必须同时满足「与 Tier-1 / FP64 精度无损等价」且「实测周期 / MFU 严格优于 Tier-1」方予注册放行</text>
+</svg>

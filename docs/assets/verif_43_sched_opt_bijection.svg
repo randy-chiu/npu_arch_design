@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1340 780" width="1340" height="780">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#7C3AED"/>
+    </marker>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1340" height="780" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Header Banner -->
+  <rect x="20" y="16" width="1300" height="54" rx="10" fill="#0F172A"/>
+  <text x="670" y="39" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="17" font-weight="bold" fill="#FFFFFF" text-anchor="middle">调度最优性、复杂计算图切片压测与 64-bit 汇编三角双射验证闭环</text>
+  <text x="670" y="59" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" fill="#CBD5E1" text-anchor="middle">上半区：6 类负载 CaModel 枚举、3 类复杂图切片与跨 BG 6 组乒乓优化 | 下半区：跨团队三角双射、VC[5] 复算与双口径 .npub 确定性</text>
+
+  <!-- ==================== TOP BAND: SCHEDULING OPTIMALITY & SLICES ==================== -->
+  <rect x="20" y="84" width="1300" height="366" rx="10" fill="#F8FAFC" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="20" y="84" width="1300" height="30" rx="8" fill="#1D4ED8"/>
+  <text x="670" y="104" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">① 调度最优性（CaModel 枚举）、复杂计算图 3 类切片试金石与 SW-ECO-02 跨 BG 乒乓盲测</text>
+
+  <!-- Top-Left: 6 Workloads + 13 Competing Tilings -->
+  <rect x="34" y="128" width="406" height="252" rx="8" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.4"/>
+  <text x="237" y="149" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="bold" fill="#1E3A8A" text-anchor="middle">6 类负载 × 13 组竞争切法独立 CaModel 裁判</text>
+  <text x="48" y="172" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">1. 大 FFN (256×512×256)：13 组切法全量编译枚举</text>
+  <text x="48" y="192" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">2–3. 瘦高 (256×64×64) NM · 宽矮 (64×64×256) MN</text>
+  <text x="48" y="212" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">4. 双层残差 (64×192×192)：跨块乒乓 + DDR Arena</text>
+  <text x="48" y="232" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">5. 深 K (128×384×1536×384)：151M-MAC / kc=6 / AGU</text>
+  <text x="48" y="252" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">6. 小残差 (16×64×64 &amp; 13×48×48)：L1 级联防回归</text>
+  <rect x="48" y="268" width="378" height="98" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.2"/>
+  <text x="237" y="288" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#1E40AF" text-anchor="middle">独立量化门禁红线（打破 3.2b 自证循环）</text>
+  <text x="60" y="309" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#1E293B">• 距枚举最优误差 &lt;= 5%（256×512×256 实测 +0.13%）</text>
+  <text x="60" y="329" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#1E293B">• DDR 读流量较旧版降 &gt;= 40%（实测 -62.4%）</text>
+  <text x="60" y="349" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#047857">• MFU &gt;= 55%（68.1%）· 较朴素小块提速 7.43×</text>
+
+  <!-- Top-Mid: 3 Complex Graph Slices -->
+  <rect x="456" y="128" width="428" height="252" rx="8" fill="#FFFFFF" stroke="#10B981" stroke-width="1.4"/>
+  <text x="670" y="149" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="bold" fill="#065F46" text-anchor="middle">复杂计算图 3 类切片试金石压测 (Contract v2)</text>
+
+  <rect x="470" y="162" width="400" height="64" rx="6" fill="#F0FDF4" stroke="#34D399" stroke-width="1.1"/>
+  <text x="482" y="180" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#065F46">切片 A · 大张量 Multi-Tile M-条带交错级联</text>
+  <text x="482" y="198" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" fill="#334155">256×32×64→256×64×64 (ACC 64KB&gt;16KB)：m_chunks&gt;=2</text>
+  <text x="482" y="216" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#047857">arena==0 省 32KB 往返 · RTL (K0=8/2) 4 路 0-ULP</text>
+
+  <rect x="470" y="234" width="400" height="64" rx="6" fill="#EFF6FF" stroke="#60A5FA" stroke-width="1.1"/>
+  <text x="482" y="252" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#1E40AF">切片 B · 多消费者共享 L1 与图级联合 DP 博弈</text>
+  <text x="482" y="270" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" fill="#334155">X→{Q,K,V} 首路加载 refcount=2 后两路 L1 复用 (-66.7%)</text>
+  <text x="482" y="288" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#1D4ED8">注入 TacticCostCache 证联合 DP 放弃贪心选全局级联</text>
+
+  <rect x="470" y="306" width="400" height="64" rx="6" fill="#F5F3FF" stroke="#A78BFA" stroke-width="1.1"/>
+  <text x="482" y="324" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#5B21B6">切片 C · 零侵入外部 OpFamily 原型 (0 行改 3.2b/c)</text>
+  <text x="482" y="342" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" fill="#334155">4D Conv2D+Halo / 3D 2-Pass Softmax / 3-Op Attention</text>
+  <text x="482" y="360" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#6D28D9">验证 SyncAnchor 全链 0 错 + LUT 超限精准抛 OOM</text>
+
+  <!-- Top-Right: SW-ECO-02 Cross-BG 6 Pairings & Contention Fix -->
+  <rect x="900" y="128" width="406" height="252" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
+  <text x="1103" y="149" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="bold" fill="#92400E" text-anchor="middle">SW-ECO-02 跨 BG 6 组乒乓与消争用验证</text>
+  <rect x="914" y="162" width="378" height="62" rx="6" fill="#FFFBEB" stroke="#FBBF24" stroke-width="1.1"/>
+  <text x="1103" y="180" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#92400E" text-anchor="middle">原生解锁全 C(4,2) = 6 组跨 BG 异或配对 (256K L1)</text>
+  <text x="1103" y="198" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.0" fill="#78350F" text-anchor="middle">BG0↔1(0x0800) · BG0↔2(0x1000) · BG0↔3(0x1800)</text>
+  <text x="1103" y="214" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.0" fill="#78350F" text-anchor="middle">BG1↔2(0x1800) · BG1↔3(0x1000) · BG2↔3(0x0800)</text>
+
+  <rect x="914" y="234" width="378" height="62" rx="6" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.1"/>
+  <text x="926" y="252" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#991B1B">当前实现态 (Iter-1)：B0/B1 同居 BG1 单口争用</text>
+  <text x="926" y="270" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" fill="#475569">256×512×256: MXU(0.94)+LD(0.25)=1.19 → 8.32% 停顿</text>
+  <text x="926" y="287" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" fill="#7F1D1D">隔壁 BG3 仅用 0.8% 空转，MFU 压制在 68.1%</text>
+
+  <rect x="914" y="306" width="378" height="64" rx="6" fill="#DCFCE7" stroke="#059669" stroke-width="1.2"/>
+  <text x="926" y="324" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#065F46">Wave 4 目标态 (OPT-I2-L1-XBG)：BG1↔BG3 异岛乒乓</text>
+  <text x="926" y="342" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" fill="#065F46">pong_bank_group=3: MXU 独享 BG1 · LD 独享 BG3</text>
+  <text x="926" y="360" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#047857">→ 冲突由 8.32% 清零至 0.00%，MFU 推升至 ~73%</text>
+
+  <!-- Top Band Bottom Verdict Strip -->
+  <rect x="34" y="392" width="1272" height="44" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.3"/>
+  <text x="670" y="419" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#065F46" text-anchor="middle">全链路真机终验：同一 .npub 直投 PVModel(&gt;4GB) + libnpu_runtime(C) + Verilator RTL (K0=8/2, strict_cache=1, axi_check=1) → 4 路 0-ULP + 0 AXI 违例</text>
+
+  <!-- ==================== BOTTOM BAND: TRIANGULAR BIJECTION & DETERMINISM ==================== -->
+  <rect x="20" y="466" width="1300" height="296" rx="10" fill="#F8FAFC" stroke="#7C3AED" stroke-width="1.6"/>
+  <rect x="20" y="466" width="1300" height="30" rx="8" fill="#6D28D9"/>
+  <text x="670" y="486" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">② 跨团队 64-bit 汇编三角双射、向量时钟 VC[5] 独立复算与 .npub 双口径 CRC32 确定性门禁</text>
+
+  <!-- Bottom-Left: Triangular Bijection -->
+  <rect x="34" y="510" width="424" height="236" rx="8" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1.4"/>
+  <text x="246" y="531" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">跨团队 64-bit 三角双射（破镜像同源盲区）</text>
+
+  <!-- Triangle nodes -->
+  <rect x="122" y="544" width="248" height="38" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+  <text x="246" y="560" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E40AF" text-anchor="middle">3.2c 汇编器 assemble_ops()</text>
+  <text x="246" y="575" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.8" fill="#334155" text-anchor="middle">19 条 P1 / 39 条全量随机合法操作数 → w</text>
+
+  <rect x="48" y="616" width="174" height="44" rx="6" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.2"/>
+  <text x="135" y="634" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#5B21B6" text-anchor="middle">3.2c 反汇编器</text>
+  <text x="135" y="651" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.8" fill="#334155" text-anchor="middle">disassemble_u64(w) → kop</text>
+
+  <rect x="270" y="616" width="174" height="44" rx="6" fill="#ECFDF5" stroke="#059669" stroke-width="1.2"/>
+  <text x="357" y="634" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#065F46" text-anchor="middle">4.1 盲写 PV 译码器</text>
+  <text x="357" y="651" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.8" fill="#334155" text-anchor="middle">pv_decode_u64(w) 独立锚点</text>
+
+  <line x1="196" y1="582" x2="150" y2="614" stroke="#7C3AED" stroke-width="1.6" marker-end="url(#arr-purple)"/>
+  <line x1="296" y1="582" x2="342" y2="614" stroke="#059669" stroke-width="1.6" marker-end="url(#arr-green)"/>
+  <line x1="222" y1="638" x2="268" y2="638" stroke="#475569" stroke-width="1.6" marker-start="url(#arr-slate)" marker-end="url(#arr-slate)"/>
+
+  <rect x="48" y="676" width="396" height="56" rx="6" fill="#F0FDF4" stroke="#10B981" stroke-width="1.2"/>
+  <text x="246" y="696" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#065F46" text-anchor="middle">三角 0-bit 裁决：kop.mnem == pv_dec.mnem</text>
+  <text x="246" y="716" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" fill="#047857" text-anchor="middle">且重编 w_re == w（覆盖 3 条动态 rsvd(0) 掩码）</text>
+
+  <!-- Bottom-Mid: Vector Clock Re-Verification -->
+  <rect x="474" y="510" width="392" height="236" rx="8" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.4"/>
+  <text x="670" y="531" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F766E" text-anchor="middle">5 管道向量时钟 VC[5] 独立复算与守恒证明</text>
+  <rect x="488" y="546" width="364" height="52" rx="6" fill="#F0FDFA" stroke="#14B8A6" stroke-width="1.1"/>
+  <text x="670" y="566" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.6" font-weight="bold" fill="#0F766E" text-anchor="middle">VC[p] = [LD, ST, MXU, PPU, VEC]</text>
+  <text x="670" y="586" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" fill="#334155" text-anchor="middle">WAIT 放行时按分量取 max 传递 Happens-Before</text>
+  <text x="488" y="620" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#1E293B">• 无竞态充要判据：prev_vc[prev_p] &lt;= VC[cur][prev_p]</text>
+  <text x="488" y="642" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#1E293B">• 验证四管道传递链放行 + 漏同步 RAW/WAR/WAW 必拦</text>
+  <text x="488" y="664" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#1E293B">• 核验 4-bit 峰值 evt[0..15] &lt;= 15 永不溢出</text>
+  <text x="488" y="686" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#1E293B">• 核验到达 HALT 前全 16 槽归零 (#SET == #WAIT)</text>
+  <text x="488" y="714" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#047857">• 与时钟拍率解耦：离线 100% 消灭总线抖动 Heisenbug</text>
+
+  <!-- Bottom-Right: .npub Dual CRC & SHA-256 Determinism -->
+  <rect x="882" y="510" width="424" height="236" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+  <text x="1094" y="531" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#1E3A8A" text-anchor="middle">.npub 双口径 CRC32 与三连编 SHA-256 核销</text>
+  <rect x="896" y="546" width="396" height="50" rx="6" fill="#EFF6FF" stroke="#60A5FA" stroke-width="1.1"/>
+  <text x="1094" y="565" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E40AF" text-anchor="middle">基准包 mlp2_16x64x64_res.npub (per_channel)</text>
+  <text x="1094" y="584" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" fill="#334155" text-anchor="middle">128B Hdr + 528B(66条) + 48B Pad + 9,216B Wgt = 9,920 B</text>
+
+  <rect x="896" y="606" width="396" height="44" rx="6" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.1"/>
+  <text x="908" y="624" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#92400E">Iter-1 基线 (0x58–0x6F 填 0)：</text>
+  <text x="908" y="641" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.1" fill="#78350F">header_crc32=0x948a92c0 | payload_crc32=0xad8a9078</text>
+
+  <rect x="896" y="658" width="396" height="44" rx="6" fill="#ECFDF5" stroke="#10B981" stroke-width="1.1"/>
+  <text x="908" y="676" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#065F46">Wave 4 SW-ECO-03 ([1024, 1024, 0])：</text>
+  <text x="908" y="693" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.1" fill="#065F46">header_crc32=0x4e401961 | payload_crc32=0xad8a9078</text>
+
+  <text x="1094" y="728" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1D4ED8" text-anchor="middle">三连编确定性：SHA256(run1)==SHA256(run2)==SHA256(run3)</text>
+</svg>

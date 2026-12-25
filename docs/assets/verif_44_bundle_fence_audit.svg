@@ -1,0 +1,211 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 700" width="1280" height="700">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11.5px; fill: #475569; }
+      .col-badge { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #ffffff; }
+      .col-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12.2px; font-weight: 700; fill: #0f172a; }
+      .box-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.4px; fill: #334155; }
+      .box-code { font-family: "SFMono-Regular", Menlo, Consolas, monospace; font-size: 10px; fill: #1e3a8a; }
+      .warn-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #991b1b; }
+      .warn-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.3px; fill: #7f1d1d; }
+      .pill-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.3px; font-weight: 700; fill: #065f46; }
+      .pill-blue { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.3px; font-weight: 700; fill: #1e40af; }
+      .pill-amber { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.3px; font-weight: 700; fill: #92400e; }
+      .pill-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.3px; font-weight: 700; fill: #991b1b; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1280" height="700" fill="#ffffff"/>
+
+  <!-- Main Header -->
+  <text x="640" y="32" text-anchor="middle" class="title">跨主机同源 Test Bundle 校验链与 SW-ECO-03 全 8 槽 DMA 物理围栏拦截专图</text>
+  <text x="640" y="52" text-anchor="middle" class="subtitle">① 跨机载荷漂移与无 SMMU 越界痛点 → ② SHA-256 + 双 CRC32 多重防篡改校验 → ③ 全 8 槽 O(1) 物理围栏与 64 B 0xDE 尾部哨兵闭环</text>
+
+  <!-- ==================== COL 1: PAIN POINTS ==================== -->
+  <rect x="20" y="68" width="292" height="612" rx="10" fill="#fffafa" stroke="#fca5a5" stroke-width="1.6"/>
+  <rect x="34" y="80" width="84" height="22" rx="5" fill="#dc2626"/>
+  <text x="76" y="95" text-anchor="middle" class="col-badge">① 原始痛点</text>
+  <text x="128" y="96" class="col-title">跨机歧义与越界踩踏</text>
+
+  <!-- Pain A -->
+  <rect x="36" y="114" width="260" height="248" rx="8" fill="#fef2f2" stroke="#ef4444" stroke-width="1.5"/>
+  <text x="166" y="136" text-anchor="middle" class="warn-title">痛点 A：跨主机输入非同源罗生门</text>
+  <rect x="48" y="150" width="236" height="54" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.1"/>
+  <text x="166" y="169" text-anchor="middle" class="warn-sub">Mac/x86 开发机 vs 无 Python KV260 板卡</text>
+  <text x="166" y="187" text-anchor="middle" class="warn-sub">各自动态随机生成输入或依赖不同浮点库</text>
+  <line x1="166" y1="204" x2="166" y2="226" stroke="#dc2626" stroke-width="1.8" marker-end="url(#arr-red)"/>
+  <rect x="48" y="228" width="236" height="54" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.1"/>
+  <text x="166" y="247" text-anchor="middle" class="warn-sub">实板输出出现 1-ULP 字节差异时无法定责</text>
+  <text x="166" y="265" text-anchor="middle" class="warn-sub">分不清硬件算错、脏 Cache 还是输入差 1 bit</text>
+  <rect x="48" y="294" width="236" height="54" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.1"/>
+  <text x="166" y="314" text-anchor="middle" class="warn-title">解法：双轨黄金资产 + SHA-256 锁定</text>
+  <text x="166" y="332" text-anchor="middle" class="warn-sub">Git .onnx 测编译 · Test Bundle 跨四端同字节</text>
+
+  <!-- Pain B -->
+  <rect x="36" y="380" width="260" height="284" rx="8" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="166" y="402" text-anchor="middle" class="pill-amber">痛点 B：无片上 SMMU 长度保护</text>
+  <rect x="48" y="416" width="236" height="58" rx="6" fill="#ffffff" stroke="#fcd34d" stroke-width="1.1"/>
+  <text x="166" y="435" text-anchor="middle" class="box-sub">硬件 TMA 仅存 8 槽 48-bit 物理基址</text>
+  <text x="166" y="452" text-anchor="middle" class="box-sub">直发 EXT_BASE[id] + ext_off32 访问 DDR</text>
+  <text x="166" y="468" text-anchor="middle" class="box-sub">硬件无长度寄存器拦截 DMA 越界读写</text>
+  <line x1="166" y1="474" x2="166" y2="496" stroke="#d97706" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <rect x="48" y="498" width="236" height="72" rx="6" fill="#ffffff" stroke="#fcd34d" stroke-width="1.1"/>
+  <text x="166" y="517" text-anchor="middle" class="warn-sub">① 传输截断或恶意篡改 .npub 段偏移</text>
+  <text x="166" y="535" text-anchor="middle" class="warn-sub">② 传入过小 Input/Output CMA 缓冲</text>
+  <text x="166" y="553" text-anchor="middle" class="warn-sub">③ 非对齐尾块(M=13) TMA_ST 多写 3 行</text>
+  <rect x="48" y="582" width="236" height="68" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+  <text x="166" y="602" text-anchor="middle" class="pill-amber">后果：直接踩穿宿主机相邻物理内存</text>
+  <text x="166" y="620" text-anchor="middle" class="box-sub">必须在敲门铃前 O(1) 拦截，并用</text>
+  <text x="166" y="636" text-anchor="middle" class="box-sub">64 B 0xDE 尾哨兵抓捕一切多写越界</text>
+
+  <!-- ==================== COL 2: DUAL TAMPER-PROOF CHAIN ==================== -->
+  <rect x="334" y="68" width="440" height="612" rx="10" fill="#f8fafc" stroke="#2563eb" stroke-width="1.6"/>
+  <rect x="348" y="80" width="110" height="22" rx="5" fill="#2563eb"/>
+  <text x="403" y="95" text-anchor="middle" class="col-badge">② 多重防篡改链</text>
+  <text x="468" y="96" class="col-title">Test Bundle SHA-256 + .npub 双 CRC32</text>
+
+  <!-- Bundle 5-file card -->
+  <rect x="350" y="114" width="408" height="106" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="554" y="135" text-anchor="middle" class="box-title">自包含 Test Bundle 磁盘五件套（零第三方 C 依赖）</text>
+  <rect x="364" y="146" width="184" height="26" rx="4" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+  <text x="456" y="163" text-anchor="middle" class="box-code">manifest.json (SHA-256)</text>
+  <rect x="560" y="146" width="184" height="26" rx="4" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+  <text x="652" y="163" text-anchor="middle" class="box-code">model.npub (128B+64B段)</text>
+  <rect x="360" y="180" width="88" height="26" rx="4" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/>
+  <text x="404" y="197" text-anchor="middle" class="box-code" font-size="9.2">input_0.bin</text>
+  <rect x="454" y="180" width="146" height="26" rx="4" fill="#f0fdf4" stroke="#86efac" stroke-width="1"/>
+  <text x="527" y="197" text-anchor="middle" class="box-code" font-size="9.2">expected_output_0.bin</text>
+  <rect x="606" y="180" width="142" height="26" rx="4" fill="#faf5ff" stroke="#d8b4fe" stroke-width="1"/>
+  <text x="677" y="197" text-anchor="middle" class="box-code" font-size="9.2">fp64_reference_0.bin</text>
+
+  <line x1="554" y1="220" x2="554" y2="242" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <!-- Gate 1: SHA-256 -->
+  <rect x="350" y="244" width="408" height="62" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="554" y="265" text-anchor="middle" class="box-title">闸门 1：manifest.json 逐文件 SHA-256 校验</text>
+  <text x="554" y="284" text-anchor="middle" class="box-sub">load_and_verify_bundle 校验 npub / input / expected 指纹</text>
+  <text x="554" y="299" text-anchor="middle" class="pill-red">任一字节篡改立即抛异常阻断测试（零静默容忍）</text>
+
+  <line x1="554" y1="306" x2="554" y2="328" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <!-- Gate 2: Dual CRC32 + Current vs Target Split -->
+  <rect x="350" y="330" width="408" height="196" rx="8" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.6"/>
+  <text x="554" y="351" text-anchor="middle" class="box-title">闸门 2：npub_loader.h 先头(&lt;1 μs)后体双 IEEE CRC32</text>
+  <text x="554" y="370" text-anchor="middle" class="box-sub">size≥128B &amp; magic=="NPUB" → 置零 0x50..53 算头 CRC → 验体 CRC</text>
+  <text x="554" y="386" text-anchor="middle" class="pill-blue">验头 CRC 前严禁解引用 offset / size，阻断脏偏移越界读</text>
+
+  <!-- Target State Box -->
+  <rect x="364" y="398" width="380" height="54" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.3"/>
+  <text x="554" y="416" text-anchor="middle" class="pill-green">目标态（SW-ECO-03 · Wave 4 落盘）：0x58–0x6F 写 ext_io_min_bytes[3]</text>
+  <text x="554" y="433" text-anchor="middle" class="box-code">mlp2_16x64x64_res.npub: header=0x4e401961 / payload=0xad8a9078</text>
+  <text x="554" y="447" text-anchor="middle" class="box-sub">ext_io_min_bytes = [1024 B, 1024 B, 0 B] · 0x70–0x7F 保留置 0</text>
+
+  <!-- Current Baseline Compat Box -->
+  <rect x="364" y="460" width="380" height="54" rx="6" fill="#fffbeb" stroke="#d97706" stroke-width="1.3"/>
+  <text x="554" y="478" text-anchor="middle" class="pill-amber">当前实现态（Iter-1 存量旧包兼容）：0x58–0x6F == 0</text>
+  <text x="554" y="495" text-anchor="middle" class="box-code">mlp2_16x64x64_res.npub: header=0x948a92c0 / payload=0xad8a9078</text>
+  <text x="554" y="509" text-anchor="middle" class="box-sub">检测到 0x58–0x6F 全 0 时，Runtime 自动回退加载期静态扫描推导跨度</text>
+
+  <line x1="554" y1="526" x2="554" y2="548" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <!-- Gate 3: Overflow-safe bounds + 3-axis caps -->
+  <rect x="350" y="550" width="408" height="114" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="554" y="571" text-anchor="middle" class="box-title">闸门 3：uint64_t 段防回绕 + 三轴硬件能力协商</text>
+  <text x="554" y="591" text-anchor="middle" class="box-code">offset &lt;= npub_size &amp;&amp; size &lt;= npub_size - offset</text>
+  <text x="554" y="609" text-anchor="middle" class="box-sub">• 所有区段 64 B 对齐 · CmdStream 非零且 8 B 对齐</text>
+  <text x="554" y="627" text-anchor="middle" class="box-sub">• ISA 0x0101_0000 (1.0) / CAP_MASK / SKU 0x1040_0448</text>
+  <text x="554" y="646" text-anchor="middle" class="pill-red">不匹配即返 NPU_ERR_CAP_MISMATCH(-3) / INVALID_ARG(-1)</text>
+
+  <!-- ==================== COL 3: 8-SLOT FENCE & 64B GUARD ==================== -->
+  <rect x="796" y="68" width="464" height="612" rx="10" fill="#f8fafc" stroke="#059669" stroke-width="1.8"/>
+  <rect x="810" y="80" width="124" height="22" rx="5" fill="#059669"/>
+  <text x="872" y="95" text-anchor="middle" class="col-badge">③ 全 8 槽围栏拦截</text>
+  <text x="944" y="96" class="col-title">O(1) 物理围栏 + 64 B 哨兵闭合</text>
+
+  <!-- 8-Slot Fence Panel -->
+  <rect x="812" y="114" width="432" height="292" rx="8" fill="#f0fdf4" stroke="#059669" stroke-width="1.5"/>
+  <text x="1028" y="136" text-anchor="middle" class="box-title">敲门铃前 O(1) 强制校验全部 8 槽 EXT_BASE[0..7]</text>
+
+  <!-- 2x4 Grid of Slots -->
+  <rect x="826" y="148" width="196" height="36" rx="5" fill="#ffffff" stroke="#34d399" stroke-width="1.2"/>
+  <text x="924" y="164" text-anchor="middle" class="box-title">[0] Weights (RO)</text>
+  <text x="924" y="179" text-anchor="middle" class="box-code">size &gt;= hdr.wgt_size</text>
+
+  <rect x="1034" y="148" width="196" height="36" rx="5" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="1132" y="164" text-anchor="middle" class="pill-green">[4] Input 0 (RO) ★ECO-03</text>
+  <text x="1132" y="179" text-anchor="middle" class="box-code">size &gt;= ext_io_min[0]</text>
+
+  <rect x="826" y="192" width="196" height="36" rx="5" fill="#ffffff" stroke="#34d399" stroke-width="1.2"/>
+  <text x="924" y="208" text-anchor="middle" class="box-title">[1] Arena (RW)</text>
+  <text x="924" y="223" text-anchor="middle" class="box-code">size &gt;= hdr.arena_size</text>
+
+  <rect x="1034" y="192" width="196" height="36" rx="5" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="1132" y="208" text-anchor="middle" class="pill-green">[5] Output (WO) ★ECO-03</text>
+  <text x="1132" y="223" text-anchor="middle" class="box-code">size &gt;= ext_io_min[1]</text>
+
+  <rect x="826" y="236" width="196" height="36" rx="5" fill="#ffffff" stroke="#34d399" stroke-width="1.2"/>
+  <text x="924" y="252" text-anchor="middle" class="box-title">[2] KV-Cache (RW)</text>
+  <text x="924" y="267" text-anchor="middle" class="box-code">size &gt;= hdr.kv_size</text>
+
+  <rect x="1034" y="236" width="196" height="36" rx="5" fill="#ffffff" stroke="#34d399" stroke-width="1.2"/>
+  <text x="1132" y="252" text-anchor="middle" class="box-title">[6] Const / LUT (RO)</text>
+  <text x="1132" y="267" text-anchor="middle" class="box-code">size &gt;= hdr.const_size</text>
+
+  <rect x="826" y="280" width="196" height="36" rx="5" fill="#ffffff" stroke="#34d399" stroke-width="1.2"/>
+  <text x="924" y="296" text-anchor="middle" class="box-title">[3] CtrlSlot (RO)</text>
+  <text x="924" y="311" text-anchor="middle" class="box-code">size &gt;= 64 B (seq_pos)</text>
+
+  <rect x="1034" y="280" width="196" height="36" rx="5" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="1132" y="296" text-anchor="middle" class="pill-green">[7] Ext / L2 ★ECO-03</text>
+  <text x="1132" y="311" text-anchor="middle" class="box-code">size &gt;= ext_io_min[2]</text>
+
+  <!-- Common Fence Rules -->
+  <rect x="826" y="326" width="404" height="68" rx="6" fill="#ffffff" stroke="#059669" stroke-width="1.2"/>
+  <text x="1028" y="345" text-anchor="middle" class="pill-green">全槽统一物理围栏硬不变量（违者敲门铃前直接拒载）</text>
+  <text x="1028" y="364" text-anchor="middle" class="box-code">(paddr &amp; 63) == 0 &amp;&amp; paddr &lt; (1ULL&lt;&lt;48) &amp;&amp; paddr &lt;= 2^48 - size</text>
+  <text x="1028" y="382" text-anchor="middle" class="box-sub">未启用槽强制清 0 消残留指针 · 越界/回绕(0xFFFF_FFFF_FC00) 返 INVALID_ARG</text>
+
+  <!-- Connect Col 2 -> Col 3 -->
+  <path d="M 758 606 L 778 606 L 778 260 L 810 260" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+
+  <!-- Output 64B 0xDE Guard Tail Anatomy -->
+  <rect x="812" y="424" width="432" height="240" rx="8" fill="#ffffff" stroke="#d97706" stroke-width="1.6"/>
+  <text x="1028" y="446" text-anchor="middle" class="box-title">运行期第二道防线：输出 DMA +64 B 0xDE 越界哨兵</text>
+  <text x="1028" y="465" text-anchor="middle" class="box-sub">以非对齐尾块 mlp2_13x48x48_tail.onnx（M=13, m_pad=16）为例</text>
+
+  <!-- Memory Bar Visual -->
+  <rect x="828" y="482" width="272" height="44" rx="4" fill="#dbeafe" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="964" y="500" text-anchor="middle" class="pill-blue">有效输出负载区 [0 .. 623]</text>
+  <text x="964" y="517" text-anchor="middle" class="box-code">13 × 48 = 624 B (TMA_ST 写回)</text>
+
+  <rect x="1100" y="482" width="128" height="44" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="1.6"/>
+  <text x="1164" y="500" text-anchor="middle" class="pill-amber">哨兵 [624..687]</text>
+  <text x="1164" y="517" text-anchor="middle" class="box-code">64 B × 0xDE</text>
+
+  <!-- Address ticks -->
+  <text x="828" y="542" text-anchor="start" class="box-code">0x0001_0000_3000</text>
+  <text x="1100" y="542" text-anchor="middle" class="box-code">+624 B</text>
+  <text x="1228" y="542" text-anchor="end" class="box-code">+688 B</text>
+
+  <!-- Guard Verification Steps -->
+  <rect x="828" y="556" width="400" height="94" rx="6" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.1"/>
+  <text x="840" y="575" text-anchor="start" class="box-sub">1. 分配 out_len + 64 B 并预填 0xDE，提前执行 H2D CLEAN 刷入物理 DDR</text>
+  <text x="840" y="594" text-anchor="start" class="box-sub">2. 阵列内按 m_tile=16 (768 B) 计算，但 TMA_STORE_2D 须精确停在 M=13</text>
+  <text x="840" y="613" text-anchor="start" class="box-sub">3. 推理完成 D2H INVALIDATE 后逐字节审计 [624..687] 全等于 0xDE</text>
+  <text x="840" y="633" text-anchor="start" class="pill-red">若多写 1 字节（如误配 m_pad=16 写出 0x00），哨兵立即报错拦截！</text>
+</svg>

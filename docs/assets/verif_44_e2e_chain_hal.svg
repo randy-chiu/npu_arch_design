@@ -1,0 +1,228 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 732" width="1280" height="732">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11.5px; fill: #475569; }
+      .zone-badge { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #ffffff; }
+      .zone-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13.5px; font-weight: 700; fill: #0f172a; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12.2px; font-weight: 700; fill: #0f172a; }
+      .box-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.3px; fill: #334155; }
+      .box-code { font-family: "SFMono-Regular", Menlo, Consolas, monospace; font-size: 9.8px; fill: #1e3a8a; }
+      .pill-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.2px; font-weight: 700; fill: #065f46; }
+      .pill-blue { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.2px; font-weight: 700; fill: #1e40af; }
+      .pill-amber { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.2px; font-weight: 700; fill: #92400e; }
+      .warn-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #991b1b; }
+      .warn-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.3px; fill: #7f1d1d; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0d9488"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed"/>
+    </marker>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1280" height="732" fill="#ffffff"/>
+
+  <!-- Main Header -->
+  <text x="640" y="30" text-anchor="middle" class="title">Seat 4.4 四步不可绕过真磁盘全栈 E2E 与 NpuHal 三端 0-ULP 对拍全景图</text>
+  <text x="640" y="49" text-anchor="middle" class="subtitle">严禁 Python 内存直调 RTL 绕过板级 C 加载器：磁盘 .onnx → npuc CLI → libnpu_runtime(C) → 三后端物理执行 → 四方 0-ULP 与 FP64 双轨签核</text>
+
+  <!-- Explicit Phase-State Legend Bar -->
+  <rect x="20" y="60" width="1240" height="28" rx="6" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>
+  <text x="640" y="78" text-anchor="middle" class="pill-blue">分阶段显式标注：当前态 Iter-1（旧包 0x948a92c0 · 5/5 异常 · K0=8/2） | Wave 4 目标态（SW-ECO-03 0x4e401961 · 6/6 异常+POISONED） | Iter-3A（K0=4 @ 200M）</text>
+
+  <!-- ==================== ZONE 1: STEP 1-2 DISK & COMPILE ==================== -->
+  <rect x="20" y="98" width="290" height="516" rx="10" fill="#f8fafc" stroke="#2563eb" stroke-width="1.6"/>
+  <rect x="34" y="110" width="84" height="22" rx="5" fill="#2563eb"/>
+  <text x="76" y="125" text-anchor="middle" class="zone-badge">Step 1–2</text>
+  <text x="128" y="126" class="zone-title">磁盘真源与双轨锚定</text>
+
+  <!-- Disk Fixtures -->
+  <rect x="36" y="144" width="258" height="92" rx="8" fill="#fefce8" stroke="#ca8a04" stroke-width="1.5"/>
+  <text x="165" y="165" text-anchor="middle" class="box-title">Git 磁盘标准源夹具</text>
+  <text x="165" y="184" text-anchor="middle" class="box-code">fixtures/*.onnx + *_calib.json</text>
+  <text x="165" y="202" text-anchor="middle" class="box-sub">规整 16×64×64 · 非对齐尾块 13×48×48</text>
+  <text x="165" y="220" text-anchor="middle" class="box-sub">gen_e2e_fixtures.py --verify 锁 SHA-256</text>
+
+  <!-- npuc CLI -->
+  <rect x="36" y="262" width="258" height="122" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+  <text x="165" y="283" text-anchor="middle" class="box-title">Step 1: npuc CLI 子进程编译体检</text>
+  <text x="165" y="302" text-anchor="middle" class="box-code">python3 -m sw.compiler.cli compile</text>
+  <text x="165" y="320" text-anchor="middle" class="box-sub">落盘 model.npub + report.json + expected.bin</text>
+  <text x="165" y="338" text-anchor="middle" class="box-sub">inspect 校验双 CRC32 VALID（零内存捷径）</text>
+  <text x="165" y="356" text-anchor="middle" class="pill-blue">旧包(当前) 0x948a92c0 / ECO-03(W4) 0x4e401961</text>
+  <text x="165" y="373" text-anchor="middle" class="box-sub">Payload CRC32: 0xad8a9078（mlp2 9,920 B）</text>
+
+  <line x1="165" y1="236" x2="165" y2="260" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <!-- Test Bundle -->
+  <rect x="36" y="408" width="258" height="86" rx="8" fill="#f0fdf4" stroke="#059669" stroke-width="1.5"/>
+  <text x="165" y="429" text-anchor="middle" class="box-title">自包含 Test Bundle（跨机同源）</text>
+  <text x="165" y="448" text-anchor="middle" class="box-code">manifest.json + model.npub + *.bin</text>
+  <text x="165" y="466" text-anchor="middle" class="box-sub">全文件 SHA-256 锁定 · 零 Python 板端直读</text>
+  <text x="165" y="483" text-anchor="middle" class="pill-green">四执行端消费完全同一串字节</text>
+
+  <line x1="165" y1="384" x2="165" y2="406" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-green)"/>
+
+  <!-- Independent FP64 Track -->
+  <rect x="36" y="514" width="258" height="84" rx="8" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="165" y="535" text-anchor="middle" class="box-title">Step 2: 独立第三方 FP64 真值</text>
+  <text x="165" y="554" text-anchor="middle" class="box-code">verif/kernel_qa/fp64_golden.py</text>
+  <text x="165" y="572" text-anchor="middle" class="box-sub">直接解码原始 .onnx · 零编译器 IR 依赖</text>
+  <text x="165" y="589" text-anchor="middle" class="box-sub">防前端图解析与量化定标同源算错</text>
+
+  <!-- Direct dashed line from fixtures to FP64 on left gutter -->
+  <path d="M 36 190 L 26 190 L 26 556 L 34 556" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arr-purple)"/>
+
+  <!-- ==================== ZONE 2: STEP 3 HOST C RUNTIME & 8-OP HAL ==================== -->
+  <rect x="334" y="98" width="290" height="516" rx="10" fill="#f8fafc" stroke="#0d9488" stroke-width="1.6"/>
+  <rect x="348" y="110" width="76" height="22" rx="5" fill="#0d9488"/>
+  <text x="386" y="125" text-anchor="middle" class="zone-badge">Step 3a</text>
+  <text x="434" y="126" class="zone-title">真实板级 Host C Runtime</text>
+
+  <!-- C Runtime Loader & Core -->
+  <rect x="350" y="144" width="258" height="194" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.6"/>
+  <text x="479" y="165" text-anchor="middle" class="box-title">libnpu_runtime + npu_mlp_smoke</text>
+  <text x="479" y="184" text-anchor="middle" class="box-code">./sw/runtime/build/npu_mlp_smoke</text>
+  <rect x="362" y="196" width="234" height="36" rx="5" fill="#f0fdfa" stroke="#5eead4" stroke-width="1.1"/>
+  <text x="479" y="211" text-anchor="middle" class="box-sub">npub_loader.h: 先头后体双 CRC32 验签</text>
+  <text x="479" y="226" text-anchor="middle" class="box-sub">三轴协商: ISA 0x0101_0000 / SKU 0x1040_0448</text>
+  <rect x="362" y="240" width="234" height="38" rx="5" fill="#f0fdfa" stroke="#5eead4" stroke-width="1.1"/>
+  <text x="479" y="256" text-anchor="middle" class="box-sub">全 8 槽 EXT_BASE 围栏（ECO-03 W4 增量）</text>
+  <text x="479" y="271" text-anchor="middle" class="box-sub">64B 对齐 · &gt;4 GiB 48b 无回绕 · 未用清 0</text>
+  <rect x="362" y="286" width="234" height="40" rx="5" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.1"/>
+  <text x="479" y="302" text-anchor="middle" class="pill-amber">输出缓冲尾部强制 +64 B 0xDE 越界哨兵</text>
+  <text x="479" y="318" text-anchor="middle" class="box-sub">ASan + UBSan 零报错 · hw_lock→dma_lock</text>
+
+  <!-- 8-Op HAL Vtable -->
+  <rect x="350" y="364" width="258" height="234" rx="8" fill="#ecfeff" stroke="#0284c7" stroke-width="1.8"/>
+  <text x="479" y="386" text-anchor="middle" class="box-title">8 原语作业级 NpuHal（npu_hal_ops_t）</text>
+  <text x="479" y="404" text-anchor="middle" class="box-sub">90% 核心 C11 共享 · 零 QEMU 税多态分叉</text>
+
+  <rect x="364" y="418" width="110" height="34" rx="5" fill="#ffffff" stroke="#7dd3fc" stroke-width="1.1"/>
+  <text x="419" y="439" text-anchor="middle" class="box-code">open / close</text>
+  <rect x="484" y="418" width="110" height="34" rx="5" fill="#ffffff" stroke="#7dd3fc" stroke-width="1.1"/>
+  <text x="539" y="439" text-anchor="middle" class="box-code">query_caps</text>
+
+  <rect x="364" y="460" width="110" height="34" rx="5" fill="#ffffff" stroke="#7dd3fc" stroke-width="1.1"/>
+  <text x="419" y="481" text-anchor="middle" class="box-code">alloc / free_dma</text>
+  <rect x="484" y="460" width="110" height="34" rx="5" fill="#ffffff" stroke="#7dd3fc" stroke-width="1.1"/>
+  <text x="539" y="481" text-anchor="middle" class="box-code">sync_cache</text>
+
+  <rect x="364" y="502" width="110" height="34" rx="5" fill="#ffffff" stroke="#7dd3fc" stroke-width="1.1"/>
+  <text x="419" y="523" text-anchor="middle" class="box-code">submit_and_wait</text>
+  <rect x="484" y="502" width="110" height="34" rx="5" fill="#ffffff" stroke="#7dd3fc" stroke-width="1.1"/>
+  <text x="539" y="523" text-anchor="middle" class="box-code">soft_reset</text>
+
+  <rect x="364" y="546" width="230" height="38" rx="5" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.1"/>
+  <text x="479" y="562" text-anchor="middle" class="pill-blue">csu_mmio_helper: RW1C + 两阶段排空</text>
+  <text x="479" y="577" text-anchor="middle" class="box-sub">未来平滑切换 Linux drivers/accel/ DRM</text>
+
+  <line x1="479" y1="338" x2="479" y2="362" stroke="#0d9488" stroke-width="2" marker-end="url(#arr-teal)"/>
+
+  <!-- Arrows Zone 1 -> Zone 2 -->
+  <path d="M 294 322 L 322 322 L 322 225 L 348 225" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <path d="M 294 450 L 322 450 L 322 262 L 348 262" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+
+  <!-- ==================== ZONE 3: STEP 3b THREE POLYMORPHIC BACKENDS ==================== -->
+  <rect x="648" y="98" width="318" height="516" rx="10" fill="#f8fafc" stroke="#0284c7" stroke-width="1.6"/>
+  <rect x="662" y="110" width="76" height="22" rx="5" fill="#0284c7"/>
+  <text x="700" y="125" text-anchor="middle" class="zone-badge">Step 3b</text>
+  <text x="748" y="126" class="zone-title">三端多态物理 / 仿真执行后端</text>
+
+  <!-- Backend 1: PVBackend -->
+  <rect x="664" y="144" width="286" height="114" rx="8" fill="#f0fdf4" stroke="#059669" stroke-width="1.6"/>
+  <text x="807" y="165" text-anchor="middle" class="box-title">后端 1：PVBackend（功能黄金真值）</text>
+  <text x="807" y="184" text-anchor="middle" class="box-code">pv_backend.c ↔ pv_worker.py / inproc=1</text>
+  <text x="807" y="203" text-anchor="middle" class="box-sub">• 独立 ISA 位精确参考（Mac 与 KV260 均可用）</text>
+  <text x="807" y="221" text-anchor="middle" class="box-sub">• 同进程产出 out_smoke_pv.bin / out_rt_pv.bin</text>
+  <text x="807" y="240" text-anchor="middle" class="pill-green">角色：锁定 0-ULP 与 5/5(当前)→6/6(W4) 异常</text>
+
+  <!-- Backend 2: SimBackend -->
+  <rect x="664" y="276" width="286" height="160" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.8"/>
+  <text x="807" y="297" text-anchor="middle" class="box-title">后端 2：SimBackend（Verilator 真实 RTL）</text>
+  <text x="807" y="316" text-anchor="middle" class="box-code">sim_backend.cpp + npu_sim_bridge.h</text>
+  <text x="807" y="335" text-anchor="middle" class="box-sub">• K0=8 (256b) + K0=2 (当前) / K0=4 (Iter-3A)</text>
+  <text x="807" y="353" text-anchor="middle" class="box-sub">• 同一 .npub 零重编通跑 · 随机 AXI 背压</text>
+  <text x="807" y="371" text-anchor="middle" class="box-sub">• strict_cache=1（0xA5 毒化设备影子）</text>
+  <text x="807" y="389" text-anchor="middle" class="box-sub">• 内联 8 规则 Axi4ProtocolChecker（0 违例）</text>
+  <text x="807" y="407" text-anchor="middle" class="box-sub">• Run #1 → CSU_SOFT_RESET → Run #2 复跑</text>
+  <text x="807" y="425" text-anchor="middle" class="pill-blue">角色：G2-Sim 本地签核主力靶机</text>
+
+  <!-- Backend 3: LinuxUioBackend -->
+  <rect x="664" y="454" width="286" height="144" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+  <text x="807" y="475" text-anchor="middle" class="box-title">后端 3：LinuxUioBackend（KV260 实板）</text>
+  <text x="807" y="494" text-anchor="middle" class="box-code">/dev/uio0 (0xA000_0000) + /dev/udmabuf0</text>
+  <text x="807" y="513" text-anchor="middle" class="box-sub">• XCK26（K0=2@100M 当前 / K0=4@200M 3A）</text>
+  <text x="807" y="531" text-anchor="middle" class="box-sub">• smc_dma → S_AXI_HP0_FPD 48b 分段 DDR4</text>
+  <text x="807" y="549" text-anchor="middle" class="box-sub">• GIC SPI 89 高电平中断四步清灯序</text>
+  <text x="807" y="567" text-anchor="middle" class="box-sub">• EL0 DC CVAC / DC CIVAC + dsb sy（禁 IVAC）</text>
+  <text x="807" y="585" text-anchor="middle" class="pill-amber">角色：G2-Board / G4 真硅片实板终验</text>
+
+  <!-- HAL Fan-out arrows to 3 Backends -->
+  <path d="M 608 455 L 636 455 L 636 201 L 662 201" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+  <path d="M 608 480 L 636 480 L 636 356 L 662 356" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <path d="M 608 505 L 636 505 L 636 526 L 662 526" fill="none" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+
+  <!-- ==================== ZONE 4: STEP 4 DUAL-STAGE SIGN-OFF ==================== -->
+  <rect x="990" y="98" width="270" height="516" rx="10" fill="#f8fafc" stroke="#059669" stroke-width="1.8"/>
+  <rect x="1004" y="110" width="76" height="22" rx="5" fill="#059669"/>
+  <text x="1042" y="125" text-anchor="middle" class="zone-badge">Step 4</text>
+  <text x="1090" y="126" class="zone-title">双阶 0-ULP 与精度签核</text>
+
+  <!-- G2-Sim Gate -->
+  <rect x="1006" y="144" width="238" height="214" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.6"/>
+  <text x="1125" y="165" text-anchor="middle" class="box-title">第一关：G2-Sim 本地签核</text>
+  <text x="1125" y="185" text-anchor="middle" class="pill-green">四方输出严格 0-ULP 全等</text>
+  <text x="1125" y="205" text-anchor="middle" class="box-code">smoke_pv == rt_pv == K0=8</text>
+  <text x="1125" y="221" text-anchor="middle" class="box-code">== K0=2(当前)/4(3A) == exp</text>
+  <text x="1125" y="242" text-anchor="middle" class="box-sub">• 尾后 64 B 0xDE 哨兵零篡改</text>
+  <text x="1125" y="260" text-anchor="middle" class="box-sub">• axi_violations == 0</text>
+  <text x="1125" y="278" text-anchor="middle" class="box-sub">• 反量化 vs 独立 FP64 余弦 ≥ 0.99</text>
+  <text x="1125" y="296" text-anchor="middle" class="box-sub">• 五大系统鲁棒性支柱全部通过</text>
+  <rect x="1020" y="310" width="210" height="36" rx="5" fill="#d1fae5" stroke="#059669" stroke-width="1.1"/>
+  <text x="1125" y="325" text-anchor="middle" class="pill-green">未过 G2-Sim 严禁启动上板联调</text>
+  <text x="1125" y="340" text-anchor="middle" class="box-sub">消除 99% 跨栈协议与脏缓存 Bug</text>
+
+  <!-- G2-Board Gate -->
+  <rect x="1006" y="382" width="238" height="216" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.6"/>
+  <text x="1125" y="403" text-anchor="middle" class="box-title">第二关：G2-Board 实板核销</text>
+  <text x="1125" y="423" text-anchor="middle" class="pill-amber">同一 Test Bundle 零修改上板</text>
+  <text x="1125" y="443" text-anchor="middle" class="box-code">cmp -s /tmp/uio_out.bin</text>
+  <text x="1125" y="459" text-anchor="middle" class="box-code">       /tmp/pv_out.bin</text>
+  <text x="1125" y="480" text-anchor="middle" class="box-sub">• LinuxUio == PV == Golden 0-ULP</text>
+  <text x="1125" y="498" text-anchor="middle" class="box-sub">• /proc/interrupts edge-npu 递增</text>
+  <text x="1125" y="516" text-anchor="middle" class="box-sub">• 实板 PMU 拍数偏差 &lt; 15%</text>
+  <text x="1125" y="534" text-anchor="middle" class="box-sub">• 真实 PLL + CMA + A53 D-Cache</text>
+  <rect x="1020" y="550" width="210" height="36" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.1"/>
+  <text x="1125" y="565" text-anchor="middle" class="pill-amber">仿真核(K0=8)与实板(K0=2/4)互补</text>
+  <text x="1125" y="580" text-anchor="middle" class="box-sub">双阶正交 · 均不可互相替代</text>
+
+  <!-- Arrows Zone 3 -> Zone 4 -->
+  <path d="M 950 201 L 976 201 L 976 226 L 1004 226" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+  <path d="M 950 356 L 976 356 L 976 266 L 1004 266" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <path d="M 950 526 L 976 526 L 976 490 L 1004 490" fill="none" stroke="#d97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <line x1="1125" y1="358" x2="1125" y2="380" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+
+  <!-- FP64 -> Step 4 clean bottom rail -->
+  <path d="M 294 556 L 318 556 L 318 626 L 1125 626 L 1125 600" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-dasharray="5,3" marker-end="url(#arr-purple)"/>
+  <rect x="570" y="614" width="268" height="22" rx="4" fill="#faf5ff" stroke="#c4b5fd" stroke-width="1"/>
+  <text x="704" y="629" text-anchor="middle" class="box-sub">独立 FP64 真值直达 Step 4（余弦 ≥ 0.99 仲裁）</text>
+
+  <!-- ==================== BOTTOM BANNER: ANTI-BYPASS RULE ==================== -->
+  <rect x="20" y="648" width="1240" height="68" rx="8" fill="#fef2f2" stroke="#ef4444" stroke-width="1.5"/>
+  <text x="640" y="670" text-anchor="middle" class="warn-title">防“链路绕过假绿”铁律：为何严禁 Python 内存直接拆包 .npub 塞给仿真器替代全栈 E2E？</text>
+  <text x="640" y="690" text-anchor="middle" class="warn-sub">绕过 CLI 与 C Runtime 将导致 6 大高危区零覆盖：① npuc CLI 与 report.json 契约  ② C 加载器对齐/双 CRC32  ③ 48-bit EXT_BASE 高低字拼装</text>
+  <text x="640" y="706" text-anchor="middle" class="warn-sub">④ strict_cache=1 双向 D-Cache 同步  ⑤ RW1C 清灯/两阶段排空/POISONED 生命周期  ⑥ 输出尾后 64 B 0xDE 越界哨兵</text>
+</svg>

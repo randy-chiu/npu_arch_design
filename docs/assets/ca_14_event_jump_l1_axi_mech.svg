@@ -1,0 +1,198 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 780" width="1280" height="780">
+  <defs>
+    <style>
+      .bg { fill: #FFFFFF; }
+      .title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 13.5px; font-weight: 700; }
+      .card-title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #0F172A; }
+      .body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 11px; fill: #1E293B; }
+      .small { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10px; fill: #334155; }
+      .mono { font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 600; fill: #0F172A; }
+      .badge { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #FFFFFF; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1280" height="780"/>
+
+  <!-- Header -->
+  <text class="title" x="640" y="30" text-anchor="middle">5 管道事件跳跃积分引擎 + 4-BG×4-Bank 分段常速率仲裁与 AXI4 滑动窗口机理</text>
+  <text class="subtitle" x="640" y="50" text-anchor="middle">因果三步：① 逐拍仿真与静态公式痛点 → ② 五步离散事件跳跃 O(N_dyn_insn) → ③ L1 分段常速率与 AXI4 防 17-Beat 拆包闭环</text>
+
+  <!-- TOP ZONE: Discrete Event Jumping vs Tick-by-Tick -->
+  <rect x="20" y="66" width="1240" height="314" rx="10" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5"/>
+  <text class="sec-title" x="36" y="90" fill="#1E3A8A">① 痛点破局与事件驱动离散时间轴跳跃积分机理（从 O(C_total) 降至 O(N_dyn_insn)，提速 100×–1000×）</text>
+
+  <!-- Pain Box (Top Left) -->
+  <rect x="34" y="102" width="330" height="262" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+  <rect x="34" y="102" width="330" height="24" rx="8" fill="#DC2626"/>
+  <text class="badge" x="199" y="118" text-anchor="middle">两条传统路线的物理痛点</text>
+
+  <rect x="46" y="136" width="306" height="104" rx="6" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1"/>
+  <text class="card-title" x="56" y="155" fill="#991B1B">痛点 A：逐拍仿真 clk++ 速度灾难</text>
+  <text class="small" x="56" y="173">• 每拍重扫 5 管道 + 16 Bank，复杂度 O(C_total×21)</text>
+  <text class="small" x="56" y="189">• 纯 Python 100K ticks/s：跑千万拍视觉需 ~100 s，</text>
+  <text class="small" x="56" y="205">  跑 15 亿拍 3B LLM 需 &gt;4 小时且随 K0=2 恶化 4×</text>
+  <text class="small" x="56" y="225" fill="#B91C1C">稳态区间每拍状态完全相同，纯属空转循环</text>
+
+  <rect x="46" y="250" width="306" height="104" rx="6" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1"/>
+  <text class="card-title" x="56" y="269" fill="#991B1B">痛点 B：静态解析公式动态盲区</text>
+  <text class="small" x="56" y="287">• 仅算 max(计算总拍, 访存字节/带宽)，误差 30%–65%</text>
+  <text class="small" x="56" y="303">• 彻底看不见 WAIT_EVENT 气泡、深度-8 FIFO 满反压、</text>
+  <text class="small" x="56" y="319">  首尾 Prologue/Epilogue 未掩盖与 16-Bank 撞车</text>
+  <text class="small" x="56" y="339" fill="#B91C1C">无法发现事件死锁，必败 &lt;15% 校准门禁</text>
+
+  <!-- Discrete Event 5-Step & Timeline (Top Right) -->
+  <rect x="380" y="102" width="864" height="262" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.3"/>
+  <rect x="380" y="102" width="864" height="24" rx="8" fill="#1D4ED8"/>
+  <text class="badge" x="812" y="118" text-anchor="middle">我方解耦机制：仅在活跃集变化瞬间触发，分段常速率区间一步解析积分（零离散化误差）</text>
+
+  <!-- 5-Step Flow Pills -->
+  <rect x="394" y="136" width="152" height="44" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1"/>
+  <text class="card-title" x="470" y="153" text-anchor="middle" fill="#1E3A8A">Step A 零延迟收敛</text>
+  <text class="small" x="470" y="170" text-anchor="middle">退休/SET·WAIT/发射</text>
+  <line x1="546" y1="158" x2="562" y2="158" stroke="#1D4ED8" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+
+  <rect x="566" y="136" width="150" height="44" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1"/>
+  <text class="card-title" x="641" y="153" text-anchor="middle" fill="#1E3A8A">Step B 排空收口</text>
+  <text class="small" x="641" y="170" text-anchor="middle">HALT+全空+BRESP</text>
+  <line x1="716" y1="158" x2="732" y2="158" stroke="#1D4ED8" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+
+  <rect x="736" y="136" width="152" height="44" rx="6" fill="#CCFBF1" stroke="#0D9488" stroke-width="1"/>
+  <text class="card-title" x="812" y="153" text-anchor="middle" fill="#115E59">Step C 求解速率 ρ</text>
+  <text class="small" x="812" y="170" text-anchor="middle">并发集 L1 仲裁 ρ[0..4]</text>
+  <line x1="888" y1="158" x2="904" y2="158" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arr-teal)"/>
+
+  <rect x="908" y="136" width="154" height="44" rx="6" fill="#FEF3C7" stroke="#D97706" stroke-width="1"/>
+  <text class="card-title" x="985" y="153" text-anchor="middle" fill="#92400E">Step D 最近事件</text>
+  <text class="small" x="985" y="170" text-anchor="middle">t_next=min / 空→死锁</text>
+  <line x1="1062" y1="158" x2="1078" y2="158" stroke="#1D4ED8" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+
+  <rect x="1082" y="136" width="148" height="44" rx="6" fill="#DCFCE7" stroke="#16A34A" stroke-width="1"/>
+  <text class="card-title" x="1156" y="153" text-anchor="middle" fill="#166534">Step E 一步积分</text>
+  <text class="small" x="1156" y="170" text-anchor="middle">ΔW = ρ·Δt 跳至 t_next</text>
+
+  <!-- Concrete Timeline Example -->
+  <text class="card-title" x="396" y="204">数值算例：TMA_LD (W0=400, BG2, t_axi=410) ‖ MXU (W2=300, BG0/1) 仅 2 次事件跳跃完结 421 拍</text>
+
+  <!-- Axis -->
+  <line x1="420" y1="224" x2="1200" y2="224" stroke="#334155" stroke-width="1.8"/>
+  <line x1="420" y1="218" x2="420" y2="338" stroke="#94A3B8" stroke-width="1" stroke-dasharray="4,3"/>
+  <line x1="500" y1="218" x2="500" y2="338" stroke="#2563EB" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <line x1="920" y1="218" x2="920" y2="338" stroke="#2563EB" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <line x1="1120" y1="218" x2="1120" y2="338" stroke="#16A34A" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <line x1="1175" y1="218" x2="1175" y2="338" stroke="#0F172A" stroke-width="1.2" stroke-dasharray="4,3"/>
+
+  <text class="mono" x="420" y="216" text-anchor="middle">t=0</text>
+  <text class="mono" x="500" y="216" text-anchor="middle" fill="#1D4ED8">t=20</text>
+  <text class="mono" x="920" y="216" text-anchor="middle" fill="#1D4ED8">t=320</text>
+  <text class="mono" x="1120" y="216" text-anchor="middle" fill="#15803D">t=420</text>
+  <text class="mono" x="1182" y="216" text-anchor="middle">421</text>
+
+  <!-- Pipe 0 Row -->
+  <text class="mono" x="394" y="256">Pipe 0</text>
+  <rect x="500" y="238" width="420" height="28" rx="4" fill="#BAE6FD" stroke="#0284C7" stroke-width="1.2"/>
+  <text class="small" x="710" y="256" text-anchor="middle">TMA_LD (BG2): ρ0=1.0 · ΔW=300 → 剩 W0=100</text>
+  <rect x="920" y="238" width="200" height="28" rx="4" fill="#7DD3FC" stroke="#0284C7" stroke-width="1.2"/>
+  <text class="small" x="1020" y="256" text-anchor="middle">ΔW=100 · max(420, t_axi=410)</text>
+
+  <!-- Pipe 2 Row -->
+  <text class="mono" x="394" y="294">Pipe 2</text>
+  <rect x="500" y="276" width="420" height="28" rx="4" fill="#BBF7D0" stroke="#16A34A" stroke-width="1.2"/>
+  <text class="small" x="710" y="294" text-anchor="middle">MXU (BG0/1): ρ2=1.0 · ΔW=300 → 退休 (pipe_busy[2]+=300)</text>
+  <rect x="920" y="276" width="200" height="28" rx="4" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="4,3"/>
+  <text class="small" x="1020" y="294" text-anchor="middle" fill="#64748B">空闲 (已退休)</text>
+
+  <!-- Jump Arrows -->
+  <line x1="504" y1="322" x2="914" y2="322" stroke="#1D4ED8" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <text class="small" x="710" y="336" text-anchor="middle" fill="#1E40AF">第 1 跳：一步跨过 Δt = 300 拍（0 空转）</text>
+
+  <line x1="924" y1="322" x2="1114" y2="322" stroke="#0F766E" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <text class="small" x="1020" y="336" text-anchor="middle" fill="#115E59">第 2 跳：Δt = 100 拍</text>
+
+  <rect x="1122" y="238" width="52" height="66" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+  <text class="small" x="1148" y="268" text-anchor="middle" fill="#92400E">+1 拍</text>
+  <text class="small" x="1148" y="284" text-anchor="middle" fill="#92400E">HALT</text>
+
+  <text class="small" x="396" y="355" fill="#475569">结论：相同 2 次循环即可算完 K0=8 与 K0=2（4× 拍数）；t_now 采用高精度 float 防分式速率 ρ=1/3 截断漂移。</text>
+
+  <!-- BOTTOM LEFT ZONE: L1 4-BG x 4-Bank Arbitration -->
+  <rect x="20" y="396" width="612" height="364" rx="10" fill="#F0FDF4" stroke="#0D9488" stroke-width="1.5"/>
+  <text class="sec-title" x="36" y="420" fill="#115E59">② 4-BG×4-Bank L1 分段常速率仲裁方程 (l1_model.py)</text>
+
+  <!-- Address decode strip -->
+  <rect x="34" y="434" width="584" height="54" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.2"/>
+  <text class="card-title" x="46" y="454">硬件 block_bg 两级零延迟地址译码（256 KB: L1_ADDR_W = 13，8,192 Lines）</text>
+  <text class="mono" x="46" y="474">BG = line_addr[12:11] (4×64 KB)  |  sb = line_addr[1:0]  |  bank_id = (BG &lt;&lt; 2) | sb (0..15)</text>
+
+  <!-- Rate formula box -->
+  <rect x="34" y="498" width="584" height="74" rx="7" fill="#CCFBF1" stroke="#0F766E" stroke-width="1.2"/>
+  <text class="card-title" x="46" y="518" fill="#115E59">Per-Bank RR + 管内读写自碰撞速率方程（单口 1.0 · BG 上限 4.0）</text>
+  <text class="mono" x="46" y="538">ρ_self = D_base / (D_base + N_self_ovlp)  |  R_b = Σ H[p,b]/D_base</text>
+  <text class="mono" x="46" y="558" fill="#0F766E">ρ_p = min( 1.0,  ρ_self,  min(1.0 / R_b),  min(4.0 / R_g) ) ∈ (0, 1]</text>
+
+  <!-- Contrast cards -->
+  <rect x="34" y="584" width="286" height="162" rx="7" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.3"/>
+  <rect x="34" y="584" width="286" height="22" rx="7" fill="#16A34A"/>
+  <text class="badge" x="177" y="599" text-anchor="middle">跨 BG 隔离：0.00% 冲突 (ρ = 1.0)</text>
+  <text class="small" x="46" y="624">• 标准四分法：A→BG0 · B→BG1 ·</text>
+  <text class="small" x="46" y="640">  Out→BG2 · Aux/Res→BG3</text>
+  <text class="small" x="46" y="658">• SW-ECO-02 跨 BG 异岛乒乓：</text>
+  <text class="small" x="46" y="674">  BG1↔BG3 (OPT-I2-L1-XBG) 消 8.32% 争用</text>
+  <text class="small" x="46" y="694">• 算例 TMA_COPY_L1 64L (0x0000→0x1000):</text>
+  <text class="mono" x="46" y="712" fill="#15803D">R_b = 16/66 &lt; 1 → ρ=1.0, 实耗 66 拍</text>
+  <text class="small" x="46" y="732" fill="#166534">5 组真实 MLP 实测冲突率均为 0.00%</text>
+
+  <rect x="332" y="584" width="286" height="162" rx="7" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.3"/>
+  <rect x="332" y="584" width="286" height="22" rx="7" fill="#DC2626"/>
+  <text class="badge" x="475" y="599" text-anchor="middle">同 BG 碰撞：速率腰斩 (ρ = 66/130)</text>
+  <text class="small" x="344" y="624">• 同管道读写 Bank 集重合 (B_rd∩B_wr≠∅)，</text>
+  <text class="small" x="344" y="640">  单口串行化产生 N_self_ovlp = 64 拍：</text>
+  <text class="small" x="344" y="658">• 算例 TMA_COPY_L1 (0x0000→0x0041):</text>
+  <text class="mono" x="344" y="676" fill="#B91C1C">ρ_self=66/130≈0.508 → 130 拍 (+64)</text>
+  <text class="small" x="344" y="698">• BRESP 退出修正：TMA_ST 读完 L1</text>
+  <text class="small" x="344" y="714">  (rem_work ≤ 1e-9) 立即移出争用集，</text>
+  <text class="small" x="344" y="730" fill="#B91C1C">  避免等 DDR 写响应时产生虚假 Bank 冲突</text>
+
+  <!-- BOTTOM RIGHT ZONE: AXI4 4KB Split & Min-Heap -->
+  <rect x="648" y="396" width="612" height="364" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
+  <text class="sec-title" x="664" y="420" fill="#92400E">③ AXI4 4KB 防 17-Beat 拆包与 Outstanding 最小堆窗口 (axi_model.py)</text>
+
+  <!-- Anti-17-beat visual -->
+  <rect x="662" y="434" width="584" height="114" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-width="1.2"/>
+  <text class="card-title" x="674" y="454">非对齐防 17-Beat 拆包算例：addr = 0x0010 (f_off = 16 B), len = 512 B, B = 32 B/beat</text>
+  <text class="mono" x="674" y="472" fill="#B45309">max_burst_bytes = 16 × B - f_off = 512 - 16 = 496 B  |  chunk = min(rem, max_burst, to_4kb)</text>
+
+  <!-- Burst bar -->
+  <rect x="674" y="484" width="46" height="28" rx="3" fill="#E2E8F0" stroke="#64748B" stroke-width="1"/>
+  <text class="small" x="697" y="502" text-anchor="middle">16B 空</text>
+  <rect x="720" y="484" width="380" height="28" rx="3" fill="#FDE68A" stroke="#D97706" stroke-width="1.2"/>
+  <text class="small" x="910" y="502" text-anchor="middle">Burst 0: 496 B 有效载荷（跨 16 beats, AxLEN=15, 0 跨 4KB）</text>
+  <rect x="1108" y="484" width="124" height="28" rx="3" fill="#FED7AA" stroke="#EA580C" stroke-width="1.2"/>
+  <text class="small" x="1170" y="502" text-anchor="middle">Burst 1: 16 B (1b)</text>
+
+  <text class="small" x="674" y="534" fill="#92400E">不扣 f_off 将产生 ceil(528/32)=17 beats 违例；扣减后恒满足 1 ≤ beats ≤ 16。</text>
+
+  <!-- Min-heap sliding window -->
+  <rect x="662" y="560" width="584" height="106" rx="7" fill="#FFFFFF" stroke="#B45309" stroke-width="1.2"/>
+  <text class="card-title" x="674" y="580">Outstanding 最小堆滑动窗口（Little's Law 掩盖百拍片外 DDR 往返延迟）</text>
+  <text class="mono" x="674" y="599">t_req[k]   = max(t_start,  t_req[k-1] + 1,  inflight_heap_top)</text>
+  <text class="mono" x="674" y="617">D_beat[k]  = max(beats[k],  nbytes[k] / B_ddr_per_cyc)</text>
+  <text class="mono" x="674" y="635">t_done[k]  = max(t_req[k] + L_rd, t_r_free) + D_beat[k] (+ tail)</text>
+  <text class="small" x="674" y="655" fill="#475569">深度 O_max：GEN1_4T = 16 · KV260_K2 = 8 · KV260_K4 = 16 · rtl_cal 标定态 override = 1</text>
+
+  <!-- Honest KV260 Bandwidth Accounting -->
+  <rect x="662" y="676" width="584" height="70" rx="7" fill="#FEF3C7" stroke="#B45309" stroke-width="1.3"/>
+  <text class="card-title" x="674" y="695" fill="#92400E">双端口与 KV260 带宽封顶诚实交底（对齐 docs/fpga_bringup.md §2.3）</text>
+  <text class="small" x="674" y="713">• GEN1_4T (2×256b@1GHz)：端口峰值 64 GB/s，由 LPDDR5 32 GB/s (32 B/c) 封顶</text>
+  <text class="small" x="674" y="730">• KV260 10 GB/s 仅 PS DDRC 上限；实测 16 B/c 封顶：K2 1.6 GB/s · K4 6.4 GB/s</text>
+</svg>

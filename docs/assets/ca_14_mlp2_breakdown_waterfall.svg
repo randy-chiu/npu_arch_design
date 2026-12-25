@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" width="1280" height="760">
+  <defs>
+    <style>
+      .bg { fill: #FFFFFF; }
+      .title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 13.5px; font-weight: 700; }
+      .card-title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #0F172A; }
+      .body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 11px; fill: #1E293B; }
+      .small { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10px; fill: #334155; }
+      .mono { font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 600; fill: #0F172A; }
+      .badge { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #FFFFFF; }
+    </style>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1280" height="760"/>
+
+  <!-- Header -->
+  <text class="title" x="640" y="30" text-anchor="middle">mlp2_16x64x64_res 跨 SKU 周期分解对比与 Phase 2A-1 流水优化收敛瀑布图</text>
+  <text class="subtitle" x="640" y="50" text-anchor="middle">权威基准：66 条指令 (528 B) · .npub 9,920 B · 24/24 Verilator 实测标定 (MAE 3.08% / Max 9.08%) · 全 5 管道 0 拍误差</text>
+
+  <!-- LEFT PANEL: mlp2_16x64x64_res Cross-SKU Comparison -->
+  <rect x="20" y="68" width="608" height="608" rx="10" fill="#F8FAFC" stroke="#2563EB" stroke-width="1.5"/>
+  <text class="sec-title" x="36" y="92" fill="#1E3A8A">一、mlp2_16x64x64_res 跨 PHYS_K0 = 8 / 2 周期分解与对拍校准</text>
+
+  <!-- Bar chart box -->
+  <rect x="34" y="106" width="580" height="278" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text class="card-title" x="48" y="126">总周期对比（标尺：0 – 2,500 cyc · 同一 9,920 B .npub 零重编跨 SKU 运行）</text>
+
+  <!-- Grid lines: x=204 (0 cyc) to x=554 (2500 cyc), scale = 350 / 2500 = 0.14 px/cyc -->
+  <line x1="204" y1="140" x2="204" y2="366" stroke="#94A3B8" stroke-width="1.2"/>
+  <line x1="274" y1="140" x2="274" y2="366" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="344" y1="140" x2="344" y2="366" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="414" y1="140" x2="414" y2="366" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="484" y1="140" x2="484" y2="366" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="554" y1="140" x2="554" y2="366" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text class="small" x="204" y="378" text-anchor="middle">0</text>
+  <text class="small" x="274" y="378" text-anchor="middle">500</text>
+  <text class="small" x="344" y="378" text-anchor="middle">1,000</text>
+  <text class="small" x="414" y="378" text-anchor="middle">1,500</text>
+  <text class="small" x="484" y="378" text-anchor="middle">2,000</text>
+  <text class="small" x="554" y="378" text-anchor="middle">2,500</text>
+
+  <!-- GEN1_4T group -->
+  <text class="small" x="196" y="160" text-anchor="end">4T (K8) Verilator RTL</text>
+  <rect x="204" y="146" width="252" height="20" rx="3" fill="#1E40AF"/>
+  <text class="mono" x="462" y="160" fill="#1E40AF">1,799 cyc</text>
+
+  <text class="small" x="196" y="188" text-anchor="end">4T (K8) CA rtl_cal</text>
+  <rect x="204" y="174" width="238" height="20" rx="3" fill="#3B82F6"/>
+  <text class="mono" x="448" y="188" fill="#1D4ED8">1,698 (-5.61%)</text>
+
+  <text class="small" x="196" y="216" text-anchor="end">4T (K8) CA asic (LPDDR5)</text>
+  <rect x="204" y="202" width="228" height="20" rx="3" fill="#0EA5E9"/>
+  <text class="mono" x="438" y="216" fill="#0369A1">1,627 (1.63 us)</text>
+
+  <text class="small" x="196" y="244" text-anchor="end">4T (K8) 全流水目标</text>
+  <rect x="204" y="230" width="87" height="20" rx="3" fill="#10B981"/>
+  <text class="mono" x="297" y="244" fill="#047857">619 (2.91× 潜力)</text>
+
+  <!-- Divider -->
+  <line x1="48" y1="262" x2="596" y2="262" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="4,3"/>
+
+  <!-- KV260_K2 group -->
+  <text class="small" x="196" y="286" text-anchor="end">KV260 (K2) Verilator RTL</text>
+  <rect x="204" y="272" width="321" height="20" rx="3" fill="#9A3412"/>
+  <text class="mono" x="531" y="286" fill="#9A3412">2,296 cyc</text>
+
+  <text class="small" x="196" y="314" text-anchor="end">KV260 (K2) CA rtl_cal</text>
+  <rect x="204" y="300" width="306" height="20" rx="3" fill="#EA580C"/>
+  <text class="mono" x="516" y="314" fill="#C2410C">2,186 (-4.79%)</text>
+
+  <text class="small" x="196" y="342" text-anchor="end">KV260 (K2) CA kv260</text>
+  <rect x="204" y="328" width="163" height="20" rx="3" fill="#F59E0B"/>
+  <text class="mono" x="373" y="342" fill="#B45309">1,166 (11.66 us)</text>
+
+  <!-- 5-Pipe Busy Breakdown Box -->
+  <rect x="34" y="396" width="580" height="142" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.2"/>
+  <text class="card-title" x="48" y="416" fill="#1E3A8A">GEN1_4T (K0=8) 5 管道忙碌拍数逐项手算对账（RTL vs. CA rtl_cal 全部 0 拍误差）</text>
+
+  <rect x="48" y="428" width="104" height="58" rx="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.2"/>
+  <text class="small" x="100" y="444" text-anchor="middle">Pipe 0 TMA_LD</text>
+  <text class="mono" x="100" y="462" text-anchor="middle" fill="#1D4ED8">1,064 == 1,064</text>
+  <text class="small" x="100" y="478" text-anchor="middle" fill="#15803D">0 拍误差</text>
+
+  <rect x="160" y="428" width="104" height="58" rx="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.2"/>
+  <text class="small" x="212" y="444" text-anchor="middle">Pipe 1 TMA_ST</text>
+  <text class="mono" x="212" y="462" text-anchor="middle" fill="#1D4ED8">179 == 179</text>
+  <text class="small" x="212" y="478" text-anchor="middle" fill="#15803D">0 拍误差</text>
+
+  <rect x="272" y="428" width="104" height="58" rx="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.2"/>
+  <text class="small" x="324" y="444" text-anchor="middle">Pipe 2 MXU</text>
+  <text class="mono" x="324" y="462" text-anchor="middle" fill="#1D4ED8">174 == 174</text>
+  <text class="small" x="324" y="478" text-anchor="middle" fill="#15803D">2×87 (D_pipe=3)</text>
+
+  <rect x="384" y="428" width="104" height="58" rx="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.2"/>
+  <text class="small" x="436" y="444" text-anchor="middle">Pipe 3 PPU</text>
+  <text class="mono" x="436" y="462" text-anchor="middle" fill="#1D4ED8">706 == 706</text>
+  <text class="small" x="436" y="478" text-anchor="middle" fill="#15803D">289 + 417</text>
+
+  <rect x="496" y="428" width="104" height="58" rx="6" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.2"/>
+  <text class="small" x="548" y="444" text-anchor="middle">Pipe 4 / L1 冲突</text>
+  <text class="mono" x="548" y="462" text-anchor="middle" fill="#15803D">0 / 0.00%</text>
+  <text class="small" x="548" y="478" text-anchor="middle" fill="#15803D">4-BG 零冲突</text>
+
+  <text class="small" x="48" y="508">双配置缩放比：RTL K2/K8 = 1.276× vs CA K2/K8 = 1.287×（偏差仅 +0.9%）；</text>
+  <text class="small" x="48" y="525">片上驻留：H[16,64] 常驻 BG2@0x1000 免 DDR 写读 2,048 B；L1 读写严格守恒 608 / 416 Lines。</text>
+
+  <!-- Error Attribution Box -->
+  <rect x="34" y="550" width="580" height="114" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.2"/>
+  <text class="card-title" x="48" y="570" fill="#991B1B">总周期残差 -101 拍 (-5.61%) 的白盒物理归因（严禁魔数拟合抹平）</text>
+  <text class="body" x="48" y="592">1. 中途流式 IFETCH 抢占共享 AXI 读通道：RTL 运行中途短突发取指短暂抢道（约 40–60 拍）；</text>
+  <text class="body" x="48" y="612">2. 跨管道 SET_EVENT → WAIT_EVENT 寄存器同步打拍：小模型事件同步累计约 40–50 拍；</text>
+  <text class="body" x="48" y="632">3. 随负载规模增大自然稀释：mlp_32x128x128 误差降至 -2.02%，mlp_64x192x192 降至 -1.88% (K2)。</text>
+  <text class="small" x="48" y="652" fill="#B91C1C">反过拟合红线：不按负载名加经验修补系数，保持全模型、全 SKU 泛化预测能力。</text>
+
+  <!-- RIGHT PANEL: Phase 2A-1 Optimization Waterfall -->
+  <rect x="652" y="68" width="608" height="608" rx="10" fill="#F0FDF4" stroke="#15803D" stroke-width="1.5"/>
+  <text class="sec-title" x="668" y="92" fill="#166534">二、mlp_64x192x192_res (4T) Phase 2A-1 全流水优化收敛瀑布图</text>
+
+  <!-- Waterfall chart box -->
+  <rect x="666" y="106" width="580" height="352" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text class="card-title" x="680" y="126">GEN1_4T (PHYS_K0=8) 周期收敛轨迹：从 Iter-1 实测 21,056 拍降至全流水 5,476 拍 (3.85×)</text>
+
+  <!-- Scale: x=854 (0 cyc) to x=1190 (22,000 cyc), scale = 336 / 22000 = 0.01527 px/cyc -->
+  <line x1="854" y1="142" x2="854" y2="432" stroke="#94A3B8" stroke-width="1.2"/>
+  <line x1="930" y1="142" x2="930" y2="432" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="1007" y1="142" x2="1007" y2="432" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="1083" y1="142" x2="1083" y2="432" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="1160" y1="142" x2="1160" y2="432" stroke="#E2E8F0" stroke-width="1" stroke-dasharray="3,3"/>
+  <text class="small" x="854" y="446" text-anchor="middle">0</text>
+  <text class="small" x="930" y="446" text-anchor="middle">5k</text>
+  <text class="small" x="1007" y="446" text-anchor="middle">10k</text>
+  <text class="small" x="1083" y="446" text-anchor="middle">15k</text>
+  <text class="small" x="1160" y="446" text-anchor="middle">20k</text>
+
+  <!-- Row 1: Iter-1 RTL 21,056 (w=322) -->
+  <text class="small" x="846" y="166" text-anchor="end">Iter-1 RTL 实测</text>
+  <rect x="854" y="150" width="322" height="24" rx="4" fill="#DC2626"/>
+  <text class="badge" x="1015" y="166" text-anchor="middle">21,056 cyc · MFU_eff 10.94%</text>
+
+  <!-- Row 2: CA rtl_cal 20,206 (w=309) -->
+  <text class="small" x="846" y="202" text-anchor="end">CA rtl_cal 盲测</text>
+  <rect x="854" y="186" width="309" height="22" rx="4" fill="#EF4444"/>
+  <text class="badge" x="1008" y="201" text-anchor="middle">20,206 cyc (-4.04% 精准锚定)</text>
+
+  <!-- Step -OPT-I2-04: removes slow IBUF_A -->
+  <text class="small" x="846" y="236" text-anchor="end">OPT-I2-04 (MXU)</text>
+  <text class="small" x="846" y="249" text-anchor="end" fill="#B45309">省 ~55–65 kGE</text>
+  <rect x="1064" y="226" width="99" height="24" rx="4" fill="#FDE68A" stroke="#D97706" stroke-width="1.2"/>
+  <text class="small" x="1113" y="242" text-anchor="middle" fill="#92400E">IBUF_A 8 宏消悬崖</text>
+
+  <!-- Step -OPT-I2-01/03: TMA 16-Outst + 16-beat -->
+  <text class="small" x="846" y="276" text-anchor="end">OPT-I2-01/03 (TMA)</text>
+  <text class="small" x="846" y="289" text-anchor="end" fill="#0369A1">ltp 248 → ≤120</text>
+  <rect x="976" y="266" width="88" height="24" rx="4" fill="#BAE6FD" stroke="#0284C7" stroke-width="1.2"/>
+  <text class="small" x="1020" y="282" text-anchor="middle" fill="#0369A1">16-Outst + 16b</text>
+
+  <!-- Step -OPT-I2-02/05: PPU 3-stage + VEC 2-stage -->
+  <text class="small" x="846" y="316" text-anchor="end">OPT-I2-02/05 (PPU/VEC)</text>
+  <text class="small" x="846" y="329" text-anchor="end" fill="#6D28D9">数据通路 ltp ≤ 90</text>
+  <rect x="938" y="306" width="38" height="24" rx="4" fill="#DDD6FE" stroke="#7C3AED" stroke-width="1.2"/>
+  <text class="small" x="984" y="322" fill="#5B21B6">PPU 4/6→1c · VEC 2 级真流水</text>
+
+  <!-- Row 6: 4T Full-Pipeline Target 5,476 (w=84) -->
+  <text class="small" x="846" y="366" text-anchor="end">4T 全流水目标</text>
+  <rect x="854" y="350" width="84" height="26" rx="4" fill="#15803D"/>
+  <text class="mono" x="946" y="367" fill="#15803D">5,476 cyc (3.85× 提速 · MFU 42.07%)</text>
+
+  <!-- Row 7: 4T LPDDR5-5500 asic preset 9,422 (w=144) -->
+  <text class="small" x="846" y="408" text-anchor="end">4T LPDDR5 (asic)</text>
+  <rect x="854" y="392" width="144" height="24" rx="4" fill="#0F766E"/>
+  <text class="mono" x="1006" y="408" fill="#0F766E">9,422 cyc (含真实 100c DDR 延迟)</text>
+
+  <!-- OPT-I2-04 & Cross-stack PPA details box -->
+  <rect x="666" y="470" width="580" height="194" rx="8" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.2"/>
+  <text class="card-title" x="680" y="490" fill="#166534">Phase 2A-1 / Iter-2A 跨栈 PPA 联动与模型同步锚点</text>
+
+  <text class="body" x="680" y="512">• OPT-I2-04 (IBUF_A)：8×(16×128b) 1R1W 斜向同步宏 + 64 B 配对缓冲：</text>
+  <text class="small" x="692" y="529">– 64×256×64：2,949 → 4T ~1,050 cyc (~2.8×) / KV260 0 气泡；省 ~55–65 kGE</text>
+  <text class="body" x="680" y="550">• OPT-I2-01/02/03/05：TMA 1.05/1.1 c/b · PPU 3 级 1 c/半行 · VEC 2 级</text>
+  <text class="small" x="692" y="567">– Iter-2B 8-Lane SFU（内置并行 ROM + 4 KB 8-Bank 自定义 LUT_SRAM）</text>
+  <text class="body" x="680" y="588">• 2.2 物理底座：38/39 存储宏 (301/301.5 KB)，全片 ltp ≤ 120 / 内控 ≤ 90</text>
+  <text class="body" x="680" y="609">• 1.4 校准收紧：Iter-2A 全算子单点 ≤ 10%，稳态热点算子收紧至 ≤ 5%</text>
+  <text class="small" x="680" y="632" fill="#15803D">硬件流水变更 (L1) 须同步刷新 hw_cost_primitives、CA Model 与 TacticCostCache</text>
+  <text class="small" x="680" y="650" fill="#475569">真源：iter1_ca_calibration_report.md · 2.1{b,c}_*_lld.md · 2.2_soc_integration_ppa_lld.md</text>
+
+  <!-- Footer -->
+  <rect x="20" y="692" width="1240" height="48" rx="8" fill="#0F172A"/>
+  <text class="badge" x="640" y="713" text-anchor="middle">双层校准闭环：24/24 Verilator 实测点 MAE 3.08% (Max 9.08%) 证明白盒机理保真，同时量化锁定 2.91×–3.85× 硬件流水优化收益</text>
+  <text class="small" x="640" y="730" text-anchor="middle" fill="#CBD5E1">Iter-1 锚定模型 mlp2_16x64x64_res (66 条 / 9,920 B) 与大块模型 mlp_64x192x192_res 同步贯通 1.4 CA / 2.1 RTL / 3.2b CostModel / 4.1 PMU</text>
+</svg>

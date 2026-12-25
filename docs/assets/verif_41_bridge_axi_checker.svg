@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" width="1280" height="760">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #0f172a; }
+      .box-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.6px; fill: #334155; }
+      .warn-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #991b1b; }
+      .warn-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.6px; fill: #7f1d1d; }
+      .mono { font-family: Menlo, Monaco, Consolas, monospace; font-size: 10.1px; fill: #0f172a; }
+      .badge { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #ffffff; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1280" height="760" fill="#ffffff"/>
+
+  <!-- Header -->
+  <rect x="18" y="12" width="1244" height="56" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="640" y="35" text-anchor="middle" class="title">C++17 Verilator 桥接 Pre-Posedge 采样铁律与 8 规则 Axi4ProtocolChecker 拦截机理</text>
+  <text x="640" y="55" text-anchor="middle" class="subtitle">① Post-Posedge 漏采死锁痛点 → ② 四相单拍推进与互质双时钟步进 → ③ 8 条 AMBA AXI4 硬件级断言逐通道零开销闭环</text>
+
+  <!-- ==================== TOP LEFT: ZONE 1 PAIN ==================== -->
+  <rect x="18" y="82" width="380" height="332" rx="10" fill="#fffafa" stroke="#fca5a5" stroke-width="1.5"/>
+  <rect x="32" y="94" width="90" height="22" rx="5" fill="#dc2626"/>
+  <text x="77" y="109" text-anchor="middle" class="badge">① 采样痛点</text>
+  <text x="132" y="110" class="sec-title">为何 Post-Posedge 必致假死锁？</text>
+
+  <rect x="32" y="128" width="352" height="122" rx="7" fill="#fef2f2" stroke="#ef4444" stroke-width="1.3"/>
+  <text x="44" y="148" class="warn-title">错误做法：先 clk=1; eval() 再读 READY</text>
+  <text x="44" y="168" class="mono">1. DUT 在低电平组合拉高 s_axil_awready=1</text>
+  <text x="44" y="186" class="mono">2. 桥接执行 dut-&gt;clk = 1; dut-&gt;eval();</text>
+  <text x="44" y="204" class="warn-sub">→ 上升沿瞬间 DUT 已成交并将 awready 清回 0!</text>
+  <text x="44" y="222" class="warn-sub">3. 桥接随后读 awready 恒见 0，误判未握手</text>
+  <text x="44" y="240" class="warn-sub">→ 重复发送或死等至 timeout (-5) 挂死</text>
+
+  <rect x="32" y="264" width="352" height="136" rx="7" fill="#fffbeb" stroke="#d97706" stroke-width="1.3"/>
+  <text x="44" y="284" class="box-title">同步 1:1 仿真掩盖的跨时钟相位盲区</text>
+  <text x="44" y="304" class="box-sub">• 整数倍频（1:1 / 2:1）使两时钟沿永远锁死在</text>
+  <text x="44" y="320" class="box-sub">  少数固定相位，漏检格雷码 FIFO 空满边界竞态</text>
+  <text x="44" y="342" class="box-title">破局方案：Pre-Posedge + 互质双时钟步进</text>
+  <text x="44" y="362" class="mono">half_core = axi_freq, half_axi = core_freq</text>
+  <text x="44" y="382" class="box-sub">gcd(100, 173)=1 在单拍频周期内扫遍全部亚周期相位</text>
+
+  <!-- ==================== TOP RIGHT: ZONE 2 4-PHASE STEPPER ==================== -->
+  <rect x="416" y="82" width="846" height="332" rx="10" fill="#f8fafc" stroke="#2563eb" stroke-width="1.6"/>
+  <rect x="430" y="94" width="152" height="22" rx="5" fill="#2563eb"/>
+  <text x="506" y="109" text-anchor="middle" class="badge">② 四相单拍黄金推进</text>
+  <text x="594" y="110" class="sec-title">step_one_cycle() 精确消除采样竞态（兼顾 100:173 / 173:100 双时钟）</text>
+
+  <!-- 4 Phase Cards horizontally -->
+  <rect x="430" y="130" width="188" height="156" rx="7" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="524" y="150" text-anchor="middle" class="box-title">Phase 1: 低电平摆稳</text>
+  <text x="440" y="172" class="mono">dut-&gt;clk = 0;</text>
+  <text x="440" y="190" class="box-sub">• 按 PRNG 反压更新从机</text>
+  <text x="440" y="206" class="box-sub">  AR/AW/W READY 与</text>
+  <text x="440" y="222" class="box-sub">  RVALID / BVALID</text>
+  <text x="440" y="242" class="mono">dut-&gt;eval();</text>
+  <text x="440" y="262" class="box-sub">全部组合逻辑在沿前稳定</text>
+
+  <rect x="638" y="130" width="202" height="156" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="2"/>
+  <text x="739" y="150" text-anchor="middle" class="box-title">Phase 2: Pre-Posedge 窗口</text>
+  <text x="648" y="170" class="mono">★ 黄金采样铁律 ★</text>
+  <text x="648" y="190" class="box-sub">1. sample_checker()</text>
+  <text x="648" y="206" class="box-sub">   检验 P1..P8 协议断言</text>
+  <text x="648" y="226" class="box-sub">2. 锁存本拍所有成交握手</text>
+  <text x="648" y="242" class="mono">   (VALID &amp;&amp; READY)</text>
+  <text x="648" y="262" class="box-sub">绝不漏采单拍脉冲响应</text>
+
+  <rect x="860" y="130" width="184" height="156" rx="7" fill="#f0f9ff" stroke="#0284c7" stroke-width="1.3"/>
+  <text x="952" y="150" text-anchor="middle" class="box-title">Phase 3: 上升沿翻转</text>
+  <text x="870" y="172" class="mono">dut-&gt;clk = 1;</text>
+  <text x="870" y="192" class="mono">dut-&gt;eval();</text>
+  <text x="870" y="214" class="box-sub">• DUT 内全部 always_ff</text>
+  <text x="870" y="230" class="box-sub">  触发器同步更新一拍</text>
+  <text x="870" y="250" class="box-sub">• 可选 dump FST 波形</text>
+  <text x="870" y="268" class="box-sub">  与累加 Verilator 覆盖</text>
+
+  <rect x="1064" y="130" width="184" height="156" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.3"/>
+  <text x="1156" y="150" text-anchor="middle" class="box-title">Phase 4: 事务提交</text>
+  <text x="1074" y="170" class="box-sub">• 仅按 Phase 2 快照更新</text>
+  <text x="1074" y="186" class="box-sub">  16-Outstd RdTxn/WrTxn</text>
+  <text x="1074" y="206" class="box-sub">• W 拍按 WSTRB 拆分为</text>
+  <text x="1074" y="222" class="mono">  WrSpan(paddr48, data)</text>
+  <text x="1074" y="242" class="box-sub">• 仅在 B 握手成交拍才</text>
+  <text x="1074" y="258" class="box-sub">  落盘 DDR + bresp_hook</text>
+
+  <!-- Arrows between phases -->
+  <line x1="618" y1="208" x2="636" y2="208" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <line x1="840" y1="208" x2="858" y2="208" stroke="#0f766e" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+  <line x1="1044" y1="208" x2="1062" y2="208" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <!-- Bottom strip inside Zone 2: Coprime dual-clock bar -->
+  <rect x="430" y="302" width="818" height="98" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/>
+  <text x="444" y="322" class="box-title">离散事件互质双时钟步进（当 core_freq != axi_freq 且 -GASYNC_AXI_CDC=1 时启用）</text>
+  <text x="444" y="344" class="mono">clk_core (100 MHz, half=173):  |---173---|---173---|---173---|---173---|  → 驱动核内 7 模块</text>
+  <text x="444" y="366" class="mono">clk_axi  (173 MHz, half=100):  |--100--|--100--|--100--|--100--|--100--|  → 下降沿驱动从机 / 上升沿前采 Checker</text>
+  <text x="444" y="388" class="box-sub">按 t_next = min(next_core_edge, next_axi_edge) 交错推进，同拍支持反向 173:100（核快于总线），100% 覆盖格雷码 FIFO 空满临界</text>
+
+  <!-- ==================== BOTTOM: ZONE 3 8-RULE AXI4 PROTOCOL CHECKER ==================== -->
+  <rect x="18" y="432" width="1244" height="312" rx="10" fill="#f8fafc" stroke="#dc2626" stroke-width="1.6"/>
+  <rect x="32" y="444" width="218" height="22" rx="5" fill="#dc2626"/>
+  <text x="141" y="459" text-anchor="middle" class="badge">③ 内联 8 规则 Axi4ProtocolChecker</text>
+  <text x="262" y="460" class="sec-title">axi4_protocol_checker.hpp · AMBA AXI4 (IHI 0022E) 每拍硬断言 · npu_sim_get_axi_violations(h) 恒为 0</text>
+
+  <!-- Row 1: P1..P4 -->
+  <rect x="32" y="478" width="292" height="118" rx="7" fill="#ffffff" stroke="#ef4444" stroke-width="1.3"/>
+  <text x="44" y="498" class="warn-title">P1_4KB_BOUNDARY（AR / AW）</text>
+  <text x="44" y="518" class="mono">start = (addr &amp; 0xFFF) &amp; ~(B-1)</text>
+  <text x="44" y="536" class="mono">start + (len+1)*B &lt;= 4096</text>
+  <text x="44" y="558" class="box-sub">防突发跨 4 KB 物理页导致 ZynqMP</text>
+  <text x="44" y="576" class="box-sub">HP0 互连路由撕裂或 DDRC 挂死</text>
+
+  <rect x="340" y="478" width="292" height="118" rx="7" fill="#ffffff" stroke="#ef4444" stroke-width="1.3"/>
+  <text x="352" y="498" class="warn-title">P2_VALID_STABLE（AR / AW / W）</text>
+  <text x="352" y="518" class="mono">if (VALID &amp;&amp; !READY) next cycle:</text>
+  <text x="352" y="536" class="mono">VALID==1 &amp;&amp; payload 0-bit diff</text>
+  <text x="352" y="558" class="box-sub">防反压期间撤回请求或篡改载荷，</text>
+  <text x="352" y="576" class="box-sub">在 CDC/Upsizer 桥中引发亚稳态丢拍</text>
+
+  <rect x="648" y="478" width="292" height="118" rx="7" fill="#ffffff" stroke="#ef4444" stroke-width="1.3"/>
+  <text x="660" y="498" class="warn-title">P3_WLAST_EXACT（AW / W）</text>
+  <text x="660" y="518" class="mono">WLAST == 1 iff beat == AWLEN+1</text>
+  <text x="660" y="536" class="mono">严禁提前或延后置位 WLAST</text>
+  <text x="660" y="558" class="box-sub">防写从机吞吃下一笔写事务数据拍，</text>
+  <text x="660" y="576" class="box-sub">阻断整条 AXI 写通道永久锁死</text>
+
+  <rect x="956" y="478" width="292" height="118" rx="7" fill="#ffffff" stroke="#ef4444" stroke-width="1.3"/>
+  <text x="968" y="498" class="warn-title">P4_RESP_READY_STABLE（R / W / B）</text>
+  <text x="968" y="518" class="mono">RLAST =&gt; rd_outst &gt; 0</text>
+  <text x="968" y="536" class="mono">B_hs =&gt; wr_outst &gt; 0; orphan_W&lt;=64</text>
+  <text x="968" y="558" class="box-sub">捕获幽灵响应、在途计数下溢或无</text>
+  <text x="968" y="576" class="box-sub">AW 先行的写数据流脱缰失控</text>
+
+  <!-- Row 2: P5..P8 -->
+  <rect x="32" y="610" width="292" height="118" rx="7" fill="#ffffff" stroke="#2563eb" stroke-width="1.3"/>
+  <text x="44" y="630" class="box-title">P5_ALIGNED_SIZE（AR / AW）</text>
+  <text x="44" y="650" class="mono">(1 &lt;&lt; AxSIZE) &lt;= AXI_DATA_W / 8</text>
+  <text x="44" y="668" class="mono">K0=8 → &lt;=32B · K0=4/2 → &lt;=16B</text>
+  <text x="44" y="690" class="box-sub">防超物理总线位宽的 SIZE 编码致</text>
+  <text x="44" y="708" class="box-sub">Xilinx SmartConnect 报解码错误</text>
+
+  <rect x="340" y="610" width="292" height="118" rx="7" fill="#ffffff" stroke="#2563eb" stroke-width="1.3"/>
+  <text x="352" y="630" class="box-title">P6_ADDR48_RANGE（AR / AW）</text>
+  <text x="352" y="650" class="mono">AxBURST == 2'b01 (INCR)</text>
+  <text x="352" y="668" class="mono">(AxADDR &gt;&gt; 48) == 0</text>
+  <text x="352" y="690" class="box-sub">防地址算术溢出污染高位路由位，</text>
+  <text x="352" y="708" class="box-sub">拦截不支持的 WRAP / FIXED 突发</text>
+
+  <rect x="648" y="610" width="292" height="118" rx="7" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.4"/>
+  <text x="660" y="630" class="box-title">P7_DRAIN_ON_HALT（正常停机排空）</text>
+  <text x="660" y="650" class="mono">irq_out &amp;&amp; ALL_DONE =&gt;</text>
+  <text x="660" y="668" class="mono">rd_outst == 0 &amp;&amp; wr_outst == 0</text>
+  <text x="660" y="690" class="box-sub">确保 TMA_ST 末笔写突发收齐 BRESP</text>
+  <text x="660" y="708" class="box-sub">落盘 DDR 后才唤醒 Host CPU 读结果</text>
+
+  <rect x="956" y="610" width="292" height="118" rx="7" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+  <text x="968" y="630" class="warn-title">P8_DRAIN_ON_FAULT（双终态排空）</text>
+  <text x="968" y="650" class="mono">(FAULT_IRQ || RESET→IDLE) =&gt;</text>
+  <text x="968" y="668" class="mono">rd_outst == 0 &amp;&amp; wr_outst == 0</text>
+  <text x="968" y="690" class="box-sub">同时锁死 ST_FAULT 与 ST_IDLE 双终态，</text>
+  <text x="968" y="708" class="box-sub">根绝孤儿事务窜入下一推理或 CMA UAF</text>
+
+  <!-- Arrow from Phase 2 down to Checker -->
+  <line x1="739" y1="286" x2="739" y2="430" stroke="#dc2626" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#arr-red)"/>
+</svg>

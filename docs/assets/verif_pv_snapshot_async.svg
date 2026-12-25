@@ -1,0 +1,197 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 780" width="1280" height="780">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #0f172a; }
+      .box-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.8px; fill: #334155; }
+      .warn-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #991b1b; }
+      .warn-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.8px; fill: #7f1d1d; }
+      .mono { font-family: Menlo, Monaco, Consolas, monospace; font-size: 10.3px; fill: #0f172a; }
+      .badge { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #ffffff; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1280" height="780" fill="#ffffff"/>
+
+  <!-- Header -->
+  <rect x="18" y="12" width="1244" height="56" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="640" y="35" text-anchor="middle" class="title">PV Model 发射期按值快照、@AGU 异或解引用（SW-ECO-02）与 5 管道异步闭环机理</text>
+  <text x="640" y="55" text-anchor="middle" class="subtitle">① 顺序 ISS 的三类语义失真痛点 → ② Issue 拍 PipeMicroOp 按值快照与 @AGU 异或分离 → ③ 五管道异步退休、死锁捕获与双终态收敛</text>
+
+  <!-- ==================== TOP LEFT: ZONE 1 PAIN ==================== -->
+  <rect x="18" y="82" width="408" height="350" rx="10" fill="#fffafa" stroke="#fca5a5" stroke-width="1.5"/>
+  <rect x="32" y="94" width="90" height="22" rx="5" fill="#dc2626"/>
+  <text x="77" y="109" text-anchor="middle" class="badge">① 原始痛点</text>
+  <text x="132" y="110" class="sec-title">为何顺序 ISS 无法做本芯片参考模型？</text>
+
+  <rect x="32" y="128" width="380" height="86" rx="7" fill="#fef2f2" stroke="#ef4444" stroke-width="1.3"/>
+  <text x="44" y="148" class="warn-title">痛点 A：前置 WAIT_EVENT 引发假死锁</text>
+  <text x="44" y="166" class="warn-sub">合法双缓冲流常先向 MXU 发射 WAIT_EVENT(e0)，再向</text>
+  <text x="44" y="184" class="warn-sub">TMA_LD 发射生产 e0 的 SET_EVENT(e0)；顺序 ISS 立即</text>
+  <text x="44" y="202" class="warn-sub">阻塞在第一条 WAIT，永远读不到后续生产指令而误报死锁</text>
+
+  <rect x="32" y="226" width="380" height="86" rx="7" fill="#fff7ed" stroke="#f97316" stroke-width="1.3"/>
+  <text x="44" y="246" class="warn-title">痛点 B：Shadow CSR 与 @AGU 写后读（WAR）污染</text>
+  <text x="44" y="264" class="warn-sub">前端发完 Tile 0 的 MXU_GEMM 后，1 拍即发 CFG_SETI</text>
+  <text x="44" y="282" class="warn-sub">改写 Tile 1 的 CSR_MXU_SHAPE；若执行期才回读全局</text>
+  <text x="44" y="300" class="warn-sub">CSR，Tile 0 会错读 Tile 1 形状与已被步进的 @AGU 指针</text>
+
+  <rect x="32" y="324" width="380" height="94" rx="7" fill="#fefce8" stroke="#ca8a04" stroke-width="1.3"/>
+  <text x="44" y="344" class="box-title">痛点 C：漏检 EVENT_OVF 与 pp_xor 内部翻转混叠</text>
+  <text x="44" y="362" class="box-sub">顺序执行吞并了令牌积压，无法复现 16 连发 SET 触发</text>
+  <text x="44" y="380" class="box-sub">IRQ_EVENT_OVF；若把 pp_xor 直接累加到基址或忽视</text>
+  <text x="44" y="398" class="mono">(a ^ b) &lt; (pp_xor &amp; -pp_xor)</text>
+  <text x="234" y="398" class="box-sub">，将掩盖跨 BG 踩踏</text>
+
+  <!-- ==================== TOP RIGHT: ZONE 2 SNAPSHOT MECHANISM ==================== -->
+  <rect x="444" y="82" width="818" height="350" rx="10" fill="#f8fafc" stroke="#2563eb" stroke-width="1.6"/>
+  <rect x="458" y="94" width="128" height="22" rx="5" fill="#2563eb"/>
+  <text x="522" y="109" text-anchor="middle" class="badge">② 发射期按值快照</text>
+  <text x="598" y="110" class="sec-title">Issue 拍一次性解析 @AGU + 深拷贝 Shadow CSR 入队 PipeMicroOp</text>
+
+  <!-- Instruction stream on left of Zone 2 -->
+  <rect x="458" y="128" width="210" height="288" rx="7" fill="#ffffff" stroke="#94a3b8" stroke-width="1.3"/>
+  <text x="563" y="148" text-anchor="middle" class="box-title">顺序 64-bit 指令流 (PC)</text>
+  <rect x="470" y="160" width="186" height="44" rx="5" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="563" y="178" text-anchor="middle" class="mono">PC=10: CFG_SETI SHAPE</text>
+  <text x="563" y="195" text-anchor="middle" class="box-sub">写前端全局 CSR = Tile 0</text>
+
+  <rect x="470" y="214" width="186" height="48" rx="5" fill="#ecfdf5" stroke="#059669" stroke-width="1.5"/>
+  <text x="563" y="232" text-anchor="middle" class="mono">PC=11: MXU_GEMM @AGU0</text>
+  <text x="563" y="250" text-anchor="middle" class="box-sub">★ 触发按值快照并推入 FIFO</text>
+
+  <rect x="470" y="272" width="186" height="44" rx="5" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+  <text x="563" y="290" text-anchor="middle" class="mono">PC=12: CFG_SETI SHAPE</text>
+  <text x="563" y="307" text-anchor="middle" class="box-sub">立即改写前端全局 CSR = Tile 1</text>
+
+  <rect x="470" y="326" width="186" height="44" rx="5" fill="#f1f5f9" stroke="#64748b" stroke-width="1.2"/>
+  <text x="563" y="344" text-anchor="middle" class="mono">PC=13: LOOP_END lvl=0</text>
+  <text x="563" y="361" text-anchor="middle" class="box-sub">base_acc+=step · pp_phase^=1</text>
+
+  <text x="563" y="396" text-anchor="middle" class="box-sub">前端零等待继续取指发射</text>
+  <text x="563" y="410" text-anchor="middle" class="box-sub">（绝不改写已入队快照副本）</text>
+
+  <!-- Middle of Zone 2: AGU & CSR Snapshot Resolver -->
+  <rect x="702" y="128" width="270" height="142" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="837" y="148" text-anchor="middle" class="box-title">@AGU0..7 解引用（SW-ECO-02 对齐）</text>
+  <text x="714" y="170" class="mono">addr ∈ [0xEF00, 0xEF07] → slot = addr[2:0]</text>
+  <text x="714" y="190" class="mono">eff = (base_acc ^ (pp_phase ? pp_xor : 0))</text>
+  <text x="714" y="208" class="box-sub">• pp_xor 绝不污染线性累加器 base_acc</text>
+  <text x="714" y="226" class="box-sub">• 原生支持同 BG 及 6 组跨 BG 异岛乒乓</text>
+  <text x="714" y="244" class="box-sub">  如 BG1(0x0800) ↔ BG2(0x1000) pp_xor=0x1800</text>
+  <text x="714" y="262" class="box-sub">• 无混叠充要式：(a^b) &lt; (pp_xor &amp; -pp_xor)</text>
+
+  <rect x="702" y="282" width="270" height="134" rx="7" fill="#f0fdf4" stroke="#059669" stroke-width="1.4"/>
+  <text x="837" y="302" text-anchor="middle" class="box-title">Shadow CSR 字典深拷贝快照</text>
+  <text x="714" y="324" class="mono">csr_snap = dict(core.csr[pipe_deps])</text>
+  <text x="714" y="344" class="box-sub">• TMA_LD: 快照 G3 STRIDE/SHAPE/ATTR</text>
+  <text x="714" y="362" class="box-sub">• MXU: 快照 G5 CSR_MXU_SHAPE + G2 WGT</text>
+  <text x="714" y="380" class="box-sub">• PPU: 按 quant_id/postop_id 锁 G1 槽位</text>
+  <text x="714" y="398" class="box-sub">• VEC: 快照 G6 CSR_VEC_SHAPE 与标量源</text>
+
+  <!-- Right of Zone 2: Immutable PipeMicroOp -->
+  <rect x="1006" y="156" width="242" height="232" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.6"/>
+  <text x="1127" y="180" text-anchor="middle" class="box-title">不可变微操作 PipeMicroOp</text>
+  <rect x="1020" y="194" width="214" height="28" rx="4" fill="#ffffff" stroke="#86efac" stroke-width="1.1"/>
+  <text x="1127" y="212" text-anchor="middle" class="mono">pc = 11, insn = MXU_GEMM</text>
+  <rect x="1020" y="228" width="214" height="32" rx="4" fill="#ffffff" stroke="#86efac" stroke-width="1.1"/>
+  <text x="1127" y="248" text-anchor="middle" class="mono">resolved_dst/src0/src1</text>
+  <rect x="1020" y="266" width="214" height="32" rx="4" fill="#ffffff" stroke="#86efac" stroke-width="1.1"/>
+  <text x="1127" y="286" text-anchor="middle" class="mono">csr_snap = {SHAPE: Tile0}</text>
+  <rect x="1020" y="306" width="214" height="68" rx="5" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.2"/>
+  <text x="1127" y="325" text-anchor="middle" class="box-title">入队 pipe_q[PIPE_MXU]</text>
+  <text x="1127" y="344" text-anchor="middle" class="box-sub">PC=12 改写全局 CSR 为 Tile1</text>
+  <text x="1127" y="362" text-anchor="middle" class="box-sub">对已入队快照零影响（0 WAR）</text>
+
+  <!-- Arrows inside Zone 2 -->
+  <path d="M 656 238 L 680 238 L 680 200 L 700 200" fill="none" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <path d="M 680 238 L 680 348 L 700 348" fill="none" stroke="#0f766e" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+  <line x1="972" y1="220" x2="1004" y2="242" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <line x1="972" y1="340" x2="1004" y2="285" stroke="#0f766e" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+
+  <!-- ==================== BOTTOM: ZONE 3 MAIN LOOP & DUAL TERMINAL CLOSURE ==================== -->
+  <rect x="18" y="450" width="1244" height="314" rx="10" fill="#f8fafc" stroke="#0f766e" stroke-width="1.6"/>
+  <rect x="32" y="462" width="170" height="22" rx="5" fill="#0f766e"/>
+  <text x="117" y="477" text-anchor="middle" class="badge">③ 主循环异步退休与双终态</text>
+  <text x="214" y="478" class="sec-title">5 管道轮询退休 → 事件计数守恒与死锁捕获 → 精确对齐 Global CSU 双终态排空契约</text>
+
+  <!-- Step 1: Retire Loop -->
+  <rect x="32" y="498" width="276" height="250" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.4"/>
+  <text x="170" y="520" text-anchor="middle" class="box-title">Step 1: 轮询 5 管道队头退休</text>
+  <text x="46" y="542" class="mono">for pid in range(5):</text>
+  <text x="46" y="560" class="mono">  try_retire_head(pipe_q[pid])</text>
+  <rect x="44" y="574" width="252" height="50" rx="5" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.1"/>
+  <text x="170" y="594" text-anchor="middle" class="box-sub">WAIT_EVENT: 全槽 EVT[i]&gt;0 才放行</text>
+  <text x="170" y="612" text-anchor="middle" class="box-sub">若 consume=1 则原子 EVT[i] -= 1</text>
+  <rect x="44" y="632" width="252" height="50" rx="5" fill="#fffbeb" stroke="#d97706" stroke-width="1.1"/>
+  <text x="170" y="652" text-anchor="middle" class="box-sub">SET_EVENT: 源管道退休时 EVT[i] += 1</text>
+  <text x="170" y="670" text-anchor="middle" class="box-sub">若原值 == 15 → 立即报 IRQ_EVENT_OVF</text>
+  <rect x="44" y="690" width="252" height="46" rx="5" fill="#eff6ff" stroke="#2563eb" stroke-width="1.1"/>
+  <text x="170" y="709" text-anchor="middle" class="box-sub">数据指令: 执行位精确算术/访存</text>
+  <text x="170" y="726" text-anchor="middle" class="box-sub">TMA_ST 退休追加 epoch_write_log</text>
+
+  <!-- Step 2: Issue & Progress Check -->
+  <rect x="336" y="498" width="280" height="250" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="476" y="520" text-anchor="middle" class="box-title">Step 2: 前端推进与进展活性判据</text>
+  <rect x="348" y="534" width="256" height="56" rx="5" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.1"/>
+  <text x="476" y="553" text-anchor="middle" class="box-title">PIPE_ISSUE (7) 前端阻塞解除</text>
+  <text x="476" y="571" text-anchor="middle" class="box-sub">等 VEC 写回 S4..S255 事件就绪后再取指</text>
+  <text x="476" y="584" text-anchor="middle" class="box-sub">确保动态循环 / CFG_SET 零数据冒险</text>
+  <rect x="348" y="600" width="256" height="58" rx="5" fill="#f0fdf4" stroke="#059669" stroke-width="1.1"/>
+  <text x="476" y="619" text-anchor="middle" class="box-title">正常停机条件（HALT 排空）</text>
+  <text x="476" y="637" text-anchor="middle" class="mono">halted_fetch &amp;&amp; all(not q)</text>
+  <text x="476" y="652" text-anchor="middle" class="box-sub">置 ALL_DONE(bit0) 与 comp_code</text>
+  <rect x="348" y="668" width="256" height="68" rx="5" fill="#fef2f2" stroke="#dc2626" stroke-width="1.3"/>
+  <text x="476" y="688" text-anchor="middle" class="warn-title">环路死锁精确捕获（not made_progress）</text>
+  <text x="476" y="706" text-anchor="middle" class="warn-sub">5 管道队头全卡 WAIT 且前端无进展时</text>
+  <text x="476" y="724" text-anchor="middle" class="warn-sub">立刻报 IRQ_WDT_TIMEOUT (bit6)</text>
+
+  <!-- Step 3: Dual Terminal State Model -->
+  <rect x="644" y="498" width="604" height="250" rx="8" fill="#ffffff" stroke="#dc2626" stroke-width="1.4"/>
+  <text x="946" y="520" text-anchor="middle" class="box-title">Step 3: 与 Global CSU 2.1a 严格对齐的双终态排空模型</text>
+
+  <!-- Terminal A: Fault -->
+  <rect x="658" y="534" width="280" height="148" rx="7" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4"/>
+  <text x="798" y="555" text-anchor="middle" class="warn-title">路径 A：硬件异常（6/6 Fault）</text>
+  <text x="798" y="575" text-anchor="middle" class="mono">ST_FAULT_DRAIN → ST_FAULT (2'b11)</text>
+  <text x="670" y="596" class="box-sub">• 立即中止取指与未提交片上写操作</text>
+  <text x="670" y="614" class="box-sub">• 冻结首次 fault_pc 与 CSU_IRQ_STATUS</text>
+  <text x="670" y="632" class="box-sub">• 严禁自动清核或自动退回 ST_IDLE</text>
+  <text x="670" y="650" class="box-sub">• 保留 G0 与现场供 Host Crash Dump</text>
+  <text x="670" y="668" class="box-sub">• 返回 NPU_ERR_HW_FAULT / TIMEOUT</text>
+
+  <!-- Terminal B: Soft Reset -->
+  <rect x="954" y="534" width="280" height="148" rx="7" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.4"/>
+  <text x="1094" y="555" text-anchor="middle" class="box-title">路径 B：宿主软复位（CSU_SOFT_RESET）</text>
+  <text x="1094" y="575" text-anchor="middle" class="mono">ST_RESET_DRAIN → ST_IDLE (2'b00)</text>
+  <text x="966" y="596" class="box-sub">• 清空 5 管道队列、Loop、AGU、EVT</text>
+  <text x="966" y="614" class="box-sub">• G1..G6 恢复默认初值(POSTOP=7FFF80)</text>
+  <text x="966" y="632" class="box-sub">• CORE_RST[0]=1：保留 G0 EXT_BASE</text>
+  <text x="966" y="650" class="box-sub">• GLOBAL_RST[31]=1：连同 G0 一并清零</text>
+  <text x="966" y="668" class="box-sub">• 下次 Doorbell 干净热恢复 0-ULP</text>
+
+  <!-- Bottom note inside Step 3 -->
+  <rect x="658" y="692" width="576" height="44" rx="6" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.1"/>
+  <text x="946" y="711" text-anchor="middle" class="box-title">Doorbell 发车自清零不变量（对齐 npu_isa_v1.md §3.5 与 2.1a）</text>
+  <text x="946" y="728" text-anchor="middle" class="box-sub">run_job() 自动清零 EVT / Loop / AGU / V_MASK / G1..G6（POSTOP=0x7F_FF80），保留 G0</text>
+
+  <!-- Horizontal arrows between Step 1, 2, 3 -->
+  <line x1="308" y1="622" x2="334" y2="622" stroke="#0f766e" stroke-width="2" marker-end="url(#arr-teal)"/>
+  <line x1="616" y1="622" x2="642" y2="622" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-red)"/>
+  <!-- Arrow from Zone 2 PipeMicroOp down to Zone 3 Step 1 -->
+  <path d="M 1127 388 L 1127 440 L 170 440 L 170 496" fill="none" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="6,3" marker-end="url(#arr-teal)"/>
+</svg>

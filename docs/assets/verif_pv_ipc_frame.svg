@@ -1,0 +1,207 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #0f172a; }
+      .box-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.8px; fill: #334155; }
+      .mono { font-family: Menlo, Monaco, Consolas, monospace; font-size: 10.4px; fill: #0f172a; }
+      .mono-sm { font-family: Menlo, Monaco, Consolas, monospace; font-size: 9.8px; fill: #1e293b; }
+      .badge { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #ffffff; }
+      .seq-lbl { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 600; fill: #1e3a8a; }
+      .seq-ret { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 600; fill: #065f46; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1280" height="720" fill="#ffffff"/>
+
+  <!-- Header -->
+  <rect x="18" y="12" width="1244" height="56" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="640" y="35" text-anchor="middle" class="title">pv_worker.py POSIX mmap 零拷贝定长二进制帧 IPC 协议与交互时序</text>
+  <text x="640" y="55" text-anchor="middle" class="subtitle">物理隔离 C Runtime 与 Python 解释器（零 libpython ABI/GIL 崩溃）· 单一后备文件 mmap 零拷贝 DMA 池 · 全字段 Little-Endian 字节锁死</text>
+
+  <!-- ==================== LEFT HALF: 4-PHASE INTERACTION SEQUENCE ==================== -->
+  <rect x="18" y="82" width="664" height="620" rx="10" fill="#f8fafc" stroke="#2563eb" stroke-width="1.5"/>
+  <rect x="32" y="94" width="134" height="22" rx="5" fill="#2563eb"/>
+  <text x="99" y="109" text-anchor="middle" class="badge">① 零拷贝交互时序</text>
+  <text x="176" y="110" class="sec-title">四阶段作业闭环（均摊 IPC 开销 &lt; 0.8 ms/job）</text>
+
+  <!-- 4 Participants -->
+  <rect x="32" y="128" width="136" height="44" rx="6" fill="#eff6ff" stroke="#2563eb" stroke-width="1.4"/>
+  <text x="100" y="147" text-anchor="middle" class="box-title">Host C Runtime</text>
+  <text x="100" y="163" text-anchor="middle" class="mono-sm">pv_backend.c</text>
+
+  <rect x="192" y="128" width="136" height="44" rx="6" fill="#fefce8" stroke="#ca8a04" stroke-width="1.4"/>
+  <text x="260" y="147" text-anchor="middle" class="box-title">POSIX mmap 池</text>
+  <text x="260" y="163" text-anchor="middle" class="mono-sm">--shm 后备文件</text>
+
+  <rect x="352" y="128" width="144" height="44" rx="6" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.4"/>
+  <text x="424" y="147" text-anchor="middle" class="box-title">常驻 Worker</text>
+  <text x="424" y="163" text-anchor="middle" class="mono-sm">pv_worker.py</text>
+
+  <rect x="520" y="128" width="146" height="44" rx="6" fill="#ecfdf5" stroke="#059669" stroke-width="1.4"/>
+  <text x="593" y="147" text-anchor="middle" class="box-title">PVModel 内核</text>
+  <text x="593" y="163" text-anchor="middle" class="mono-sm">5-Pipe Async</text>
+
+  <!-- Lifelines -->
+  <line x1="100" y1="172" x2="100" y2="684" stroke="#94a3b8" stroke-width="1.4" stroke-dasharray="5,4"/>
+  <line x1="260" y1="172" x2="260" y2="684" stroke="#ca8a04" stroke-width="1.4" stroke-dasharray="5,4"/>
+  <line x1="424" y1="172" x2="424" y2="684" stroke="#7c3aed" stroke-width="1.4" stroke-dasharray="5,4"/>
+  <line x1="593" y1="172" x2="593" y2="684" stroke="#059669" stroke-width="1.4" stroke-dasharray="5,4"/>
+
+  <!-- Phase 1: Init & Query Caps -->
+  <rect x="34" y="186" width="632" height="22" rx="4" fill="#e0f2fe"/>
+  <text x="44" y="201" class="box-title">阶段 1：建池、fork/exec 拉起子进程与能力自发现</text>
+
+  <line x1="100" y1="226" x2="258" y2="226" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <text x="179" y="220" text-anchor="middle" class="seq-lbl">open+mmap 单一虚拟 DMA 池</text>
+
+  <line x1="100" y1="254" x2="422" y2="254" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <text x="262" y="248" text-anchor="middle" class="seq-lbl">MSG_QUERY_CAPS (0x0001, len=0)</text>
+
+  <line x1="424" y1="282" x2="102" y2="282" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#arr-teal)"/>
+  <text x="262" y="276" text-anchor="middle" class="seq-ret">RSP 0x80000001 (32B): isa_ver / cap_mask / sku_geom</text>
+
+  <!-- Phase 2: Submit Job -->
+  <rect x="34" y="298" width="632" height="22" rx="4" fill="#fef3c7"/>
+  <text x="44" y="313" class="box-title">阶段 2：DMA 零拷贝装填与内联区间表下发</text>
+
+  <line x1="100" y1="338" x2="258" y2="338" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <text x="179" y="332" text-anchor="middle" class="seq-lbl">原地写入 Cmd / Weight / Input</text>
+
+  <line x1="100" y1="368" x2="422" y2="368" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <text x="262" y="362" text-anchor="middle" class="seq-lbl">MSG_SUBMIT_JOB (0x0002, 88+24*N B: ext_base[8] + N 区间)</text>
+
+  <!-- Phase 3: In-Place Execution -->
+  <rect x="34" y="384" width="632" height="22" rx="4" fill="#dcfce7"/>
+  <text x="44" y="399" class="box-title">阶段 3：ShmMappedMemoryModel 零拷贝原地执行</text>
+
+  <line x1="424" y1="424" x2="591" y2="424" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arr-purple)"/>
+  <text x="508" y="418" text-anchor="middle" class="seq-lbl">run_job(shm_mem, cmd, bases)</text>
+
+  <line x1="593" y1="454" x2="262" y2="454" stroke="#0f766e" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+  <text x="427" y="448" text-anchor="middle" class="seq-ret">TMA_LD 直读 mmap / MXU+PPU 算 / TMA_ST 直写输出</text>
+
+  <line x1="593" y1="484" x2="426" y2="484" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#arr-teal)"/>
+  <text x="509" y="478" text-anchor="middle" class="seq-ret">PvRunResult (status, irq, pc)</text>
+
+  <!-- Phase 4: Response, Soft Reset & Shutdown -->
+  <rect x="34" y="500" width="632" height="22" rx="4" fill="#ede9fe"/>
+  <text x="44" y="515" class="box-title">阶段 4：回包、零拷贝读结果、软复位与优雅关机</text>
+
+  <line x1="424" y1="540" x2="102" y2="540" stroke="#0f766e" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#arr-teal)"/>
+  <text x="262" y="534" text-anchor="middle" class="seq-ret">RSP 0x80000002 (44B): status / cycles / pipe_busy[5] / irq / fault_pc</text>
+
+  <line x1="100" y1="568" x2="258" y2="568" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <text x="179" y="562" text-anchor="middle" class="seq-lbl">零拷贝直读 Output + 哨兵</text>
+
+  <line x1="100" y1="598" x2="422" y2="598" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+  <text x="262" y="592" text-anchor="middle" class="seq-lbl">MSG_SOFT_RESET (0x0003, 4B) → RSP 0x80000003 (4B status)</text>
+
+  <line x1="100" y1="628" x2="422" y2="628" stroke="#7c3aed" stroke-width="1.8" marker-end="url(#arr-purple)"/>
+  <text x="262" y="622" text-anchor="middle" class="seq-lbl">MSG_SHUTDOWN (0x0004, len=0) → RSP (4B) &amp; exit(0)</text>
+
+  <rect x="34" y="646" width="632" height="42" rx="6" fill="#ffffff" stroke="#94a3b8" stroke-width="1.1"/>
+  <text x="350" y="663" text-anchor="middle" class="box-title">零拷贝扩展模式：inproc=1 进程内直调（供单进程测试加速）</text>
+  <text x="350" y="680" text-anchor="middle" class="box-sub">支持 npu_pv_set_inproc_callback() 跳过管道，复用同一套 npu_pv_mem_view_t 内存契约</text>
+
+  <!-- ==================== RIGHT HALF: BINARY FRAME BYTE LAYOUT ==================== -->
+  <rect x="700" y="82" width="562" height="620" rx="10" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+  <rect x="714" y="94" width="166" height="22" rx="5" fill="#7c3aed"/>
+  <text x="797" y="109" text-anchor="middle" class="badge">② 定长二进制帧字节布局</text>
+  <text x="890" y="110" class="sec-title">全字段 Little-Endian（严格防断锁死）</text>
+
+  <!-- Common 8B Header -->
+  <rect x="714" y="128" width="534" height="76" rx="7" fill="#f8fafc" stroke="#334155" stroke-width="1.3"/>
+  <text x="726" y="148" class="box-title">通用 8 B 帧头（struct '&lt;II'）—— 所有请求与响应前置</text>
+  <rect x="726" y="158" width="248" height="34" rx="4" fill="#dbeafe" stroke="#2563eb" stroke-width="1.2"/>
+  <text x="850" y="179" text-anchor="middle" class="mono">0..3B: msg_type / (type | 0x80000000)</text>
+  <rect x="980" y="158" width="256" height="34" rx="4" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.2"/>
+  <text x="1108" y="179" text-anchor="middle" class="mono">4..7B: payload_len (u32 字节数)</text>
+
+  <!-- MSG_QUERY_CAPS -->
+  <rect x="714" y="216" width="534" height="84" rx="7" fill="#f0fdf4" stroke="#059669" stroke-width="1.3"/>
+  <text x="726" y="236" class="box-title">MSG_QUERY_CAPS (0x0001) · Req = 0 B / Rsp = 32 B ('&lt;iIQIIII')</text>
+  <rect x="726" y="246" width="80" height="42" rx="4" fill="#ffffff" stroke="#059669" stroke-width="1.1"/>
+  <text x="766" y="264" text-anchor="middle" class="mono-sm">status</text>
+  <text x="766" y="280" text-anchor="middle" class="mono-sm">i32 (4B)</text>
+  <rect x="810" y="246" width="84" height="42" rx="4" fill="#ffffff" stroke="#059669" stroke-width="1.1"/>
+  <text x="852" y="264" text-anchor="middle" class="mono-sm">isa_ver</text>
+  <text x="852" y="280" text-anchor="middle" class="mono-sm">u32 (4B)</text>
+  <rect x="898" y="246" width="102" height="42" rx="4" fill="#ffffff" stroke="#059669" stroke-width="1.1"/>
+  <text x="949" y="264" text-anchor="middle" class="mono-sm">cap_mask</text>
+  <text x="949" y="280" text-anchor="middle" class="mono-sm">u64 (8B)</text>
+  <rect x="1004" y="246" width="106" height="42" rx="4" fill="#ffffff" stroke="#059669" stroke-width="1.1"/>
+  <text x="1057" y="264" text-anchor="middle" class="mono-sm">sku_geom</text>
+  <text x="1057" y="280" text-anchor="middle" class="mono-sm">u32 (4B)</text>
+  <rect x="1114" y="246" width="122" height="42" rx="4" fill="#ffffff" stroke="#059669" stroke-width="1.1"/>
+  <text x="1175" y="264" text-anchor="middle" class="mono-sm">cores/l1/l2</text>
+  <text x="1175" y="280" text-anchor="middle" class="mono-sm">3×u32 (12B)</text>
+
+  <!-- MSG_SUBMIT_JOB Request -->
+  <rect x="714" y="312" width="534" height="128" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-width="1.3"/>
+  <text x="726" y="332" class="box-title">MSG_SUBMIT_JOB Req (0x0002) · 88 + 24*N B ('&lt;IQII8QI' + N×'&lt;QQQ')</text>
+  <rect x="726" y="342" width="110" height="38" rx="4" fill="#ffffff" stroke="#2563eb" stroke-width="1.1"/>
+  <text x="781" y="358" text-anchor="middle" class="mono-sm">core_mask</text>
+  <text x="781" y="373" text-anchor="middle" class="mono-sm">u32 (0x1)</text>
+  <rect x="840" y="342" width="128" height="38" rx="4" fill="#ffffff" stroke="#2563eb" stroke-width="1.1"/>
+  <text x="904" y="358" text-anchor="middle" class="mono-sm">cmd_paddr</text>
+  <text x="904" y="373" text-anchor="middle" class="mono-sm">u64 (48b 对齐)</text>
+  <rect x="972" y="342" width="130" height="38" rx="4" fill="#ffffff" stroke="#2563eb" stroke-width="1.1"/>
+  <text x="1037" y="358" text-anchor="middle" class="mono-sm">cmd_len/tmo</text>
+  <text x="1037" y="373" text-anchor="middle" class="mono-sm">2×u32 (8B)</text>
+  <rect x="1106" y="342" width="130" height="38" rx="4" fill="#ffffff" stroke="#2563eb" stroke-width="1.1"/>
+  <text x="1171" y="358" text-anchor="middle" class="mono-sm">ext_base[0..7]</text>
+  <text x="1171" y="373" text-anchor="middle" class="mono-sm">8×u64 (64B)</text>
+  <rect x="726" y="388" width="126" height="40" rx="4" fill="#dbeafe" stroke="#2563eb" stroke-width="1.1"/>
+  <text x="789" y="405" text-anchor="middle" class="mono-sm">num_regions</text>
+  <text x="789" y="420" text-anchor="middle" class="mono-sm">u32 (4B = N)</text>
+  <rect x="858" y="388" width="378" height="40" rx="4" fill="#fefce8" stroke="#ca8a04" stroke-width="1.2"/>
+  <text x="1047" y="405" text-anchor="middle" class="mono-sm">N×24 B: (dma_paddr, size_bytes, shm_offset) [3×u64]</text>
+  <text x="1047" y="421" text-anchor="middle" class="box-sub">校验 len==88+24*N 且 mask==1，违者返 INVALID_ARG</text>
+
+  <!-- MSG_SUBMIT_JOB Response -->
+  <rect x="714" y="452" width="534" height="86" rx="7" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.3"/>
+  <text x="726" y="472" class="box-title">MSG_SUBMIT_JOB Rsp (0x80000002) · 44 B ('&lt;iQ5IIII')</text>
+  <rect x="726" y="484" width="84" height="42" rx="4" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+  <text x="768" y="502" text-anchor="middle" class="mono-sm">status</text>
+  <text x="768" y="518" text-anchor="middle" class="mono-sm">i32 (4B)</text>
+  <rect x="814" y="484" width="94" height="42" rx="4" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+  <text x="861" y="502" text-anchor="middle" class="mono-sm">total_cyc</text>
+  <text x="861" y="518" text-anchor="middle" class="mono-sm">u64 (8B)</text>
+  <rect x="912" y="484" width="114" height="42" rx="4" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+  <text x="969" y="502" text-anchor="middle" class="mono-sm">pipe_busy[5]</text>
+  <text x="969" y="518" text-anchor="middle" class="mono-sm">5×u32 (20B)</text>
+  <rect x="1030" y="484" width="100" height="42" rx="4" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+  <text x="1080" y="502" text-anchor="middle" class="mono-sm">comp / irq</text>
+  <text x="1080" y="518" text-anchor="middle" class="mono-sm">2×u32 (8B)</text>
+  <rect x="1134" y="484" width="102" height="42" rx="4" fill="#ffffff" stroke="#16a34a" stroke-width="1.1"/>
+  <text x="1185" y="502" text-anchor="middle" class="mono-sm">fault_pc</text>
+  <text x="1185" y="518" text-anchor="middle" class="mono-sm">u32 (4B)</text>
+
+  <!-- MSG_SOFT_RESET & MSG_SHUTDOWN -->
+  <rect x="714" y="550" width="260" height="72" rx="7" fill="#fffbeb" stroke="#d97706" stroke-width="1.3"/>
+  <text x="726" y="570" class="box-title">MSG_SOFT_RESET (0x0003)</text>
+  <text x="726" y="590" class="mono-sm">Req 4B: [31]GLOBAL | [3:0]MASK</text>
+  <text x="726" y="608" class="mono-sm">Rsp 4B: status (i32 = 0 OK)</text>
+
+  <rect x="988" y="550" width="260" height="72" rx="7" fill="#f5f3ff" stroke="#7c3aed" stroke-width="1.3"/>
+  <text x="1000" y="570" class="box-title">MSG_SHUTDOWN (0x0004)</text>
+  <text x="1000" y="590" class="mono-sm">Req 0B: 空载荷优雅退出</text>
+  <text x="1000" y="608" class="mono-sm">Rsp 4B: status=0 后 flush+exit(0)</text>
+
+  <!-- Protocol Invariants Box -->
+  <rect x="714" y="634" width="534" height="54" rx="7" fill="#fef2f2" stroke="#ef4444" stroke-width="1.2"/>
+  <text x="726" y="654" class="box-title">故障不中断 IPC 传输不变量</text>
+  <text x="726" y="674" class="box-sub">硬件异常仍正常回包 44 B，经 status(-4/-5) + irq_status + fault_pc 透传诊断</text>
+</svg>

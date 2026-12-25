@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1340 760" width="1340" height="760">
+  <defs>
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#334155"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1340" height="760" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <rect x="20" y="16" width="1300" height="54" rx="10" fill="#0F172A"/>
+  <text x="670" y="39" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="17" font-weight="bold" fill="#FFFFFF" text-anchor="middle">4 类反成环陷阱拓扑与 SW-ECO-01 / 02 / 03 负面反例注入拦截机理</text>
+  <text x="670" y="59" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" fill="#CBD5E1" text-anchor="middle">从商图死锁与硬件级序陷阱 → 源码实时分母扫描与 SW-ECO-01 并发着色攻防 → SW-ECO-02 位翻转反例拦截与 SW-ECO-03 围栏核销</text>
+
+  <!-- ==================== COL 1: 4 ANTI-CYCLE TOPOLOGIES ==================== -->
+  <rect x="20" y="84" width="420" height="656" rx="10" fill="#F8FAFC" stroke="#2563EB" stroke-width="1.5"/>
+  <rect x="20" y="84" width="420" height="30" rx="8" fill="#1D4ED8"/>
+  <text x="230" y="104" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">① 前端商图反成环 4 类试金石陷阱拓扑</text>
+
+  <!-- Trap 1: Linear CPU Sandwich -->
+  <rect x="34" y="126" width="392" height="106" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.3"/>
+  <text x="46" y="146" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#1E3A8A">拓扑 1：线性 CPU 夹心（禁首尾合并）</text>
+  <rect x="46" y="158" width="90" height="30" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+  <text x="91" y="177" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#1E3A8A" text-anchor="middle">lin1 (NPU)</text>
+  <line x1="136" y1="173" x2="170" y2="173" stroke="#334155" stroke-width="1.5" marker-end="url(#arr-dark)"/>
+  <rect x="172" y="158" width="106" height="30" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/>
+  <text x="225" y="177" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#991B1B" text-anchor="middle">Softmax (CPU)</text>
+  <line x1="278" y1="173" x2="312" y2="173" stroke="#334155" stroke-width="1.5" marker-end="url(#arr-dark)"/>
+  <rect x="314" y="158" width="98" height="30" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+  <text x="363" y="177" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#1E3A8A" text-anchor="middle">lin2 (NPU)</text>
+  <text x="46" y="216" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#047857">断言：精确切为 ["NPU", "CPU", "NPU"]，杜绝 NPU ⇄ CPU 双向互锁</text>
+
+  <!-- Trap 2: Diamond Cross-CPU Bridge -->
+  <rect x="34" y="244" width="392" height="156" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.4"/>
+  <text x="46" y="264" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#991B1B">拓扑 2：跨 CPU 菱形旁路桥（最隐蔽三元环陷阱）</text>
+  <rect x="46" y="302" width="76" height="32" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+  <text x="84" y="322" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#1E3A8A" text-anchor="middle">src (NPU)</text>
+  <rect x="164" y="276" width="114" height="28" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
+  <text x="221" y="294" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#991B1B" text-anchor="middle">cpu_mid (CPU)</text>
+  <rect x="164" y="328" width="114" height="28" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+  <text x="221" y="346" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#1E3A8A" text-anchor="middle">npu_byp (NPU)</text>
+  <rect x="322" y="302" width="90" height="32" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+  <text x="367" y="322" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#1E3A8A" text-anchor="middle">join (NPU)</text>
+  <line x1="122" y1="312" x2="162" y2="291" stroke="#DC2626" stroke-width="1.5" marker-end="url(#arr-red)"/>
+  <line x1="122" y1="324" x2="162" y2="342" stroke="#2563EB" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+  <line x1="278" y1="291" x2="320" y2="312" stroke="#DC2626" stroke-width="1.5" marker-end="url(#arr-red)"/>
+  <line x1="278" y1="342" x2="320" y2="324" stroke="#2563EB" stroke-width="1.5" marker-end="url(#arr-blue)"/>
+  <text x="46" y="384" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#B91C1C">断言：sg(src) != sg(join)，虽有纯 NPU 旁路仍禁合并</text>
+
+  <!-- Trap 3: Pure NPU Diamond -->
+  <rect x="34" y="412" width="392" height="106" rx="8" fill="#F0FDF4" stroke="#6EE7B7" stroke-width="1.3"/>
+  <text x="46" y="432" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#065F46">拓扑 3：纯 NPU 菱形聚合（防过度切碎）</text>
+  <rect x="46" y="446" width="76" height="28" rx="5" fill="#DCFCE7" stroke="#059669" stroke-width="1.1"/>
+  <text x="84" y="464" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#065F46" text-anchor="middle">src (NPU)</text>
+  <rect x="164" y="446" width="114" height="28" rx="5" fill="#DCFCE7" stroke="#059669" stroke-width="1.1"/>
+  <text x="221" y="464" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#065F46" text-anchor="middle">br1 ‖ br2 (NPU)</text>
+  <rect x="322" y="446" width="90" height="28" rx="5" fill="#DCFCE7" stroke="#059669" stroke-width="1.1"/>
+  <text x="367" y="464" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#065F46" text-anchor="middle">join (NPU)</text>
+  <line x1="122" y1="460" x2="162" y2="460" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)"/>
+  <line x1="278" y1="460" x2="320" y2="460" stroke="#059669" stroke-width="1.5" marker-end="url(#arr-green)"/>
+  <text x="46" y="502" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#047857">断言：100% 合并为单一 ["NPU"] 子图，消除 Host 门铃税</text>
+
+  <!-- Trap 4 + Post-Res ReLU Guard -->
+  <rect x="34" y="530" width="392" height="196" rx="8" fill="#FFFBEB" stroke="#FBBF24" stroke-width="1.3"/>
+  <text x="46" y="551" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#92400E">拓扑 4：双层夹心与 Post-Residual ReLU 守卫</text>
+  <text x="46" y="574" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#1E293B">• NPU → CPU → NPU → CPU → NPU 精确切为 5 段</text>
+  <text x="46" y="596" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#1E293B">• 全跨子图消费边必满足严格拓扑序：prod_sg &lt; cons_sg</text>
+  <rect x="46" y="612" width="368" height="100" rx="6" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.2"/>
+  <text x="58" y="632" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#B45309">PPU 物理级序守卫（Option A 不可逆性）：</text>
+  <text x="58" y="652" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" fill="#334155">硬件焊死：Bias → Requant → Act → ResAdd → Sat</text>
+  <text x="58" y="672" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" fill="#DC2626">✗ 禁将 ReLU(WX+b+X) 错融为 ReLU(WX+b)+X</text>
+  <text x="58" y="694" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#047857">✓ QA 验证拆出独立 VEC_MAX 并与 FP64 逐点对拍</text>
+
+  <!-- ==================== COL 2: SW-ECO-01 & 23/23 DENOMINATOR ==================== -->
+  <rect x="460" y="84" width="420" height="656" rx="10" fill="#F8FAFC" stroke="#DC2626" stroke-width="1.5"/>
+  <rect x="460" y="84" width="420" height="30" rx="8" fill="#B91C1C"/>
+  <text x="670" y="104" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">② 动态分母扫描与 SW-ECO-01 并发负面攻击</text>
+
+  <!-- Live Denominator Box -->
+  <rect x="474" y="126" width="392" height="122" rx="8" fill="#FFFFFF" stroke="#EF4444" stroke-width="1.3"/>
+  <text x="486" y="148" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#991B1B">自动防漏锁：源码实时分母扫描 (23/23)</text>
+  <text x="486" y="170" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">1. discover_compiler_error_codes() 扫全仓非测试源码</text>
+  <text x="486" y="190" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">2. 四层边界注入仅破单一约束的最小畸形 IR / 指令</text>
+  <text x="486" y="210" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" fill="#334155">3. 断言 hit_codes == live_codes (&gt;= 23, 100% 命中)</text>
+  <text x="486" y="232" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#DC2626">→ 研发新增任意 E_* 未补 QA 触发器即刻阻断 CI</text>
+
+  <!-- SW-ECO-01 Counterexample 1: Heterogeneous Token Theft -->
+  <rect x="474" y="262" width="392" height="174" rx="8" fill="#FFF7ED" stroke="#FB923C" stroke-width="1.4"/>
+  <text x="486" y="284" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#9A3412">[SW-ECO-01] 反例 A：异构共槽偷令牌攻击</text>
+  <rect x="488" y="298" width="174" height="44" rx="5" fill="#FFFFFF" stroke="#F97316" stroke-width="1.1"/>
+  <text x="575" y="317" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#9A3412" text-anchor="middle">慢边 e1: MXU → PPU</text>
+  <text x="575" y="334" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" fill="#64748B" text-anchor="middle">并发活跃期与 e2 重叠</text>
+  <rect x="678" y="298" width="174" height="44" rx="5" fill="#FFFFFF" stroke="#F97316" stroke-width="1.1"/>
+  <text x="765" y="317" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#9A3412" text-anchor="middle">快边 e2: TMA_LD → VEC</text>
+  <text x="765" y="334" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" fill="#64748B" text-anchor="middle">硬件 EVT 无源/目管道标签</text>
+  <text x="488" y="366" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" fill="#DC2626">• 失效机理：若共用 EVT 2，快边 SET(2) 被 PPU 偷走</text>
+  <text x="498" y="384" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" fill="#475569">提前消费，读走未算完脏 ACC 数据引发静默算错</text>
+  <text x="488" y="406" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#047857">• QA 独立裁决：强制校验 c(e1) != c(e2) 且 0 串扰</text>
+  <text x="498" y="424" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" fill="#065F46">并核验非串行边（即使静态行号不重叠）仍异色</text>
+
+  <!-- SW-ECO-01 Counterexample 2: Chi(G) > 16 Spill -->
+  <rect x="474" y="450" width="392" height="148" rx="8" fill="#EFF6FF" stroke="#60A5FA" stroke-width="1.4"/>
+  <text x="486" y="472" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#1E40AF">[SW-ECO-01] 反例 B：χ(G) &gt; 16 满槽回溯释放</text>
+  <text x="486" y="494" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#1E293B">• 压测激励：构造 17+ 条活跃异构并发边冲击 16 槽上限</text>
+  <text x="486" y="514" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#1E293B">• 拦截机理：Iter-1 无硬件 BARRIER，若 16 槽全满才</text>
+  <text x="496" y="532" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#475569">申请屏障槽将陷入死结；必须回溯至 loop_depth==0</text>
+  <text x="496" y="550" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#475569">切点腾出瞬态槽 s_bar 建立 e_k ≺ e_next 后立即归还</text>
+  <text x="486" y="574" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#1D4ED8">• QA 断言：全部同步指令在循环外 · EVT[15] 可用 · 0 死锁</text>
+
+  <!-- Deep Static Gate 4-Error Strip -->
+  <rect x="474" y="612" width="392" height="114" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+  <text x="486" y="633" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.4" font-weight="bold" fill="#991B1B">深水区 4 类致命同步错误定向拦截</text>
+  <text x="486" y="655" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" fill="#1E293B">• 16 次连发 SET(e0) 触发 4-bit 上溢 → E_CG_EVT_OVF</text>
+  <text x="486" y="675" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" fill="#1E293B">• 双/三管交叉互等环路 → E_CG_EVT_DEADLOCK</text>
+  <text x="486" y="695" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" fill="#1E293B">• HALT 残留令牌 / 漏同步 RAW·WAR → UNBALANCED / RACE</text>
+  <text x="486" y="715" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#991B1B">• 绕过编译器喂给 PVModel 同步验证硬件故障双保险</text>
+
+  <!-- ==================== COL 3: SW-ECO-02 & SW-ECO-03 ==================== -->
+  <rect x="900" y="84" width="420" height="656" rx="10" fill="#F8FAFC" stroke="#0F766E" stroke-width="1.5"/>
+  <rect x="900" y="84" width="420" height="30" rx="8" fill="#0F766E"/>
+  <text x="1110" y="104" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="bold" fill="#FFFFFF" text-anchor="middle">③ SW-ECO-02 位翻转与 SW-ECO-03 围栏核销</text>
+
+  <!-- SW-ECO-02 Counterexample: Internal Bit Flip -->
+  <rect x="914" y="126" width="392" height="196" rx="8" fill="#FEF2F2" stroke="#EF4444" stroke-width="1.4"/>
+  <text x="926" y="148" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#991B1B">[SW-ECO-02] 反例：内部进位翻转混叠必拦</text>
+  <rect x="926" y="160" width="368" height="50" rx="5" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.1"/>
+  <text x="938" y="179" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.6" font-weight="bold" fill="#991B1B">注入: a=0 (0b0000), L=5, b=4 (0b0100), pp_xor=2</text>
+  <text x="938" y="199" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" fill="#475569">旧端点校验: 0&amp;2==0 且 4&amp;2==0 → 假阳性漏拦！</text>
+  <text x="926" y="232" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#1E293B">• Ping = {0, 1, 2, 3, 4} vs Pong = {2, 3, 0, 1, 6}</text>
+  <text x="926" y="252" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#DC2626">→ 重叠踩踏 4 行且 Pong 空间断裂不连续！</text>
+  <rect x="926" y="266" width="368" height="44" rx="5" fill="#DCFCE7" stroke="#059669" stroke-width="1.2"/>
+  <text x="1110" y="285" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.8" font-weight="bold" fill="#065F46" text-anchor="middle">充要式: (a ^ b) &lt; (pp_xor &amp; -pp_xor)</text>
+  <text x="1110" y="302" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" fill="#065F46" text-anchor="middle">4 &gt;= 2 立即拦截 (E_SCH_PP_XOR_ALIGN / E_CG_L1_OOB)</text>
+
+  <!-- SW-ECO-02 Positive: 180-deg Out-of-Phase AGU -->
+  <rect x="914" y="336" width="392" height="128" rx="8" fill="#F0FDF4" stroke="#10B981" stroke-width="1.4"/>
+  <text x="926" y="358" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#065F46">[SW-ECO-02] 正例：两层规范序解耦与异相放行</text>
+  <text x="926" y="380" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#1E293B">• ScheduleIR.L1Slice 分配层：强制低址序 a &lt; (a ^ p)</text>
+  <text x="926" y="400" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#1E293B">• 指令层 AGU_INIT：Peel 稳态消费者合法起步</text>
+  <text x="936" y="418" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.4" font-weight="bold" fill="#047857">init_l1 = base ^ pp_xor (180° 异相)</text>
+  <text x="926" y="446" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#065F46">• QA 验证：静态门禁放行异相消费 + 6 组跨 BG 配对</text>
+
+  <!-- SW-ECO-03: act_zp & Ext IO Fence -->
+  <rect x="914" y="478" width="392" height="174" rx="8" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.4"/>
+  <text x="926" y="500" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#1E40AF">[SW-ECO-03] 尾块 act_zp 隔离与 8 槽围栏注入</text>
+  <text x="926" y="524" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#1E293B">• 非对称尾块：K=10(补6列), act_zp=-20 != relu_zp=0</text>
+  <text x="936" y="544" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" fill="#DC2626">ΣW_tail=+18 时误填 0 致 (0-(-20))×18 = +360 偏置</text>
+  <text x="936" y="564" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#047857">QA 核验 pad_val==0xEC、L1 尾字节及非零尾权 0-ULP</text>
+  <text x="926" y="592" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" fill="#1E293B">• 围栏跨度验证：核对 0x58–0x6F ext_io_min_bytes[3]</text>
+  <text x="936" y="612" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" fill="#334155">与 Phase 2 展开字节精确相等，篡改单比特必抛 CRC 错</text>
+  <text x="936" y="634" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" fill="#334155">兼容旧包 [0,0,0] 与新包 [input0, output, ext7] 双态</text>
+
+  <!-- Phase tag bar -->
+  <rect x="914" y="666" width="392" height="60" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.3" stroke-dasharray="5,3"/>
+  <text x="1110" y="689" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#92400E" text-anchor="middle">基线 vs. 目标态覆盖口径声明</text>
+  <text x="1110" y="711" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" fill="#78350F" text-anchor="middle">Iter-1 基线已闭环 23/23 + 12 篡改 · ECO 增量随 Wave 4 同步落盘</text>
+</svg>
