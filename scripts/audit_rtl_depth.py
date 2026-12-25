@@ -26,6 +26,7 @@ RTL_SOURCES = [
     "rtl/tma/axi4_4kb_splitter.sv",
     "rtl/tma/tma_top.sv",
     "rtl/mxu/acc_dual_bank_32kb.sv",
+    "rtl/mxu/ibuf_a_diag_8x256b.sv",
     "rtl/mxu/mxu_top.sv",
     "rtl/ppu/ppu_top.sv",
     "rtl/vector/vector_top.sv",

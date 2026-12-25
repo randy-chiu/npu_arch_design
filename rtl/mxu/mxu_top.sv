@@ -1,13 +1,11 @@
 // Design-Doc: rtl/docs/2.1c_mxu_ppu_vec_lld.md, rtl/docs/p1_mas_pinlist.md
-// Sections: §1.3, §1.3.1, §2.3, §2.4, §2.5, §3.3, §3.4
+// Sections: §3.1, §3.2.1, §3.2.2, §3.2.3, §3.2.4, §3.3, §7.2.2, 附录 A
 // Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
-// Seat 4: MXU (3-Stage Pipelined 16 x PHYS_K0 x 16 Signed INT8 mac_pe Array + 2KB IBUF_A +
-//         2x128B Ping-Pong IBUF_B + 1KB PREG/1KB Aux Flush/Preload + Dual-Bank 32KB ACC SRAM)
+// Seat 4: MXU (3-Stage Pipelined 16 x PHYS_K0 x 16 Signed INT8 mac_pe Array +
+//         OPT-I2-04 2KB Diagonal-Interleaved 8x(16x128b) 1R1W IBUF_A + 64B Row-Pairing Buffer +
+//         Continuous 2x128B Ping-Pong IBUF_B + 1KB PREG/1KB Aux Flush/Preload + Dual-Bank 32KB ACC)
 // Supports compile-time PHYS_K0 in {8, 4, 2} with 100% Bit-Exact Identical ACC Output!
 `include "npu_p1_pkg.sv"
-`ifdef VERILATOR
-`include "../mxu/mac_pe.sv"
-`endif
 
 module mxu_top #(
     parameter int unsigned PHYS_K0 = NPU_GEN1_PHYS_K0, // 8 (4T) | 4 (KV260-3A) | 2 (KV260-Iter1)
@@ -73,7 +71,10 @@ module mxu_top #(
 
   logic _unused_ok;
   assign _unused_ok = &{1'b0, cmd_i.hdr, cmd_i.act_dtype, cmd_i.wgt_dtype,
-                        cmd_q.hdr, cmd_q.act_dtype, cmd_q.wgt_dtype};
+                        cmd_q.hdr, cmd_q.act_dtype, cmd_q.wgt_dtype,
+                        cmd_mn_prod_c[17:10], cmd_ma_prod_c[17:16],
+                        cmd_num_slices_c[15:11], next_m_idx[13:4],
+                        m_idx_q[13:4], a_m_stride_q[3:0]};
 
   // ===========================================================================
   // Dual-Bank 32KB ACC SRAM Instance
@@ -105,16 +106,42 @@ module mxu_top #(
   );
 
   // ===========================================================================
-  // Bulk Datapath Storage Arrays (NO async reset; gated by reset-controlled FSM)
-  //   - aux_reg:      16x16x32b (1 KB) background ACC flush / ACC preload buffer
-  //                   (pairs with 1 KB PREG inside 16x16 mac_pe = 2 KB total)
-  //   - ibuf_a_lines: 64x256b   (2 KB) activation strip cache
-  //   - ibuf_b_buf:   2x1024b   (256 B) ping-pong fractal weight buffer
+  // OPT-I2-04: 2 KB IBUF_A Diagonal-Interleaved 8 x (16 x 128b) 1R1W Sync Macro
+  // + 64 B Even-Row Pairing Buffer (replaces 16,384-FF ibuf_a_lines array)
   // ===========================================================================
-  logic signed [31:0] aux_reg      [0:15][0:15];
-  logic [255:0]       ibuf_a_lines [0:63];
-  logic [1023:0]      ibuf_b_buf   [0:1];
-  logic               ibuf_b_vld_q [0:1];
+  logic          ibuf_a_wr_en;
+  logic          ibuf_a_wr_bank;
+  logic [2:0]    ibuf_a_wr_g;
+  logic [511:0]  ibuf_a_wr_even;
+  logic [511:0]  ibuf_a_wr_odd;
+  logic          ibuf_a_rd_en;
+  logic          ibuf_a_rd_bank;
+  logic [2:0]    ibuf_a_rd_c;
+  logic [1023:0] ibuf_a_rd_col;
+
+  ibuf_a_diag_8x256b u_ibuf_a_diag (
+      .clk           (clk_core),
+      .wr_en_i       (ibuf_a_wr_en),
+      .wr_bank_i     (ibuf_a_wr_bank),
+      .wr_g_i        (ibuf_a_wr_g),
+      .wr_row_even_i (ibuf_a_wr_even),
+      .wr_row_odd_i  (ibuf_a_wr_odd),
+      .rd_en_i       (ibuf_a_rd_en),
+      .rd_bank_i     (ibuf_a_rd_bank),
+      .rd_c_i        (ibuf_a_rd_c),
+      .rd_col_data_o (ibuf_a_rd_col)
+  );
+
+  // ===========================================================================
+  // Bulk Datapath Storage Registers (NO async reset; gated by reset-controlled FSM)
+  //   - aux_reg:        16x16x32b (1 KB) background ACC flush / ACC preload buffer
+  //   - row_even_buf_q: 512b (64 B) even-row pairing buffer for K_t > 64 refill
+  //   - ibuf_b_buf:     2x1024b (256 B) continuous ping-pong fractal weight buffer
+  // ===========================================================================
+  logic signed [31:0] aux_reg        [0:15][0:15];
+  logic [511:0]       row_even_buf_q;
+  logic [1023:0]      ibuf_b_buf     [0:1];
+  logic               ibuf_b_vld_q   [0:1];
 
   // ===========================================================================
   // Command, Loop & Precomputed Address Recurrence State (Async-Reset Control)
@@ -132,7 +159,7 @@ module mxu_top #(
   npu_mxu_cmd_t cmd_q;
   logic         acc_bank_q;
   logic [15:0]  a_row_stride_q;
-  logic         a_fast_mode_q;   // 1 when a_row_stride <= 4 (entire 16 x K strip fits in 2KB IBUF_A)
+  logic [10:0]  num_slices_q;    // ceil(k_tiles / 8) = number of 64B K-slices
 
   // Pre-registered bounds-check products (latched on MXU_IDLE -> MXU_CHK_BOUNDS)
   logic         chk_dim_oob_q;
@@ -148,22 +175,39 @@ module mxu_top #(
   logic [7:0]   cur_tile_acc_row_q;
   logic [15:0]  a_m_base_q;
   logic [15:0]  a_m_stride_q;
-  logic [15:0]  a_req_addr_q;
-  logic [15:0]  b_n_base_q;
+
+  // OPT-I2-04: Dual-Half Ping-Pong IBUF_A Tag & Background Refill Engine
+  logic         a_bank_vld_q  [0:1];
+  logic [3:0]   a_bank_m_q    [0:1];
+  logic [10:0]  a_bank_s_q    [0:1];
+  logic         a_rd_vld_q;        // 1 when u_ibuf_a_diag.rd_col_data_o holds current (m, k)
+
+  logic         a_fill_busy_q;
+  logic         a_fill_bank_q;
+  logic [3:0]   a_fill_m_q;
+  logic [10:0]  a_fill_s_q;
+  logic         a_fill_pair_mode_q; // 1 when a_row_stride_q <= 2 (8 reqs/slice), 0 for >=3 (16 reqs)
+  logic [2:0]   a_fill_cnt_q;       // M3 cnt (1, 2, or 4)
+  logic [4:0]   a_fill_step_q;      // request counter 0..8 (pair) or 0..16 (row)
+  logic [4:0]   a_fill_tot_q;       // 8 or 16
+  logic [15:0]  a_fill_addr_q;
+  logic         a_req_inflight_q;
+  logic         a_rsp_bank_q;
+  logic [3:0]   a_rsp_m_q;
+  logic [10:0]  a_rsp_s_q;
+  logic         a_rsp_pair_mode_q;
+  logic [2:0]   a_rsp_cnt_q;
+  logic [3:0]   a_rsp_step_q;
+  logic         a_rsp_last_q;
+
+  // Continuous B Prefetch State (streams across k, n, m without cold-start bubble)
+  logic [13:0]  b_pref_m_q;
+  logic [13:0]  b_pref_n_q;
+  logic [13:0]  b_pref_k_q;
+  logic         b_pref_done_q;
+  logic [15:0]  b_pref_n_base_q;
   logic [15:0]  b_k_stride_q;
   logic [15:0]  b_pref_addr_q;
-
-  // A Prefetch State
-  logic         a_loaded_q;      // 1 when current (m_t, k_blk) is resident in ibuf_a_lines
-  logic [13:0]  a_loaded_kblk_q; // k_t >> 2 currently cached (for slow mode)
-  logic [6:0]   a_fetch_idx_q;   // line index 0..64 being fetched
-  logic [6:0]   a_fetch_tot_q;   // total lines to fetch (16..64)
-  logic         a_req_inflight_q;
-  logic [5:0]   a_rsp_idx_q;
-  logic [2:0]   a_rsp_cnt_q;
-
-  // B Prefetch State (streams 4-line fractal (k_t, n_t) micro-tiles ahead of compute)
-  logic [13:0]  b_pref_k_q;
   logic         b_pref_slot_q;
   logic         b_pref_inflight_q;
   logic         b_pref_rsp_slot_q;
@@ -200,19 +244,21 @@ module mxu_top #(
   // Pre-Registered Bounds Check Evaluation (MXU_CHK_BOUNDS: zero $mul cells)
   // ===========================================================================
   logic [15:0]  cmd_a_stride_c;
+  logic [15:0]  cmd_num_slices_c;
   logic         cmd_dim_oob_c;
   logic [17:0]  cmd_mn_prod_c;
   logic [17:0]  cmd_ma_prod_c;
   logic [17:0]  cmd_kn_prod_c;
 
-  assign cmd_a_stride_c = ({2'd0, cmd_i.k_tiles} + 16'd3) >> 2;
-  assign cmd_dim_oob_c  = (cmd_i.m_tiles > 14'd16) ||
-                          (cmd_i.n_tiles > 14'd16) ||
-                          (cmd_a_stride_c > 16'(L1_MAX_LINES >> 4)) ||
-                          ({2'd0, cmd_i.k_tiles} > 16'(L1_MAX_LINES >> 2));
-  assign cmd_mn_prod_c  = mul5x13(cmd_i.m_tiles[4:0], {8'd0, cmd_i.n_tiles[4:0]});
-  assign cmd_ma_prod_c  = mul5x13(cmd_i.m_tiles[4:0], {2'd0, cmd_a_stride_c[10:0]});
-  assign cmd_kn_prod_c  = mul5x13(cmd_i.n_tiles[4:0], cmd_i.k_tiles[12:0]);
+  assign cmd_a_stride_c   = ({2'd0, cmd_i.k_tiles} + 16'd3) >> 2;
+  assign cmd_num_slices_c = ({2'd0, cmd_i.k_tiles} + 16'd7) >> 3;
+  assign cmd_dim_oob_c    = (cmd_i.m_tiles > 14'd16) ||
+                            (cmd_i.n_tiles > 14'd16) ||
+                            (cmd_a_stride_c > 16'(L1_MAX_LINES >> 4)) ||
+                            ({2'd0, cmd_i.k_tiles} > 16'(L1_MAX_LINES >> 2));
+  assign cmd_mn_prod_c    = mul5x13(cmd_i.m_tiles[4:0], {8'd0, cmd_i.n_tiles[4:0]});
+  assign cmd_ma_prod_c    = mul5x13(cmd_i.m_tiles[4:0], {1'd0, cmd_a_stride_c[11:0]});
+  assign cmd_kn_prod_c    = mul5x13(cmd_i.n_tiles[4:0], cmd_i.k_tiles[12:0]);
 
   logic         acc_in_b0, acc_in_b1;
   logic [15:0]  acc_off_lines;
@@ -236,13 +282,18 @@ module mxu_top #(
                           (({16'd0, cmd_q.l1_b} + b_need_lines) > L1_MAX_LINES);
 
   // ===========================================================================
-  // Pipeline Activity & Compute Step Fire Control
+  // IBUF_A Bank Residency Lookup & Compute Step Fire Control
   // ===========================================================================
+  logic [10:0] cur_s_c;
+  logic        cur_a_hit0, cur_a_hit1, cur_a_hit, cur_a_bank;
+  assign cur_s_c    = k_idx_q[13:3];
+  assign cur_a_hit0 = a_bank_vld_q[0] && (a_bank_m_q[0] == m_idx_q[3:0]) && (a_bank_s_q[0] == cur_s_c);
+  assign cur_a_hit1 = a_bank_vld_q[1] && (a_bank_m_q[1] == m_idx_q[3:0]) && (a_bank_s_q[1] == cur_s_c);
+  assign cur_a_hit  = cur_a_hit0 || cur_a_hit1;
+  assign cur_a_bank = cur_a_hit1 ? 1'b1 : 1'b0;
+
   logic pipe_flushing_or_pending;
   assign pipe_flushing_or_pending = flush_busy_q || s1_last_k_q || s2_last_k_q || s3_done_q;
-
-  logic a_ready_for_k;
-  assign a_ready_for_k = a_loaded_q && (a_fast_mode_q || (a_loaded_kblk_q == {2'd0, k_idx_q[13:2]}));
 
   logic comp_is_last_subk, comp_is_last_k, comp_is_first_step, comp_is_first_acc;
   assign comp_is_last_subk  = (sub_k_q == 3'(FOLD_STEPS - 1));
@@ -256,7 +307,7 @@ module mxu_top #(
                            (!flush_busy_q || (flush_row_q >= 4'd12));
 
   logic comp_fire;
-  assign comp_fire = (state_q == MXU_COMPUTE) && a_ready_for_k && ibuf_b_vld_q[b_comp_slot_q] &&
+  assign comp_fire = (state_q == MXU_COMPUTE) && a_rd_vld_q && ibuf_b_vld_q[b_comp_slot_q] &&
                      !(comp_is_last_k && !last_k_can_fire);
 
   // Next Tile Coordinates
@@ -268,31 +319,176 @@ module mxu_top #(
   assign next_m_idx     = tile_is_last_n ? (m_idx_q + 14'd1) : m_idx_q;
 
   // ===========================================================================
-  // L1 A & B Read Port Driving (Registered Recurrence Addresses, Zero $mul)
+  // IBUF_A 1-Cycle Sync Read Lookahead (0 bubbles on k_idx & tile transitions)
   // ===========================================================================
-  logic [2:0]  a_req_cnt_c;
-  logic [6:0]  rem_a_c;
+  logic        want_next_a_rd;
+  logic [3:0]  next_a_rd_m;
+  logic [13:0] next_a_rd_k;
+  logic [10:0] next_a_rd_s;
+  logic        next_a_hit0, next_a_hit1, next_a_hit, next_a_bank;
+
   always_comb begin
-    rem_a_c = a_fetch_tot_q - a_fetch_idx_q;
-    if (a_fast_mode_q) begin
-      a_req_cnt_c = (rem_a_c >= 7'd4) ? 3'd4 : rem_a_c[2:0];
-    end else begin
-      a_req_cnt_c = 3'd1;
+    want_next_a_rd = 1'b0;
+    next_a_rd_m    = m_idx_q[3:0];
+    next_a_rd_k    = 14'd0;
+    if (!comp_is_last_k) begin
+      want_next_a_rd = 1'b1;
+      next_a_rd_m    = m_idx_q[3:0];
+      next_a_rd_k    = k_idx_q + 14'd1;
+    end else if (!(tile_is_last_m && tile_is_last_n) && !cmd_q.acc_en) begin
+      want_next_a_rd = 1'b1;
+      next_a_rd_m    = next_m_idx[3:0];
+      next_a_rd_k    = 14'd0;
+    end
+  end
+  assign next_a_rd_s = next_a_rd_k[13:3];
+  assign next_a_hit0 = a_bank_vld_q[0] && (a_bank_m_q[0] == next_a_rd_m) && (a_bank_s_q[0] == next_a_rd_s);
+  assign next_a_hit1 = a_bank_vld_q[1] && (a_bank_m_q[1] == next_a_rd_m) && (a_bank_s_q[1] == next_a_rd_s);
+  assign next_a_hit  = next_a_hit0 || next_a_hit1;
+  assign next_a_bank = next_a_hit1 ? 1'b1 : 1'b0;
+
+  always_comb begin
+    ibuf_a_rd_en   = 1'b0;
+    ibuf_a_rd_bank = 1'b0;
+    ibuf_a_rd_c    = 3'd0;
+    if (comp_fire && comp_is_last_subk) begin
+      if (want_next_a_rd && next_a_hit) begin
+        ibuf_a_rd_en   = 1'b1;
+        ibuf_a_rd_bank = next_a_bank;
+        ibuf_a_rd_c    = next_a_rd_k[2:0];
+      end
+    end else if (!a_rd_vld_q &&
+                 ((state_q == MXU_COMPUTE) || (state_q == MXU_PRELOAD_ACC) || (state_q == MXU_FILL_A)) &&
+                 cur_a_hit) begin
+      ibuf_a_rd_en   = 1'b1;
+      ibuf_a_rd_bank = cur_a_bank;
+      ibuf_a_rd_c    = k_idx_q[2:0];
     end
   end
 
-  assign l1_a_rd_valid_o = (state_q == MXU_FILL_A) && (a_fetch_idx_q < a_fetch_tot_q);
-  assign l1_a_rd_addr_o  = a_req_addr_q;
-  assign l1_a_rd_cnt_o   = a_req_cnt_c;
+  // ===========================================================================
+  // IBUF_A Background Ping-Pong Refill Candidate Selection
+  // ===========================================================================
+  logic        pf_a_cand_vld;
+  logic [3:0]  pf_a_cand_m;
+  logic [10:0] pf_a_cand_s;
+  logic [15:0] pf_a_cand_addr;
+  logic        pf_a_cand_res;
+  logic        pf_a_launch;
+  logic [2:0]  pf_a_cnt_c;
 
-  // B Prefetch runs in parallel during MXU_COMPUTE / MXU_FILL_A / MXU_PRELOAD_ACC
+  logic        a_req_fire, a_fill_last_req;
+  logic        pf_a_chain_launch;
+  assign a_req_fire      = l1_a_rd_valid_o && l1_a_rd_ready_i;
+  assign a_fill_last_req = a_req_fire && ((a_fill_step_q + 5'd1) == a_fill_tot_q);
+
+  always_comb begin
+    pf_a_cand_vld  = 1'b0;
+    pf_a_cand_m    = m_idx_q[3:0];
+    pf_a_cand_s    = 11'd0;
+    pf_a_cand_addr = a_m_base_q;
+
+    if ((cur_s_c + 11'd1) < num_slices_q) begin
+      // More slices remain in the current (m, n) tile -> prefetch (m, cur_s + 1)
+      pf_a_cand_vld  = 1'b1;
+      pf_a_cand_m    = m_idx_q[3:0];
+      pf_a_cand_s    = cur_s_c + 11'd1;
+      pf_a_cand_addr = a_m_base_q + {4'd0, (cur_s_c + 11'd1), 1'b0};
+    end else if (!tile_is_last_n) begin
+      // Last slice of current (m, n), more n_tiles in same row-band m:
+      if (num_slices_q == 11'd1) begin
+        // Entire m fits in 1 bank -> other bank is free to prefetch (m + 1, 0)
+        if (!tile_is_last_m) begin
+          pf_a_cand_vld  = 1'b1;
+          pf_a_cand_m    = m_idx_q[3:0] + 4'd1;
+          pf_a_cand_s    = 11'd0;
+          pf_a_cand_addr = a_m_base_q + a_m_stride_q;
+        end
+      end else if (num_slices_q > 11'd2) begin
+        // Slice 0 was evicted -> prefetch (m, 0) for next n_tile
+        pf_a_cand_vld  = 1'b1;
+        pf_a_cand_m    = m_idx_q[3:0];
+        pf_a_cand_s    = 11'd0;
+        pf_a_cand_addr = a_m_base_q;
+      end
+      // Note: if num_slices_q == 2, both slices 0 & 1 stay resident across n -> 0 reload!
+    end else if (!tile_is_last_m) begin
+      // Last slice of last n_tile in row-band m -> prefetch (m + 1, 0) into ~cur_a_bank
+      pf_a_cand_vld  = 1'b1;
+      pf_a_cand_m    = m_idx_q[3:0] + 4'd1;
+      pf_a_cand_s    = 11'd0;
+      pf_a_cand_addr = a_m_base_q + a_m_stride_q;
+    end
+
+    pf_a_cand_res = (a_bank_vld_q[0] && (a_bank_m_q[0] == pf_a_cand_m) && (a_bank_s_q[0] == pf_a_cand_s)) ||
+                    (a_bank_vld_q[1] && (a_bank_m_q[1] == pf_a_cand_m) && (a_bank_s_q[1] == pf_a_cand_s));
+
+    // Zero-idle chaining: when the last M3 req of the awaited slice fires, ~a_fill_bank_q is
+    // already idle, so launch the next slice into ~a_fill_bank_q immediately (16 cyc/slice exact).
+    pf_a_chain_launch = a_fill_last_req &&
+                        ((state_q == MXU_FILL_A) || ((state_q == MXU_COMPUTE) && !cur_a_hit)) &&
+                        (a_fill_m_q == m_idx_q[3:0]) && (a_fill_s_q == cur_s_c) &&
+                        pf_a_cand_vld && !pf_a_cand_res;
+
+    pf_a_launch   = !a_fill_busy_q && !a_req_inflight_q &&
+                    ((state_q == MXU_COMPUTE) || (state_q == MXU_PRELOAD_ACC)) &&
+                    cur_a_hit &&
+                    !(comp_fire && comp_is_last_k) &&
+                    pf_a_cand_vld && !pf_a_cand_res;
+
+    if (a_row_stride_q == 16'd1) begin
+      pf_a_cnt_c = 3'd2;
+    end else if (a_row_stride_q == 16'd2) begin
+      pf_a_cnt_c = 3'd4;
+    end else begin
+      pf_a_cnt_c = ({4'd0, pf_a_cand_s, 1'b1} < a_row_stride_q) ? 3'd2 : 3'd1;
+    end
+  end
+
+  // Drive IBUF_A Write Port from M3 Response (decoupled via a_rsp_*_q for 0-bubble slice chaining)
+  always_comb begin
+    ibuf_a_wr_en   = 1'b0;
+    ibuf_a_wr_bank = a_rsp_bank_q;
+    ibuf_a_wr_g    = 3'd0;
+    ibuf_a_wr_even = 512'd0;
+    ibuf_a_wr_odd  = 512'd0;
+
+    if (l1_a_rd_rvalid_i && a_req_inflight_q) begin
+      if (a_rsp_pair_mode_q) begin
+        ibuf_a_wr_en = 1'b1;
+        ibuf_a_wr_g  = a_rsp_step_q[2:0];
+        if (a_row_stride_q == 16'd1) begin
+          ibuf_a_wr_even = {256'd0, l1_a_rd_rdata_i[255:0]};
+          ibuf_a_wr_odd  = {256'd0, l1_a_rd_rdata_i[511:256]};
+        end else begin
+          ibuf_a_wr_even = l1_a_rd_rdata_i[511:0];
+          ibuf_a_wr_odd  = l1_a_rd_rdata_i[1023:512];
+        end
+      end else if (a_rsp_step_q[0] == 1'b1) begin
+        // Odd row arrived -> combine with 64B row_even_buf_q and write 128B row-pair g
+        ibuf_a_wr_en   = 1'b1;
+        ibuf_a_wr_g    = a_rsp_step_q[3:1];
+        ibuf_a_wr_even = row_even_buf_q;
+        ibuf_a_wr_odd  = (a_rsp_cnt_q == 3'd2) ? l1_a_rd_rdata_i[511:0]
+                                               : {256'd0, l1_a_rd_rdata_i[255:0]};
+      end
+    end
+  end
+
+  // ===========================================================================
+  // L1 A (Port M3) & B (Port M4) Read Port Driving (Registered Recurrence, Zero $mul)
+  // ===========================================================================
+  assign l1_a_rd_valid_o = a_fill_busy_q && (a_fill_step_q < a_fill_tot_q);
+  assign l1_a_rd_addr_o  = a_fill_addr_q;
+  assign l1_a_rd_cnt_o   = a_fill_cnt_q;
+
   logic b_slot_free;
   assign b_slot_free     = (!ibuf_b_vld_q[b_pref_slot_q] ||
-                            (comp_fire && comp_is_last_subk && !comp_is_last_k && (b_comp_slot_q == b_pref_slot_q))) &&
+                            (comp_fire && comp_is_last_subk && (b_comp_slot_q == b_pref_slot_q))) &&
                            !(b_pref_inflight_q && (b_pref_rsp_slot_q == b_pref_slot_q));
   logic b_can_pref;
   assign b_can_pref      = ((state_q == MXU_COMPUTE) || (state_q == MXU_FILL_A) || (state_q == MXU_PRELOAD_ACC)) &&
-                           (b_pref_k_q < cmd_q.k_tiles) &&
+                           !b_pref_done_q &&
                            b_slot_free;
   assign l1_b_rd_valid_o = b_can_pref;
   assign l1_b_rd_addr_o  = b_pref_addr_q;
@@ -346,28 +542,16 @@ module mxu_top #(
   logic [PHYS_K0*8-1:0] mac_b_vec [0:15];
   logic signed [31:0]   mac_acc_out [0:15][0:15];
 
-  logic [5:0] mac_a_lidx;
   logic [2:0] mac_k0_idx;
 
   always_comb begin
-    mac_a_lidx = 6'd0;
     mac_k0_idx = 3'd0;
 
-    // Extract packed A[m0][k_sub_base + 0..PHYS_K0-1] from ibuf_a_lines (zero $mul)
+    // Extract packed A[m0][k_sub_base + 0..PHYS_K0-1] directly from 1024-bit sync IBUF_A output
     for (int m0 = 0; m0 < 16; m0 = m0 + 1) begin
-      if (a_fast_mode_q) begin
-        case (a_row_stride_q[2:0])
-          3'd1:    mac_a_lidx = 6'(m0) + {4'd0, k_idx_q[3:2]};
-          3'd2:    mac_a_lidx = (6'(m0) << 1) + {4'd0, k_idx_q[3:2]};
-          3'd3:    mac_a_lidx = ((6'(m0) << 1) + 6'(m0)) + {4'd0, k_idx_q[3:2]};
-          default: mac_a_lidx = (6'(m0) << 2) + {4'd0, k_idx_q[3:2]};
-        endcase
-      end else begin
-        mac_a_lidx = 6'(m0);
-      end
       for (int pk = 0; pk < PHYS_K0; pk = pk + 1) begin
         mac_k0_idx = k_sub_base + 3'(pk);
-        mac_a_vec[m0][pk*8 +: 8] = ibuf_a_lines[mac_a_lidx][{k_idx_q[1:0], mac_k0_idx}*8 +: 8];
+        mac_a_vec[m0][pk*8 +: 8] = ibuf_a_rd_col[(m0*64) + (mac_k0_idx*8) +: 8];
       end
     end
 
@@ -415,12 +599,10 @@ module mxu_top #(
   // Bulk Datapath Sequential Block (NO async reset — clean FF/DSP/SRAM inference)
   // ===========================================================================
   always_ff @(posedge clk_core) begin
-    if (l1_a_rd_rvalid_i) begin
-      for (int l = 0; l < 4; l = l + 1) begin
-        if (3'(l) < a_rsp_cnt_q) begin
-          ibuf_a_lines[a_rsp_idx_q + 6'(l)] <= l1_a_rd_rdata_i[l*256 +: 256];
-        end
-      end
+    // Capture even row into 64B row_even_buf_q when K_t > 64 (row-pairing refill)
+    if (l1_a_rd_rvalid_i && a_req_inflight_q && !a_rsp_pair_mode_q && (a_rsp_step_q[0] == 1'b0)) begin
+      row_even_buf_q <= (a_rsp_cnt_q == 3'd2) ? l1_a_rd_rdata_i[511:0]
+                                              : {256'd0, l1_a_rd_rdata_i[255:0]};
     end
 
     if (l1_b_rd_rvalid_i) begin
@@ -445,13 +627,17 @@ module mxu_top #(
   // ===========================================================================
   // Main Control FSM & Pipeline Control Registers (Async-Assert, Sync-Deassert)
   // ===========================================================================
+  logic [15:0] a_fill_step_inc_c;
+  assign a_fill_step_inc_c = (a_row_stride_q == 16'd1) ? 16'd2 :
+                             (a_row_stride_q == 16'd2) ? 16'd4 : a_row_stride_q;
+
   always_ff @(posedge clk_core or negedge rst_core_n) begin
     if (!rst_core_n) begin
       state_q            <= MXU_IDLE;
       cmd_q              <= '0;
       acc_bank_q         <= 1'b0;
       a_row_stride_q     <= 16'd0;
-      a_fast_mode_q      <= 1'b0;
+      num_slices_q       <= 11'd0;
       chk_dim_oob_q      <= 1'b0;
       chk_mn_q           <= 10'd0;
       chk_ma_q           <= 16'd0;
@@ -463,18 +649,37 @@ module mxu_top #(
       cur_tile_acc_row_q <= 8'd0;
       a_m_base_q         <= 16'd0;
       a_m_stride_q       <= 16'd0;
-      a_req_addr_q       <= 16'd0;
-      b_n_base_q         <= 16'd0;
+      a_bank_vld_q[0]    <= 1'b0;
+      a_bank_vld_q[1]    <= 1'b0;
+      a_bank_m_q[0]      <= 4'd0;
+      a_bank_m_q[1]      <= 4'd0;
+      a_bank_s_q[0]      <= 11'd0;
+      a_bank_s_q[1]      <= 11'd0;
+      a_rd_vld_q         <= 1'b0;
+      a_fill_busy_q      <= 1'b0;
+      a_fill_bank_q      <= 1'b0;
+      a_fill_m_q         <= 4'd0;
+      a_fill_s_q         <= 11'd0;
+      a_fill_pair_mode_q <= 1'b0;
+      a_fill_cnt_q       <= 3'd1;
+      a_fill_step_q      <= 5'd0;
+      a_fill_tot_q       <= 5'd8;
+      a_fill_addr_q      <= 16'd0;
+      a_req_inflight_q   <= 1'b0;
+      a_rsp_bank_q       <= 1'b0;
+      a_rsp_m_q          <= 4'd0;
+      a_rsp_s_q          <= 11'd0;
+      a_rsp_pair_mode_q  <= 1'b0;
+      a_rsp_cnt_q        <= 3'd1;
+      a_rsp_step_q       <= 4'd0;
+      a_rsp_last_q       <= 1'b0;
+      b_pref_m_q         <= 14'd0;
+      b_pref_n_q         <= 14'd0;
+      b_pref_k_q         <= 14'd0;
+      b_pref_done_q      <= 1'b0;
+      b_pref_n_base_q    <= 16'd0;
       b_k_stride_q       <= 16'd0;
       b_pref_addr_q      <= 16'd0;
-      a_loaded_q         <= 1'b0;
-      a_loaded_kblk_q    <= 14'd0;
-      a_fetch_idx_q      <= 7'd0;
-      a_fetch_tot_q      <= 7'd0;
-      a_req_inflight_q   <= 1'b0;
-      a_rsp_idx_q        <= 6'd0;
-      a_rsp_cnt_q        <= 3'd0;
-      b_pref_k_q         <= 14'd0;
       b_pref_slot_q      <= 1'b0;
       b_pref_inflight_q  <= 1'b0;
       b_pref_rsp_slot_q  <= 1'b0;
@@ -501,8 +706,12 @@ module mxu_top #(
       fault_oob_q        <= 1'b0;
     end else if (soft_rst_i) begin
       state_q            <= MXU_IDLE;
-      a_loaded_q         <= 1'b0;
+      a_bank_vld_q[0]    <= 1'b0;
+      a_bank_vld_q[1]    <= 1'b0;
+      a_rd_vld_q         <= 1'b0;
+      a_fill_busy_q      <= 1'b0;
       a_req_inflight_q   <= 1'b0;
+      b_pref_done_q      <= 1'b1;
       b_pref_inflight_q  <= 1'b0;
       ibuf_b_vld_q[0]    <= 1'b0;
       ibuf_b_vld_q[1]    <= 1'b0;
@@ -557,37 +766,105 @@ module mxu_top #(
       end
 
       // -----------------------------------------------------------------------
-      // L1 A & B Prefetch Handshake & Recurrence Address Advance
+      // IBUF_A Sync Read Valid Tracking
       // -----------------------------------------------------------------------
-      a_req_inflight_q <= (l1_a_rd_valid_o && l1_a_rd_ready_i);
-      if (l1_a_rd_valid_o && l1_a_rd_ready_i) begin
-        a_rsp_idx_q   <= a_fetch_idx_q[5:0];
-        a_rsp_cnt_q   <= a_req_cnt_c;
-        a_fetch_idx_q <= a_fetch_idx_q + {4'd0, a_req_cnt_c};
-        a_req_addr_q  <= a_req_addr_q + (a_fast_mode_q ? {13'd0, a_req_cnt_c} : a_row_stride_q);
+      if (comp_fire && comp_is_last_subk) begin
+        a_rd_vld_q <= (want_next_a_rd && next_a_hit);
+      end else if (ibuf_a_rd_en) begin
+        a_rd_vld_q <= 1'b1;
       end
 
+      // -----------------------------------------------------------------------
+      // L1 A (Port M3) Background Refill Engine (Decoupled Req/Rsp, 0-Bubble Chaining)
+      // -----------------------------------------------------------------------
+      a_req_inflight_q <= a_req_fire;
+      if (a_req_fire) begin
+        a_rsp_bank_q      <= a_fill_bank_q;
+        a_rsp_m_q         <= a_fill_m_q;
+        a_rsp_s_q         <= a_fill_s_q;
+        a_rsp_pair_mode_q <= a_fill_pair_mode_q;
+        a_rsp_cnt_q       <= a_fill_cnt_q;
+        a_rsp_step_q      <= a_fill_step_q[3:0];
+        a_rsp_last_q      <= ((a_fill_step_q + 5'd1) == a_fill_tot_q);
+      end
+
+      if (l1_a_rd_rvalid_i && a_req_inflight_q && a_rsp_last_q) begin
+        a_bank_vld_q[a_rsp_bank_q] <= 1'b1;
+        a_bank_m_q[a_rsp_bank_q]   <= a_rsp_m_q;
+        a_bank_s_q[a_rsp_bank_q]   <= a_rsp_s_q;
+      end
+
+      if (pf_a_chain_launch) begin
+        a_fill_busy_q                 <= 1'b1;
+        a_fill_bank_q                 <= ~a_fill_bank_q;
+        a_bank_vld_q[~a_fill_bank_q]  <= 1'b0;
+        a_fill_m_q                    <= pf_a_cand_m;
+        a_fill_s_q                    <= pf_a_cand_s;
+        a_fill_pair_mode_q            <= (a_row_stride_q <= 16'd2);
+        a_fill_cnt_q                  <= pf_a_cnt_c;
+        a_fill_step_q                 <= 5'd0;
+        a_fill_tot_q                  <= (a_row_stride_q <= 16'd2) ? 5'd8 : 5'd16;
+        a_fill_addr_q                 <= pf_a_cand_addr;
+      end else if (a_fill_last_req) begin
+        a_fill_busy_q <= 1'b0;
+        a_fill_step_q <= a_fill_step_q + 5'd1;
+      end else if (a_req_fire) begin
+        a_fill_step_q <= a_fill_step_q + 5'd1;
+        a_fill_addr_q <= a_fill_addr_q + a_fill_step_inc_c;
+      end else if (pf_a_launch) begin
+        a_fill_busy_q              <= 1'b1;
+        a_fill_bank_q              <= ~cur_a_bank;
+        a_bank_vld_q[~cur_a_bank]  <= 1'b0;
+        a_fill_m_q                 <= pf_a_cand_m;
+        a_fill_s_q                 <= pf_a_cand_s;
+        a_fill_pair_mode_q         <= (a_row_stride_q <= 16'd2);
+        a_fill_cnt_q               <= pf_a_cnt_c;
+        a_fill_step_q              <= 5'd0;
+        a_fill_tot_q               <= (a_row_stride_q <= 16'd2) ? 5'd8 : 5'd16;
+        a_fill_addr_q              <= pf_a_cand_addr;
+      end
+
+      // -----------------------------------------------------------------------
+      // L1 B (Port M4) Continuous Stream Prefetch (zero tile-boundary cold-start)
+      // -----------------------------------------------------------------------
       b_pref_inflight_q <= (l1_b_rd_valid_o && l1_b_rd_ready_i);
       if (l1_b_rd_valid_o && l1_b_rd_ready_i) begin
         b_pref_rsp_slot_q <= b_pref_slot_q;
         b_pref_slot_q     <= ~b_pref_slot_q;
-        b_pref_k_q        <= b_pref_k_q + 14'd1;
-        b_pref_addr_q     <= b_pref_addr_q + b_k_stride_q;
+        if ((b_pref_k_q + 14'd1) < cmd_q.k_tiles) begin
+          b_pref_k_q    <= b_pref_k_q + 14'd1;
+          b_pref_addr_q <= b_pref_addr_q + b_k_stride_q;
+        end else begin
+          b_pref_k_q <= 14'd0;
+          if ((b_pref_n_q + 14'd1) < cmd_q.n_tiles) begin
+            b_pref_n_q      <= b_pref_n_q + 14'd1;
+            b_pref_n_base_q <= b_pref_n_base_q + 16'd4;
+            b_pref_addr_q   <= b_pref_n_base_q + 16'd4;
+          end else if ((b_pref_m_q + 14'd1) < cmd_q.m_tiles) begin
+            b_pref_m_q      <= b_pref_m_q + 14'd1;
+            b_pref_n_q      <= 14'd0;
+            b_pref_n_base_q <= cmd_q.l1_b;
+            b_pref_addr_q   <= cmd_q.l1_b;
+          end else begin
+            b_pref_done_q <= 1'b1;
+          end
+        end
       end
       if (l1_b_rd_rvalid_i) begin
         ibuf_b_vld_q[b_pref_rsp_slot_q] <= 1'b1;
       end
 
       // -----------------------------------------------------------------------
-      // Main MXU Control FSM
+      // Main MXU 6-State Control FSM
       // -----------------------------------------------------------------------
       case (state_q)
         MXU_IDLE: begin
+          a_rd_vld_q <= 1'b0;
           if (cmd_valid_i && cmd_ready_o) begin
             cmd_q              <= cmd_i;
             acc_bank_q         <= cmd_i.acc_dst[11];
             a_row_stride_q     <= cmd_a_stride_c;
-            a_fast_mode_q      <= (cmd_a_stride_c <= 16'd4);
+            num_slices_q       <= cmd_num_slices_c[10:0];
             chk_dim_oob_q      <= cmd_dim_oob_c;
             chk_mn_q           <= cmd_mn_prod_c[9:0];
             chk_ma_q           <= cmd_ma_prod_c[15:0];
@@ -599,16 +876,20 @@ module mxu_top #(
             cur_tile_acc_row_q <= cmd_i.acc_dst[8:1];
             a_m_base_q         <= cmd_i.l1_a;
             a_m_stride_q       <= {cmd_a_stride_c[11:0], 4'd0};
-            a_req_addr_q       <= cmd_i.l1_a;
-            b_n_base_q         <= cmd_i.l1_b;
+            a_bank_vld_q[0]    <= 1'b0;
+            a_bank_vld_q[1]    <= 1'b0;
+            a_fill_busy_q      <= 1'b0;
+            b_pref_m_q         <= 14'd0;
+            b_pref_n_q         <= 14'd0;
+            b_pref_k_q         <= 14'd0;
+            b_pref_done_q      <= 1'b0;
+            b_pref_n_base_q    <= cmd_i.l1_b;
             b_k_stride_q       <= {cmd_i.n_tiles, 2'b00};
             b_pref_addr_q      <= cmd_i.l1_b;
-            a_loaded_q         <= 1'b0;
-            ibuf_b_vld_q[0]    <= 1'b0;
-            ibuf_b_vld_q[1]    <= 1'b0;
-            b_pref_k_q         <= 14'd0;
             b_pref_slot_q      <= 1'b0;
             b_comp_slot_q      <= 1'b0;
+            ibuf_b_vld_q[0]    <= 1'b0;
+            ibuf_b_vld_q[1]    <= 1'b0;
             if (cmd_i.m_tiles == 14'd0 || cmd_i.n_tiles == 14'd0 || cmd_i.k_tiles == 14'd0) begin
               state_q <= MXU_IDLE;
             end else begin
@@ -622,17 +903,25 @@ module mxu_top #(
             fault_oob_q <= 1'b1;
             state_q     <= MXU_IDLE;
           end else begin
-            a_fetch_idx_q <= 7'd0;
-            a_fetch_tot_q <= a_fast_mode_q ? {a_row_stride_q[2:0], 4'd0} : 7'd16;
-            a_req_addr_q  <= a_m_base_q;
-            state_q       <= MXU_FILL_A;
+            // Launch initial fill of (m=0, slice=0) into Bank 0
+            a_fill_busy_q      <= 1'b1;
+            a_fill_bank_q      <= 1'b0;
+            a_fill_m_q         <= 4'd0;
+            a_fill_s_q         <= 11'd0;
+            a_fill_pair_mode_q <= (a_row_stride_q <= 16'd2);
+            a_fill_cnt_q       <= (a_row_stride_q == 16'd1) ? 3'd2 :
+                                  (a_row_stride_q == 16'd2) ? 3'd4 :
+                                  ((16'd1 < a_row_stride_q) ? 3'd2 : 3'd1);
+            a_fill_step_q      <= 5'd0;
+            a_fill_tot_q       <= (a_row_stride_q <= 16'd2) ? 5'd8 : 5'd16;
+            a_fill_addr_q      <= a_m_base_q;
+            state_q            <= MXU_FILL_A;
           end
         end
 
         MXU_FILL_A: begin
-          if (!a_req_inflight_q && !l1_a_rd_rvalid_i && (a_fetch_idx_q >= a_fetch_tot_q)) begin
-            a_loaded_q      <= 1'b1;
-            a_loaded_kblk_q <= {2'd0, k_idx_q[13:2]};
+          // Wait until target (m_idx_q, cur_s_c) becomes resident in IBUF_A
+          if (cur_a_hit) begin
             if (cmd_q.acc_en && (k_idx_q == 14'd0)) begin
               pre_req_row_q <= 5'd0;
               pre_rsp_row_q <= 5'd0;
@@ -656,12 +945,21 @@ module mxu_top #(
         end
 
         MXU_COMPUTE: begin
-          // Slow-mode A block reload when k_idx crosses a 4-k_tile boundary
-          if (!a_ready_for_k) begin
-            a_fetch_idx_q <= 7'd0;
-            a_fetch_tot_q <= 7'd16;
-            a_req_addr_q  <= a_m_base_q + {4'd0, k_idx_q[13:2]};
-            state_q       <= MXU_FILL_A;
+          if (!cur_a_hit && !a_fill_busy_q && !a_req_inflight_q) begin
+            // Defensive on-demand fill if current slice is not resident and no background fill active
+            a_fill_busy_q      <= 1'b1;
+            a_fill_bank_q      <= 1'b0;
+            a_bank_vld_q[0]    <= 1'b0;
+            a_fill_m_q         <= m_idx_q[3:0];
+            a_fill_s_q         <= cur_s_c;
+            a_fill_pair_mode_q <= (a_row_stride_q <= 16'd2);
+            a_fill_cnt_q       <= (a_row_stride_q == 16'd1) ? 3'd2 :
+                                  (a_row_stride_q == 16'd2) ? 3'd4 :
+                                  (({4'd0, cur_s_c, 1'b1} < a_row_stride_q) ? 3'd2 : 3'd1);
+            a_fill_step_q      <= 5'd0;
+            a_fill_tot_q       <= (a_row_stride_q <= 16'd2) ? 5'd8 : 5'd16;
+            a_fill_addr_q      <= a_m_base_q + {4'd0, cur_s_c, 1'b0};
+            state_q            <= MXU_FILL_A;
           end else if (comp_fire) begin
             if (!comp_is_last_subk) begin
               sub_k_q <= sub_k_q + 3'd1;
@@ -674,7 +972,6 @@ module mxu_top #(
                 k_idx_q <= k_idx_q + 14'd1;
               end else begin
                 // Final beat of current (m_t, n_t) tile launched into Stage 1!
-                // Stage 3 + s3_done_q will snapshot PREG -> aux_reg and launch 16-cycle flush.
                 if (tile_is_last_n && tile_is_last_m) begin
                   state_q <= MXU_DRAIN_WAIT;
                 end else begin
@@ -682,28 +979,10 @@ module mxu_top #(
                   n_idx_q            <= next_n_idx;
                   k_idx_q            <= 14'd0;
                   cur_tile_acc_row_q <= cur_tile_acc_row_q + 8'd16;
-                  b_pref_k_q         <= 14'd0;
-                  b_pref_slot_q      <= 1'b0;
-                  b_comp_slot_q      <= 1'b0;
-                  ibuf_b_vld_q[0]    <= 1'b0;
-                  ibuf_b_vld_q[1]    <= 1'b0;
-
                   if (tile_is_last_n) begin
-                    a_m_base_q    <= a_m_base_q + a_m_stride_q;
-                    b_n_base_q    <= cmd_q.l1_b;
-                    b_pref_addr_q <= cmd_q.l1_b;
-                  end else begin
-                    b_n_base_q    <= b_n_base_q + 16'd4;
-                    b_pref_addr_q <= b_n_base_q + 16'd4;
+                    a_m_base_q <= a_m_base_q + a_m_stride_q;
                   end
-
-                  if (tile_is_last_n || !a_fast_mode_q) begin
-                    a_loaded_q    <= 1'b0;
-                    a_fetch_idx_q <= 7'd0;
-                    a_fetch_tot_q <= a_fast_mode_q ? {a_row_stride_q[2:0], 4'd0} : 7'd16;
-                    a_req_addr_q  <= tile_is_last_n ? (a_m_base_q + a_m_stride_q) : a_m_base_q;
-                    state_q       <= MXU_FILL_A;
-                  end else if (cmd_q.acc_en) begin
+                  if (cmd_q.acc_en) begin
                     pre_req_row_q <= 5'd0;
                     pre_rsp_row_q <= 5'd0;
                     state_q       <= MXU_PRELOAD_ACC;
@@ -715,8 +994,9 @@ module mxu_top #(
         end
 
         MXU_DRAIN_WAIT: begin
-          // Wait until 3-stage mac_pe drain + final 16-cycle ACC flush + in-flight B prefetch complete
-          if (!pipe_flushing_or_pending && !b_pref_inflight_q) begin
+          a_rd_vld_q <= 1'b0;
+          // Wait until 3-stage mac_pe drain + final 16-cycle ACC flush + in-flight A/B prefetches complete
+          if (!pipe_flushing_or_pending && !b_pref_inflight_q && !a_req_inflight_q && !a_fill_busy_q) begin
             state_q <= MXU_IDLE;
           end
         end

@@ -48,6 +48,7 @@ set rtl_files [list \
   [file join $rtl_dir tma axi4_4kb_splitter.sv] \
   [file join $rtl_dir tma tma_top.sv] \
   [file join $rtl_dir mxu acc_dual_bank_32kb.sv] \
+  [file join $rtl_dir mxu ibuf_a_diag_8x256b.sv] \
 ]
 
 # Include 3-stage DSP48E2 leaf module rtl/mxu/mac_pe.sv (AREG/BREG -> MREG -> PREG)
