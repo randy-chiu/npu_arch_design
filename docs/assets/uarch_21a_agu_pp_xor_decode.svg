@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="770" viewBox="0 0 1320 770">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#16A34A"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1320" height="770" fill="#FFFFFF"/>
+  <rect x="16" y="12" width="1288" height="56" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="660" y="35" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="700" fill="#0F172A">@AGU0..7 线性步进与 pp_xor 乒乓异或物理分离电路及 SW-ECO-02 跨 BG 无混叠机理</text>
+  <text x="660" y="56" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" fill="#475569">eff_addr = base_acc[15:0] ^ (pp_phase ? pp_xor : 0) · 充要无混叠式：(a ^ b) &lt; (pp_xor &amp; -pp_xor) · 原生透明支持全 6 组跨 BG 多比特乒乓</text>
+  <rect x="16" y="80" width="360" height="372" rx="8" fill="#FFFDFD" stroke="#FCA5A5" stroke-width="1.4"/>
+  <text x="30" y="104" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#991B1B">① 朴素方案的三类地址失效痛点（Pain）</text>
+  <rect x="28" y="118" width="336" height="76" rx="6" fill="#FEF2F2" stroke="#EF4444" stroke-width="1.2"/>
+  <text x="40" y="140" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#0F172A">痛点 1：单指针 ±offset 奇数循环相位串位</text>
+  <text x="40" y="162" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">若 k_chunks=3（Ping→Pong→Ping→翻 Pong），</text>
+  <text x="40" y="180" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">退出内层时指针停在 Pong，污染下一外层宏块</text>
+  <rect x="28" y="206" width="336" height="76" rx="6" fill="#FFF7ED" stroke="#F97316" stroke-width="1.2"/>
+  <text x="40" y="228" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#0F172A">痛点 2：误限单比特 pp_xor 浪费跨 BG 并发</text>
+  <text x="40" y="250" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">若仅允许 2^k 单比特掩码，无法用 0x1800 在</text>
+  <text x="40" y="268" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">BG1(0x0800) ↔ BG2(0x1000) 间零争用乒乓</text>
+  <rect x="28" y="294" width="336" height="76" rx="6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.2"/>
+  <text x="40" y="316" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#0F172A">痛点 3：区间跨对齐边界引发进位混叠</text>
+  <text x="40" y="338" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">起始行未按 lsb(pp_xor) 对齐时，低位加法进位</text>
+  <text x="40" y="356" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">冲入翻转位，使 Pong 槽断裂折返踩踏低段或 Ping 区间</text>
+  <rect x="28" y="382" width="336" height="56" rx="6" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.2"/>
+  <text x="40" y="404" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#166534">硬件破局：base_acc 线性步进与 pp_xor 异或物理正交</text>
+  <text x="40" y="424" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">内层退出由 saved_base + pp_phase=0 原子复原起点</text>
+  <rect x="392" y="80" width="476" height="372" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.4"/>
+  <text x="406" y="104" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0F172A">② 4 级硬件循环栈与 @AGU0..7 物理分离电路（How）</text>
+  <rect x="412" y="118" width="436" height="58" rx="7" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="630" y="140" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1E40AF">4 级硬件循环栈 loop_q[0:3]（4×63b = 252 bit）</text>
+  <text x="630" y="160" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="400" fill="#334155">active[1b] · start_pc[30b] · cnt[32b]（cnt==0 单拍跳过整段）</text>
+  <rect x="412" y="204" width="212" height="108" rx="7" fill="#ECFDF5" stroke="#059669" stroke-width="1.4"/>
+  <text x="518" y="224" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#065F46">纯净线性累加器 (无异或污染)</text>
+  <text x="518" y="244" text-anchor="middle" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.8" font-weight="600" fill="#0F172A">base_acc_q[s] (32b)</text>
+  <text x="518" y="264" text-anchor="middle" font-family="Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="400" fill="#334155">+ signed step_q[s][lvl] (4×32b)</text>
+  <text x="518" y="284" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#047857">saved_base_q[s] (入口自动备份)</text>
+  <text x="518" y="302" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#047857">rst_on_exit 退出当拍原子复原</text>
+  <rect x="642" y="204" width="206" height="108" rx="7" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.4"/>
+  <text x="745" y="224" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#5B21B6">末端乒乓异或开关 (仅 L1_16B)</text>
+  <text x="745" y="246" text-anchor="middle" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="600" fill="#0F172A">pp_phase_q[s] (1b: 0/1)</text>
+  <text x="745" y="266" text-anchor="middle" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="600" fill="#6D28D9">pp_xor_q[s] (16b 任意掩码)</text>
+  <text x="745" y="286" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#334155">pp_lvl_mask[lvl] 控制翻转</text>
+  <text x="745" y="302" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#6D28D9">AGU_INIT / 退出清 phase=0</text>
+  <line x1="518" y1="176" x2="518" y2="200" stroke="#059669" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <text x="432" y="193" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="600" fill="#065F46">agu_upd_mask[s]</text>
+  <line x1="745" y1="176" x2="745" y2="200" stroke="#7C3AED" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="754" y="193" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="600" fill="#5B21B6">pp_lvl_mask</text>
+  <rect x="412" y="344" width="436" height="94" rx="7" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.5"/>
+  <text x="630" y="366" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#9A3412">透明解引用出口（检测到 addr[15:3] == 13'h1DE0 即 @AGU0..7）</text>
+  <text x="630" y="390" text-anchor="middle" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#C2410C">L1_16B : eff = base_acc[15:0] ^ (pp_phase ? pp_xor : 16'h0)</text>
+  <text x="630" y="412" text-anchor="middle" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="400" fill="#334155">EXT_32B: eff = base_acc[31:0]  (pp_xor 恒为 0，与 EXT_BASE 拼接)</text>
+  <text x="630" y="430" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#7C2D12">单拍组合送入 5 管道快照结构体（不增加任何前端流水级）</text>
+  <line x1="518" y1="312" x2="518" y2="340" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="745" y1="312" x2="745" y2="340" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="884" y="80" width="420" height="372" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.4"/>
+  <text x="898" y="104" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0F172A">③ 13-bit L1 地址译码与 SW-ECO-02 数学证明</text>
+  <text x="898" y="128" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#334155">256 KB L1 行地址位域 line_addr[12:0]（8,192 Lines）：</text>
+  <rect x="898" y="138" width="112" height="44" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="954" y="157" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#1E40AF">BG [12:11]</text>
+  <text x="954" y="174" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="400" fill="#1E3A8A">4×64 KB 组</text>
+  <rect x="1014" y="138" width="174" height="44" rx="4" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1.3"/>
+  <text x="1101" y="157" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#3730A3">Row [10:2]</text>
+  <text x="1101" y="174" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="400" fill="#312E81">每子体 512 行 (16 KB)</text>
+  <rect x="1192" y="138" width="98" height="44" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.3"/>
+  <text x="1241" y="157" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#166534">SB [1:0]</text>
+  <text x="1241" y="174" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="400" fill="#14532D">组内 4 子体</text>
+  <rect x="898" y="196" width="392" height="162" rx="6" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.3"/>
+  <text x="910" y="216" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="700" fill="#166534">SW-ECO-02 无进位混叠充要条件：</text>
+  <text x="910" y="238" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="600" fill="#0F172A">令 a = base_line, b = a + L - 1, lsb = pp_xor &amp; -pp_xor = 2^k</text>
+  <text x="910" y="260" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="700" fill="#15803D">充要判据： (a ^ b) &lt; (pp_xor &amp; -pp_xor)  且双槽 &lt; L1_MAX</text>
+  <text x="910" y="282" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="400" fill="#334155">• 成立 ⇔ 区间 [a, b] 内所有行在第 k 位及以上完全相同</text>
+  <text x="910" y="302" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="400" fill="#334155">• 异或 pp_xor 仅翻转 ≥ k 的高位，低 k 位顺序原样保留</text>
+  <text x="910" y="322" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="400" fill="#334155">• 硬件纯按位 XOR 门电路天然支持任意多比特 pp_xor</text>
+  <text x="910" y="342" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="600" fill="#166534">  → 全部 6 组跨 BG 异岛乒乓（如 0x1800）零额外门控！</text>
+  <rect x="898" y="370" width="392" height="68" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+  <text x="910" y="391" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#1E40AF">180° 异相双缓冲协同（生产者 Ping ‖ 消费者 Pong）</text>
+  <text x="910" y="411" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="400" fill="#334155">消费者 AGU_INIT 直接设 init_l1 = a ^ pp_xor（高槽起步），</text>
+  <text x="910" y="429" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="400" fill="#334155">每轮 LOOP_END 与生产者同拍翻转 pp_phase，零冲突接力</text>
+  <rect x="16" y="468" width="1288" height="286" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.4"/>
+  <text x="30" y="492" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0F172A">④ 逐位数值验算实例（同 BG 单比特正例 vs SW-ECO-02 跨 BG 多比特正例 vs 非对齐进位混叠反例）</text>
+  <rect x="30" y="508" width="404" height="232" rx="7" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.4"/>
+  <text x="44" y="532" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#166534">正例 A：同 BG 单比特乒乓（BG0 激活）</text>
+  <text x="44" y="558" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="600" fill="#0F172A">a = 0x0000,  L = 16 Lines,  b = 0x000F</text>
+  <text x="44" y="580" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#334155">pp_xor = 0x0010  →  lsb = 0x0010 (bit[4])</text>
+  <text x="44" y="606" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#166534">验算：(a ^ b) = 0x000F &lt; 0x0010  ✔ PASS</text>
+  <rect x="42" y="620" width="380" height="74" rx="5" fill="#FFFFFF" stroke="#16A34A" stroke-width="1"/>
+  <text x="52" y="642" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="600" fill="#0F172A">Ping (phase=0)：BG0 [0x0000 .. 0x000F]</text>
+  <text x="52" y="664" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="600" fill="#0F172A">Pong (phase=1)：BG0 [0x0010 .. 0x001F]</text>
+  <text x="52" y="684" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">两槽严格相邻不重叠，单拍异或 bit[4] 切换</text>
+  <text x="44" y="722" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#166534">适用场景：同 BG 内中小激活/偏置双缓冲切片</text>
+  <rect x="460" y="508" width="404" height="232" rx="7" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.4"/>
+  <text x="474" y="532" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#1E40AF">正例 B：SW-ECO-02 跨 BG 多比特（BG1 ↔ BG2）</text>
+  <text x="474" y="558" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="600" fill="#0F172A">a = 0x0800,  L = 128 Lines,  b = 0x087F</text>
+  <text x="474" y="580" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#334155">pp_xor = 0x1800  →  lsb = 0x0800 (bit[11])</text>
+  <text x="474" y="606" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#1E40AF">验算：(a ^ b) = 0x007F &lt; 0x0800  ✔ PASS</text>
+  <rect x="472" y="620" width="380" height="74" rx="5" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+  <text x="482" y="642" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="600" fill="#0F172A">Ping (phase=0)：BG1 [0x0800 .. 0x087F]</text>
+  <text x="482" y="664" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="600" fill="#0F172A">Pong (phase=1)：BG2 [0x1000 .. 0x107F]</text>
+  <text x="482" y="684" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">同时翻转 bit[12:11]，实现异岛零 Bank 冲突</text>
+  <text x="474" y="722" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#1E40AF">适用场景：全部 6 组跨 BG (BG0..3) 异岛并发双缓冲</text>
+  <rect x="890" y="508" width="404" height="232" rx="7" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.4"/>
+  <text x="904" y="532" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#991B1B">反例 C：错位起点引发进位混叠（非法！）</text>
+  <text x="904" y="558" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="600" fill="#0F172A">a = 0x0008,  L = 16 Lines,  b = 0x0017</text>
+  <text x="904" y="580" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="500" fill="#334155">pp_xor = 0x0010  →  lsb = 0x0010 (bit[4])</text>
+  <text x="904" y="606" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#991B1B">验算：(a ^ b) = 0x001F ≥ 0x0010  ✘ FAIL</text>
+  <rect x="902" y="620" width="380" height="74" rx="5" fill="#FFFFFF" stroke="#DC2626" stroke-width="1"/>
+  <text x="912" y="642" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="600" fill="#0F172A">Ping[8] = 0x0010 → Pong[8] = 0x0010^0x0010 = 0x0000</text>
+  <text x="912" y="664" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10.2" font-weight="600" fill="#0F172A">Pong 折返踩踏低段区间，编译器静态校验必拦截！</text>
+  <text x="912" y="684" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#475569">根因：+8 进位翻动 bit[4]，破坏高位不变性</text>
+  <text x="904" y="722" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#991B1B">合规修复：a 须按 lsb=0x0010 对齐，或增宽 pp_xor 至 0x0020</text>
+</svg>

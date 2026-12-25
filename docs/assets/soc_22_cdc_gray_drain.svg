@@ -1,0 +1,222 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 840" width="1320" height="840">
+  <defs>
+    <style>
+      .banner-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 18px; font-weight: 700; fill: #FFFFFF; }
+      .banner-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.2px; fill: #CBD5E1; }
+      .sec-hdr { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 700; fill: #FFFFFF; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.2px; font-weight: 700; fill: #0F172A; }
+      .box-title-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.2px; font-weight: 700; fill: #991B1B; }
+      .box-title-blue { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.2px; font-weight: 700; fill: #1E40AF; }
+      .box-title-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.2px; font-weight: 700; fill: #065F46; }
+      .box-title-amber { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.2px; font-weight: 700; fill: #92400E; }
+      .body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.2px; fill: #334155; }
+      .body-bold { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.2px; font-weight: 700; fill: #0F172A; }
+      .body-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.2px; font-weight: 700; fill: #B91C1C; }
+      .body-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.2px; font-weight: 700; fill: #047857; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 9.8px; font-weight: 600; fill: #1E3A8A; }
+      .mono-red { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 9.8px; font-weight: 700; fill: #B91C1C; }
+      .mono-green { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 9.8px; font-weight: 700; fill: #047857; }
+      .footer { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.8px; fill: #E2E8F0; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1320" height="840" fill="#FFFFFF"/>
+
+  <!-- Banner -->
+  <rect x="20" y="16" width="1280" height="58" rx="10" fill="#0F172A"/>
+  <text x="38" y="40" class="banner-title">10 通道集中式格雷码异步桥（async_fifo_gray）与两阶段排空复位跨时钟协同机理</text>
+  <text x="38" y="60" class="banner-sub">从二进制跨时钟撕裂痛点出发，逐层拆解格雷码高两位取反判满、2-FF ASYNC_REG、SDC 时序偏斜约束及互质双时钟下的两阶段在途排空闭环</text>
+
+  <!-- ==================== BAND 1: PAIN vs CENTRALIZED 10-CH WALL ==================== -->
+  <rect x="20" y="88" width="440" height="224" rx="10" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
+  <rect x="20" y="88" width="440" height="28" rx="8" fill="#B91C1C"/>
+  <rect x="20" y="104" width="440" height="12" fill="#B91C1C"/>
+  <text x="240" y="107" text-anchor="middle" class="sec-hdr">① 痛点：为何严禁直接打拍或核内分散 CDC？</text>
+
+  <rect x="34" y="128" width="412" height="82" rx="6" fill="#FFFFFF" stroke="#F87171" stroke-width="1.2"/>
+  <text x="46" y="146" class="box-title-red">二进制指针多比特齐翻 → 亚稳态“幽灵指针”</text>
+  <text x="46" y="164" class="mono-red">写指针 7(0111) → 8(1000)：4 根导线同时翻转</text>
+  <text x="46" y="182" class="body">异频读时钟踩中翻转窗，因走线偏斜采出 1111(15) 或 0000(0)</text>
+  <text x="46" y="199" class="body">→ FIFO 误判空满、覆写未读 AXI 拍，甚至破坏总线顺序死锁</text>
+
+  <rect x="34" y="220" width="412" height="80" rx="6" fill="#FFFFFF" stroke="#F87171" stroke-width="1.2"/>
+  <text x="46" y="238" class="box-title-red">分散式核内 CDC → SDC 漏约束与排空竞态</text>
+  <text x="46" y="256" class="body">若把异步逻辑散落进 CSU/TMA 内部，数十条控制/排空/异常线</text>
+  <text x="46" y="273" class="body">被迫跨域；一次 SDC 漏配或同步延迟差即导致排空判据错拍。</text>
+  <text x="46" y="290" class="body-red">反例：4-Phase 握手吞吐仅 1 beat/6~8 cyc，扼杀 32 GB/s 带宽</text>
+
+  <!-- Right of Band 1: Centralized 10-Channel Wall -->
+  <rect x="476" y="88" width="824" height="224" rx="10" fill="#F8FAFC" stroke="#2563EB" stroke-width="1.5"/>
+  <rect x="476" y="88" width="824" height="28" rx="8" fill="#1D4ED8"/>
+  <rect x="476" y="104" width="824" height="12" fill="#1D4ED8"/>
+  <text x="888" y="107" text-anchor="middle" class="sec-hdr">② 顶层集中式 10 通道异步隔离墙（npu_top 唯一跨域边界 · ASYNC_AXI_CDC=0/1 双模切换）</text>
+
+  <rect x="492" y="128" width="234" height="172" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.2"/>
+  <text x="609" y="146" text-anchor="middle" class="box-title-blue">AXI4-Lite 5 通道 (8 深 · 880 b)</text>
+  <text x="504" y="166" class="mono">AW: 8×19b  (clk_axi → clk_core)</text>
+  <text x="504" y="184" class="mono">W : 8×36b  (clk_axi → clk_core)</text>
+  <text x="504" y="202" class="mono">B : 8×2b   (clk_core → clk_axi)</text>
+  <text x="504" y="220" class="mono">AR: 8×19b  (clk_axi → clk_core)</text>
+  <text x="504" y="238" class="mono">R : 8×34b  (clk_core → clk_axi)</text>
+  <line x1="504" y1="250" x2="714" y2="250" stroke="#93C5FD" stroke-width="1"/>
+  <text x="504" y="268" class="body-bold">控制面 2-FF 电平中断同步：</text>
+  <text x="504" y="286" class="mono">irq_core → irq_sync_q[1:0] → irq_out</text>
+
+  <rect x="742" y="128" width="286" height="172" rx="6" fill="#ECFDF5" stroke="#059669" stroke-width="1.2"/>
+  <text x="885" y="146" text-anchor="middle" class="box-title-green">AXI4 Master 5 通道 (256b: 10,112 b)</text>
+  <text x="754" y="166" class="mono-green">AW: 8×77b   (clk_core → clk_axi)</text>
+  <text x="754" y="184" class="mono-green">AR: 8×77b   (clk_core → clk_axi)</text>
+  <text x="754" y="202" class="mono-green">B : 8×6b    (clk_axi → clk_core)</text>
+  <text x="754" y="222" class="body-green">高带宽数据通道加倍至 16 深 (整包吞 16-beat)：</text>
+  <text x="754" y="240" class="mono-green">W : 16×289b (128b态 16×145b)</text>
+  <text x="754" y="258" class="mono-green">R : 16×263b (128b态 16×135b)</text>
+  <text x="754" y="284" class="body-bold">总净荷仅 10,992 b (~1.34 KB) + ~320 FFs</text>
+
+  <rect x="1044" y="128" width="240" height="172" rx="6" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>
+  <text x="1164" y="146" text-anchor="middle" class="box-title-amber">generate 双模与约束铁律</text>
+  <text x="1056" y="168" class="body-bold">• ASYNC_AXI_CDC = 0 (同频)：</text>
+  <text x="1056" y="186" class="body">  静态折叠为纯导线，0 拍延迟</text>
+  <text x="1056" y="203" class="body">  0 冗余 FIFO / 0 面积税</text>
+  <text x="1056" y="224" class="body-bold">• ASYNC_AXI_CDC = 1 (异频)：</text>
+  <text x="1056" y="242" class="body">  100% 满速 1 beat/cyc 吞吐</text>
+  <text x="1056" y="262" class="body-green">• 物理属性：100% ASYNC_REG=TRUE</text>
+  <text x="1056" y="282" class="body-red">• 禁 set_false_path / 禁裸 -quiet</text>
+
+  <!-- ==================== BAND 2: GRAY-CODE ASYNC FIFO INTERNAL MECHANISM & SDC ==================== -->
+  <rect x="20" y="328" width="1280" height="236" rx="10" fill="#F8FAFC" stroke="#059669" stroke-width="1.5"/>
+  <rect x="20" y="328" width="1280" height="28" rx="8" fill="#047857"/>
+  <rect x="20" y="344" width="1280" height="12" fill="#047857"/>
+  <text x="660" y="347" text-anchor="middle" class="sec-hdr">③ async_fifo_gray 底层机理：源域格雷码寄存 + 2-FF 同步 + 高两位取反判满 + SDC 延迟偏斜约束</text>
+
+  <!-- Write Domain Box -->
+  <rect x="36" y="368" width="320" height="182" rx="7" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.3"/>
+  <text x="196" y="387" text-anchor="middle" class="box-title-blue">写时钟域 (wr_clk / wr_rst_n)</text>
+  <rect x="48" y="397" width="136" height="58" rx="5" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.1"/>
+  <text x="58" y="414" class="body-bold">wr_bin_q [N:0]</text>
+  <text x="58" y="430" class="body">wr_fire 时 +1</text>
+  <text x="58" y="446" class="mono">G=(b&gt;&gt;1)^b</text>
+  <rect x="204" y="397" width="140" height="58" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+  <text x="214" y="414" class="body-blue">wr_gray_q [N:0]</text>
+  <text x="214" y="430" class="body">源域寄存滤毛刺</text>
+  <text x="214" y="446" class="body-green">相邻仅翻 1 bit</text>
+  <line x1="184" y1="426" x2="204" y2="426" stroke="#2563EB" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+
+  <rect x="48" y="468" width="296" height="70" rx="5" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.1"/>
+  <text x="58" y="485" class="body-bold">写满判定 (保守假满 · 绝不覆写未读数据)</text>
+  <text x="58" y="503" class="mono">wr_full = (wr_gray_q ==</text>
+  <text x="58" y="519" class="mono">  {~rd_sync2[N:N-1], rd_sync2[N-2:0]})</text>
+  <text x="58" y="534" class="body">代数恒等式：G(b ⊕ 2^N) ≡ G(b) ⊕ (2^N + 2^(N-1))</text>
+
+  <!-- Center: Shared Mem + 2-FF Synchronizers + SDC Constraints -->
+  <rect x="378" y="368" width="564" height="182" rx="7" fill="#FFFFFF" stroke="#10B981" stroke-width="1.3"/>
+  <rect x="394" y="378" width="256" height="52" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
+  <text x="522" y="396" text-anchor="middle" class="box-title-green">wr_gray_sync1_q → wr_gray_sync2_q</text>
+  <text x="522" y="413" text-anchor="middle" class="mono-green">(* ASYNC_REG = "TRUE" *) · rd_clk 采样</text>
+
+  <rect x="670" y="378" width="256" height="52" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
+  <text x="798" y="396" text-anchor="middle" class="box-title-green">rd_gray_sync1_q → rd_gray_sync2_q</text>
+  <text x="798" y="413" text-anchor="middle" class="mono-green">(* ASYNC_REG = "TRUE" *) · wr_clk 采样</text>
+
+  <rect x="394" y="440" width="532" height="44" rx="5" fill="#F1F5F9" stroke="#64748B" stroke-width="1.2"/>
+  <text x="660" y="458" text-anchor="middle" class="box-title">无复位共享数据阵 mem[0 : 2^N - 1] (* ram_style = "distributed" *)</text>
+  <text x="660" y="475" text-anchor="middle" class="body">wr_clk 按 wr_bin[N-1:0] 写入 · 读端凭 rd_bin[N-1:0] 零气泡直出（指针跨域保护数据早已稳定）</text>
+
+  <rect x="394" y="492" width="532" height="48" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+  <text x="406" y="510" class="box-title-amber">SDC / XDC 精确物理约束原理（防多比特偏斜破坏单比特假设）：</text>
+  <text x="406" y="528" class="mono">set_max_delay -datapath_only &lt; min(T_wr, T_rd) + set_bus_skew &lt; min(T_wr, T_rd)</text>
+
+  <!-- Read Domain Box -->
+  <rect x="964" y="368" width="320" height="182" rx="7" fill="#ECFDF5" stroke="#059669" stroke-width="1.3"/>
+  <text x="1124" y="387" text-anchor="middle" class="box-title-green">读时钟域 (rd_clk / rd_rst_n)</text>
+  <rect x="976" y="397" width="140" height="58" rx="5" fill="#D1FAE5" stroke="#059669" stroke-width="1.2"/>
+  <text x="986" y="414" class="body-green">rd_gray_q [N:0]</text>
+  <text x="986" y="430" class="body">源域寄存滤毛刺</text>
+  <text x="986" y="446" class="body-green">相邻仅翻 1 bit</text>
+  <rect x="1136" y="397" width="136" height="58" rx="5" fill="#FFFFFF" stroke="#10B981" stroke-width="1.1"/>
+  <text x="1146" y="414" class="body-bold">rd_bin_q [N:0]</text>
+  <text x="1146" y="430" class="body">rd_fire 时 +1</text>
+  <text x="1146" y="446" class="mono">G=(b&gt;&gt;1)^b</text>
+  <line x1="1136" y1="426" x2="1116" y2="426" stroke="#059669" stroke-width="1.6" marker-end="url(#arr-green)"/>
+
+  <rect x="976" y="466" width="296" height="76" rx="5" fill="#FFFFFF" stroke="#059669" stroke-width="1.1"/>
+  <text x="986" y="483" class="body-bold">读空判定 (保守假空 · 绝不误读未写数据)</text>
+  <text x="986" y="501" class="mono-green">rd_empty = (rd_gray_q == wr_gray_sync2_q)</text>
+  <text x="986" y="518" class="body">rd_valid = !rd_empty；同步延迟仅迟 1–2 拍释放</text>
+  <text x="986" y="535" class="body">互质频比 100:173 双向压测 100% 零丢包</text>
+
+  <!-- Cross-Domain Arrows -->
+  <line x1="344" y1="404" x2="394" y2="404" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)"/>
+  <line x1="976" y1="404" x2="926" y2="404" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-green)"/>
+
+  <!-- ==================== BAND 3: TWO-PHASE DRAIN RESET + CDC COORDINATION ==================== -->
+  <rect x="20" y="580" width="1280" height="206" rx="10" fill="#F8FAFC" stroke="#D97706" stroke-width="1.5"/>
+  <rect x="20" y="580" width="1280" height="28" rx="8" fill="#B45309"/>
+  <rect x="20" y="596" width="1280" height="12" fill="#B45309"/>
+  <text x="660" y="599" text-anchor="middle" class="sec-hdr">④ 异频 CDC (ASYNC_AXI_CDC=1) 下的两阶段安全排空与双终态收敛时序（严禁单侧拔 rst_n 砍断在途桥事务）</text>
+
+  <!-- Step 1 -->
+  <rect x="36" y="622" width="276" height="148" rx="7" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.3"/>
+  <text x="48" y="641" class="box-title-amber">阶段 0：复位/故障触发 (t0)</text>
+  <text x="48" y="660" class="body-bold">• 路径 A (软件主动停机)：</text>
+  <text x="48" y="677" class="body">  Host 写 CSU_SOFT_RESET 经</text>
+  <text x="48" y="693" class="body">  u_cdc_axil_aw/w 跨入 clk_core</text>
+  <text x="48" y="712" class="body-bold">• 路径 B (总线/核内异常)：</text>
+  <text x="48" y="729" class="body">  SLVERR 经 u_cdc_axi_r 回传至</text>
+  <text x="48" y="745" class="body">  tma_top 并上报 agg_fault_mask</text>
+  <text x="48" y="762" class="mono">→ 立即置 core_stop_fetch = 1</text>
+
+  <!-- Step 2 -->
+  <rect x="336" y="622" width="320" height="148" rx="7" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+  <text x="348" y="641" class="box-title-red">阶段 1：ST_*_DRAIN 在途抽干 (t1..tk)</text>
+  <text x="348" y="660" class="body">• TMA 封锁一切新 AR/AW，关断 l1_we=0</text>
+  <text x="348" y="678" class="body">• 持续拉高 rready/bready 吸干 u_cdc_axi_r</text>
+  <text x="348" y="695" class="body">  与外部总线上全部残余 RLAST/WLAST/BRESP</text>
+  <text x="348" y="713" class="body">• FIFO 指针严禁在此期间被 core_soft_rst 复位</text>
+  <rect x="348" y="724" width="296" height="36" rx="4" fill="#FEE2E2" stroke="#EF4444" stroke-width="1.1"/>
+  <text x="496" y="740" text-anchor="middle" class="body-red">红线：!axi_inflight_any 前 STATE 恒报 RUN(2'b01)</text>
+  <text x="496" y="754" text-anchor="middle" class="body">阻断驱动释放 CMA 引发 UAF；超时进 POISONED</text>
+
+  <!-- Step 3 -->
+  <rect x="680" y="622" width="286" height="148" rx="7" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="692" y="641" class="box-title-blue">归零汇合点 (!axi_inflight_any)</text>
+  <text x="692" y="661" class="mono">rd_outst_q == 0 &amp;&amp; wr_outst_q == 0</text>
+  <text x="692" y="679" class="mono">&amp;&amp; !ar/aw/w_hold_valid_q</text>
+  <text x="692" y="699" class="body">此时 10 颗异步 FIFO 的 AXI Master</text>
+  <text x="692" y="716" class="body">通道与外部 SoC NoC 均 100% 静默，</text>
+  <text x="692" y="733" class="body">不存在任何未完结孤儿突发，CDC</text>
+  <text x="692" y="750" class="body-green">双向指针天然稳定无需硬复位桥本身</text>
+
+  <!-- Step 4 -->
+  <rect x="990" y="622" width="294" height="148" rx="7" fill="#ECFDF5" stroke="#059669" stroke-width="1.3"/>
+  <text x="1002" y="641" class="box-title-green">阶段 2：按触发源严格双终态分流</text>
+  <rect x="1002" y="652" width="270" height="50" rx="5" fill="#FFFFFF" stroke="#10B981" stroke-width="1.1"/>
+  <text x="1012" y="669" class="body-green">路径 A · ST_RESET_DRAIN → ST_IDLE(00)</text>
+  <text x="1012" y="686" class="body">发 1 拍 core_soft_rst_req 清核内状态，</text>
+  <text x="1012" y="699" class="body">保留 G0 基址表，可立即安全复跑或释放 CMA</text>
+  <rect x="1002" y="710" width="270" height="50" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+  <text x="1012" y="727" class="box-title-amber">路径 B · ST_FAULT_DRAIN → ST_FAULT(11)</text>
+  <text x="1012" y="744" class="body">冻结 fault_pc 并经 irq_sync_q 拉高中断，</text>
+  <text x="1012" y="757" class="body">不自动回 IDLE，待 Host 采集现场后再软复位</text>
+
+  <!-- Stage Arrows -->
+  <line x1="312" y1="696" x2="336" y2="696" stroke="#D97706" stroke-width="2" marker-end="url(#arr-amber)"/>
+  <line x1="656" y1="696" x2="680" y2="696" stroke="#DC2626" stroke-width="2" marker-end="url(#arr-red)"/>
+  <line x1="966" y1="696" x2="990" y2="696" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+
+  <!-- Footer -->
+  <rect x="20" y="798" width="1280" height="28" rx="6" fill="#0F172A"/>
+  <text x="660" y="816" text-anchor="middle" class="footer">验证闭环：100:173 / 173:100 双向互质时钟实测通过 · async_fifo_gray 行覆盖率 100.00% (72/72) · Axi4ProtocolChecker 0 违例</text>
+</svg>

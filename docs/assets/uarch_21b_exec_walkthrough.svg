@@ -1,0 +1,252 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1340 810" width="1340" height="810">
+  <defs>
+    <marker id="wBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="wGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="wAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+    <style>
+      .t-main { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 20px; font-weight: 700; fill: #0F172A; }
+      .t-sub  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 12px; fill: #475569; }
+      .t-sec  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 13.5px; font-weight: 700; fill: #0F172A; }
+      .t-hdr  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 12px; font-weight: 700; fill: #1E293B; }
+      .t-sm   { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 10.5px; fill: #334155; }
+      .t-mono { font-family: 'SF Mono','Menlo','Consolas',monospace; font-size: 10px; fill: #0F172A; }
+      .t-bdg  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 10px; font-weight: 700; fill: #FFFFFF; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1340" height="810" fill="#FFFFFF"/>
+
+  <text x="24" y="32" class="t-main">典型 ISA 联合执行走查：跨 4KB TMA_LOAD_2D(pad_val) ‖ TMA_STORE_2D ‖ MXU 4-BG 组读</text>
+  <text x="24" y="52" class="t-sub">条件：GEN1_4T (256b) · rows=2, row_bytes=50 B, ext_stride_B=4096 B（两行均跨 4KB）· 全核并发带宽 MXU 256 + TMA 64 = 320 B/cyc</text>
+
+  <!-- ==================== TOP: SPATIAL DATAFLOW ==================== -->
+  <rect x="24" y="66" width="1292" height="296" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="24" y="66" width="1292" height="30" rx="10" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="38" y="86" class="t-sec" fill="#1E3A8A">上 · 三路并发空间数据流与 4-BG 物理隔离（行 0 @ ...0FE8 与行 1 @ ...1FE8 均按 ext_stride_B=4096 B 跨 4 KB 页界）</text>
+
+  <!-- Col 1: 48-bit DDR -->
+  <rect x="40" y="108" width="248" height="240" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="1.5"/>
+  <text x="164" y="128" text-anchor="middle" class="t-hdr">48-bit DDR (HP0_DDR_HIGH)</text>
+  <rect x="52" y="140" width="224" height="92" rx="6" fill="#DBEAFE" stroke="#2563EB"/>
+  <text x="164" y="158" text-anchor="middle" class="t-hdr" fill="#1E40AF">输入激活尾块 (2 × 50 B)</text>
+  <text x="164" y="175" text-anchor="middle" class="t-mono">src=0x0008_0001_0FE8 (stride=4096)</text>
+  <text x="164" y="192" text-anchor="middle" class="t-sm">行0/行1 均跨 4KB → AR0..AR3</text>
+  <text x="164" y="208" text-anchor="middle" class="t-sm">zpad=1, pad_val=0xEA(act_zp)</text>
+  <text x="164" y="224" text-anchor="middle" class="t-sm">每行拆 24B(f_off=8)+26B(f_off=0)</text>
+
+  <rect x="52" y="242" width="224" height="94" rx="6" fill="#DCFCE7" stroke="#16A34A"/>
+  <text x="164" y="260" text-anchor="middle" class="t-hdr" fill="#166534">输出特征写回 (2 × 50 B)</text>
+  <text x="164" y="277" text-anchor="middle" class="t-mono">dst=0x0008_0002_0FE8 (stride=4096)</text>
+  <text x="164" y="294" text-anchor="middle" class="t-sm">行0/行1 均跨 4KB → AW0..AW3</text>
+  <text x="164" y="310" text-anchor="middle" class="t-mono">WSTRB: FFFF_FF00 / 03FF_FFFF</text>
+  <text x="164" y="326" text-anchor="middle" class="t-sm">收齐 B0..B3 方置 pipe_idle_st_o</text>
+
+  <!-- Col 2: TMA Dual-Pipe Engines -->
+  <rect x="330" y="108" width="336" height="114" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="344" y="128" class="t-hdr" fill="#1D4ED8">Pipe 0 · TMA_LOAD_2D (184b 快照 · OPT-I2-01)</text>
+  <text x="344" y="148" class="t-sm">1. Stage 0 Splitter #1：AR0..AR3 连续压发</text>
+  <text x="344" y="166" class="t-sm">2. Stage 1/2 (2 拍)：R0..R3 剥前导 8B + 拼 32B 行</text>
+  <text x="344" y="184" class="t-sm">3. 尾行 L1/L3：18B 有效 + 14B×0xEA (wstrb=FFFF_FFFF)</text>
+  <text x="344" y="204" class="t-mono" fill="#1E40AF">→ Port M0 (32 B/c) 写 BG0 Pong (0x0400..0403)</text>
+
+  <rect x="330" y="234" width="336" height="114" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="344" y="254" class="t-hdr" fill="#047857">Pipe 1 · TMA_STORE_2D (202b 快照 · OPT-I2-03)</text>
+  <text x="344" y="274" class="t-sm">1. Port M1 (C0..C3 发读 → C1..C4 1拍返 4/8 预读 FIFO)</text>
+  <text x="344" y="292" class="t-sm">2. Stage 1/2 (2 拍)：反向移位 + 首末 WSTRB 合成</text>
+  <text x="344" y="310" class="t-sm">3. AW 与 W 首拍同步发射，4 笔并发等 BRESP</text>
+  <text x="344" y="328" class="t-mono" fill="#065F46">→ ST_WAIT_BRESP (wr_outst==0) 解锁 SET_EVENT</text>
+
+  <!-- Arrows DDR <-> TMA -->
+  <line x1="288" y1="166" x2="328" y2="166" stroke="#2563EB" stroke-width="2" marker-end="url(#wBlue)"/>
+  <line x1="330" y1="290" x2="290" y2="290" stroke="#059669" stroke-width="2" marker-end="url(#wGreen)"/>
+
+  <!-- Col 3: 9x16 L1 Crossbar & 4-BG -->
+  <rect x="712" y="108" width="348" height="240" rx="8" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5"/>
+  <text x="886" y="128" text-anchor="middle" class="t-hdr" fill="#0F766E">9×16 L1 Crossbar（全核并发 320 B/cyc）</text>
+
+  <rect x="726" y="140" width="320" height="58" rx="6" fill="#DBEAFE" stroke="#2563EB"/>
+  <text x="738" y="158" class="t-hdr" fill="#1E40AF">BG0 (B0..3 · 0x0000..07FF)</text>
+  <text x="738" y="175" class="t-sm">Ping 0x0000..03 → M3 组读 ‖ Pong 0x0400..03 ← M0 写</text>
+  <text x="738" y="191" class="t-sm" fill="#B45309">同 BG0 碰撞时按 Per-Bank RR 公平错峰（零撕裂）</text>
+
+  <rect x="726" y="206" width="320" height="44" rx="6" fill="#FEF3C7" stroke="#D97706"/>
+  <text x="738" y="224" class="t-hdr" fill="#92400E">BG1 (B4..7 · 0x0800..0FFF)</text>
+  <text x="738" y="242" class="t-sm">分形权重 → M4 组读 128 B/c（全程 0% 冲突！）</text>
+
+  <rect x="726" y="258" width="320" height="44" rx="6" fill="#DCFCE7" stroke="#16A34A"/>
+  <text x="738" y="276" class="t-hdr" fill="#166534">BG2 (B8..11 · 0x1000..17FF)</text>
+  <text x="738" y="294" class="t-sm">上轮输出 0x1000..03 → M1 读 32 B/c（0% 冲突！）</text>
+
+  <rect x="726" y="310" width="320" height="28" rx="5" fill="#F3E8FF" stroke="#9333EA"/>
+  <text x="738" y="328" class="t-sm" fill="#6B21A8">BG3 (B12..15): PPU M5 读 Bias/Scale/Res（0% 冲突）</text>
+
+  <!-- Arrows TMA <-> Xbar -->
+  <line x1="666" y1="166" x2="710" y2="166" stroke="#2563EB" stroke-width="2" marker-end="url(#wBlue)"/>
+  <line x1="712" y1="280" x2="668" y2="280" stroke="#059669" stroke-width="2" marker-end="url(#wGreen)"/>
+
+  <!-- Col 4: MXU Consumer (P2-1 fixed: MXU 256 B/c only) -->
+  <rect x="1098" y="108" width="202" height="240" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
+  <text x="1199" y="128" text-anchor="middle" class="t-hdr" fill="#92400E">Pipe 2 · MXU 并发消费</text>
+  <rect x="1112" y="146" width="174" height="72" rx="6" fill="#FFFFFF" stroke="#F59E0B"/>
+  <text x="1199" y="166" text-anchor="middle" class="t-mono">Port M3 (1024-bit)</text>
+  <text x="1199" y="184" text-anchor="middle" class="t-sm">4-Line 组读 BG0 Ping</text>
+  <text x="1199" y="202" text-anchor="middle" class="t-sm">128 B/cyc → IBUF_A</text>
+
+  <rect x="1112" y="230" width="174" height="72" rx="6" fill="#FFFFFF" stroke="#F59E0B"/>
+  <text x="1199" y="250" text-anchor="middle" class="t-mono">Port M4 (1024-bit)</text>
+  <text x="1199" y="268" text-anchor="middle" class="t-sm">4-Line 组读 BG1 权重</text>
+  <text x="1199" y="286" text-anchor="middle" class="t-sm">128 B/cyc → IBUF_B</text>
+
+  <text x="1199" y="328" text-anchor="middle" class="t-hdr" fill="#92400E">MXU 合计 256 B/cyc</text>
+
+  <!-- Arrows Xbar -> MXU -->
+  <line x1="1060" y1="174" x2="1096" y2="174" stroke="#D97706" stroke-width="2" marker-end="url(#wAmber)"/>
+  <line x1="1060" y1="234" x2="1096" y2="234" stroke="#D97706" stroke-width="2" marker-end="url(#wAmber)"/>
+
+  <!-- ==================== BOTTOM: CYCLE-BY-CYCLE TIMELINE (C0..C14, 15 cols x 72px starting x=204) ==================== -->
+  <rect x="24" y="376" width="1292" height="414" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="24" y="376" width="1292" height="30" rx="10" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1"/>
+  <text x="38" y="396" class="t-sec" fill="#312E81">下 · 严格 1:1 逐拍时序走查（C0..C14 · 示意 DDR 读返 L=4c / BRESP L=5c · OPT-I2-01/03 2 级拆拍与 M1 1 拍同步读返）</text>
+
+  <!-- Cycle Axis: x0=204, w=72 per cycle (15 cols -> ends at 1284) -->
+  <text x="240" y="426" text-anchor="middle" class="t-mono">C0</text>
+  <text x="312" y="426" text-anchor="middle" class="t-mono">C1</text>
+  <text x="384" y="426" text-anchor="middle" class="t-mono">C2</text>
+  <text x="456" y="426" text-anchor="middle" class="t-mono">C3</text>
+  <text x="528" y="426" text-anchor="middle" class="t-mono">C4</text>
+  <text x="600" y="426" text-anchor="middle" class="t-mono">C5</text>
+  <text x="672" y="426" text-anchor="middle" class="t-mono">C6</text>
+  <text x="744" y="426" text-anchor="middle" class="t-mono" fill="#DC2626">C7(撞B0)</text>
+  <text x="816" y="426" text-anchor="middle" class="t-mono" fill="#DC2626">C8(撞B1)</text>
+  <text x="888" y="426" text-anchor="middle" class="t-mono" fill="#059669">C9(反超)</text>
+  <text x="960" y="426" text-anchor="middle" class="t-mono">C10</text>
+  <text x="1032" y="426" text-anchor="middle" class="t-mono">C11</text>
+  <text x="1104" y="426" text-anchor="middle" class="t-mono">C12</text>
+  <text x="1176" y="426" text-anchor="middle" class="t-mono" fill="#047857">C13</text>
+  <text x="1248" y="426" text-anchor="middle" class="t-mono">C14</text>
+
+  <!-- Vertical grid lines at key boundaries -->
+  <line x1="204" y1="434" x2="204" y2="704" stroke="#94A3B8" stroke-width="1"/>
+  <line x1="492" y1="434" x2="492" y2="704" stroke="#CBD5E1" stroke-dasharray="3,2"/>
+  <line x1="708" y1="434" x2="708" y2="704" stroke="#FCA5A5" stroke-width="1.5" stroke-dasharray="3,2"/>
+  <line x1="852" y1="434" x2="852" y2="704" stroke="#86EFAC" stroke-width="1.5" stroke-dasharray="3,2"/>
+  <line x1="1140" y1="434" x2="1140" y2="704" stroke="#86EFAC" stroke-width="1.5" stroke-dasharray="3,2"/>
+
+  <!-- Row 1 (y=440): AXI AR/R (TMA_LD) -->
+  <text x="34" y="458" class="t-hdr">AXI AR/R (LD)</text>
+  <rect x="207" y="440" width="66" height="26" rx="4" fill="#DBEAFE" stroke="#2563EB"/>
+  <text x="240" y="457" text-anchor="middle" class="t-mono">AR0(24B)</text>
+  <rect x="279" y="440" width="66" height="26" rx="4" fill="#DBEAFE" stroke="#2563EB"/>
+  <text x="312" y="457" text-anchor="middle" class="t-mono">AR1(26B)</text>
+  <rect x="351" y="440" width="66" height="26" rx="4" fill="#EFF6FF" stroke="#60A5FA"/>
+  <text x="384" y="457" text-anchor="middle" class="t-mono">AR2(24B)</text>
+  <rect x="423" y="440" width="66" height="26" rx="4" fill="#EFF6FF" stroke="#60A5FA"/>
+  <text x="456" y="457" text-anchor="middle" class="t-mono">AR3(26B)</text>
+
+  <rect x="495" y="440" width="66" height="26" rx="4" fill="#93C5FD" stroke="#1D4ED8"/>
+  <text x="528" y="457" text-anchor="middle" class="t-mono">R0(24B)</text>
+  <rect x="567" y="440" width="66" height="26" rx="4" fill="#93C5FD" stroke="#1D4ED8"/>
+  <text x="600" y="457" text-anchor="middle" class="t-mono">R1(26B)</text>
+  <rect x="639" y="440" width="66" height="26" rx="4" fill="#60A5FA" stroke="#1D4ED8"/>
+  <text x="672" y="457" text-anchor="middle" class="t-mono">R2(24B)</text>
+  <rect x="711" y="440" width="66" height="26" rx="4" fill="#60A5FA" stroke="#1D4ED8"/>
+  <text x="744" y="457" text-anchor="middle" class="t-mono">R3(26B)</text>
+  <rect x="783" y="440" width="498" height="26" rx="4" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="1032" y="457" text-anchor="middle" class="t-sm">4 笔 RLAST 收齐（ld_outst_q → 0），R 通道空出</text>
+
+  <!-- Row 2 (y=474): OPT-I2-01 Stage 1/2 -> Port M0 (BG0 Pong) -->
+  <text x="34" y="492" class="t-hdr">LD 拆拍→M0</text>
+  <rect x="567" y="474" width="138" height="26" rx="4" fill="#E0F2FE" stroke="#0284C7"/>
+  <text x="636" y="491" text-anchor="middle" class="t-mono">S1: R0→拼L0(32B)</text>
+  <rect x="711" y="474" width="66" height="26" rx="4" fill="#2563EB" stroke="#1E3A8A"/>
+  <text x="744" y="491" text-anchor="middle" class="t-bdg">M0写L0</text>
+  <rect x="783" y="474" width="66" height="26" rx="4" fill="#2563EB" stroke="#1E3A8A"/>
+  <text x="816" y="491" text-anchor="middle" class="t-bdg">L1+0xEA</text>
+  <rect x="855" y="474" width="66" height="26" rx="4" fill="#E0F2FE" stroke="#0284C7"/>
+  <text x="888" y="491" text-anchor="middle" class="t-mono">S1拼R2/3</text>
+  <rect x="927" y="474" width="66" height="26" rx="4" fill="#2563EB" stroke="#1E3A8A"/>
+  <text x="960" y="491" text-anchor="middle" class="t-bdg">M0写L2</text>
+  <rect x="999" y="474" width="66" height="26" rx="4" fill="#2563EB" stroke="#1E3A8A"/>
+  <text x="1032" y="491" text-anchor="middle" class="t-bdg">L3+0xEA</text>
+  <rect x="1071" y="474" width="210" height="26" rx="4" fill="#DCFCE7" stroke="#16A34A"/>
+  <text x="1176" y="491" text-anchor="middle" class="t-mono" fill="#166534">C12: pipe_idle_ld_o=1</text>
+
+  <!-- Row 3 (y=508): MXU M3 (BG0 Ping) || M4 (BG1) -->
+  <text x="34" y="526" class="t-hdr">MXU M3‖M4</text>
+  <rect x="207" y="508" width="498" height="26" rx="4" fill="#FEF3C7" stroke="#D97706"/>
+  <text x="456" y="525" text-anchor="middle" class="t-mono">M3(BG0 Ping) ‖ M4(BG1) 满速 256 B/c（C6 后 ptr[0..3]=4）</text>
+  <rect x="711" y="508" width="66" height="26" rx="4" fill="#FEE2E2" stroke="#DC2626"/>
+  <text x="744" y="525" text-anchor="middle" class="t-sm" fill="#991B1B">M3让(B0)</text>
+  <rect x="783" y="508" width="66" height="26" rx="4" fill="#FEE2E2" stroke="#DC2626"/>
+  <text x="816" y="525" text-anchor="middle" class="t-sm" fill="#991B1B">M3让(B1)</text>
+  <rect x="855" y="508" width="66" height="26" rx="4" fill="#DCFCE7" stroke="#16A34A"/>
+  <text x="888" y="525" text-anchor="middle" class="t-sm" fill="#166534">M3全胜!</text>
+  <rect x="927" y="508" width="138" height="26" rx="4" fill="#FEE2E2" stroke="#DC2626"/>
+  <text x="996" y="525" text-anchor="middle" class="t-sm" fill="#991B1B">M3让B2/B3(M4不歇)</text>
+  <rect x="1071" y="508" width="210" height="26" rx="4" fill="#FEF3C7" stroke="#D97706"/>
+  <text x="1176" y="525" text-anchor="middle" class="t-mono">M3‖M4 恢复满速 256 B/c</text>
+
+  <!-- Row 4 (y=542): Port M1 Read (BG2) -> 1-cyc Sync Return -->
+  <text x="34" y="560" class="t-hdr">M1 读 BG2</text>
+  <rect x="207" y="542" width="282" height="26" rx="4" fill="#DCFCE7" stroke="#16A34A"/>
+  <text x="348" y="559" text-anchor="middle" class="t-mono">C0..C3 发读 0x1000..1003 (BG2 0%冲突)</text>
+  <rect x="495" y="542" width="786" height="26" rx="4" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="888" y="559" text-anchor="middle" class="t-sm">M1 空闲（共 4 行，不占满 8-Entry 预读 FIFO）</text>
+
+  <!-- Row 5 (y=576): M1 1-cyc Return -> Prefetch FIFO -> Stage 1/2 -->
+  <text x="34" y="594" class="t-hdr">ST 返数→拆拍</text>
+  <rect x="279" y="576" width="282" height="26" rx="4" fill="#ECFDF5" stroke="#10B981"/>
+  <text x="420" y="593" text-anchor="middle" class="t-mono">C1..C4: 1拍同步返数入预读 FIFO (4/8 槽)</text>
+  <rect x="567" y="576" width="138" height="26" rx="4" fill="#D1FAE5" stroke="#059669"/>
+  <text x="636" y="593" text-anchor="middle" class="t-mono">S1/S2 移位+WSTRB</text>
+  <rect x="711" y="576" width="570" height="26" rx="4" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="996" y="593" text-anchor="middle" class="t-sm">注：0x1000 C1 返数 → C2 S1 → C3 S2 → C4 准时推首拍 AW0/W0</text>
+
+  <!-- Row 6 (y=610): AXI AW/W (TMA_ST coupled launch) -->
+  <text x="34" y="628" class="t-hdr">AXI AW/W (ST)</text>
+  <rect x="495" y="610" width="66" height="26" rx="4" fill="#A7F3D0" stroke="#059669"/>
+  <text x="528" y="627" text-anchor="middle" class="t-mono">AW0/W0</text>
+  <rect x="567" y="610" width="66" height="26" rx="4" fill="#A7F3D0" stroke="#059669"/>
+  <text x="600" y="627" text-anchor="middle" class="t-mono">AW1/W1</text>
+  <rect x="639" y="610" width="66" height="26" rx="4" fill="#6EE7B7" stroke="#047857"/>
+  <text x="672" y="627" text-anchor="middle" class="t-mono">AW2/W2</text>
+  <rect x="711" y="610" width="66" height="26" rx="4" fill="#6EE7B7" stroke="#047857"/>
+  <text x="744" y="627" text-anchor="middle" class="t-mono">AW3/W3</text>
+  <rect x="783" y="610" width="498" height="26" rx="4" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="1032" y="627" text-anchor="middle" class="t-sm">C4/C6: WSTRB=FFFF_FF00 · C5/C7: 03FF_FFFF · 进 ST_WAIT_BRESP</text>
+
+  <!-- Row 7 (y=644): wr_outst & BRESP & SET_EVENT -->
+  <text x="34" y="662" class="t-hdr">wr_outst / B</text>
+  <rect x="495" y="644" width="282" height="26" rx="4" fill="#FEF9C3" stroke="#CA8A04"/>
+  <text x="636" y="661" text-anchor="middle" class="t-mono">wr_outst: 0→1(C4)→2→3→4(C7)</text>
+  <rect x="783" y="644" width="66" height="26" rx="4" fill="#FEF3C7" stroke="#D97706"/>
+  <text x="816" y="661" text-anchor="middle" class="t-mono">等B(4)</text>
+  <rect x="855" y="644" width="66" height="26" rx="4" fill="#FDE68A" stroke="#D97706"/>
+  <text x="888" y="661" text-anchor="middle" class="t-mono">B0(4→3)</text>
+  <rect x="927" y="644" width="66" height="26" rx="4" fill="#FDE68A" stroke="#D97706"/>
+  <text x="960" y="661" text-anchor="middle" class="t-mono">B1(3→2)</text>
+  <rect x="999" y="644" width="66" height="26" rx="4" fill="#FDE68A" stroke="#D97706"/>
+  <text x="1032" y="661" text-anchor="middle" class="t-mono">B2(2→1)</text>
+  <rect x="1071" y="644" width="66" height="26" rx="4" fill="#FCD34D" stroke="#B45309"/>
+  <text x="1104" y="661" text-anchor="middle" class="t-mono">B3(1→0)</text>
+  <rect x="1143" y="644" width="138" height="26" rx="4" fill="#059669" stroke="#065F46"/>
+  <text x="1212" y="661" text-anchor="middle" class="t-bdg">C13: SET_EVENT</text>
+
+  <!-- Stage Note Line -->
+  <text x="34" y="694" class="t-sm" fill="#475569">同 BG0 乒乓在 C7/C8 与 C10/C11 对 M3 引入 RR 公平错峰（对应 ~8% 同 BG 气泡）；若启用 SW-ECO-02 跨 BG 异岛乒乓则此处退让拍数归 0。</text>
+
+  <!-- Bottom Comparison Strip -->
+  <rect x="40" y="714" width="610" height="58" rx="6" fill="#FEF2F2" stroke="#FCA5A5"/>
+  <text x="54" y="734" class="t-hdr" fill="#991B1B">Iter-1 当前实现态基线（功能 100% 闭环）</text>
+  <text x="54" y="754" class="t-sm" fill="#7F1D1D">单突发串行：AR/R 与 M0 交替 (2 cyc/32B)，ST 判缺读 L1 (5 cyc/32B)，ltp = 248。</text>
+
+  <rect x="668" y="714" width="632" height="58" rx="6" fill="#F0FDF4" stroke="#86EFAC"/>
+  <text x="682" y="734" class="t-hdr" fill="#065F46">Phase 2A-1 目标态（OPT-I2-01/03 流水升级）</text>
+  <text x="682" y="754" class="t-sm" fill="#065F46">解耦 FIFO + 16-Outstd + 2 级拆拍 (ltp ≤ 120)：LD/ST 均逼近 1.05 cyc/32B 线速。</text>
+</svg>

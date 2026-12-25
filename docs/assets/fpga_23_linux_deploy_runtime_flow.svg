@@ -1,0 +1,183 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 800" width="1320" height="800">
+  <defs>
+    <style>
+      .banner-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 18px; font-weight: 700; fill: #FFFFFF; }
+      .banner-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; fill: #CBD5E1; }
+      .sec-hdr { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12.2px; font-weight: 700; fill: #FFFFFF; }
+      .card-title-blue { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.4px; font-weight: 700; fill: #1E40AF; }
+      .card-title-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.4px; font-weight: 700; fill: #065F46; }
+      .card-title-amber { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.4px; font-weight: 700; fill: #92400E; }
+      .body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.2px; fill: #334155; }
+      .body-bold { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.2px; font-weight: 700; fill: #0F172A; }
+      .body-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.2px; font-weight: 700; fill: #B91C1C; }
+      .body-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.2px; font-weight: 700; fill: #047857; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 9.8px; font-weight: 600; fill: #1D4ED8; }
+      .footer { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.3px; fill: #E2E8F0; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1320" height="800" fill="#FFFFFF"/>
+
+  <!-- Top Title Banner -->
+  <rect x="20" y="16" width="1280" height="58" rx="10" fill="#0F172A"/>
+  <text x="38" y="40" class="banner-title">KV260 实板 Linux Overlay 装配、UIO 四步防风暴与非一致性 CMA 推理排障闭环</text>
+  <text x="38" y="60" class="banner-sub">端到端呈现 xmutil 动态加载、/dev/uio0 电平中断、udmabuf0 (48-bit 高 DDR4 + EL0 Cache 屏障)、run_kv260_smoke.sh 与双终态排空恢复</text>
+
+  <!-- ==================== PHASE A: OVERLAY & KERNEL BINDING ==================== -->
+  <!-- Box A1 -->
+  <rect x="20" y="88" width="400" height="190" rx="9" fill="#F8FAFC" stroke="#1D4ED8" stroke-width="1.5"/>
+  <rect x="20" y="88" width="400" height="28" rx="8" fill="#1D4ED8"/>
+  <rect x="20" y="104" width="400" height="12" fill="#1D4ED8"/>
+  <text x="220" y="107" text-anchor="middle" class="sec-hdr">① 设备树唯一真源 (dts/npu_kv260.dtsi)</text>
+  <text x="34" y="136" class="body-bold">• fragment@0 (/fpga-full)：烧写 .bit.bin 固件</text>
+  <text x="34" y="155" class="body-bold">• fragment@1 (/axi)：edge-npu@a0000000</text>
+  <text x="46" y="173" class="mono">compatible="generic-uio" · reg=64 KB</text>
+  <text x="46" y="191" class="mono">interrupts=&lt;0 89 4&gt; (SPI 89 Level-High)</text>
+  <text x="34" y="211" class="body-bold">• fragment@2 (/)：udmabuf0 (64 MiB CMA)</text>
+  <text x="46" y="229" class="mono">sync-mode=&lt;1&gt; (强制显式 Cache 维护)</text>
+  <rect x="34" y="242" width="372" height="24" rx="4" fill="#FEE2E2" stroke="#F87171" stroke-width="1"/>
+  <text x="220" y="258" text-anchor="middle" class="body-red">红线：物理接非一致性 HP0，严禁私加 dma-coherent</text>
+
+  <!-- Arrow A1 -> A2 -->
+  <line x1="420" y1="183" x2="446" y2="183" stroke="#2563EB" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+
+  <!-- Box A2 -->
+  <rect x="452" y="88" width="416" height="190" rx="9" fill="#F8FAFC" stroke="#0369A1" stroke-width="1.5"/>
+  <rect x="452" y="88" width="416" height="28" rx="8" fill="#0369A1"/>
+  <rect x="452" y="104" width="416" height="12" fill="#0369A1"/>
+  <text x="660" y="107" text-anchor="middle" class="sec-hdr">② Kria xmutil 动态 Overlay 生命周期装配</text>
+  <text x="466" y="136" class="body-bold">内核前置参数 (/proc/cmdline)：</text>
+  <text x="476" y="154" class="mono">uio_pdrv_genirq.of_id=generic-uio</text>
+  <text x="476" y="172" class="body">分级 CMA：Iter-1 256M · Iter-3A 512M (3B 无头 1.8-2.2G)</text>
+  <text x="466" y="193" class="body-bold">热插拔加载序列 (shell.json = XRT_FLAT)：</text>
+  <text x="476" y="211" class="mono">1) sudo xmutil unloadapp</text>
+  <text x="476" y="229" class="mono">2) sudo xmutil loadapp npu_kv260_iter1</text>
+  <text x="476" y="249" class="body-green">→ fpga_manager 刷 PL (operating) + Live DT 探针绑定</text>
+  <text x="476" y="266" class="body">供电硬要求：12V/3A (5.5×2.5mm 内正外负) 防加载跌压重启</text>
+
+  <!-- Arrow A2 -> A3 -->
+  <line x1="868" y1="183" x2="894" y2="183" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-green)"/>
+
+  <!-- Box A3 -->
+  <rect x="900" y="88" width="400" height="190" rx="9" fill="#F8FAFC" stroke="#047857" stroke-width="1.5"/>
+  <rect x="900" y="88" width="400" height="28" rx="8" fill="#047857"/>
+  <rect x="900" y="104" width="400" height="12" fill="#047857"/>
+  <text x="1100" y="107" text-anchor="middle" class="sec-hdr">③ 用户态暴露节点与 48-bit 高 DDR4 切片</text>
+  <text x="914" y="136" class="body-bold">• /dev/uio0 → 0xA000_0000 (64 KB MMIO)</text>
+  <text x="926" y="154" class="body">sysfs name = "edge-npu"，Device-nGnRnE 映射</text>
+  <text x="914" y="175" class="body-bold">• /dev/udmabuf0 → 48-bit 连续物理 CMA 池</text>
+  <text x="926" y="193" class="mono">例：phys_addr = 0x0008_1000_0000 (高 2 GB)</text>
+  <text x="914" y="214" class="body-bold">• 全部切片首尾 64 B (A53 Cache Line) 对齐：</text>
+  <text x="926" y="232" class="mono">Cmd(+0x0000) | Wgt(+0x0240, 9216B)</text>
+  <text x="926" y="249" class="mono">Ctrl(+0x2640) | In0(+0x2680) | Out(+0x2A80)</text>
+  <text x="926" y="266" class="body-green">未用槽 EXT_BASE[1,2,6,7] 强制清 0 防悬空指针</text>
+
+  <!-- ==================== PHASE B: RUNTIME EXECUTION & 4-STEP IRQ ==================== -->
+  <rect x="20" y="294" width="1280" height="248" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="20" y="294" width="1280" height="30" rx="8" fill="#1D4ED8"/>
+  <rect x="20" y="312" width="1280" height="12" fill="#1D4ED8"/>
+  <text x="660" y="314" text-anchor="middle" class="sec-hdr">④ 单次实板作业闭环：EL0 非一致性 Cache 维护 + GIC SPI 89 四步防风暴序（mlp2_16x64x64_res.npub · 2,296 cyc @ 100 MHz）</text>
+
+  <!-- Step 1 -->
+  <rect x="36" y="336" width="232" height="192" rx="7" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.2"/>
+  <text x="152" y="356" text-anchor="middle" class="card-title-blue">Step 1：8 槽围栏 &amp; Clean</text>
+  <text x="48" y="376" class="body">• 先验头 CRC32 (0x4e401961)</text>
+  <text x="48" y="393" class="body">  载荷 0xad8a9078 (旧包 0x948a92c0)</text>
+  <text x="48" y="411" class="body">• 核验 EXT_BASE[0..7] 48b 与</text>
+  <text x="58" y="428" class="body">ext_io_min_bytes={1024,1024,0}</text>
+  <text x="48" y="449" class="body-bold">• 拷贝数据后显式刷脏行：</text>
+  <text x="58" y="467" class="mono">DC CVAC + dsb sy</text>
+  <rect x="46" y="484" width="212" height="32" rx="4" fill="#FEE2E2" stroke="#F87171" stroke-width="1"/>
+  <text x="152" y="504" text-anchor="middle" class="body-red">禁 EL0 调 DC IVAC (SIGILL)</text>
+
+  <line x1="268" y1="432" x2="286" y2="432" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>
+
+  <!-- Step 2 -->
+  <rect x="290" y="336" width="232" height="192" rx="7" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.2"/>
+  <text x="406" y="356" text-anchor="middle" class="card-title-blue">Step 2：武装 IRQ &amp; 敲门铃</text>
+  <text x="302" y="378" class="body-bold">• 第 1 步武装 GIC SPI 89：</text>
+  <text x="312" y="396" class="mono">write(/dev/uio0, &amp;one, 4)</text>
+  <text x="302" y="416" class="body">• MMIO 写 EXT_BASE_0..7</text>
+  <text x="302" y="434" class="body">• CMD_BASE = 0x8_1000_0000</text>
+  <text x="302" y="452" class="body">• CMD_LEN  = 0x210 (528 B)</text>
+  <text x="302" y="470" class="body">• IRQ_EN = 0x7F · DOORBELL = 1</text>
+  <text x="302" y="492" class="body-green">• 第 2 步阻塞 read(/dev/uio0)</text>
+  <text x="312" y="510" class="body">0% CPU 空转等待硬件完成</text>
+
+  <line x1="522" y1="432" x2="540" y2="432" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>
+
+  <!-- Step 3 -->
+  <rect x="544" y="336" width="232" height="192" rx="7" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.2"/>
+  <text x="660" y="356" text-anchor="middle" class="card-title-blue">Step 3：PL 硬件并发执行</text>
+  <text x="556" y="378" class="body">• IFETCH(ID=0) &amp; TMA_LD(ID=8)</text>
+  <text x="566" y="396" class="body">128b 经 HP0 读高 2G DDR4</text>
+  <text x="556" y="416" class="body">• axi4_4kb_splitter 切分突发</text>
+  <text x="566" y="433" class="body">≤ 16 beats，零跨 4 KB 违规</text>
+  <text x="556" y="453" class="body">• MXU (PHYS_K0=2, 4 拍折叠)</text>
+  <text x="566" y="470" class="body">+ PPU 融合 + TMA_ST 写回</text>
+  <text x="556" y="492" class="body-green">• HALT 等齐全部 BRESP 排空</text>
+  <text x="566" y="510" class="body">拉高 irq_out (SPI 89 高电平)</text>
+
+  <line x1="776" y1="432" x2="794" y2="432" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>
+
+  <!-- Step 4 -->
+  <rect x="798" y="336" width="232" height="192" rx="7" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.2"/>
+  <text x="914" y="356" text-anchor="middle" class="card-title-blue">Step 4：唤醒 &amp; RW1C 清灯</text>
+  <text x="810" y="378" class="body">• 内核 ISR 调 disable_irq_nosync</text>
+  <text x="820" y="396" class="body">屏蔽 SPI 89 并唤醒用户线程</text>
+  <text x="810" y="416" class="body-bold">• 第 3 步先清灯再回读屏障：</text>
+  <text x="820" y="434" class="mono">读 IRQ_STATUS(0x10)=0x01</text>
+  <text x="820" y="451" class="mono">写 0x01 (RW1C) + 回读确认 0</text>
+  <text x="810" y="471" class="body">• 读 PERF_CYCLE = 2,296 cyc</text>
+  <rect x="808" y="484" width="212" height="32" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1"/>
+  <text x="914" y="504" text-anchor="middle" class="body-bold">清灯前禁重写 uio0 (防风暴!)</text>
+
+  <line x1="1030" y1="432" x2="1048" y2="432" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+
+  <!-- Step 5 -->
+  <rect x="1052" y="336" width="232" height="192" rx="7" fill="#FFFFFF" stroke="#34D399" stroke-width="1.3"/>
+  <text x="1168" y="356" text-anchor="middle" class="card-title-green">Step 5：Invalidate &amp; 对拍</text>
+  <text x="1064" y="378" class="body-bold">• 读输出前作废 CPU 旧缓存：</text>
+  <text x="1074" y="396" class="mono">DC CIVAC + dsb sy</text>
+  <text x="1064" y="416" class="body">• 零污染读回 Output 1,024 B</text>
+  <text x="1064" y="434" class="body">• cmp -s 对比参考输出 .bin</text>
+  <text x="1074" y="452" class="body-green">→ 0-ULP 逐字节完全一致!</text>
+  <text x="1064" y="472" class="body">• 实测 22.96 μs @ 100 MHz</text>
+  <text x="1064" y="492" class="body-bold">• 第 4 步：待下一次门铃前</text>
+  <text x="1074" y="510" class="body">再 write(/dev/uio0, 1) 重武装</text>
+
+  <!-- ==================== PHASE C: SMOKE SCRIPT & DUAL-TERMINAL DRAIN ==================== -->
+  <!-- Box C1 -->
+  <rect x="20" y="558" width="628" height="168" rx="9" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <rect x="20" y="558" width="628" height="28" rx="8" fill="#059669"/>
+  <rect x="20" y="574" width="628" height="12" fill="#059669"/>
+  <text x="334" y="577" text-anchor="middle" class="sec-hdr">⑤ run_kv260_smoke.sh 实板五步自动化验机闭环</text>
+  <text x="34" y="606" class="body"><tspan class="body-bold">1. 加载与节点审计：</tspan>xmutil loadapp → 核验 /dev/uio0 (edge-npu) &amp; udmabuf0 (64 MiB)</text>
+  <text x="34" y="628" class="body"><tspan class="body-bold">2. MMIO 探针探测：</tspan>--probe-only 校验 ISA_VER=0x0101_0000 · SKU_GEOM=0x1040_0448</text>
+  <text x="34" y="650" class="body"><tspan class="body-bold">3. 双后端同包推理：</tspan>同一 .npub 分别执行 --backend uio (实板) 与 --backend pv (真值)</text>
+  <text x="34" y="672" class="body"><tspan class="body-bold">4. 逐字节 0-ULP 裁决：</tspan>cmp -s 验证 0 字节差异，确认高 2G CMA 与 Cache 同步无污染</text>
+  <text x="34" y="694" class="body"><tspan class="body-bold">5. 中断与性能核账：</tspan>/proc/interrupts 中 edge-npu 递增 == 作业数 · PMU 抖动 &lt; 5%</text>
+
+  <!-- Box C2 -->
+  <rect x="672" y="558" width="628" height="168" rx="9" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
+  <rect x="672" y="558" width="628" height="28" rx="8" fill="#B45309"/>
+  <rect x="672" y="574" width="628" height="12" fill="#B45309"/>
+  <text x="986" y="577" text-anchor="middle" class="sec-hdr">⑥ 异常双终态排空与 Host POISONED 防 UAF 恢复闭环</text>
+  <text x="686" y="606" class="body"><tspan class="body-bold">• 硬件异常 / WDT 路径：</tspan>入 ST_FAULT_DRAIN (封 AR/AW + 关 l1_we + 恒报 RUN 2'b01)</text>
+  <text x="698" y="625" class="body">排空归零 → 转 ST_FAULT (2'b11) 冻结 fault_pc 并拉高 IRQ (不自动回 IDLE) → 采 Crash Dump</text>
+  <text x="686" y="648" class="body"><tspan class="body-bold">• 软复位热恢复路径：</tspan>写 CSU_SOFT_RESET=0x1 → ST_RESET_DRAIN → 1 拍核复位(保 G0)</text>
+  <text x="698" y="667" class="body-green">轮询确认 STATE == ST_IDLE (2'b00) → RW1C 清灯 → 立即复跑合法 MLP 零冷重启恢复</text>
+  <rect x="686" y="681" width="600" height="30" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1"/>
+  <text x="986" y="700" text-anchor="middle" class="body-red">超时防 UAF 铁律：轮询排空超时仍卡 RUN (2'b01) → Runtime 单向入 POISONED，严禁调 free_dma()</text>
+
+  <!-- Footer Banner -->
+  <rect x="20" y="740" width="1280" height="46" rx="8" fill="#0F172A"/>
+  <text x="660" y="767" text-anchor="middle" class="footer">三端零重编承诺：mlp2_16x64x64_res.npub (9,920 B, SW-ECO-03 CRC 0x4e401961 / 0xad8a9078，兼容旧包 0x948a92c0) 三端 100% 0-ULP 全等</text>
+</svg>

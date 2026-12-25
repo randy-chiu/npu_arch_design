@@ -1,0 +1,214 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 820" width="1280" height="820">
+  <defs>
+    <style>
+      .bg { fill: #FFFFFF; }
+      .title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 13.5px; font-weight: 700; }
+      .card-title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #0F172A; }
+      .body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 11px; fill: #1E293B; }
+      .small { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10.5px; fill: #334155; }
+      .mono { font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 10px; font-weight: 600; fill: #0F172A; }
+      .lane { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #1E293B; }
+      .bar-txt { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #FFFFFF; }
+      .bar-dark { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #0F172A; }
+    </style>
+    <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-t" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1280" height="820"/>
+
+  <!-- Header -->
+  <text class="title" x="640" y="30" text-anchor="middle">MXU_GEMM 空间流向、跨 PHYS_K0=8/2 数值等价与 3 级 mac_pe 逐拍时序走查（D_pipe = 3）</text>
+  <text class="subtitle" x="640" y="50" text-anchor="middle">上：X[16,64]×W[64,64] 空间数据流与 C[0,0] 0-ULP 逐拍演算 · 下：16×64×32 (acc_en=0, K0=8) 实测 55 拍轨与 16/35 拍地板</text>
+
+  <!-- Upper Zone: Spatial Flow + Worked Numerical Equivalence -->
+  <rect x="20" y="66" width="1240" height="292" rx="10" fill="#F8FAFC" stroke="#334155" stroke-width="1.4"/>
+  <text class="sec-title" x="36" y="90" fill="#0F172A">上：单条 MXU_GEMM（acc=0xC000, A=0x0000, B=0x0800, 1×8×4）空间切分与 C[0,0] 跨折叠 0-ULP 闭环</text>
+
+  <!-- L1 BG0 / BG1 -->
+  <rect x="36" y="106" width="176" height="106" rx="7" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <text class="card-title" x="48" y="126">L1 BG0：激活 X[16,64]</text>
+  <text class="mono" x="48" y="144">0x0000..0x001F (32 L)</text>
+  <text class="small" x="48" y="162">每行 64B = 2 Lines</text>
+  <text class="small" x="48" y="180">Port M3 4-Line 组读</text>
+  <text class="small" x="48" y="198" fill="#1D4ED8">1024b = 128 B/cyc</text>
+
+  <rect x="36" y="226" width="176" height="114" rx="7" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.3"/>
+  <text class="card-title" x="48" y="246">L1 BG1：权重 W[64,64]</text>
+  <text class="mono" x="48" y="264">0x0800..0x087F (128 L)</text>
+  <text class="small" x="48" y="282">32 块 6D 分形 8×16 砖</text>
+  <text class="small" x="48" y="300">每砖 4 Lines 跨 SB0..3</text>
+  <text class="small" x="48" y="318" fill="#0F766E">Port M4 ‖ M3 0 冲突</text>
+
+  <line x1="212" y1="158" x2="246" y2="158" stroke="#1D4ED8" stroke-width="2" marker-end="url(#arr-b)"/>
+  <line x1="212" y1="282" x2="246" y2="282" stroke="#0F766E" stroke-width="2" marker-end="url(#arr-t)"/>
+
+  <!-- IBUF_A / IBUF_B -->
+  <rect x="252" y="106" width="180" height="106" rx="7" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.3"/>
+  <text class="card-title" x="264" y="126">IBUF_A (2 KB)</text>
+  <text class="small" x="264" y="146">快模式 8 拍一次装满</text>
+  <text class="small" x="264" y="164">n=0..3 全程 0 重载复用</text>
+  <text class="mono" x="264" y="184">X[0,0..7]:</text>
+  <text class="mono" x="264" y="200">[10,-4,5,12,-8,3,7,-2]</text>
+
+  <rect x="252" y="226" width="180" height="114" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.3"/>
+  <text class="card-title" x="264" y="246">IBUF_B (双槽乒乓)</text>
+  <text class="small" x="264" y="266">Slot0 计算 ‖ Slot1 预取</text>
+  <text class="small" x="264" y="284">b_k_stride = +16 Lines</text>
+  <text class="mono" x="264" y="304">W[0..7,0]:</text>
+  <text class="mono" x="264" y="320">[6,-5,4,-3,2,8,-1,9]</text>
+
+  <line x1="432" y1="158" x2="466" y2="188" stroke="#1D4ED8" stroke-width="2" marker-end="url(#arr-b)"/>
+  <line x1="432" y1="282" x2="466" y2="252" stroke="#0F766E" stroke-width="2" marker-end="url(#arr-t)"/>
+
+  <!-- mac_pe 3-stage + Numerical Equivalence -->
+  <rect x="472" y="106" width="388" height="234" rx="8" fill="#EFF6FF" stroke="#1E40AF" stroke-width="1.6"/>
+  <text class="card-title" x="486" y="126" fill="#1E3A8A">16×16 叶子 mac_pe（S1 AREG → S2 MREG → S3 CSA+PREG）</text>
+
+  <rect x="486" y="138" width="360" height="58" rx="6" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.1"/>
+  <text class="card-title" x="496" y="156">GEN1_4T (PHYS_K0=8, 1 拍算完 k_idx=0)</text>
+  <text class="mono" x="496" y="174">60+20+20-36-16+24-7-18 = +47 → PREG</text>
+  <text class="small" x="496" y="190">k_idx=1..7 连续 7 拍累加 +115 ⇒ C[0,0] = +162</text>
+
+  <rect x="486" y="206" width="360" height="72" rx="6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.1"/>
+  <text class="card-title" x="496" y="224">KV260_K2 (PHYS_K0=2, 4 拍等价折叠 k_idx=0)</text>
+  <text class="mono" x="496" y="242">s0:+80 → s1:-16(+64) → s2:+8(+72) → s3:-25(+47)</text>
+  <text class="small" x="496" y="260">k_idx=1..7 (28 拍) 再加 +115 ⇒ C[0,0] = +162 (0-ULP!)</text>
+
+  <rect x="486" y="288" width="360" height="40" rx="6" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1"/>
+  <text class="body" x="666" y="305" text-anchor="middle" fill="#1E3A8A">前台热寄存 PREG (1 KB)：8,192b/cyc 原地累加</text>
+  <text class="small" x="666" y="321" text-anchor="middle" fill="#1E40AF">末拍穿行 D_pipe=3 达 s3_done → 单拍快照交接</text>
+
+  <line x1="860" y1="220" x2="894" y2="220" stroke="#1D4ED8" stroke-width="2" marker-end="url(#arr-b)"/>
+
+  <!-- aux_reg -->
+  <rect x="900" y="140" width="144" height="162" rx="7" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4"/>
+  <text class="card-title" x="972" y="164" text-anchor="middle">aux_reg</text>
+  <text class="mono" x="972" y="182" text-anchor="middle">1 KB (8,192b)</text>
+  <text class="small" x="972" y="204" text-anchor="middle">s3_done 单拍捕获</text>
+  <text class="small" x="972" y="222" text-anchor="middle">同沿 PREG 清零</text>
+  <text class="small" x="972" y="240" text-anchor="middle">算下一微块 n1</text>
+  <text class="small" x="972" y="264" text-anchor="middle" fill="#B45309">后台 16 拍刷写</text>
+  <text class="mono" x="972" y="282" text-anchor="middle" fill="#B45309">512b/cyc (64B)</text>
+
+  <line x1="1044" y1="220" x2="1078" y2="220" stroke="#0F766E" stroke-width="2" marker-end="url(#arr-t)"/>
+
+  <!-- ACC_BANK0 -->
+  <rect x="1084" y="106" width="160" height="234" rx="7" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text class="card-title" x="1164" y="130" text-anchor="middle">ACC_BANK0</text>
+  <text class="mono" x="1164" y="148" text-anchor="middle">0xC000 (16 KB)</text>
+  <text class="small" x="1164" y="168" text-anchor="middle">256 × 512b 1RW</text>
+  <rect x="1096" y="182" width="136" height="32" rx="4" fill="#10B981"/>
+  <text class="bar-txt" x="1164" y="202" text-anchor="middle">n0: Row 0..15 (+162)</text>
+  <rect x="1096" y="220" width="136" height="26" rx="4" fill="#34D399"/>
+  <text class="bar-dark" x="1164" y="237" text-anchor="middle">n1: Row 16..31</text>
+  <rect x="1096" y="252" width="136" height="26" rx="4" fill="#6EE7B7"/>
+  <text class="bar-dark" x="1164" y="269" text-anchor="middle">n2..n3: Row 32..63</text>
+  <text class="small" x="1164" y="302" text-anchor="middle" fill="#065F46">异 Bank ACC1 同步</text>
+  <text class="small" x="1164" y="318" text-anchor="middle" fill="#065F46">供 PPU 512b/cyc</text>
+
+  <!-- Lower Zone: Exact 55-Cycle Timeline (D_pipe=3) -->
+  <rect x="20" y="374" width="1240" height="430" rx="10" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.5"/>
+  <text class="sec-title" x="36" y="398" fill="#1E3A8A">下：3 级 mac_pe 逐拍时序走查（16×64×32, M_t=1, K_t=8, N_t=2, acc_en=0, K0=8 · 实测 PIPE_BUSY[2] = 55 cyc）</text>
+
+  <!-- Cycle Axis Header (x=185 to x=1245 => 1060px for 55 cycles => ~19.27 px/cycle) -->
+  <!-- Key ticks: C0=185, C2=224, C12=416, C19=551, C22=609, C23=628, C29=744, C35=859, C38=917, C55=1245 -->
+  <line x1="185" y1="424" x2="1245" y2="424" stroke="#94A3B8" stroke-width="1"/>
+  <text class="mono" x="185" y="418" text-anchor="middle">C0</text>
+  <text class="mono" x="224" y="418" text-anchor="middle">C2</text>
+  <text class="mono" x="416" y="418" text-anchor="middle">C12</text>
+  <text class="mono" x="551" y="418" text-anchor="middle">C19</text>
+  <text class="mono" x="609" y="418" text-anchor="middle">C22</text>
+  <text class="mono" x="744" y="418" text-anchor="middle">C29</text>
+  <text class="mono" x="859" y="418" text-anchor="middle">C35</text>
+  <text class="mono" x="917" y="418" text-anchor="middle">C38</text>
+  <text class="mono" x="1240" y="418" text-anchor="end">C55</text>
+
+  <!-- Vertical dashed guide lines -->
+  <line x1="224" y1="424" x2="224" y2="690" stroke="#E2E8F0" stroke-dasharray="4,3"/>
+  <line x1="416" y1="424" x2="416" y2="690" stroke="#E2E8F0" stroke-dasharray="4,3"/>
+  <line x1="609" y1="424" x2="609" y2="690" stroke="#FCA5A5" stroke-dasharray="4,3"/>
+  <line x1="859" y1="424" x2="859" y2="690" stroke="#F59E0B" stroke-dasharray="4,3"/>
+  <line x1="917" y1="424" x2="917" y2="690" stroke="#10B981" stroke-dasharray="4,3"/>
+
+  <!-- Swimlane labels -->
+  <text class="lane" x="34" y="452">主控 FSM 状态</text>
+  <text class="lane" x="34" y="496">Port M3 (IBUF_A)</text>
+  <text class="lane" x="34" y="540">Port M4 (IBUF_B)</text>
+  <text class="lane" x="34" y="584">mac_pe (S1→S3)</text>
+  <text class="lane" x="34" y="628">PREG / aux_reg</text>
+  <text class="lane" x="34" y="672">ACC SRAM 512b</text>
+
+  <!-- Lane 1: FSM -->
+  <rect x="185" y="434" width="39" height="28" rx="4" fill="#64748B"/>
+  <text class="bar-txt" x="204" y="452" text-anchor="middle">CHK</text>
+  <rect x="224" y="434" width="192" height="28" rx="4" fill="#2563EB"/>
+  <text class="bar-txt" x="320" y="452" text-anchor="middle">MXU_FILL_A (10 拍)</text>
+  <rect x="416" y="434" width="462" height="28" rx="4" fill="#0D9488"/>
+  <text class="bar-txt" x="647" y="452" text-anchor="middle">MXU_COMPUTE (Tile 0 + Tile 1，含前瞻对齐)</text>
+  <rect x="878" y="434" width="367" height="28" rx="4" fill="#4F46E5"/>
+  <text class="bar-txt" x="1061" y="452" text-anchor="middle">MXU_DRAIN_WAIT (3 拍排空 + 16 拍刷回 + 1 拍回 IDLE)</text>
+
+  <!-- Lane 2: Port M3 -->
+  <rect x="224" y="478" width="160" height="28" rx="4" fill="#3B82F6"/>
+  <text class="bar-txt" x="304" y="496" text-anchor="middle">8×4-Line 组读 (32 行)</text>
+  <rect x="386" y="478" width="30" height="28" rx="4" fill="#1D4ED8"/>
+  <text class="bar-txt" x="401" y="496" text-anchor="middle">满</text>
+  <rect x="418" y="478" width="460" height="28" rx="4" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="1"/>
+  <text class="bar-dark" x="648" y="496" text-anchor="middle">IBUF_A 常驻复用（0 次 L1 Port M3 读取）</text>
+
+  <!-- Lane 3: Port M4 -->
+  <rect x="224" y="522" width="54" height="28" rx="4" fill="#0F766E"/>
+  <text class="bar-txt" x="251" y="540" text-anchor="middle">B0/1</text>
+  <rect x="416" y="522" width="116" height="28" rx="4" fill="#14B8A6"/>
+  <text class="bar-txt" x="474" y="540" text-anchor="middle">预取 B(2..7,0)</text>
+  <rect x="570" y="522" width="38" height="28" rx="4" fill="#F59E0B"/>
+  <text class="bar-txt" x="589" y="540" text-anchor="middle">冷2</text>
+  <rect x="610" y="522" width="134" height="28" rx="4" fill="#14B8A6"/>
+  <text class="bar-txt" x="677" y="540" text-anchor="middle">预取 B(2..7,1)</text>
+
+  <!-- Lane 4: mac_pe -->
+  <rect x="416" y="566" width="154" height="28" rx="4" fill="#0284C7"/>
+  <text class="bar-txt" x="493" y="584" text-anchor="middle">Tile 0: k=0..7 (8 拍)</text>
+  <rect x="570" y="566" width="39" height="28" rx="4" fill="#7C3AED"/>
+  <text class="bar-txt" x="589" y="584" text-anchor="middle">D3</text>
+  <rect x="609" y="566" width="135" height="28" rx="4" fill="#0284C7"/>
+  <text class="bar-txt" x="676" y="584" text-anchor="middle">Tile 1: k=0..6 (7 拍)</text>
+  <rect x="744" y="566" width="115" height="28" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1"/>
+  <text class="bar-dark" x="801" y="584" text-anchor="middle">等 flush≥12 (6拍)</text>
+  <rect x="859" y="566" width="19" height="28" rx="3" fill="#EA580C"/>
+  <text class="bar-txt" x="868" y="584" text-anchor="middle">7</text>
+  <rect x="878" y="566" width="39" height="28" rx="4" fill="#7C3AED"/>
+  <text class="bar-txt" x="897" y="584" text-anchor="middle">D3</text>
+
+  <!-- Lane 5: PREG / aux_reg -->
+  <rect x="454" y="610" width="155" height="28" rx="4" fill="#2563EB"/>
+  <text class="bar-txt" x="531" y="628" text-anchor="middle">PREG 原地累加 Tile 0</text>
+  <rect x="609" y="610" width="308" height="28" rx="4" fill="#059669"/>
+  <text class="bar-txt" x="763" y="628" text-anchor="middle">C22 快照→aux ‖ PREG 累加 Tile 1 (同沿清零 0 气泡)</text>
+  <rect x="917" y="610" width="308" height="28" rx="4" fill="#D97706"/>
+  <text class="bar-txt" x="1071" y="628" text-anchor="middle">C38 同沿快照 Tile 1→aux_reg 并保持 16 拍刷回</text>
+
+  <!-- Lane 6: ACC SRAM -->
+  <rect x="628" y="654" width="289" height="28" rx="4" fill="#047857"/>
+  <text class="bar-txt" x="772" y="672" text-anchor="middle">C23..C38: 16 拍写回 Tile 0 (Row 0..15, C35=row12)</text>
+  <rect x="936" y="654" width="289" height="28" rx="4" fill="#0F766E"/>
+  <text class="bar-txt" x="1080" y="672" text-anchor="middle">C39..C54: 16 拍写回 Tile 1 (Row 16..31) + C55 IDLE</text>
+
+  <!-- Bottom Comparative Cards -->
+  <rect x="36" y="706" width="590" height="84" rx="7" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.2"/>
+  <text class="card-title" x="48" y="726">对照 A：KV260 折叠态（PHYS_K0 = 2, F_K = 4）与中间零 D_pipe 气泡</text>
+  <text class="small" x="48" y="746">• 每块计算 T_comp = 8×4 = 32 拍 ≥ 16 拍 → 后台 16 拍 ACC 刷回被 100% 隐藏（0 拍等待）！</text>
+  <text class="small" x="48" y="766">• 借助 flush_row≥12 前瞻放行，中间切换恒守 max(T_comp, 16)，整命令仅末尾付 1 次 D_pipe=3。</text>
+
+  <rect x="650" y="706" width="594" height="84" rx="7" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.2"/>
+  <text class="card-title" x="662" y="726">对照 B：跨 K-Chunk 原地累加（acc_en = 1）35 拍单口 ACC 地板</text>
+  <text class="small" x="662" y="746">• 单口 ACC 与 aux_reg 互斥：须串行 D_pipe(3) + 刷旧块(16) + 预读新块(16) = 35 拍地板。</text>
+  <text class="small" x="662" y="766">• 仅当 K_t &lt; 280 (K0=8) 受限；Iter-2B 可拆奇偶双 128×512b 子宏将地板压至 16–19 拍。</text>
+</svg>

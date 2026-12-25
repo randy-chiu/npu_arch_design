@@ -1,0 +1,259 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="860" viewBox="0 0 1360 860">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#16A34A"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1360" height="860" fill="#FFFFFF"/>
+  <rect x="16" y="12" width="1328" height="56" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="680" y="35" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="700" fill="#0F172A">Core Frontend 典型双缓冲 ISA 空间快照流与 T0..T12 / Tk..Tk+2 逐拍时序走查</text>
+  <text x="680" y="56" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" fill="#475569">1RW 同步 BRAM + pc_next 前瞻（1.0 IPC · 0 气泡回跳）· Issue 级按值快照消 WAR · 16×4b 对称计分板 + just_launched 护锁</text>
+  <rect x="16" y="80" width="1328" height="294" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.4"/>
+  <text x="30" y="102" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0F172A">上：核内空间快照打包与同步闭环流（典型序列：LOOP_BEGIN → TMA_LOAD_2D → SET_EVENT → WAIT_EVENT → MXU_GEMM → LOOP_END）</text>
+  <rect x="30" y="118" width="214" height="186" rx="7" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="137" y="140" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#1E40AF">Stage 1: InstBuf 取指</text>
+  <text x="40" y="166" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#1E293B">512×64b (4 KB) 无复位 1RW BRAM</text>
+  <text x="40" y="192" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">TMA ARID=0 高优装填（读写互斥）</text>
+  <text x="40" y="218" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">pc_next 组合前瞻隐藏 1 拍读延迟</text>
+  <text x="40" y="244" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">insn_valid_q 隔绝未初始化 X 态</text>
+  <text x="40" y="270" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">&gt;512 条自动滑窗重填（pc_oob 优先）</text>
+  <rect x="282" y="118" width="248" height="186" rx="7" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
+  <text x="406" y="140" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#5B21B6">Stage 2: 单拍译码与状态阵列</text>
+  <text x="292" y="166" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#1E293B">64b 全字段校验（rsvd=0 / G0 RO）</text>
+  <text x="292" y="192" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">4 级 Loop Stack（4×63b）</text>
+  <text x="292" y="218" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">@AGU0..7（8×217b）单拍解引用</text>
+  <text x="292" y="244" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">19 槽 48b Shadow CSR（CFG_SETI 零停顿）</text>
+  <text x="292" y="270" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">Scalar RF S0..S255（1 KB LUTRAM）</text>
+  <rect x="568" y="118" width="232" height="186" rx="7" fill="#FFF7ED" stroke="#EA580C" stroke-width="1.5"/>
+  <text x="684" y="140" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#9A3412">Stage 3: 5×8 快照 FIFO</text>
+  <text x="578" y="166" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#1E293B">Pipe 0 TMA_LD : 8 × 184b</text>
+  <text x="578" y="192" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">Pipe 1 TMA_ST : 8 × 202b</text>
+  <text x="578" y="218" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">Pipe 2 MXU    : 8 × 118b</text>
+  <text x="578" y="244" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">Pipe 3 PPU    : 8 × 244b</text>
+  <text x="578" y="270" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">Pipe 4 VEC    : 8 × 127b (共 875 B)</text>
+  <rect x="838" y="118" width="238" height="186" rx="7" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+  <text x="957" y="140" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#065F46">Stage 4: 16×4b 计分板</text>
+  <text x="848" y="166" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#1E293B">SW-ECO-01：全 16 槽对称无保留</text>
+  <text x="848" y="192" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">队头 WAIT/SET 本地闭环（不堵前级）</text>
+  <text x="848" y="218" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">just_launched[4:0] 封锁首拍盲区</text>
+  <text x="848" y="244" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">同拍仲裁：ISSUE → P0..P4 严格定序</text>
+  <text x="848" y="270" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">1 拍可见性无组合环 · &gt;15 报 OVF</text>
+  <rect x="1114" y="118" width="216" height="186" rx="7" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.5"/>
+  <text x="1222" y="140" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="700" fill="#166534">Stage 5: 后端 5 异步引擎</text>
+  <text x="1124" y="166" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#1E293B">Pipe 0/1: TMA_LD / TMA_ST</text>
+  <text x="1124" y="192" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">Pipe 2  : MXU (16×K0×16)</text>
+  <text x="1124" y="218" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">Pipe 3  : PPU (3 级融合流水)</text>
+  <text x="1124" y="244" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">Pipe 4  : Vector / SFU</text>
+  <text x="1124" y="270" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#1E293B">零事件感知 · 排空后报 pipe_idle</text>
+  <line x1="244" y1="206" x2="278" y2="206" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arrow-blue)"/>
+  <text x="261" y="197" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#2563EB">64b</text>
+  <line x1="530" y1="206" x2="564" y2="206" stroke="#EA580C" stroke-width="1.8" marker-end="url(#arrow-amber)"/>
+  <text x="547" y="197" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#EA580C">快照</text>
+  <line x1="800" y1="206" x2="834" y2="206" stroke="#059669" stroke-width="1.8" marker-end="url(#arrow-green)"/>
+  <text x="817" y="197" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#059669">19b头</text>
+  <line x1="1076" y1="206" x2="1110" y2="206" stroke="#16A34A" stroke-width="1.8" marker-end="url(#arrow-green)"/>
+  <text x="1093" y="197" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#16A34A">cmd</text>
+  <path d="M 406 304 L 406 328 L 137 328 L 137 308" fill="none" stroke="#2563EB" stroke-width="1.5" marker-end="url(#arrow-blue)"/>
+  <text x="272" y="323" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#1D4ED8">pc_next 前瞻读址（LOOP_END 0 气泡回跳）</text>
+  <path d="M 957 304 L 957 354 L 456 354 L 456 308" fill="none" stroke="#DC2626" stroke-width="1.4" stroke-dasharray="5,3" marker-end="url(#arrow-red)"/>
+  <text x="715" y="349" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#B91C1C">仅 WAIT_EVENT(PIPE_ISSUE=7) 或 fifo_full 拉高 issue_stall 冻结 PC 与 rdata_q</text>
+  <path d="M 1222 304 L 1222 328 L 1010 328 L 1010 308" fill="none" stroke="#16A34A" stroke-width="1.5" marker-end="url(#arrow-green)"/>
+  <text x="1118" y="323" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#15803D">pipe_idle[4:0] 解锁 SET</text>
+  <rect x="16" y="390" width="1328" height="454" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.4"/>
+  <text x="30" y="414" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0F172A">下：双缓冲 2 轮 GEMM 内循环（7 指令）逐拍时序走查（展示首拍预热、0 气泡回跳、发射盲区护锁与 TMA_LD Pong ‖ MXU Ping 重叠）</text>
+  <rect x="28" y="428" width="142" height="38" rx="4" fill="#1E293B" stroke="#1E293B" stroke-width="1"/>
+  <text x="99" y="451" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">流水观测轨</text>
+  <rect x="174" y="428" width="100" height="38" rx="4" fill="#334155" stroke="#334155" stroke-width="1"/>
+  <text x="224" y="444" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">T0</text>
+  <text x="224" y="459" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#E2E8F0">预热</text>
+  <rect x="278" y="428" width="100" height="38" rx="4" fill="#334155" stroke="#334155" stroke-width="1"/>
+  <text x="328" y="444" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">T1</text>
+  <text x="328" y="459" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#E2E8F0">PC=0</text>
+  <rect x="382" y="428" width="100" height="38" rx="4" fill="#334155" stroke="#334155" stroke-width="1"/>
+  <text x="432" y="444" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">T2</text>
+  <text x="432" y="459" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#E2E8F0">PC=1</text>
+  <rect x="486" y="428" width="100" height="38" rx="4" fill="#334155" stroke="#334155" stroke-width="1"/>
+  <text x="536" y="444" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">T3</text>
+  <text x="536" y="459" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#E2E8F0">PC=2</text>
+  <rect x="590" y="428" width="100" height="38" rx="4" fill="#334155" stroke="#334155" stroke-width="1"/>
+  <text x="640" y="444" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">T4</text>
+  <text x="640" y="459" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#E2E8F0">PC=3</text>
+  <rect x="694" y="428" width="100" height="38" rx="4" fill="#334155" stroke="#334155" stroke-width="1"/>
+  <text x="744" y="444" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">T5</text>
+  <text x="744" y="459" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#E2E8F0">PC=4</text>
+  <rect x="798" y="428" width="100" height="38" rx="4" fill="#7C3AED" stroke="#7C3AED" stroke-width="1"/>
+  <text x="848" y="444" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">T6</text>
+  <text x="848" y="459" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#E2E8F0">PC=5</text>
+  <rect x="902" y="428" width="100" height="38" rx="4" fill="#334155" stroke="#334155" stroke-width="1"/>
+  <text x="952" y="444" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">T7</text>
+  <text x="952" y="459" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#E2E8F0">PC=1'</text>
+  <rect x="1006" y="428" width="136" height="38" rx="4" fill="#334155" stroke="#334155" stroke-width="1"/>
+  <text x="1074" y="444" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">T8..12</text>
+  <text x="1074" y="459" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#E2E8F0">第2轮+HALT</text>
+  <rect x="1146" y="428" width="184" height="38" rx="4" fill="#16A34A" stroke="#16A34A" stroke-width="1"/>
+  <text x="1238" y="444" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">Tk → Tk+2</text>
+  <text x="1238" y="459" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="400" fill="#E2E8F0">双缓冲重叠</text>
+  <rect x="28" y="474" width="142" height="60" rx="5" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="99" y="499" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">BRAM 预取</text>
+  <text x="99" y="518" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">pc_next</text>
+  <rect x="174" y="474" width="100" height="60" rx="5" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="224" y="498" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#92400E">读 PC=0</text>
+  <text x="224" y="517" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#92400E">(唯一预热)</text>
+  <rect x="278" y="474" width="100" height="60" rx="5" fill="#EFF6FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="328" y="508" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#1E40AF">前瞻 PC=1</text>
+  <rect x="382" y="474" width="100" height="60" rx="5" fill="#EFF6FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="432" y="508" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#1E40AF">前瞻 PC=2</text>
+  <rect x="486" y="474" width="100" height="60" rx="5" fill="#EFF6FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="536" y="508" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#1E40AF">前瞻 PC=3</text>
+  <rect x="590" y="474" width="100" height="60" rx="5" fill="#EFF6FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="640" y="508" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#1E40AF">前瞻 PC=4</text>
+  <rect x="694" y="474" width="100" height="60" rx="5" fill="#EFF6FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="744" y="508" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#1E40AF">前瞻 PC=5</text>
+  <rect x="798" y="474" width="100" height="60" rx="5" fill="#EDE9FE" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="848" y="498" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#5B21B6">直切 PC=1</text>
+  <text x="848" y="517" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#5B21B6">(0 气泡回跳)</text>
+  <rect x="902" y="474" width="100" height="60" rx="5" fill="#EFF6FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="952" y="508" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#1E40AF">前瞻 PC=2</text>
+  <rect x="1006" y="474" width="136" height="60" rx="5" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1074" y="498" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#334155">续取至 PC=6</text>
+  <text x="1074" y="517" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#334155">(HALT 停取)</text>
+  <rect x="1146" y="474" width="184" height="60" rx="5" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1238" y="498" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">FE_HALT_DRAIN</text>
+  <text x="1238" y="517" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#475569">(等 5 管排空)</text>
+  <rect x="28" y="542" width="142" height="60" rx="5" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="99" y="567" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">Decode / Issue</text>
+  <text x="99" y="586" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">(1.0 IPC)</text>
+  <rect x="174" y="542" width="100" height="60" rx="5" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="224" y="566" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#64748B">静默</text>
+  <text x="224" y="585" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#64748B">(!valid)</text>
+  <rect x="278" y="542" width="100" height="60" rx="5" fill="#DBEAFE" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="328" y="566" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#1E40AF">LOOP_BEGIN</text>
+  <text x="328" y="585" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#1E40AF">cnt=2</text>
+  <rect x="382" y="542" width="100" height="60" rx="5" fill="#FFEDD5" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="432" y="566" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#9A3412">TMA_LD</text>
+  <text x="432" y="585" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#9A3412">Ping 0x0000</text>
+  <rect x="486" y="542" width="100" height="60" rx="5" fill="#FEF9C3" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="536" y="566" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#854D0E">SET_EVT</text>
+  <text x="536" y="585" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#854D0E">(LD, E0)</text>
+  <rect x="590" y="542" width="100" height="60" rx="5" fill="#DCFCE7" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="640" y="566" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#166534">WAIT_EVT</text>
+  <text x="640" y="585" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#166534">(MXU, E0)</text>
+  <rect x="694" y="542" width="100" height="60" rx="5" fill="#E0E7FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="744" y="566" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#3730A3">MXU_GEMM</text>
+  <text x="744" y="585" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#3730A3">Ping 0x0000</text>
+  <rect x="798" y="542" width="100" height="60" rx="5" fill="#EDE9FE" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="848" y="566" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#5B21B6">LOOP_END</text>
+  <text x="848" y="585" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#5B21B6">@AGU 翻 Pong</text>
+  <rect x="902" y="542" width="100" height="60" rx="5" fill="#FFEDD5" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="952" y="566" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#9A3412">TMA_LD'</text>
+  <text x="952" y="585" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#9A3412">Pong 0x0010</text>
+  <rect x="1006" y="542" width="136" height="60" rx="5" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1074" y="566" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#0F172A">SET'/WAIT'/</text>
+  <text x="1074" y="585" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#0F172A">MXU'/LE/HALT</text>
+  <rect x="1146" y="542" width="184" height="60" rx="5" fill="#ECFDF5" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1238" y="566" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#065F46">13 拍发完</text>
+  <text x="1238" y="585" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#065F46">全程序指令</text>
+  <rect x="28" y="610" width="142" height="60" rx="5" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="99" y="635" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">Pipe 0: TMA_LD</text>
+  <text x="99" y="654" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">FIFO &amp; 引擎</text>
+  <rect x="174" y="610" width="100" height="60" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="224" y="644" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#94A3B8">空</text>
+  <rect x="278" y="610" width="100" height="60" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="328" y="644" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#94A3B8">空</text>
+  <rect x="382" y="610" width="100" height="60" rx="5" fill="#FFEDD5" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="432" y="634" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#9A3412">入队:</text>
+  <text x="432" y="653" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#9A3412">[LD Ping]</text>
+  <rect x="486" y="610" width="100" height="60" rx="5" fill="#FB923C" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="536" y="634" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#FFFFFF">发射 LD Ping!</text>
+  <text x="536" y="653" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="600" fill="#FFFFFF">队:[SET0]</text>
+  <rect x="590" y="610" width="100" height="60" rx="5" fill="#FFF7ED" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="640" y="634" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#9A3412">搬 Ping 中</text>
+  <text x="640" y="653" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#9A3412">队:[SET0]</text>
+  <rect x="694" y="610" width="100" height="60" rx="5" fill="#FFF7ED" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="744" y="634" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#9A3412">搬 Ping 中</text>
+  <text x="744" y="653" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#9A3412">队:[SET0]</text>
+  <rect x="798" y="610" width="100" height="60" rx="5" fill="#FFF7ED" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="848" y="634" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#9A3412">搬 Ping 中</text>
+  <text x="848" y="653" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#9A3412">队:[SET0]</text>
+  <rect x="902" y="610" width="100" height="60" rx="5" fill="#FFEDD5" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="952" y="634" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#9A3412">搬 Ping 中</text>
+  <text x="952" y="653" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#9A3412">[SET0,LD']</text>
+  <rect x="1006" y="610" width="136" height="60" rx="5" fill="#FFF7ED" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1074" y="634" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#9A3412">搬 Ping 中</text>
+  <text x="1074" y="653" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#9A3412">[SET0,LD',S']</text>
+  <rect x="1146" y="610" width="184" height="60" rx="5" fill="#EA580C" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1238" y="634" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#FFFFFF">Tk: Ping完→弹SET0</text>
+  <text x="1238" y="653" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="600" fill="#FFFFFF">Tk+1..2: 抢跑LD Pong!</text>
+  <rect x="28" y="678" width="142" height="60" rx="5" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="99" y="703" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">Pipe 2: MXU</text>
+  <text x="99" y="722" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">FIFO &amp; 引擎</text>
+  <rect x="174" y="678" width="100" height="60" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="224" y="712" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#94A3B8">空</text>
+  <rect x="278" y="678" width="100" height="60" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="328" y="712" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#94A3B8">空</text>
+  <rect x="382" y="678" width="100" height="60" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="432" y="712" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#94A3B8">空</text>
+  <rect x="486" y="678" width="100" height="60" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="536" y="712" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#94A3B8">空</text>
+  <rect x="590" y="678" width="100" height="60" rx="5" fill="#DCFCE7" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="640" y="702" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#166534">下沉队头:</text>
+  <text x="640" y="721" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#166534">[WAIT0]</text>
+  <rect x="694" y="678" width="100" height="60" rx="5" fill="#E0E7FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="744" y="702" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#3730A3">队:[WAIT0,</text>
+  <text x="744" y="721" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#3730A3">GEMM Ping]</text>
+  <rect x="798" y="678" width="100" height="60" rx="5" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="848" y="702" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">队头等 E0</text>
+  <text x="848" y="721" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#475569">(不堵前端)</text>
+  <rect x="902" y="678" width="100" height="60" rx="5" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="952" y="702" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">队头等 E0</text>
+  <text x="952" y="721" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#475569">(不堵前端)</text>
+  <rect x="1006" y="678" width="136" height="60" rx="5" fill="#E0E7FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1074" y="702" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#3730A3">排满 2 轮</text>
+  <text x="1074" y="721" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#3730A3">[W0,G,W0,G']</text>
+  <rect x="1146" y="678" width="184" height="60" rx="5" fill="#4F46E5" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1238" y="702" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#FFFFFF">Tk+1: 弹W0 (cmd=0)</text>
+  <text x="1238" y="721" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="600" fill="#FFFFFF">Tk+2: 启MXU算Ping!</text>
+  <rect x="28" y="746" width="142" height="60" rx="5" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="99" y="771" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="700" fill="#0F172A">16×4b 计分板</text>
+  <text x="99" y="790" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">&amp; 发射护锁</text>
+  <rect x="174" y="746" width="100" height="60" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="224" y="780" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#64748B">E0 = 0</text>
+  <rect x="278" y="746" width="100" height="60" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="328" y="780" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#64748B">E0 = 0</text>
+  <rect x="382" y="746" width="100" height="60" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="432" y="780" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="500" fill="#64748B">E0 = 0</text>
+  <rect x="486" y="746" width="100" height="60" rx="5" fill="#FEE2E2" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="536" y="770" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#991B1B">jl[0] &lt;= 1</text>
+  <text x="536" y="789" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#991B1B">(置护锁)</text>
+  <rect x="590" y="746" width="100" height="60" rx="5" fill="#FEF2F2" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="640" y="770" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#B91C1C">jl[0]=1 锁</text>
+  <text x="640" y="789" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#B91C1C">SET0 不早退</text>
+  <rect x="694" y="746" width="100" height="60" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="744" y="770" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">jl[0] = 0</text>
+  <text x="744" y="789" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#475569">(等 idle)</text>
+  <rect x="798" y="746" width="100" height="60" rx="5" fill="#F5F3FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="848" y="770" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#5B21B6">E0 = 0</text>
+  <text x="848" y="789" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#5B21B6">@AGU:0→1</text>
+  <rect x="902" y="746" width="100" height="60" rx="5" fill="#F5F3FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="952" y="770" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#5B21B6">E0 = 0</text>
+  <text x="952" y="789" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#5B21B6">@AGU=0x10</text>
+  <rect x="1006" y="746" width="136" height="60" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1074" y="770" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="500" fill="#475569">E0 = 0</text>
+  <text x="1074" y="789" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="400" fill="#475569">(双槽就位)</text>
+  <rect x="1146" y="746" width="184" height="60" rx="5" fill="#16A34A" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1238" y="770" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="700" fill="#FFFFFF">Tk:0→1 · Tk+1:1→0</text>
+  <text x="1238" y="789" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="600" fill="#FFFFFF">Tk+2: LD'‖MXU 并行</text>
+  <text x="30" y="830" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="600" fill="#166534">关键闭环：T3 发射 LD Ping 置 just_launched[0]=1 防 T4 早退；Tk 弹 SET0 (E0:0→1)，Tk+1 启 LD Pong 且 Pipe2 仅弹 W0 (cmd=0)，Tk+2 启动 MXU(Ping) 达成 100% 物理并行！</text>
+</svg>

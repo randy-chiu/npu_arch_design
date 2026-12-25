@@ -1,0 +1,200 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 790" width="1320" height="790">
+  <defs>
+    <style>
+      .banner-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 18px; font-weight: 700; fill: #FFFFFF; }
+      .banner-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; fill: #CBD5E1; }
+      .col-hdr { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12.5px; font-weight: 700; fill: #FFFFFF; }
+      .card-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.4px; font-weight: 700; fill: #0F172A; }
+      .card-title-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.4px; font-weight: 700; fill: #991B1B; }
+      .card-title-blue { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.4px; font-weight: 700; fill: #1E40AF; }
+      .card-title-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.4px; font-weight: 700; fill: #065F46; }
+      .card-title-purple { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.4px; font-weight: 700; fill: #5B21B6; }
+      .body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.2px; fill: #334155; }
+      .body-bold { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.2px; font-weight: 700; fill: #0F172A; }
+      .body-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.2px; font-weight: 700; fill: #B91C1C; }
+      .body-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.2px; font-weight: 700; fill: #047857; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 9.8px; font-weight: 600; fill: #1D4ED8; }
+      .footer { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.3px; fill: #E2E8F0; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#6D28D9"/>
+    </marker>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1320" height="790" fill="#FFFFFF"/>
+
+  <!-- Top Title Banner -->
+  <rect x="20" y="16" width="1280" height="58" rx="10" fill="#0F172A"/>
+  <text x="38" y="40" class="banner-title">Vivado 无头批处理物理实现流、XDC 零漏约束与 GATE-FPGA-04 四项硬断言闭环</text>
+  <text x="38" y="60" class="banner-sub">覆盖 Release / Debug ILA 双构建隔离、综合后快失败拦截、实现后 7 份签核报告与 xsim 四态抽查，杜绝带病比特流导出上板</text>
+
+  <!-- ==================== ROW 1: THREE PHYSICAL PAIN CARDS ==================== -->
+  <rect x="20" y="88" width="414" height="106" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.4"/>
+  <text x="34" y="110" class="card-title-red">痛点 1：裸 -quiet 吞错与 set_false_path 误用</text>
+  <text x="34" y="131" class="body">• RTL 改名致 XDC 0 匹配，裸 -quiet 静默放过无告警</text>
+  <text x="34" y="150" class="body">• 对格雷码总线误用 set_false_path 允许偏斜超 1 拍</text>
+  <text x="34" y="172" class="body-green">破局：断言匹配数 &gt; 0 + set_max_delay + set_bus_skew</text>
+
+  <rect x="453" y="88" width="414" height="106" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.4"/>
+  <text x="467" y="110" class="card-title-red">痛点 2：DSP 寄存器未吸收与 L1/ACC 退化为 FF</text>
+  <text x="467" y="131" class="body">• mac_pe 误挂异步复位报 DSP48E2 register not absorbed</text>
+  <text x="467" y="150" class="body">• 破坏 SRAM 模板致 256 KB L1 退化为 200 万+ 触发器</text>
+  <text x="467" y="172" class="body-green">破局：综合后立即扫 runme.log + 核查 BRAM/FF 快失败</text>
+
+  <rect x="886" y="88" width="414" height="106" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.4"/>
+  <text x="900" y="110" class="card-title-red">痛点 3：Debug ILA 污染签核与二态仿真盲区</text>
+  <text x="900" y="131" class="body">• 在线抓波 ILA 抢占 BRAM 与布线，扭曲 WNS / 功耗</text>
+  <text x="900" y="150" class="body">• 二态仿真默认初值 0 掩盖无复位算术链上电 X 态泄露</text>
+  <text x="900" y="172" class="body-green">破局：Release/Debug 隔离 (ILA≤10%) + xsim 四态抽查</text>
+
+  <!-- ==================== ROW 2: FOUR-STAGE PIPELINE ==================== -->
+
+  <!-- STAGE 1: create_bd.tcl -->
+  <rect x="20" y="210" width="282" height="500" rx="10" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.6"/>
+  <rect x="20" y="210" width="282" height="30" rx="8" fill="#1D4ED8"/>
+  <rect x="20" y="228" width="282" height="12" fill="#1D4ED8"/>
+  <text x="161" y="230" text-anchor="middle" class="col-hdr">① 建图与双构建隔离 (create_bd.tcl)</text>
+
+  <rect x="34" y="252" width="254" height="134" rx="7" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.2"/>
+  <text x="46" y="272" class="card-title-blue">同源 RTL 导入与 ZynqMP BD 拓扑</text>
+  <text x="46" y="292" class="mono">xck26-sfvc784-2LV-c</text>
+  <text x="46" y="311" class="body">• HPM0 (32b) → smc_ctrl → 0xA000_0000</text>
+  <text x="46" y="329" class="body">• 当前 smc_dma→HP0 / 目标 +smc_dma1→HP1</text>
+  <text x="46" y="347" class="body">• 双段 DDR4：LOW 2G + HIGH(0x8_0000_0000)</text>
+  <text x="46" y="365" class="body">• irq_out → pl_ps_irq0[0] (GIC SPI 89)</text>
+
+  <rect x="34" y="398" width="254" height="128" rx="7" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.2"/>
+  <text x="46" y="418" class="card-title-blue">Release vs Debug ILA 构建隔离</text>
+  <text x="46" y="438" class="body-bold">• Release (默认 · 签核专用)：</text>
+  <text x="56" y="456" class="body">0 ILA，纯净评估 WNS / CDC / 功耗</text>
+  <text x="46" y="476" class="body-bold">• Debug (KV260_BUILD_MODE=debug)：</text>
+  <text x="56" y="494" class="body">1024-deep system_ila 挂 AXI/IRQ</text>
+  <text x="56" y="512" class="body-red">硬限：ILA BRAM ≤ 10% (≤14.4 块)</text>
+
+  <rect x="34" y="538" width="254" height="158" rx="7" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.2"/>
+  <text x="46" y="558" class="card-title-blue">XDC 约束加载 (kv260_iter1.xdc)</text>
+  <text x="46" y="578" class="body">• mac_pe 叶子核 → USE_DSP = YES</text>
+  <text x="46" y="596" class="body">• bank_mem / acc_mem → BLOCK</text>
+  <text x="46" y="614" class="body">• rst_*_sync / irq_sync_q →</text>
+  <text x="56" y="632" class="mono">ASYNC_REG = TRUE (防拆分放置)</text>
+  <text x="46" y="652" class="body">• 格雷码 (当前注释模板 / Iter-3A 激活)：</text>
+  <text x="56" y="670" class="mono">set_max_delay -datapath_only 5.0</text>
+  <text x="56" y="686" class="mono">set_bus_skew 4.5 (禁 false_path)</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="302" y1="460" x2="324" y2="460" stroke="#2563EB" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+
+  <!-- STAGE 2: synth_1 Fast-Fail -->
+  <rect x="330" y="210" width="326" height="500" rx="10" fill="#F0F9FF" stroke="#0369A1" stroke-width="1.6"/>
+  <rect x="330" y="210" width="326" height="30" rx="8" fill="#0369A1"/>
+  <rect x="330" y="228" width="326" height="12" fill="#0369A1"/>
+  <text x="493" y="230" text-anchor="middle" class="col-hdr">② 综合后快失败拦截 (synth_1 · 断言 ①②③)</text>
+
+  <rect x="344" y="252" width="298" height="136" rx="7" fill="#FFFFFF" stroke="#38BDF8" stroke-width="1.2"/>
+  <text x="356" y="272" class="card-title-blue">断言 ①：XDC 零漏匹配与 ASYNC_REG 实检</text>
+  <text x="356" y="292" class="body">• 统计 mac_pe / bank_mem / acc_mem / rst_sync</text>
+  <text x="366" y="309" class="body">实际命中对象数全部严格 &gt; 0</text>
+  <text x="356" y="328" class="body">• 核验 rst_sync ≥ 2；CDC=1 时 irq_sync_q ≥ 2</text>
+  <text x="366" y="345" class="body">且所有格雷码同步 FF 均实挂 ASYNC_REG=TRUE</text>
+  <rect x="356" y="355" width="274" height="24" rx="4" fill="#FEE2E2" stroke="#F87171" stroke-width="1"/>
+  <text x="493" y="371" text-anchor="middle" class="body-red">任一 0 匹配立即 error 熔断（根除裸 -quiet）</text>
+
+  <rect x="344" y="400" width="298" height="142" rx="7" fill="#FFFFFF" stroke="#38BDF8" stroke-width="1.2"/>
+  <text x="356" y="420" class="card-title-blue">断言 ② (综合段)：分级 DSP 与全片资源水位</text>
+  <text x="356" y="440" class="body-bold">• KV260_PHYS_K0 = 2 (Iter-1 冒烟)：</text>
+  <text x="366" y="457" class="body">MXU DSP ≥ 512 且总 DSP ≤ 60% (预算 544)</text>
+  <text x="356" y="476" class="body-bold">• KV260_PHYS_K0 = 4 (Iter-3A 终验)：</text>
+  <text x="366" y="493" class="body">MXU DSP ≥ 1,024 且总 DSP ≤ 90% (PCOUT 级联)</text>
+  <text x="366" y="510" class="body">(双打包 DUAL_PACK=1 时：≥ 512 且 ≤ 65%)</text>
+  <text x="356" y="530" class="body-green">全片硬红线：LUT ≤ 70% · BRAM/URAM ≤ 75%</text>
+
+  <rect x="344" y="554" width="298" height="142" rx="7" fill="#FFFFFF" stroke="#38BDF8" stroke-width="1.2"/>
+  <text x="356" y="574" class="card-title-blue">断言 ③：0 DSP 未吸收 &amp; L1/ACC 防 FF 退化</text>
+  <text x="356" y="594" class="body">• 正则扫描 synth_1/runme.log：</text>
+  <text x="366" y="611" class="body-red">0 条 DSP48E2 register not absorbed 告警</text>
+  <text x="356" y="630" class="body">• u_l1_xbar：≥ 64 BRAM36 (0 URAM)，FF ≤ 4,096</text>
+  <text x="356" y="648" class="body">• u_acc_sram：≥ 16 BRAM36 (0 URAM)，FF ≤ 4,096</text>
+  <rect x="356" y="660" width="274" height="24" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1"/>
+  <text x="493" y="676" text-anchor="middle" class="body-green">快失败收益：退化即熔断，免浪费 30 min 布局布线</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="656" y1="460" x2="678" y2="460" stroke="#059669" stroke-width="2.2" marker-end="url(#arr-green)"/>
+
+  <!-- STAGE 3: impl_1 Sign-off -->
+  <rect x="684" y="210" width="326" height="500" rx="10" fill="#ECFDF5" stroke="#047857" stroke-width="1.6"/>
+  <rect x="684" y="210" width="326" height="30" rx="8" fill="#047857"/>
+  <rect x="684" y="228" width="326" height="12" fill="#047857"/>
+  <text x="847" y="230" text-anchor="middle" class="col-hdr">③ 实现布线与最终签核 (impl_1 · 断言 ②④)</text>
+
+  <rect x="698" y="252" width="298" height="128" rx="7" fill="#FFFFFF" stroke="#34D399" stroke-width="1.2"/>
+  <text x="710" y="272" class="card-title-green">两阶段正交布局布线策略</text>
+  <text x="710" y="292" class="body-bold">• Iter-1 (K0=2 @ 100 MHz, CDC=0)：</text>
+  <text x="720" y="309" class="body">Synth Defaults + Performance_Explore</text>
+  <text x="710" y="329" class="body-bold">• Iter-3A (K0=4 @ 150–200 MHz, CDC=1)：</text>
+  <text x="720" y="346" class="body">Flow_PerfOptimized_high +</text>
+  <text x="720" y="363" class="mono">Performance_ExplorePostRoutePhysOpt</text>
+
+  <rect x="698" y="392" width="298" height="162" rx="7" fill="#FFFFFF" stroke="#34D399" stroke-width="1.2"/>
+  <text x="710" y="412" class="card-title-green">断言 ④：时序 / CDC / 方法学 / 热功耗硬红线</text>
+  <text x="710" y="432" class="body-bold">• 静态时序收敛：</text>
+  <text x="720" y="449" class="mono">WNS ≥ 0.000 ns · TNS = 0 · WHS ≥ 0</text>
+  <text x="720" y="466" class="body">FAILED_NETS = 0 · LATCHES = 0</text>
+  <text x="710" y="485" class="body-bold">• CDC 与方法学零严重告警：</text>
+  <text x="720" y="502" class="body">report_cdc &amp; report_methodology = 0 Crit</text>
+  <text x="710" y="521" class="body-bold">• 供电与商业级结温安全边界：</text>
+  <text x="720" y="539" class="body-green">Total Power ≤ 15.0 W · Tj ≤ 85.0 °C</text>
+
+  <rect x="698" y="566" width="298" height="130" rx="7" fill="#FFFFFF" stroke="#34D399" stroke-width="1.2"/>
+  <text x="710" y="586" class="card-title-green">7 份自动化签核报告 (build/reports/)</text>
+  <text x="710" y="606" class="mono">1. timing_summary.rpt   2. utilization.rpt</text>
+  <text x="710" y="624" class="mono">3. utilization_hier.rpt 4. cdc.rpt</text>
+  <text x="710" y="642" class="mono">5. methodology.rpt      6. power.rpt</text>
+  <text x="710" y="660" class="mono">7. drc.rpt</text>
+  <text x="710" y="681" class="body-bold">由 2.2 + 1.2 独立只读复核后准许导出</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="1010" y1="460" x2="1032" y2="460" stroke="#6D28D9" stroke-width="2.2" marker-end="url(#arr-purple)"/>
+
+  <!-- STAGE 4: xsim & export_pkg.tcl -->
+  <rect x="1038" y="210" width="262" height="500" rx="10" fill="#F5F3FF" stroke="#6D28D9" stroke-width="1.6"/>
+  <rect x="1038" y="210" width="262" height="30" rx="8" fill="#6D28D9"/>
+  <rect x="1038" y="228" width="262" height="12" fill="#6D28D9"/>
+  <text x="1169" y="230" text-anchor="middle" class="col-hdr">④ 四态抽查与打包 (export_pkg)</text>
+
+  <rect x="1052" y="252" width="234" height="136" rx="7" fill="#FFFFFF" stroke="#A78BFA" stroke-width="1.2"/>
+  <text x="1064" y="272" class="card-title-purple">Vivado xsim 四态 (0/1/X/Z) 抽查</text>
+  <text x="1064" y="293" class="body">• 补齐 Verilator 二态仿真盲区</text>
+  <text x="1064" y="311" class="body">• 检验无异步复位 mac_pe 与未初</text>
+  <text x="1074" y="328" class="body">始化 BRAM36 上电 X 态隔离</text>
+  <text x="1064" y="347" class="body">• 确认复位释放后 AXI / IRQ /</text>
+  <text x="1074" y="364" class="body-green">L1 写使能全程 0 X/Z 态泄露</text>
+
+  <rect x="1052" y="400" width="234" height="142" rx="7" fill="#FFFFFF" stroke="#A78BFA" stroke-width="1.2"/>
+  <text x="1064" y="420" class="card-title-purple">export_pkg.tcl 固件转换流</text>
+  <text x="1064" y="440" class="body">• write_hw_platform → .xsa</text>
+  <text x="1064" y="458" class="body">• bootgen -arch zynqmp</text>
+  <text x="1074" y="475" class="mono">-process_bitstream bin</text>
+  <text x="1064" y="494" class="body">• dtc -@ 编译符号表 → .dtbo</text>
+  <text x="1064" y="512" class="body">• 打包 shell.json (XRT_FLAT)</text>
+  <text x="1064" y="531" class="body-red">• Debug 导出打印防混用警示</text>
+
+  <rect x="1052" y="554" width="234" height="142" rx="7" fill="#FFFFFF" stroke="#A78BFA" stroke-width="1.2"/>
+  <text x="1064" y="574" class="card-title-purple">标准上板四件套产物包</text>
+  <text x="1064" y="594" class="mono">build/pkg/npu_kv260_iter1/</text>
+  <text x="1064" y="614" class="body">├─ npu_kv260_iter1.bit.bin</text>
+  <text x="1064" y="632" class="body">├─ npu_kv260_iter1.dtbo</text>
+  <text x="1064" y="650" class="body">├─ npu_kv260_iter1.xsa</text>
+  <text x="1064" y="668" class="body">└─ shell.json</text>
+  <text x="1064" y="688" class="body-green">→ SCP 至 /lib/firmware/xilinx/</text>
+
+  <!-- Footer Banner -->
+  <rect x="20" y="726" width="1280" height="48" rx="8" fill="#0F172A"/>
+  <text x="660" y="754" text-anchor="middle" class="footer">签核铁律：GATE-FPGA-01..03 前置仿真全绿 → GATE-FPGA-04 四项硬断言 0 违例 → 仅 Release 无 ILA 比特流准许交付 KV260 实板验收</text>
+</svg>

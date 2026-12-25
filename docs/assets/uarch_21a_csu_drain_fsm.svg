@@ -1,0 +1,186 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="840" viewBox="0 0 1320 840">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#16A34A"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1320" height="840" fill="#FFFFFF"/>
+  <rect x="16" y="12" width="1288" height="56" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="660" y="35" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="16" font-weight="700" fill="#0F172A">Global CSU 两阶段在途排空双终态协议与逐拍时序机理</text>
+  <text x="660" y="56" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" fill="#475569">core_stop_fetch 组合直连 TMA.drain_req_i · 排空期对外恒报 RUN(2'b01) 防 Host CMA 释放踩踏 · 严分 ST_FAULT 与 ST_IDLE 双终态</text>
+  <rect x="16" y="80" width="410" height="365" rx="8" fill="#FFFDFD" stroke="#FCA5A5" stroke-width="1.4"/>
+  <text x="30" y="102" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="700" fill="#991B1B">① 直接硬复位的三类硅片级死锁痛点（Pain）</text>
+  <rect x="28" y="114" width="386" height="70" rx="6" fill="#FEF2F2" stroke="#EF4444" stroke-width="1.2"/>
+  <text x="40" y="134" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">痛点 A：孤儿 AXI4 突发锁死系统互连</text>
+  <text x="40" y="154" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">AR/AW 已握手在途时单拍清零 RREADY / WVALID，</text>
+  <text x="40" y="172" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">DDRC 永久苦等 WLAST 或 R 拍塞死 HP0，需冷重启</text>
+  <rect x="28" y="194" width="386" height="70" rx="6" fill="#FFF7ED" stroke="#F97316" stroke-width="1.2"/>
+  <text x="40" y="214" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">痛点 B：提前报 IDLE 踩脏宿主内存（UAF）</text>
+  <text x="40" y="234" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">BVALID 未齐即报 IDLE(2'b00)，Linux 驱动立刻</text>
+  <text x="40" y="252" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">回收 CMA 物理页，滞后写拍直接覆写新进程内存</text>
+  <rect x="28" y="274" width="386" height="70" rx="6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.2"/>
+  <text x="40" y="294" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0F172A">痛点 C：子突发逃逸与 IF_EMIT 握手死锁</text>
+  <text x="40" y="314" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">仅停前端不封 TMA 致 2D 续发 AR/AW；停取指卡死</text>
+  <text x="40" y="332" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">IF_EMIT 无法退回 IF_R 抽干末拍，rd_outst 永非零</text>
+  <rect x="28" y="354" width="386" height="80" rx="6" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.3"/>
+  <text x="40" y="374" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#166534">破局核心：控制面与访存面两阶段同步排空</text>
+  <text x="40" y="394" text-anchor="start" font-family="Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="600" fill="#15803D">core_stop_fetch = (FAULT_DRAIN|RESET_DRAIN|FAULT) | soft_rst</text>
+  <text x="40" y="414" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">单拍组合封锁 TMA 新 AR/AW + 强制抽干 RLAST / WLAST / BRESP</text>
+  <rect x="442" y="80" width="862" height="365" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.4"/>
+  <text x="458" y="102" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F172A">② 6 态控制与两阶段排空双终态 FSM（Mechanism：严格区分故障保留现场 vs 软复位归零）</text>
+  <rect x="466" y="128" width="175" height="62" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+  <text x="553" y="152" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="700" fill="#1E40AF">ST_IDLE</text>
+  <text x="553" y="174" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">对外 STATUS = 2'b00</text>
+  <rect x="755" y="128" width="175" height="62" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.6"/>
+  <text x="842" y="152" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="700" fill="#065F46">ST_RUN</text>
+  <text x="842" y="174" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#334155">对外 STATUS = 2'b01</text>
+  <rect x="1070" y="128" width="210" height="62" rx="8" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.6"/>
+  <text x="1175" y="152" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="700" fill="#166534">ST_HALT</text>
+  <text x="1175" y="174" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="400" fill="#334155">2'b10 · notify=1 置 ALL_DONE</text>
+  <rect x="466" y="268" width="215" height="76" rx="8" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.6"/>
+  <text x="573" y="290" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#075985">ST_RESET_DRAIN</text>
+  <text x="573" y="310" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#0369A1">对外恒伪装 RUN (2'b01)</text>
+  <text x="573" y="330" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#334155">stop_fetch=1 · 等 !inflight</text>
+  <rect x="740" y="268" width="220" height="76" rx="8" fill="#FEF3C7" stroke="#D97706" stroke-width="1.6"/>
+  <text x="850" y="290" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#92400E">ST_FAULT_DRAIN</text>
+  <text x="850" y="310" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#B45309">对外恒伪装 RUN (2'b01)</text>
+  <text x="850" y="330" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#334155">冻 fault_pc · 暂不拉 IRQ</text>
+  <rect x="1060" y="268" width="220" height="76" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.6"/>
+  <text x="1170" y="290" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#991B1B">ST_FAULT (终态 A)</text>
+  <text x="1170" y="310" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#B91C1C">对外 2'b11 · 拉高异常 IRQ</text>
+  <text x="1170" y="330" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="400" fill="#334155">不自动清核 · 留 Crash Dump</text>
+  <line x1="641" y1="159" x2="751" y2="159" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arrow-blue)"/>
+  <text x="696" y="146" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#1D4ED8">DOORBELL 合法</text>
+  <text x="696" y="174" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="400" fill="#475569">(HALT/FAULT 同)</text>
+  <line x1="930" y1="159" x2="1066" y2="159" stroke="#16A34A" stroke-width="1.7" marker-end="url(#arrow-green)"/>
+  <text x="998" y="146" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#15803D">halt &amp; !inflight</text>
+  <text x="998" y="174" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="400" fill="#B91C1C">bad 门铃→FAULT</text>
+  <line x1="842" y1="190" x2="842" y2="264" stroke="#D97706" stroke-width="1.7" marker-end="url(#arrow-amber)"/>
+  <text x="852" y="232" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#B45309">6 类 Fault / WDT</text>
+  <line x1="960" y1="306" x2="1056" y2="306" stroke="#DC2626" stroke-width="1.7" marker-end="url(#arrow-red)"/>
+  <text x="1008" y="296" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#B91C1C">!inflight</text>
+  <line x1="553" y1="268" x2="553" y2="194" stroke="#0284C7" stroke-width="1.7" marker-end="url(#arrow-blue)"/>
+  <text x="470" y="224" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#0369A1">!inflight →</text>
+  <text x="470" y="240" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#0369A1">1拍 soft_rst</text>
+  <path d="M 790 190 L 790 222 L 635 222 L 635 264" fill="none" stroke="#0284C7" stroke-width="1.5" marker-end="url(#arrow-blue)"/>
+  <text x="712" y="214" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#0369A1">写 CSU_SOFT_RESET</text>
+  <path d="M 1170 344 L 1170 364 L 573 364 L 573 348" fill="none" stroke="#0284C7" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrow-blue)"/>
+  <text x="875" y="359" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" fill="#0369A1">Host 采完现场后写 CSU_SOFT_RESET[0] 恢复（任意态可最高优切入 RESET_DRAIN）</text>
+  <rect x="458" y="378" width="830" height="56" rx="6" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="472" y="399" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#0F172A">双粒度软复位差异保护：</text>
+  <text x="602" y="399" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.3" font-weight="600" fill="#0369A1">CORE_RST_MASK[0]=1 → 保留 G0 基址 / IRQ_STATUS / IRQ_EN / PMU，免重配快速重试</text>
+  <text x="472" y="421" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.3" font-weight="400" fill="#334155">GLOBAL_RST[31]=1（经 pending_global_rst_q 锁存）→ 排空完毕同拍清零 G0 基址 + IRQ_STATUS/EN + COMP_CODE + PMU</text>
+  <rect x="16" y="460" width="1288" height="364" rx="8" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.4"/>
+  <text x="30" y="484" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="700" fill="#0F172A">③ 运行中途写入 CSU_SOFT_RESET[0]=1 两阶段排空逐拍时序走查（前提：t=0 时 TMA_LD 余 2 拍读突发、TMA_ST 等 BVALID）</text>
+  <rect x="30" y="498" width="196" height="32" rx="4" fill="#1E293B" stroke="#1E293B" stroke-width="1"/>
+  <text x="128" y="518" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">信号 / 状态量</text>
+  <rect x="232" y="498" width="170" height="32" rx="4" fill="#0284C7" stroke="#0284C7" stroke-width="1"/>
+  <text x="317" y="518" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">t=0 (触发拍)</text>
+  <rect x="408" y="498" width="170" height="32" rx="4" fill="#0284C7" stroke="#0284C7" stroke-width="1"/>
+  <text x="493" y="518" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">t=1 (封锁抽干)</text>
+  <rect x="584" y="498" width="170" height="32" rx="4" fill="#0284C7" stroke="#0284C7" stroke-width="1"/>
+  <text x="669" y="518" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">t=2 (末拍落地)</text>
+  <rect x="760" y="498" width="170" height="32" rx="4" fill="#334155" stroke="#334155" stroke-width="1"/>
+  <text x="845" y="518" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">t=3 (总线归零)</text>
+  <rect x="936" y="498" width="170" height="32" rx="4" fill="#16A34A" stroke="#16A34A" stroke-width="1"/>
+  <text x="1021" y="518" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">t=4 (单拍复位)</text>
+  <rect x="1112" y="498" width="176" height="32" rx="4" fill="#334155" stroke="#334155" stroke-width="1"/>
+  <text x="1200" y="518" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#FFFFFF">t=5 (干净归位)</text>
+  <rect x="30" y="536" width="196" height="36" rx="4" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="40" y="558" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#0F172A">Host / AXI4 事件</text>
+  <rect x="232" y="536" width="170" height="36" rx="4" fill="#EFF6FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="317" y="558" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#1E40AF">写 SOFT_RESET[0]=1</text>
+  <rect x="408" y="536" width="170" height="36" rx="4" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="493" y="558" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#92400E">RVALID=1, RLAST=0</text>
+  <rect x="584" y="536" width="170" height="36" rx="4" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="669" y="558" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#92400E">RLAST=1 &amp; BVALID=1</text>
+  <rect x="760" y="536" width="170" height="36" rx="4" fill="#ECFDF5" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="845" y="558" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#065F46">总线静默 0 在途</text>
+  <rect x="936" y="536" width="170" height="36" rx="4" fill="#DCFCE7" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1021" y="558" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#166534">采样 !inflight 复位</text>
+  <rect x="1112" y="536" width="176" height="36" rx="4" fill="#F0FDF4" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1200" y="558" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#166534">驱动轮询见 IDLE</text>
+  <rect x="30" y="578" width="196" height="36" rx="4" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="40" y="600" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#0F172A">CSU fsm_q</text>
+  <rect x="232" y="578" width="170" height="36" rx="4" fill="#ECFDF5" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="317" y="600" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#065F46">ST_RUN</text>
+  <rect x="408" y="578" width="170" height="36" rx="4" fill="#E0F2FE" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="493" y="600" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#075985">ST_RESET_DRAIN</text>
+  <rect x="584" y="578" width="170" height="36" rx="4" fill="#E0F2FE" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="669" y="600" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#075985">ST_RESET_DRAIN</text>
+  <rect x="760" y="578" width="170" height="36" rx="4" fill="#E0F2FE" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="845" y="600" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#075985">ST_RESET_DRAIN</text>
+  <rect x="936" y="578" width="170" height="36" rx="4" fill="#EFF6FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1021" y="600" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#1E40AF">ST_IDLE</text>
+  <rect x="1112" y="578" width="176" height="36" rx="4" fill="#EFF6FF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1200" y="600" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#1E40AF">ST_IDLE</text>
+  <rect x="30" y="620" width="196" height="36" rx="4" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="40" y="642" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#0F172A">对外 STATUS[31:30]</text>
+  <rect x="232" y="620" width="170" height="36" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="317" y="642" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#334155">2'b01 (RUN)</text>
+  <rect x="408" y="620" width="170" height="36" rx="4" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="493" y="642" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#B45309">2'b01 RUN (伪装)</text>
+  <rect x="584" y="620" width="170" height="36" rx="4" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="669" y="642" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#B45309">2'b01 RUN (伪装)</text>
+  <rect x="760" y="620" width="170" height="36" rx="4" fill="#FEF3C7" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="845" y="642" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#B45309">2'b01 RUN (伪装)</text>
+  <rect x="936" y="620" width="170" height="36" rx="4" fill="#DCFCE7" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1021" y="642" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#166534">2'b00 (IDLE)</text>
+  <rect x="1112" y="620" width="176" height="36" rx="4" fill="#DCFCE7" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1200" y="642" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#166534">2'b00 (IDLE)</text>
+  <rect x="30" y="662" width="196" height="36" rx="4" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="40" y="684" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#0F172A">core_stop_fetch</text>
+  <rect x="232" y="662" width="170" height="36" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="317" y="684" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#64748B">0</text>
+  <rect x="408" y="662" width="170" height="36" rx="4" fill="#FEE2E2" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="493" y="684" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#991B1B">1 (封新 AR/AW)</text>
+  <rect x="584" y="662" width="170" height="36" rx="4" fill="#FEE2E2" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="669" y="684" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#991B1B">1 (丢拍 l1_we=0)</text>
+  <rect x="760" y="662" width="170" height="36" rx="4" fill="#FEE2E2" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="845" y="684" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#991B1B">1 (持续封锁)</text>
+  <rect x="936" y="662" width="170" height="36" rx="4" fill="#FEE2E2" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1021" y="684" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#991B1B">1 (防毛刺保持)</text>
+  <rect x="1112" y="662" width="176" height="36" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1200" y="684" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#64748B">0 (解封就绪)</text>
+  <rect x="30" y="704" width="196" height="36" rx="4" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="40" y="726" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#0F172A">TMA rd/wr_outst</text>
+  <rect x="232" y="704" width="170" height="36" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="317" y="726" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#334155">1 / 1 (inflight=1)</text>
+  <rect x="408" y="704" width="170" height="36" rx="4" fill="#FFF7ED" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="493" y="726" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#C2410C">1 / 1 (rready=1)</text>
+  <rect x="584" y="704" width="170" height="36" rx="4" fill="#FFF7ED" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="669" y="726" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#C2410C">1→0 / 1→0</text>
+  <rect x="760" y="704" width="170" height="36" rx="4" fill="#DCFCE7" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="845" y="726" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#166534">0 / 0 (inflight=0)</text>
+  <rect x="936" y="704" width="170" height="36" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1021" y="726" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#64748B">0 / 0</text>
+  <rect x="1112" y="704" width="176" height="36" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1200" y="726" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#64748B">0 / 0</text>
+  <rect x="30" y="746" width="196" height="36" rx="4" fill="#F1F5F9" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="40" y="768" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="700" fill="#0F172A">core_soft_rst_req</text>
+  <rect x="232" y="746" width="170" height="36" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="317" y="768" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#64748B">0</text>
+  <rect x="408" y="746" width="170" height="36" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="493" y="768" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#64748B">0</text>
+  <rect x="584" y="746" width="170" height="36" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="669" y="768" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#64748B">0</text>
+  <rect x="760" y="746" width="170" height="36" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="845" y="768" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#64748B">0</text>
+  <rect x="936" y="746" width="170" height="36" rx="4" fill="#16A34A" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1021" y="768" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="700" fill="#FFFFFF">1 (单拍脉冲清核)</text>
+  <rect x="1112" y="746" width="176" height="36" rx="4" fill="#F0FDF4" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1200" y="768" text-anchor="middle" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="500" fill="#166534">0 (可敲新 DOORBELL)</text>
+  <text x="30" y="808" text-anchor="start" font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="400" fill="#475569">注：若片外 AXI 从端物理挂死导致排空超时，Host Runtime 见 STATUS 持续滞留 RUN(2'b01) 将单向进入 POISONED 终态并禁止 free_dma()，与硬件防 UAF 契约首尾闭合。</text>
+</svg>

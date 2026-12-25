@@ -1,0 +1,210 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 780" width="1320" height="780">
+  <defs>
+    <style>
+      .banner-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 18px; font-weight: 700; fill: #FFFFFF; }
+      .banner-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.2px; fill: #CBD5E1; }
+      .sec-hdr { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 700; fill: #FFFFFF; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11px; font-weight: 700; fill: #0F172A; }
+      .box-title-blue { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11px; font-weight: 700; fill: #1E40AF; }
+      .box-title-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11px; font-weight: 700; fill: #065F46; }
+      .box-title-amber { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11px; font-weight: 700; fill: #92400E; }
+      .box-title-purple { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11px; font-weight: 700; fill: #5B21B6; }
+      .body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10px; fill: #334155; }
+      .body-bold { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10px; font-weight: 700; fill: #0F172A; }
+      .body-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10px; font-weight: 700; fill: #047857; }
+      .body-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10px; font-weight: 700; fill: #B91C1C; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 9.6px; font-weight: 600; fill: #1E3A8A; }
+      .bar-lbl { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 9.8px; font-weight: 700; fill: #0F172A; }
+      .bar-val { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 9.5px; font-weight: 700; fill: #FFFFFF; }
+      .footer { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.8px; fill: #E2E8F0; }
+    </style>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1320" height="780" fill="#FFFFFF"/>
+
+  <!-- Banner -->
+  <rect x="20" y="16" width="1280" height="58" rx="10" fill="#0F172A"/>
+  <text x="38" y="40" class="banner-title">ASIC 物理实现边界、五维同口径 PPA 账本与 G3-RTL / G3-Tapeout 双阶签核分界</text>
+  <text x="38" y="60" class="banner-sub">锚定 GEN1_4T (PHYS_K0=8, 2,048 MAC, 256 KB L1, 1.0 GHz)：20 块 SRAM 宏包装层 + ICG/DFT 边界 + 1,821 kGE 面积/ltp 账本 + 诚实双阶签核</text>
+
+  <!-- ==================== COLUMN 1: ASIC PHYSICAL BOUNDARIES (SRAM/ICG/DFT) ==================== -->
+  <rect x="20" y="88" width="396" height="634" rx="10" fill="#F8FAFC" stroke="#2563EB" stroke-width="1.5"/>
+  <rect x="20" y="88" width="396" height="28" rx="8" fill="#1D4ED8"/>
+  <rect x="20" y="104" width="396" height="12" fill="#1D4ED8"/>
+  <text x="218" y="107" text-anchor="middle" class="sec-hdr">一、ASIC 物理宏包装、ICG 与 DFT 预留边界</text>
+
+  <!-- Memory Compiler Wrapper -->
+  <rect x="34" y="128" width="368" height="260" rx="7" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.3"/>
+  <text x="46" y="147" class="box-title-blue">Memory Compiler SRAM/RF 统一包装层 (20→38 块)</text>
+  <text x="46" y="165" class="body">无复位同步写 + 1 拍注册读，隔离 FPGA BRAM 与 ASIC 宏：</text>
+
+  <rect x="46" y="175" width="344" height="36" rx="5" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1"/>
+  <text x="56" y="191" class="body-bold">• 16× sp_sram_512x256 (L1 256 KB · 1RW 单口 6T)</text>
+  <text x="56" y="205" class="mono">512×256b + 32B WSTRB · 省 1.9×–2.2× 面积 vs 8T</text>
+
+  <rect x="46" y="218" width="344" height="36" rx="5" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1"/>
+  <text x="56" y="234" class="body-bold">• 2× acc_dual_bank_32kb (ACC 32 KB · 1RW 宽口)</text>
+  <text x="56" y="248" class="mono">256×512b · 紧耦合 MXU/PPU 旁路 L1 Xbar</text>
+
+  <rect x="46" y="261" width="344" height="36" rx="5" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1"/>
+  <text x="56" y="277" class="body-bold">• 1× inst_mem (4 KB) + 1× scalar_rf (1 KB RF)</text>
+  <text x="56" y="291" class="mono">实测 20 块 = 293 KB ($mem_v2 100% 命中，0 退化)</text>
+
+  <rect x="46" y="304" width="344" height="36" rx="5" fill="#ECFDF5" stroke="#10B981" stroke-width="1"/>
+  <text x="56" y="320" class="body-green">• 目标态 +18 块 (+8 KB)：8×IBUF_A + 2×IBUF_B + 8×LUT</text>
+  <text x="56" y="334" class="mono">终态 38 块 (301 KB，含 Iter-2B V_MASK 计 39 块)</text>
+
+  <text x="46" y="358" class="body-bold">ASIC 工艺替换预留引脚 (`ifdef ASIC_MACRO)：</text>
+  <text x="46" y="375" class="mono">SD / DSLP (深睡) · EMA[2:0] · BIST_EN / REPAIR</text>
+
+  <!-- ICG & Power Gating -->
+  <rect x="34" y="400" width="368" height="148" rx="7" fill="#FFFFFF" stroke="#059669" stroke-width="1.3"/>
+  <text x="46" y="419" class="box-title-green">分层时钟门控（ICG）与 UPF 电源域边界</text>
+  <text x="46" y="438" class="body-bold">1. 粗粒度模块级 ICG（由 pipe_exec_busy[4:0] 门控）：</text>
+  <text x="46" y="455" class="body">   空闲引擎 (如纯视觉时 VEC/SFU) 关断时钟树，降动态功耗</text>
+  <text x="46" y="474" class="body-bold">2. 细粒度数据通路 ICG（256×mac_pe valid 链使能）：</text>
+  <text x="46" y="491" class="body">   无复位 AREG/BREG/MREG/PREG 借单级 ICG 省翻转功耗</text>
+  <text x="46" y="510" class="body-bold">3. 双电源域 UPF 预留（VDD_SOC 常开 / VDD_NPU 可关）：</text>
+  <text x="46" y="527" class="body">   Global CSU 状态保留与 CDC 隔离墙处插入 ISO Cell</text>
+
+  <!-- DFT / Scan Boundary -->
+  <rect x="34" y="560" width="368" height="148" rx="7" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.3"/>
+  <text x="46" y="579" class="box-title-purple">DFT / Scan / MBIST 可测性边界规范</text>
+  <text x="46" y="598" class="body">• 全局时钟/复位可测性：scan_mode 下旁路异步复位同步器</text>
+  <text x="46" y="615" class="body">  与 ICG (TE=scan_en)，保障全片 DFF 扫描可控可观测</text>
+  <text x="46" y="634" class="body">• 存储内建自测 (MBIST)：经 20 块 SRAM Wrapper 统一</text>
+  <text x="46" y="651" class="body">  挂接 MBIST 控制器，覆盖 256 KB L1 + 32 KB ACC 宏</text>
+  <text x="46" y="670" class="body">• 无复位数据通路 (116,776 FFs)：ATPG 下自动置可控</text>
+  <text x="46" y="687" class="body-green">  扫描初值，且正常模式下由 valid 链 100% 阻断 X 态泄露</text>
+
+  <!-- ==================== COLUMN 2: 5-DIM APPLES-TO-APPLES PPA & LTP LEDGER ==================== -->
+  <rect x="432" y="88" width="512" height="634" rx="10" fill="#F8FAFC" stroke="#059669" stroke-width="1.5"/>
+  <rect x="432" y="88" width="512" height="28" rx="8" fill="#047857"/>
+  <rect x="432" y="104" width="512" height="12" fill="#047857"/>
+  <text x="688" y="107" text-anchor="middle" class="sec-hdr">二、GEN1_4T (PHYS_K0=8) 同口径 PPA 与 ltp 量化账本</text>
+
+  <!-- Area Bar Chart -->
+  <rect x="446" y="128" width="484" height="268" rx="7" fill="#FFFFFF" stroke="#10B981" stroke-width="1.3"/>
+  <text x="458" y="147" class="box-title-green">4T 满宽等效面积账本：实测 ~1,821 kGE / 预算 2,535 kGE (71.8%)</text>
+  <text x="458" y="164" class="body">同口径 20×$mem_v2 (2,712,194 cells · 124,866 DFF · 0 $_DLATCH)</text>
+
+  <!-- Horizontal Bars: Max scale = 1500 kGE -> width 310px -->
+  <text x="458" y="191" class="bar-lbl">MXU + ACC</text>
+  <rect x="556" y="179" width="289" height="18" rx="3" fill="#E2E8F0"/>
+  <rect x="556" y="179" width="258" height="18" rx="3" fill="#2563EB"/>
+  <text x="564" y="192" class="bar-val">1,250 kGE (预算 1,400)</text>
+
+  <text x="458" y="219" class="bar-lbl">PPU + VEC</text>
+  <rect x="556" y="207" width="93" height="18" rx="3" fill="#E2E8F0"/>
+  <rect x="556" y="207" width="46" height="18" rx="3" fill="#0D9488"/>
+  <text x="656" y="220" class="mono">225 / 450 kGE (余 50%)</text>
+
+  <text x="458" y="247" class="bar-lbl">TMA_LD/ST</text>
+  <rect x="556" y="235" width="57" height="18" rx="3" fill="#E2E8F0"/>
+  <rect x="556" y="235" width="40" height="18" rx="3" fill="#059669"/>
+  <text x="622" y="248" class="mono">195 / 275 kGE (余 80)</text>
+
+  <text x="458" y="275" class="bar-lbl">L1 Xbar+Top</text>
+  <rect x="556" y="263" width="52" height="18" rx="3" fill="#E2E8F0"/>
+  <rect x="556" y="263" width="22" height="18" rx="3" fill="#7C3AED"/>
+  <text x="616" y="276" class="mono">105 / 250 kGE (CDC=1: 123)</text>
+
+  <text x="458" y="303" class="bar-lbl">CSU + FE</text>
+  <rect x="556" y="291" width="33" height="18" rx="3" fill="#E2E8F0"/>
+  <rect x="556" y="291" width="10" height="18" rx="3" fill="#D97706"/>
+  <text x="598" y="304" class="mono">46 / 160 kGE (inst_mem -73.1%)</text>
+
+  <rect x="458" y="320" width="460" height="64" rx="5" fill="#ECFDF5" stroke="#16A34A" stroke-width="1.1"/>
+  <text x="468" y="337" class="body-green">净余量 ~714 kGE，叠加两项确定性面积回弹：</text>
+  <text x="468" y="355" class="body">• OPT-I2-04 (Phase 2A-1)：IBUF_A 换 8×256B 同步宏 → 净省 ~55–65 kGE</text>
+  <text x="468" y="372" class="body">• G3-Tapeout 优化：256 PE 共享行列 AREG/BREG → 再省 30,720 FFs (~170 kGE)</text>
+
+  <!-- LTP Depth Chart -->
+  <rect x="446" y="408" width="484" height="300" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-width="1.3"/>
+  <text x="458" y="427" class="box-title-amber">Yosys ltp -noff 组合逻辑深度审计与 Phase 2A-1 收敛靶点</text>
+  <text x="458" y="444" class="body">全片门禁上限 ltp ≤ 120 · 算术数据通路内控目标 ≤ 90 (对齐 1.0 GHz)</text>
+
+  <!-- LTP Bars: max 260 -> width 300px -->
+  <text x="458" y="472" class="bar-lbl">global_csu</text>
+  <rect x="556" y="460" width="35" height="16" rx="3" fill="#10B981"/>
+  <text x="598" y="472" class="mono">30 (门禁 ≤90 · PASS)</text>
+
+  <text x="458" y="498" class="bar-lbl">mac_pe K2/K8</text>
+  <rect x="556" y="486" width="72" height="16" rx="3" fill="#10B981"/>
+  <text x="636" y="498" class="mono">37 / 62 (3 级流水 · PASS)</text>
+
+  <text x="458" y="524" class="bar-lbl">mxu_top K2/K8</text>
+  <rect x="556" y="512" width="72" height="16" rx="3" fill="#10B981"/>
+  <text x="636" y="524" class="mono">57 / 62 (降 -52.1% · PASS)</text>
+
+  <text x="458" y="550" class="bar-lbl">core_frontend</text>
+  <rect x="556" y="538" width="138" height="16" rx="3" fill="#3B82F6"/>
+  <text x="702" y="550" class="mono">120 (门禁 ≤120 · PASS)</text>
+
+  <text x="458" y="576" class="bar-lbl">l1_xbar</text>
+  <rect x="556" y="564" width="148" height="16" rx="3" fill="#F59E0B"/>
+  <text x="712" y="576" class="mono">128 → ≤100 (Iter-2A)</text>
+
+  <text x="458" y="602" class="bar-lbl">vector_top</text>
+  <rect x="556" y="590" width="194" height="16" rx="3" fill="#F59E0B"/>
+  <text x="758" y="602" class="mono">168 → ≤120 (内控 ≤90)</text>
+
+  <text x="458" y="628" class="bar-lbl">ppu_top</text>
+  <rect x="556" y="616" width="201" height="16" rx="3" fill="#F59E0B"/>
+  <text x="765" y="628" class="mono">174 → ≤120 (内控 ≤90)</text>
+
+  <text x="458" y="654" class="bar-lbl">tma_top</text>
+  <rect x="556" y="642" width="286" height="16" rx="3" fill="#EF4444"/>
+  <text x="564" y="654" class="bar-val">248 → ≤120 (OPT-I2-01/03 拆拍)</text>
+
+  <rect x="458" y="668" width="460" height="30" rx="5" fill="#FEF2F2" stroke="#EF4444" stroke-width="1"/>
+  <text x="468" y="687" class="body-red">红线：全片 npu_top ltp=254 由 tma_top(248) 主导；OPT-I2-01/03 拆拍后全片 ≤120</text>
+
+  <!-- ==================== COLUMN 3: HONEST G3-RTL vs G3-TAPEOUT BOUNDARY ==================== -->
+  <rect x="960" y="88" width="340" height="634" rx="10" fill="#F8FAFC" stroke="#7C3AED" stroke-width="1.5"/>
+  <rect x="960" y="88" width="340" height="28" rx="8" fill="#6D28D9"/>
+  <rect x="960" y="104" width="340" height="12" fill="#6D28D9"/>
+  <text x="1130" y="107" text-anchor="middle" class="sec-hdr">三、诚实双阶物理签核边界（零虚报）</text>
+
+  <!-- G3-RTL -->
+  <rect x="974" y="128" width="312" height="284" rx="7" fill="#ECFDF5" stroke="#059669" stroke-width="1.4"/>
+  <text x="986" y="148" class="box-title-green">阶段 A · G3-RTL（开源+FPGA 实测签核）</text>
+  <text x="986" y="167" class="body-bold">当前环境可 100% 独立证伪与闭合项：</text>
+  <text x="986" y="187" class="body">1. Verilator -Wall 静态 Lint 0 告警</text>
+  <text x="986" y="206" class="body">2. 四态 X-Prop 多 Seed 零控制面泄露</text>
+  <text x="986" y="225" class="body">3. 100:173 双向互质 CDC 0 丢包 +</text>
+  <text x="986" y="241" class="body">   Axi4ProtocolChecker 0 违例</text>
+  <text x="986" y="260" class="body">4. 覆盖率：Line≥95% / Branch≥90% /</text>
+  <text x="986" y="276" class="body">   Toggle≥90% / FSM 100%</text>
+  <text x="986" y="295" class="body">5. Yosys 4T 满宽：0 $_DLATCH、20 块</text>
+  <text x="986" y="311" class="body">   真同步 $mem_v2 0 退化、ltp 达标</text>
+  <text x="986" y="330" class="body">6. KV260 Vivado WNS≥0 / TNS=0 /</text>
+  <text x="986" y="346" class="body">   DSP 100% 吸收 / 功耗 ≤15W</text>
+  <rect x="986" y="362" width="288" height="38" rx="5" fill="#FFFFFF" stroke="#16A34A" stroke-width="1.1"/>
+  <text x="1130" y="379" text-anchor="middle" class="body-green">结论：冻结 RTL 功能、微架构深度与</text>
+  <text x="1130" y="393" text-anchor="middle" class="body-green">原语映射，绝不越界冒充流片签核</text>
+
+  <!-- Divider -->
+  <line x1="974" y1="426" x2="1286" y2="426" stroke="#7C3AED" stroke-width="1.6" stroke-dasharray="6,4"/>
+
+  <!-- G3-Tapeout -->
+  <rect x="974" y="440" width="312" height="268" rx="7" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.4"/>
+  <text x="986" y="460" class="box-title-purple">阶段 B · G3-Tapeout（接入 PDK 物理签核）</text>
+  <text x="986" y="479" class="body-bold">须引入商业代工厂 12nm/28nm PDK 后签核：</text>
+  <text x="986" y="499" class="body">1. Foundry Memory Compiler 替换 20→38 宏 (+V_MASK 39)</text>
+  <text x="986" y="518" class="body">2. 商业综合 (DC/Genus) + PnR + CTS</text>
+  <text x="986" y="537" class="body">3. MMMC STA (SSG/FFG/TT 1.0 GHz 签核)</text>
+  <text x="986" y="556" class="body">4. 真实版图寄生功耗与 IR Drop 分析</text>
+  <text x="986" y="575" class="body">5. UPF 低功耗意图 + ICG + Scan/MBIST</text>
+  <text x="986" y="594" class="body">6. 100% LEC 逻辑等价 + SDF 门级后仿</text>
+  <text x="986" y="613" class="body">7. 物理验证 DRC / LVS / Antenna 零违例</text>
+  <rect x="986" y="630" width="288" height="64" rx="5" fill="#FEF2F2" stroke="#EF4444" stroke-width="1.1"/>
+  <text x="996" y="648" class="body-red">诚实声明（严禁虚报）：</text>
+  <text x="996" y="665" class="body">当前 ~1,821 kGE 为 Yosys 通用原语折算</text>
+  <text x="996" y="682" class="body">值，不含 SRAM 实体面积、CTS 与布线寄生</text>
+
+  <!-- Footer -->
+  <rect x="20" y="736" width="1280" height="30" rx="6" fill="#0F172A"/>
+  <text x="660" y="755" text-anchor="middle" class="footer">同口径规则：Yosys 0.71 综合基线 (PHYS_K0=8, AXI=256b) · 1 DFF ≈ 5.5 GE、组合 0.40×–0.50× 折算 · 3 块异步读阵按 26,624 FFs 计价杜绝水分</text>
+</svg>

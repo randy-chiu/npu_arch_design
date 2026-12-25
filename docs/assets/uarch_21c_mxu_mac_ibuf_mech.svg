@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" width="1280" height="760">
+  <defs>
+    <style>
+      .bg { fill: #FFFFFF; }
+      .title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 14px; font-weight: 700; }
+      .card-title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 12.5px; font-weight: 700; fill: #0F172A; }
+      .body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 11px; fill: #1E293B; }
+      .small { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10.5px; fill: #334155; }
+      .mono { font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 10.5px; font-weight: 600; fill: #0F172A; }
+      .badge { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #FFFFFF; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1280" height="760"/>
+
+  <!-- Header -->
+  <text class="title" x="640" y="30" text-anchor="middle">MXU 3 级无异步复位 mac_pe、PHYS_K0 折叠与 OPT-I2-04 IBUF_A 乒乓 SRAM 机理</text>
+  <text class="subtitle" x="640" y="50" text-anchor="middle">因果三步：① 原始物理痛点 → ② 3 级无异步复位 mac_pe 吸收 DSP48E2 与 K 维静态折叠 → ③ OPT-I2-04 IBUF_A 双体同步 SRAM 闭环</text>
+
+  <!-- Zone A: Pain Points -->
+  <rect x="20" y="68" width="376" height="328" rx="10" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
+  <text class="sec-title" x="36" y="92" fill="#991B1B">① 原始硬件痛点（Iter-1 暴露的三堵物理墙）</text>
+
+  <rect x="34" y="106" width="348" height="84" rx="7" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.2"/>
+  <text class="card-title" x="46" y="126">痛点 1：单拍归约树组合过深（ltp = 119）</text>
+  <text class="body" x="46" y="146">8 路乘法 + 3 级加法树 + 累加选通挤在单拍，</text>
+  <text class="body" x="46" y="164">ASIC 1.0 GHz (1 ns) 无法收敛，KV260 拥塞。</text>
+  <text class="small" x="46" y="182" fill="#B91C1C">目标：将组合拓扑深度压降至 ltp ≤ 62。</text>
+
+  <rect x="34" y="202" width="348" height="84" rx="7" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.2"/>
+  <text class="card-title" x="46" y="222">痛点 2：数据寄存器挂异步复位拒 DSP48E2</text>
+  <text class="body" x="46" y="242">DSP48E2 硬核 AREG/MREG/PREG 仅支持同步清零；</text>
+  <text class="body" x="46" y="260">数据通路若写 if (!rst_n) 会被踢出硬核退化 LUT。</text>
+  <text class="small" x="46" y="278" fill="#B91C1C">禁令：数据寄存 0 异步复位，靠 valid 链防 X 态。</text>
+
+  <rect x="34" y="298" width="348" height="86" rx="7" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.2"/>
+  <text class="card-title" x="46" y="318">痛点 3：Iter-1 IBUF_A FF 条带 K_t &gt; 128 悬崖</text>
+  <text class="body" x="46" y="338">64×256b 占 16,384 FF (~90 kGE)；K_tiles &gt; 16 时</text>
+  <text class="body" x="46" y="356">退化 1 Line/cyc，每 4 k_tiles 停 18 拍且换 n 重载。</text>
+  <text class="small" x="46" y="374" fill="#B91C1C">实测 64×256×64 达 2,949 cyc（较理想 537 慢 5.5×）。</text>
+
+  <!-- Zone B: 3-stage mac_pe & PHYS_K0 Folding -->
+  <rect x="414" y="68" width="846" height="328" rx="10" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="1.5"/>
+  <text class="sec-title" x="430" y="92" fill="#1E3A8A">② 破局 1：独立叶子 mac_pe（3 级无异步复位流水，D_pipe = 3）与 PHYS_K0 静态折叠</text>
+
+  <!-- Reset-safe valid chain -->
+  <rect x="430" y="104" width="814" height="30" rx="6" fill="#DBEAFE" stroke="#60A5FA" stroke-width="1"/>
+  <text class="body" x="837" y="123" text-anchor="middle" fill="#1E3A8A">带异步复位的控制有效链：s1_valid_q → s2_valid_q → s3_valid_q / s3_done_q（门控写使能隔离四态 X 态，数据通路 0 异步复位）</text>
+
+  <!-- Stage 1 -->
+  <rect x="430" y="148" width="194" height="104" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+  <rect x="430" y="148" width="194" height="24" rx="7" fill="#2563EB"/>
+  <text class="badge" x="527" y="164" text-anchor="middle">Stage 1: AREG / BREG</text>
+  <text class="mono" x="442" y="190">a_s1_q[0..K0-1] (8b)</text>
+  <text class="mono" x="442" y="208">b_s1_q[0..K0-1] (8b)</text>
+  <text class="small" x="442" y="226">由 s1_en_i = comp_fire 门控</text>
+  <text class="small" x="442" y="242">吸收为 DSP48E2 输入硬寄存</text>
+
+  <line x1="624" y1="200" x2="652" y2="200" stroke="#1D4ED8" stroke-width="2" marker-end="url(#arr-blue)"/>
+
+  <!-- Stage 2 -->
+  <rect x="658" y="148" width="214" height="104" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+  <rect x="658" y="148" width="214" height="24" rx="7" fill="#2563EB"/>
+  <text class="badge" x="765" y="164" text-anchor="middle">Stage 2: MREG (* use_dsp *)</text>
+  <text class="mono" x="670" y="190">prod_s2_q[pk] = a * b</text>
+  <text class="small" x="670" y="208">PHYS_K0 路并行有符号 8×8→16b</text>
+  <text class="small" x="670" y="226">由 s2_en_i = s1_valid_q 门控</text>
+  <text class="small" x="670" y="242">0 条 DSP register not absorbed</text>
+
+  <line x1="872" y1="200" x2="900" y2="200" stroke="#1D4ED8" stroke-width="2" marker-end="url(#arr-blue)"/>
+
+  <!-- Stage 3 -->
+  <rect x="906" y="148" width="338" height="104" rx="7" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.6"/>
+  <rect x="906" y="148" width="338" height="24" rx="7" fill="#1E40AF"/>
+  <text class="badge" x="1075" y="164" text-anchor="middle">Stage 3: 平衡 CSA 树 + Z-Mux + PREG</text>
+  <text class="small" x="918" y="190">平衡加法树 psum_s2（K0=2/4/8 分别深 1/2/3 级）</text>
+  <text class="small" x="918" y="208">Z-Mux：s3_clear→0 | s3_load→aux_reg | 其余→PREG</text>
+  <text class="small" x="918" y="226">锁入 acc_s3_q (1 KB PREG)，无 pre-PREG 组合抽头</text>
+  <text class="mono" x="918" y="243">ltp: mac_pe 37(K2)/62(K8) · mxu_top 57 (-52%)</text>
+
+  <!-- PHYS_K0 Folding Box -->
+  <rect x="430" y="266" width="814" height="116" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+  <text class="card-title" x="444" y="286">PHYS_K0 ∈ {8, 4, 2} 零软件修改折叠等价（整数加法结合律 0-ULP · CSU_SKU_GEOM 恒报 16×8×16）</text>
+
+  <rect x="444" y="298" width="252" height="72" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.1"/>
+  <text class="card-title" x="456" y="316">GEN1_4T：PHYS_K0 = 8 (F_K = 1)</text>
+  <text class="small" x="456" y="334">2,048 MAC · 单拍归约 k = 0..7</text>
+  <text class="small" x="456" y="352">1.0 GHz ASIC 4.10 TOPS 满宽态</text>
+
+  <rect x="710" y="298" width="252" height="72" rx="6" fill="#F0FDFA" stroke="#0D9488" stroke-width="1.1"/>
+  <text class="card-title" x="722" y="316">KV260_K4：PHYS_K0 = 4 (F_K = 2)</text>
+  <text class="small" x="722" y="334">1,024 MAC · 2 拍折算 k=0..3 / 4..7</text>
+  <text class="small" x="722" y="352">150–200 MHz 终验（85.9% DSP）</text>
+
+  <rect x="976" y="298" width="254" height="72" rx="6" fill="#FEFCE8" stroke="#CA8A04" stroke-width="1.1"/>
+  <text class="card-title" x="988" y="316">KV260_K2：PHYS_K0 = 2 (F_K = 4)</text>
+  <text class="small" x="988" y="334">512 MAC · 4 拍折算每次 2 路内积</text>
+  <text class="small" x="988" y="352">100 MHz 上板冒烟（43.6% DSP）</text>
+
+  <!-- Zone C: OPT-I2-04 IBUF_A Upgrade -->
+  <rect x="20" y="414" width="1240" height="328" rx="10" fill="#F0FDF4" stroke="#15803D" stroke-width="1.5"/>
+  <text class="sec-title" x="36" y="438" fill="#14532D">③ 破局 2：OPT-I2-04 IBUF_A 存储重构对比（Iter-1 当前实现态 vs. Phase 2A-1 / Iter-2B 目标态）</text>
+
+  <!-- Left: Iter-1 Current State -->
+  <rect x="36" y="452" width="560" height="274" rx="8" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4"/>
+  <rect x="36" y="452" width="560" height="26" rx="8" fill="#D97706"/>
+  <text class="badge" x="316" y="469" text-anchor="middle">Iter-1 当前实现态：ibuf_a_lines 2 KB FF 寄存器条带（64 × 256-bit）</text>
+
+  <rect x="52" y="490" width="256" height="128" rx="6" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.1"/>
+  <text class="card-title" x="64" y="510">快模式（K_t ≤ 128, stride ≤ 4）</text>
+  <text class="small" x="64" y="530">• Port M3 4-Line 组读一次装满</text>
+  <text class="small" x="64" y="548">• 同行 n=0..N-1 零重载复用</text>
+  <text class="small" x="64" y="566">• 新 m_idx 仍串行停等 FILL_A</text>
+  <text class="small" x="64" y="584" fill="#B45309">• 面积税：16,384 FF (~90 kGE)</text>
+  <text class="small" x="64" y="602" fill="#B45309">  Yosys 占无复位 FF 14.0%</text>
+
+  <rect x="324" y="490" width="256" height="128" rx="6" fill="#FEF2F2" stroke="#EF4444" stroke-width="1.1"/>
+  <text class="card-title" x="336" y="510">慢模式悬崖（K_t &gt; 128）</text>
+  <text class="small" x="336" y="530">• 退化为 1 Line/cyc 逐行读 16 行</text>
+  <text class="small" x="336" y="548">• 每算 4 k_tiles 强制停机 18 拍</text>
+  <text class="small" x="336" y="566">• 换 n_idx 清 a_loaded 反复重读</text>
+  <text class="small" x="336" y="584" fill="#B91C1C">• 64×256×64 停顿 2,304 拍</text>
+  <text class="small" x="336" y="602" fill="#B91C1C">• 实测 2,949 cyc（慢 5.5×！）</text>
+
+  <rect x="52" y="630" width="528" height="82" rx="6" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.1"/>
+  <text class="card-title" x="64" y="650">Iter-1 配套缓冲现状（IBUF_B 与换块冷启）</text>
+  <text class="small" x="64" y="670">• IBUF_B 暂裁剪为 2 × 128 B = 256 B 双槽 FF 乒乓（2,048 FF），尚未含 W4A8 随路解包器。</text>
+  <text class="small" x="64" y="690">• 切换 n_idx 时清空 ibuf_b_vld_q[0:1]，下一列微块首拍多付 2 拍 B(0, n+1) 冷启动气泡。</text>
+
+  <!-- Upgrade Arrow -->
+  <line x1="602" y1="588" x2="668" y2="588" stroke="#0F766E" stroke-width="3" marker-end="url(#arr-teal)"/>
+  <text class="mono" x="635" y="574" text-anchor="middle" fill="#0F766E">OPT-I2-04</text>
+
+  <!-- Right: Phase 2A-1 Target State -->
+  <rect x="676" y="452" width="568" height="274" rx="8" fill="#FFFFFF" stroke="#15803D" stroke-width="1.6"/>
+  <rect x="676" y="452" width="568" height="26" rx="8" fill="#15803D"/>
+  <text class="badge" x="960" y="469" text-anchor="middle">Phase 2A-1 目标态：8 分体斜向交错 1R1W 宏（2 KB）+ 64 B 行配对转置前端</text>
+
+  <rect x="692" y="490" width="260" height="106" rx="6" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
+  <text class="card-title" x="704" y="510">8×(16×128b) 斜向交错 1R1W 宏</text>
+  <text class="small" x="704" y="530">• 映射：sb=(g+c)%8, addr={bank,c}</text>
+  <text class="small" x="704" y="548">• 读列：8 体同拍 1,024b→移位转置</text>
+  <text class="small" x="704" y="566">• 写行：2 行(128B) 同拍零冲突落位</text>
+  <text class="mono" x="704" y="584">8×$mem_v2 (2KB) + 512 FF 缓冲</text>
+
+  <rect x="968" y="490" width="260" height="106" rx="6" fill="#ECFEFF" stroke="#0891B2" stroke-width="1.2"/>
+  <text class="card-title" x="980" y="510">诚实步长带宽（严守 2 KB 预算）</text>
+  <text class="small" x="980" y="530">• K_t≤64：cnt=4 仅 8 拍填满 1 KB</text>
+  <text class="small" x="980" y="548">• K_t&gt;64：64B 偶行配对, 16 拍 cnt=2</text>
+  <text class="small" x="980" y="566">• KV260(K4/2)：16≤8×F_K 零气泡！</text>
+  <text class="mono" x="980" y="584">4T(K8) 64×256×64≈1,050c(2.8×)</text>
+
+  <rect x="692" y="608" width="536" height="104" rx="6" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.1"/>
+  <text class="card-title" x="704" y="628">Phase 2A-1 真实净收益与 ECO-04 演进路径</text>
+  <text class="small" x="704" y="648">1. 大 K_t 提速 ~2.8×（2,949→~1,050 cyc，KV260 零气泡）；若 4T 冲 ~537c 见 ECO-04 扩 4 KB。</text>
+  <text class="small" x="704" y="668">2. 净省 ~55–65 kGE（扣 8 体宏/转置/512 FF 后，FF 降 96.9%），并消跨 n_idx 2 拍冷启。</text>
+  <text class="small" x="704" y="688">3. Iter-2B：IBUF_B 扩 2×1 KB + W4A8 解包 + gemv_fold (1×128×16)。</text>
+</svg>

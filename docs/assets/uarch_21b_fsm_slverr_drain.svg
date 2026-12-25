@@ -1,0 +1,273 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1340 830" width="1340" height="830">
+  <defs>
+    <marker id="arrBlk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arrGrn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <style>
+      .t-main { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 20px; font-weight: 700; fill: #0F172A; }
+      .t-sub  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 12.5px; fill: #475569; }
+      .t-sec  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 13.5px; font-weight: 700; fill: #0F172A; }
+      .t-hdr  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 12px; font-weight: 700; fill: #1E293B; }
+      .t-sm   { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 10.5px; fill: #334155; }
+      .t-mono { font-family: 'SF Mono','Menlo','Consolas',monospace; font-size: 10px; fill: #0F172A; }
+      .t-bdg  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 10.5px; font-weight: 700; fill: #FFFFFF; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1340" height="830" fill="#FFFFFF"/>
+
+  <text x="24" y="32" class="t-main">TMA 双管道完备状态机、多拍 SLVERR 丢弃防死锁与两阶段排空时序</text>
+  <text x="24" y="53" class="t-sub">完整展开 Pipe 0 (5 态) + Pipe 1 (10 态) 全部正常/回退/异常分支 · ld_discard_mode 抽干协议 · CSU 两阶段排空精准对齐 C0..C5</text>
+
+  <!-- ==================== TOP-LEFT: COMPLETE 5 + 10 STATE DUAL-PIPE FSM ==================== -->
+  <rect x="24" y="68" width="666" height="412" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="24" y="68" width="666" height="30" rx="10" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="38" y="88" class="t-sec" fill="#1E3A8A">① TMA_LD (5 态) 与 TMA_ST / COPY_L1 (10 态) 完备状态转移图</text>
+
+  <!-- Pipe 0: TMA_LD (5 States) -->
+  <rect x="36" y="106" width="642" height="146" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+  <text x="48" y="122" class="t-hdr" fill="#1D4ED8">Pipe 0 · TMA_LD（5 态：含回边 LD_WR_L1→LD_AR/ROW_CHK、OOB 与 SLVERR 退路）</text>
+
+  <!-- Return edge LD_WR_L1 -> LD_ROW_CHK / LD_AR (top arc) -->
+  <text x="412" y="138" text-anchor="middle" class="t-sm" fill="#1D4ED8">续突发(→LD_AR) / 下一行(→LD_ROW_CHK)</text>
+  <path d="M 612 158 L 612 144 L 210 144 L 210 156" fill="none" stroke="#2563EB" stroke-width="1.3" marker-end="url(#arrBlue)"/>
+  <line x1="336" y1="144" x2="336" y2="156" stroke="#2563EB" stroke-width="1.3" marker-end="url(#arrBlue)"/>
+
+  <!-- LD 5 states -->
+  <rect x="48" y="158" width="84" height="30" rx="6" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.5"/>
+  <text x="90" y="177" text-anchor="middle" class="t-mono">LD_IDLE</text>
+
+  <line x1="132" y1="173" x2="156" y2="173" stroke="#334155" stroke-width="1.5" marker-end="url(#arrBlk)"/>
+
+  <rect x="158" y="158" width="104" height="30" rx="6" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="210" y="177" text-anchor="middle" class="t-mono">LD_ROW_CHK</text>
+
+  <line x1="262" y1="173" x2="294" y2="173" stroke="#334155" stroke-width="1.5" marker-end="url(#arrBlk)"/>
+
+  <rect x="296" y="158" width="80" height="30" rx="6" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="336" y="177" text-anchor="middle" class="t-mono">LD_AR</text>
+
+  <line x1="376" y1="173" x2="404" y2="173" stroke="#334155" stroke-width="1.5" marker-end="url(#arrBlk)"/>
+
+  <rect x="406" y="158" width="104" height="30" rx="6" fill="#FEF3C7" stroke="#D97706" stroke-width="1.8"/>
+  <text x="458" y="177" text-anchor="middle" class="t-mono">LD_R_BEAT</text>
+
+  <line x1="510" y1="168" x2="546" y2="168" stroke="#334155" stroke-width="1.5" marker-end="url(#arrBlk)"/>
+  <line x1="546" y1="178" x2="512" y2="178" stroke="#334155" stroke-width="1.5" marker-end="url(#arrBlk)"/>
+
+  <rect x="548" y="158" width="116" height="30" rx="6" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.5"/>
+  <text x="606" y="177" text-anchor="middle" class="t-mono">LD_WR_L1</text>
+
+  <!-- Fault/Drain Return Edges -->
+  <path d="M 606 188 L 606 210 L 90 210 L 90 190" fill="none" stroke="#DC2626" stroke-width="1.4" stroke-dasharray="4,2" marker-end="url(#arrRed)"/>
+  <line x1="210" y1="188" x2="210" y2="210" stroke="#DC2626" stroke-width="1.4" stroke-dasharray="4,2"/>
+  <line x1="458" y1="188" x2="458" y2="210" stroke="#DC2626" stroke-width="1.4" stroke-dasharray="4,2"/>
+  <text x="356" y="226" text-anchor="middle" class="t-sm" fill="#B91C1C">完结/异常/排空回 LD_IDLE：ROW_CHK(OOB/drain)、R_BEAT(discard&amp;rlast)、WR_L1(全完/drain)</text>
+  <text x="356" y="243" text-anchor="middle" class="t-sm" fill="#92400E">R_BEAT 自环：rresp!=0 &amp; !rlast 置 ld_err_drain_q=1，清零 cnt=0 恒拉 RREADY=1</text>
+
+  <!-- Pipe 1: TMA_ST & COPY_L1 (ALL 10 STATES EXPLICIT) -->
+  <rect x="36" y="258" width="642" height="216" rx="8" fill="#FFFFFF" stroke="#86EFAC" stroke-width="1.2"/>
+  <text x="48" y="274" class="t-hdr" fill="#047857">Pipe 1 · TMA_ST 与 TMA_COPY_L1（全量 10 态完整展开，无合并折叠）</text>
+
+  <!-- Return edge ST_W_BEAT -> ST_AW_ISSUE / ST_ROW_CHK -->
+  <text x="330" y="290" text-anchor="middle" class="t-sm" fill="#047857">续突发(→ST_AW) / 下一行(→ST_ROW_CHK)</text>
+  <path d="M 434 306 L 434 296 L 194 296 L 194 304" fill="none" stroke="#059669" stroke-width="1.3" marker-end="url(#arrGrn)"/>
+  <line x1="316" y1="296" x2="316" y2="304" stroke="#059669" stroke-width="1.3" marker-end="url(#arrGrn)"/>
+
+  <!-- Row A: ST_IDLE -> ST_ROW_CHK -> ST_AW_ISSUE -> ST_W_BEAT -> ST_WAIT_BRESP -->
+  <rect x="48" y="306" width="76" height="28" rx="5" fill="#E0F2FE" stroke="#0284C7" stroke-width="1.5"/>
+  <text x="86" y="324" text-anchor="middle" class="t-mono">1.ST_IDLE</text>
+
+  <line x1="124" y1="320" x2="142" y2="320" stroke="#334155" stroke-width="1.4" marker-end="url(#arrBlk)"/>
+
+  <rect x="144" y="306" width="102" height="28" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.5"/>
+  <text x="195" y="324" text-anchor="middle" class="t-mono">2.ST_ROW_CHK</text>
+
+  <line x1="246" y1="320" x2="262" y2="320" stroke="#334155" stroke-width="1.4" marker-end="url(#arrBlk)"/>
+
+  <rect x="264" y="306" width="104" height="28" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.5"/>
+  <text x="316" y="324" text-anchor="middle" class="t-mono">3.ST_AW_ISSUE</text>
+
+  <line x1="368" y1="320" x2="384" y2="320" stroke="#334155" stroke-width="1.4" marker-end="url(#arrBlk)"/>
+
+  <rect x="386" y="306" width="96" height="28" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.5"/>
+  <text x="434" y="324" text-anchor="middle" class="t-mono">4.ST_W_BEAT</text>
+
+  <line x1="482" y1="320" x2="520" y2="320" stroke="#334155" stroke-width="1.4" marker-end="url(#arrBlk)"/>
+
+  <rect x="522" y="306" width="144" height="28" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.8"/>
+  <text x="594" y="324" text-anchor="middle" class="t-mono">7.ST_WAIT_BRESP</text>
+
+  <!-- Row B (sub-loop of ST_W_BEAT): 5.ST_RD_L1_REQ -> 6.ST_RD_L1_RSP -->
+  <path d="M 412 334 L 412 356 L 378 356" fill="none" stroke="#334155" stroke-width="1.3" marker-end="url(#arrBlk)"/>
+  <rect x="260" y="342" width="116" height="26" rx="5" fill="#ECFDF5" stroke="#10B981" stroke-width="1.4"/>
+  <text x="318" y="359" text-anchor="middle" class="t-mono">5.ST_RD_L1_REQ</text>
+
+  <path d="M 318 368 L 318 376 L 462 376 L 462 370" fill="none" stroke="#334155" stroke-width="1.3" marker-end="url(#arrBlk)"/>
+
+  <rect x="404" y="342" width="116" height="26" rx="5" fill="#ECFDF5" stroke="#10B981" stroke-width="1.4"/>
+  <text x="462" y="359" text-anchor="middle" class="t-mono">6.ST_RD_L1_RSP</text>
+  <line x1="462" y1="342" x2="462" y2="336" stroke="#334155" stroke-width="1.3" marker-end="url(#arrBlk)"/>
+
+  <!-- OOB/Drain shortcut ST_ROW_CHK -> ST_WAIT_BRESP & Return ST_WAIT_BRESP -> ST_IDLE -->
+  <path d="M 195 334 L 195 386 L 594 386 L 594 336" fill="none" stroke="#DC2626" stroke-width="1.3" stroke-dasharray="4,2" marker-end="url(#arrRed)"/>
+  <text x="396" y="400" text-anchor="middle" class="t-sm" fill="#B91C1C">ST_ROW_CHK (OOB/drain) → 7.ST_WAIT_BRESP；待 wr_outst==0 返回 1.ST_IDLE</text>
+
+  <!-- Row C: COPY_L1 branch (States 8, 9, 10) -->
+  <path d="M 86 334 L 86 429 L 142 429" fill="none" stroke="#059669" stroke-width="1.4" marker-end="url(#arrGrn)"/>
+  <rect x="144" y="414" width="132" height="28" rx="5" fill="#F0FDF4" stroke="#10B981" stroke-width="1.5"/>
+  <text x="210" y="432" text-anchor="middle" class="t-mono">8.ST_CP_RD_REQ</text>
+
+  <line x1="276" y1="428" x2="306" y2="428" stroke="#059669" stroke-width="1.4" marker-end="url(#arrGrn)"/>
+
+  <rect x="308" y="414" width="132" height="28" rx="5" fill="#F0FDF4" stroke="#10B981" stroke-width="1.5"/>
+  <text x="374" y="432" text-anchor="middle" class="t-mono">9.ST_CP_RD_RSP</text>
+
+  <line x1="440" y1="428" x2="470" y2="428" stroke="#059669" stroke-width="1.4" marker-end="url(#arrGrn)"/>
+
+  <rect x="472" y="414" width="144" height="28" rx="5" fill="#F0FDF4" stroke="#10B981" stroke-width="1.5"/>
+  <text x="544" y="432" text-anchor="middle" class="t-mono">10.ST_CP_WR_REQ</text>
+
+  <text x="356" y="463" text-anchor="middle" class="t-sm" fill="#065F46">COPY_L1 回边：10.WR_REQ→8.RD_REQ(下拍/下行) 或 →1.ST_IDLE(完/drain)；8.RD_REQ(OOB/drain)→1.ST_IDLE</text>
+
+  <!-- ==================== TOP-RIGHT: SLVERR DEADLOCK VS FIX ==================== -->
+  <rect x="708" y="68" width="608" height="412" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="708" y="68" width="608" height="30" rx="10" fill="#FEF2F2" stroke="#FECACA" stroke-width="1"/>
+  <text x="722" y="88" class="t-sec" fill="#991B1B">② 多拍连续 SLVERR (ARLEN=3) 死锁根因 vs. ld_discard_mode 破局</text>
+
+  <!-- Naive Failure Box -->
+  <rect x="724" y="110" width="576" height="162" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5"/>
+  <rect x="736" y="120" width="148" height="22" rx="4" fill="#DC2626"/>
+  <text x="810" y="135" text-anchor="middle" class="t-bdg">错误做法：仅禁写 L1</text>
+  <text x="896" y="135" class="t-hdr" fill="#991B1B">未清 ld_stage_cnt_q → 第 3 拍满缓冲永久死锁！</text>
+
+  <rect x="736" y="152" width="114" height="46" rx="5" fill="#FFFFFF" stroke="#F87171"/>
+  <text x="793" y="171" text-anchor="middle" class="t-mono">Beat 0 SLVERR</text>
+  <text x="793" y="188" text-anchor="middle" class="t-sm">cnt: 0→32</text>
+
+  <line x1="850" y1="175" x2="868" y2="175" stroke="#DC2626" stroke-width="1.5" marker-end="url(#arrRed)"/>
+
+  <rect x="870" y="152" width="114" height="46" rx="5" fill="#FFFFFF" stroke="#F87171"/>
+  <text x="927" y="171" text-anchor="middle" class="t-mono">Beat 1 SLVERR</text>
+  <text x="927" y="188" text-anchor="middle" class="t-sm">cnt: 32→64(满)</text>
+
+  <line x1="984" y1="175" x2="1002" y2="175" stroke="#DC2626" stroke-width="1.5" marker-end="url(#arrRed)"/>
+
+  <rect x="1004" y="152" width="284" height="46" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.5"/>
+  <text x="1146" y="171" text-anchor="middle" class="t-hdr" fill="#991B1B">Beat 2: (cnt ≤ 32) 为假 ⇒ RREADY = 0！</text>
+  <text x="1146" y="188" text-anchor="middle" class="t-sm" fill="#991B1B">RLAST 永不到达 · rd_outst 永≠0 · CSU 困死</text>
+
+  <text x="736" y="220" class="t-sm" fill="#7F1D1D">• 直接拉低 RREADY=0 违背 AXI4 锁死总线；仅跳过写 L1 却涨水位，2 拍后照样拉死 RREADY！</text>
+  <text x="736" y="240" class="t-sm" fill="#7F1D1D">• 多在途 (OPT-I2-01) 下更会阻塞后续在途突发，直接挂死 ZynqMP S_AXI_HP0_FPD。</text>
+  <text x="736" y="260" class="t-sm" fill="#7F1D1D">• 同理，IFETCH 若在 IF_EMIT 遇 drain_req=1 死等 ifetch_rsp_ready 也会卡死排空。</text>
+
+  <!-- Fixed ld_discard_mode Box -->
+  <rect x="724" y="284" width="576" height="184" rx="8" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.5"/>
+  <rect x="736" y="294" width="194" height="22" rx="4" fill="#059669"/>
+  <text x="833" y="309" text-anchor="middle" class="t-bdg">固化协议：ld_discard_mode</text>
+  <text x="942" y="309" class="t-hdr" fill="#065F46">ld_err_drain_q || drain_req_i → 开闸泄洪抽干</text>
+
+  <rect x="736" y="326" width="124" height="46" rx="5" fill="#FFFFFF" stroke="#10B981"/>
+  <text x="798" y="345" text-anchor="middle" class="t-mono">Beat 0 SLVERR</text>
+  <text x="798" y="362" text-anchor="middle" class="t-sm">置 err_drain=1</text>
+
+  <line x1="860" y1="349" x2="876" y2="349" stroke="#059669" stroke-width="1.5" marker-end="url(#arrGrn)"/>
+
+  <rect x="878" y="326" width="144" height="46" rx="5" fill="#FFFFFF" stroke="#10B981"/>
+  <text x="950" y="345" text-anchor="middle" class="t-mono">Beat 1..2 线速吞</text>
+  <text x="950" y="362" text-anchor="middle" class="t-sm">cnt 恒清 0 · RREADY=1</text>
+
+  <line x1="1022" y1="349" x2="1038" y2="349" stroke="#059669" stroke-width="1.5" marker-end="url(#arrGrn)"/>
+
+  <rect x="1040" y="326" width="248" height="46" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.5"/>
+  <text x="1164" y="345" text-anchor="middle" class="t-hdr" fill="#166534">Beat 3 (RLAST=1): ld_outst 归零</text>
+  <text x="1164" y="362" text-anchor="middle" class="t-sm" fill="#166534">L1 0 脏写 · 报 IRQ_AXI_BUS_ERR</text>
+
+  <text x="736" y="394" class="t-mono" fill="#064E3B">ld_r_accept = (ld_state_q==LD_R_BEAT) &amp;&amp; (ld_discard_mode || (ld_stage_cnt_q &lt;= 64-B))</text>
+  <text x="736" y="416" class="t-sm" fill="#065F46">• 拆账追踪：rd_outst_q = if_outst_q + ld_outst_q（LD 排空判 ld_outst_q==0，CSU 判总和==0）</text>
+  <text x="736" y="436" class="t-sm" fill="#065F46">• IFETCH 旁路：IF_EMIT 遇 drain_req=1 &amp; if_beat_last_q=1 绕过 rsp_ready=0 直退 IF_IDLE</text>
+  <text x="736" y="456" class="t-sm" fill="#065F46">• OPT-I2-03 耦合：AW 随 W 突发同步发（至多 1 笔活跃 W），排空仅需收尾单笔 WLAST</text>
+
+  <!-- ==================== BOTTOM: TWO-PHASE DRAIN TIMELINE (CSU_SOFT_RESET: ST_RESET_DRAIN -> ST_IDLE) ==================== -->
+  <rect x="24" y="494" width="1292" height="320" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="24" y="494" width="1292" height="30" rx="10" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1"/>
+  <text x="38" y="514" class="t-sec" fill="#312E81">③ CSU_SOFT_RESET (ST_RESET_DRAIN → ST_IDLE) 两阶段排空时序（与表 3-3 及 2.1a 表 3-2 逐拍对齐）</text>
+
+  <!-- Cycle Ruler: 6 wide columns C0..C5 (x=196..1296, 183px each) -->
+  <text x="288" y="544" text-anchor="middle" class="t-mono">C0 (soft_rst 触发)</text>
+  <text x="471" y="544" text-anchor="middle" class="t-mono">C1 (抽干 R0/WLAST)</text>
+  <text x="654" y="544" text-anchor="middle" class="t-mono">C2 (抽干 R1)</text>
+  <text x="837" y="544" text-anchor="middle" class="t-mono">C3 (BVALID 归零)</text>
+  <text x="1020" y="544" text-anchor="middle" class="t-mono" fill="#1D4ED8">C4 (IDLE+清零脉冲)</text>
+  <text x="1203" y="544" text-anchor="middle" class="t-mono" fill="#047857">C5 (撤 drain 就绪)</text>
+
+  <!-- Vertical dividers -->
+  <line x1="196" y1="552" x2="196" y2="762" stroke="#94A3B8" stroke-width="1"/>
+  <line x1="379" y1="552" x2="379" y2="762" stroke="#E2E8F0" stroke-dasharray="3,3"/>
+  <line x1="562" y1="552" x2="562" y2="762" stroke="#E2E8F0" stroke-dasharray="3,3"/>
+  <line x1="745" y1="552" x2="745" y2="762" stroke="#E2E8F0" stroke-dasharray="3,3"/>
+  <line x1="928" y1="552" x2="928" y2="762" stroke="#059669" stroke-width="1.6" stroke-dasharray="4,2"/>
+  <line x1="1111" y1="552" x2="1111" y2="762" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="4,2"/>
+
+  <!-- Row 1: CSU drain_req_i & STATE -->
+  <text x="36" y="574" class="t-hdr">CSU drain / STATE</text>
+  <rect x="200" y="556" width="724" height="26" rx="4" fill="#FEF3C7" stroke="#D97706"/>
+  <text x="562" y="573" text-anchor="middle" class="t-sm" fill="#92400E">阶段 1: drain_req_i=1 · 对外 STATE 恒报 RUN (2'b01) 防驱动提前释放 CMA 引发 UAF</text>
+  <rect x="932" y="556" width="175" height="26" rx="4" fill="#DBEAFE" stroke="#2563EB"/>
+  <text x="1020" y="573" text-anchor="middle" class="t-sm" fill="#1E40AF">IDLE(00)+soft_rst=1</text>
+  <rect x="1115" y="556" width="180" height="26" rx="4" fill="#DCFCE7" stroke="#16A34A"/>
+  <text x="1205" y="573" text-anchor="middle" class="t-sm" fill="#166534">IDLE(00) · drain=0</text>
+
+  <!-- Row 2: New AR/AW & L1_WE -->
+  <text x="36" y="608" class="t-hdr">新 AR/AW 与 L1 写</text>
+  <rect x="200" y="590" width="907" height="26" rx="4" fill="#FEE2E2" stroke="#EF4444"/>
+  <text x="654" y="607" text-anchor="middle" class="t-sm" fill="#991B1B">C0..C4 保 drain_req_i=1 硬封锁：ar_valid=0 · aw_valid=0 · l1_ld_we=0（防毛刺与脏写）</text>
+  <rect x="1115" y="590" width="180" height="26" rx="4" fill="#F1F5F9" stroke="#94A3B8"/>
+  <text x="1205" y="607" text-anchor="middle" class="t-sm">解除封锁，可接新门铃</text>
+
+  <!-- Row 3: AXI R Drain -->
+  <text x="36" y="642" class="t-hdr">AXI R (TMA_LD)</text>
+  <rect x="200" y="624" width="175" height="26" rx="4" fill="#DBEAFE" stroke="#2563EB"/>
+  <text x="288" y="641" text-anchor="middle" class="t-mono">RREADY=1 丢弃拍</text>
+  <rect x="383" y="624" width="175" height="26" rx="4" fill="#BFDBFE" stroke="#1D4ED8"/>
+  <text x="471" y="641" text-anchor="middle" class="t-mono">RLAST0 (rd:2→1)</text>
+  <rect x="566" y="624" width="175" height="26" rx="4" fill="#93C5FD" stroke="#1D4ED8"/>
+  <text x="654" y="641" text-anchor="middle" class="t-mono">RLAST1 (rd:1→0)</text>
+  <rect x="749" y="624" width="546" height="26" rx="4" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="1022" y="641" text-anchor="middle" class="t-sm">rd_outst_q == 0（全部在途读抽干，零孤儿 R 拍）</text>
+
+  <!-- Row 4: AXI W Drain -->
+  <text x="36" y="676" class="t-hdr">AXI W (TMA_ST)</text>
+  <rect x="200" y="658" width="358" height="26" rx="4" fill="#DCFCE7" stroke="#16A34A"/>
+  <text x="379" y="675" text-anchor="middle" class="t-mono">仅收尾单笔活跃 W 至 WLAST=1（排空尾拍 WSTRB=0）</text>
+  <rect x="566" y="658" width="729" height="26" rx="4" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="930" y="675" text-anchor="middle" class="t-sm">W 通道静默，进入 ST_WAIT_BRESP 等待外部 DDR 确认</text>
+
+  <!-- Row 5: AXI BRESP -->
+  <text x="36" y="710" class="t-hdr">AXI B (BRESP)</text>
+  <rect x="200" y="692" width="541" height="26" rx="4" fill="#FEF9C3" stroke="#CA8A04"/>
+  <text x="470" y="709" text-anchor="middle" class="t-sm" fill="#854D0E">保持 BREADY=1 等待在途写响应 (wr_outst=1)</text>
+  <rect x="749" y="692" width="175" height="26" rx="4" fill="#FDE68A" stroke="#D97706"/>
+  <text x="837" y="709" text-anchor="middle" class="t-mono">BVALID (wr:1→0)</text>
+  <rect x="932" y="692" width="363" height="26" rx="4" fill="#F1F5F9" stroke="#CBD5E1"/>
+  <text x="1114" y="709" text-anchor="middle" class="t-sm">wr_outst_q == 0（片外写事务 100% 闭环）</text>
+
+  <!-- Row 6: axi_inflight_any -->
+  <text x="36" y="744" class="t-hdr">axi_inflight_any</text>
+  <rect x="200" y="726" width="724" height="26" rx="4" fill="#FEE2E2" stroke="#EF4444"/>
+  <text x="562" y="743" text-anchor="middle" class="t-mono" fill="#991B1B">HIGH (1) — C0..C3 禁止释放局部复位与禁止翻出 RUN 态</text>
+  <rect x="932" y="726" width="363" height="26" rx="4" fill="#DCFCE7" stroke="#16A34A"/>
+  <text x="1114" y="743" text-anchor="middle" class="t-mono" fill="#166534">LOW (0) — C4 切 IDLE+清零脉冲 → C5 撤 drain 就绪</text>
+
+  <text x="36" y="782" class="t-sm" fill="#1E3A8A">• 软复位轨 (ST_RESET_DRAIN→ST_IDLE)：C4 采样 !axi_inflight_any 当拍切 STATE=IDLE(2'b00) 并发 1 拍 core_soft_rst_req (保 drain=1)，C5 撤 drain=0。</text>
+  <text x="36" y="802" class="t-sm" fill="#991B1B">• 异常对照 (ST_FAULT_DRAIN→ST_FAULT)：绝不发 core_soft_rst_req；C4 转 ST_FAULT(2'b11) 后 drain_req_i 持续锁 1 冻结现场供 Host 采 Crash Dump。</text>
+</svg>

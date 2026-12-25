@@ -1,0 +1,234 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 770" width="1320" height="770">
+  <defs>
+    <marker id="arrDark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+    </marker>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309"/>
+    </marker>
+    <style>
+      .t-main { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 20px; font-weight: 700; fill: #0F172A; }
+      .t-sub  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 12.5px; fill: #475569; }
+      .t-sec  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 14px; font-weight: 700; fill: #0F172A; }
+      .t-hdr  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 12.5px; font-weight: 700; fill: #1E293B; }
+      .t-txt  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 11.5px; fill: #1E293B; }
+      .t-sm   { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 10.5px; fill: #334155; }
+      .t-mono { font-family: 'SF Mono','Menlo','Consolas',monospace; font-size: 11px; fill: #0F172A; }
+      .t-bdg  { font-family: 'PingFang SC','Microsoft YaHei','Inter','Helvetica Neue',sans-serif; font-size: 11px; font-weight: 700; fill: #FFFFFF; }
+    </style>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1320" height="770" fill="#FFFFFF"/>
+
+  <!-- Header -->
+  <text x="24" y="32" class="t-main">TMA 4KB 拆包、64 B 移位填充机理与 Phase 2A-1 (OPT-I2-01/03) 关键路径拆拍对照</text>
+  <text x="24" y="53" class="t-sub">48-bit 零截断跨页拆包 · 行尾 pad_val=act_zp (SW-ECO-03) 与精确 WSTRB 裁边 · Iter-1 (ltp=248) 演进至 Phase 2A-1 (ltp≤120, 16-Outstd)</text>
+
+  <!-- ==================== PANEL 1 (TOP LEFT): 4KB SPLITTER & 64B ALIGN/PAD ==================== -->
+  <rect x="24" y="68" width="626" height="352" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="24" y="68" width="626" height="32" rx="10" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+  <text x="38" y="89" class="t-sec" fill="#1E3A8A">① 48-bit 跨 4 KB 页界拆包与 64 B 双行移位桶（算例：row_bytes = 50 B @ 0x0008_0001_0FE8）</text>
+
+  <!-- DDR 4KB Crossing Bar -->
+  <text x="40" y="122" class="t-hdr">外部 48-bit DDR 物理视图（ZynqMP HP0_DDR_HIGH，256b 总线 B=32B）</text>
+  <!-- Slot: 0x0FE0..0FE7 (8B pad/ignored) -->
+  <rect x="40" y="132" width="84" height="44" rx="4" fill="#E2E8F0" stroke="#94A3B8"/>
+  <text x="82" y="150" text-anchor="middle" class="t-sm">f_off = 8 B</text>
+  <text x="82" y="167" text-anchor="middle" class="t-mono">0FE0..0FE7</text>
+
+  <!-- Burst 0: 0x0FE8..0FFF (24B) -->
+  <rect x="128" y="132" width="186" height="44" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="221" y="150" text-anchor="middle" class="t-hdr" fill="#1E40AF">Burst 0: 有效 24 B (B[0..23])</text>
+  <text x="221" y="167" text-anchor="middle" class="t-mono">0FE8..0FFF · AxLEN=0</text>
+
+  <!-- 4KB Boundary Line -->
+  <line x1="322" y1="124" x2="322" y2="188" stroke="#DC2626" stroke-width="2.5" stroke-dasharray="5,3"/>
+  <rect x="266" y="182" width="114" height="20" rx="4" fill="#FEE2E2" stroke="#EF4444"/>
+  <text x="323" y="196" text-anchor="middle" class="t-sm" fill="#991B1B">4 KB 页界 0x...1000</text>
+
+  <!-- Burst 1: 0x1000..1019 (26B) -->
+  <rect x="330" y="132" width="210" height="44" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.5"/>
+  <text x="435" y="150" text-anchor="middle" class="t-hdr" fill="#166534">Burst 1: 有效 26 B (B[24..49])</text>
+  <text x="435" y="167" text-anchor="middle" class="t-mono">1000..1019 · AxLEN=0</text>
+
+  <!-- Tail 6B shielded -->
+  <rect x="544" y="132" width="90" height="44" rx="4" fill="#E2E8F0" stroke="#94A3B8"/>
+  <text x="589" y="150" text-anchor="middle" class="t-sm">尾屏蔽 6 B</text>
+  <text x="589" y="167" text-anchor="middle" class="t-mono">101A..101F</text>
+
+  <!-- Load Path Box -->
+  <rect x="40" y="212" width="594" height="106" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+  <text x="52" y="232" class="t-hdr" fill="#1D4ED8">读入通路 TMA_LOAD_2D（ld_stage_q 64 B 移位拼装 + 行尾 pad_val=act_zp）</text>
+  <!-- Line 0 -->
+  <rect x="52" y="242" width="258" height="32" rx="4" fill="#DBEAFE" stroke="#3B82F6"/>
+  <text x="181" y="262" text-anchor="middle" class="t-mono">L1 Line 0: B[0..23] | B[24..31] (32 B)</text>
+  <!-- Line 1 valid + pad -->
+  <rect x="322" y="242" width="166" height="32" rx="4" fill="#DCFCE7" stroke="#16A34A"/>
+  <text x="405" y="262" text-anchor="middle" class="t-mono">Line 1: B[32..49] (18 B)</text>
+  <rect x="490" y="242" width="132" height="32" rx="4" fill="#FEF3C7" stroke="#D97706"/>
+  <text x="556" y="262" text-anchor="middle" class="t-mono">14 B × 0xEA(act_zp)</text>
+  <!-- Dual mode explanation -->
+  <text x="52" y="294" class="t-sm">• zpad=1 (激活尾块)：高 14 B 自动填 CSR_TMA_LD_SHAPE.pad_val[7:0]=act_zp，wstrb=32'hFFFF_FFFF</text>
+  <text x="52" y="310" class="t-sm">• zpad=0 (保留模式)：高 14 B 关闭写使能，wstrb=32'h0003_FFFF，完好保留 L1 同行右侧既有字节</text>
+
+  <!-- Store Path Box -->
+  <rect x="40" y="328" width="594" height="80" rx="8" fill="#FFFFFF" stroke="#86EFAC" stroke-width="1.5"/>
+  <text x="52" y="348" class="t-hdr" fill="#047857">写出通路 TMA_STORE_2D（st_stage_q 64 B 反向移位 + 首末拍精确 WSTRB 零踩脏）</text>
+  <rect x="52" y="358" width="276" height="38" rx="4" fill="#ECFDF5" stroke="#10B981"/>
+  <text x="190" y="374" text-anchor="middle" class="t-mono">Burst 0: WSTRB = 32'hFFFF_FF00</text>
+  <text x="190" y="390" text-anchor="middle" class="t-sm">低 8 B 屏蔽 · 高 24 B 精准停在 0x0FFF</text>
+  <rect x="342" y="358" width="280" height="38" rx="4" fill="#ECFDF5" stroke="#10B981"/>
+  <text x="482" y="374" text-anchor="middle" class="t-mono">Burst 1: WSTRB = 32'h03FF_FFFF</text>
+  <text x="482" y="390" text-anchor="middle" class="t-sm">低 26 B 写入 · 高 6 B 屏蔽零越界污染</text>
+
+  <!-- ==================== PANEL 2 (TOP RIGHT): CRITICAL PATH CUT (ltp 248 -> <=120) ==================== -->
+  <rect x="670" y="68" width="626" height="352" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="670" y="68" width="626" height="32" rx="10" fill="#FFF7ED" stroke="#FED7AA" stroke-width="1"/>
+  <text x="684" y="89" class="t-sec" fill="#9A3412">② 关键路径拆拍：Iter-1 当前实现态 (ltp=248) → Phase 2A-1 目标态 (ltp ≤ 120)</text>
+
+  <!-- Iter-1 Monolithic Cone -->
+  <rect x="686" y="114" width="594" height="104" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5"/>
+  <rect x="698" y="124" width="136" height="22" rx="4" fill="#DC2626"/>
+  <text x="766" y="139" text-anchor="middle" class="t-bdg">Iter-1 当前实现态</text>
+  <text x="846" y="139" class="t-hdr" fill="#991B1B">单拍长组合链：Yosys ltp = 248（1.0 GHz 时序瓶颈）</text>
+
+  <rect x="698" y="156" width="128" height="46" rx="5" fill="#FFFFFF" stroke="#EF4444"/>
+  <text x="762" y="175" text-anchor="middle" class="t-sm">4KB Splitter</text>
+  <text x="762" y="192" text-anchor="middle" class="t-sm">48b/12b 减法</text>
+
+  <line x1="826" y1="179" x2="844" y2="179" stroke="#DC2626" stroke-width="2" marker-end="url(#arrDark)"/>
+
+  <rect x="846" y="156" width="142" height="46" rx="5" fill="#FFFFFF" stroke="#EF4444"/>
+  <text x="917" y="175" text-anchor="middle" class="t-sm">512-bit 桶形移位</text>
+  <text x="917" y="192" text-anchor="middle" class="t-sm">任意 0..63 B 变长移位</text>
+
+  <line x1="988" y1="179" x2="1006" y2="179" stroke="#DC2626" stroke-width="2" marker-end="url(#arrDark)"/>
+
+  <rect x="1008" y="156" width="134" height="46" rx="5" fill="#FFFFFF" stroke="#EF4444"/>
+  <text x="1075" y="175" text-anchor="middle" class="t-sm">WSTRB / pad_val</text>
+  <text x="1075" y="192" text-anchor="middle" class="t-sm">32B 逐字节掩码</text>
+
+  <line x1="1142" y1="179" x2="1160" y2="179" stroke="#DC2626" stroke-width="2" marker-end="url(#arrDark)"/>
+
+  <rect x="1162" y="156" width="106" height="46" rx="5" fill="#FEE2E2" stroke="#DC2626"/>
+  <text x="1215" y="175" text-anchor="middle" class="t-sm" fill="#991B1B">单 FSM 交替</text>
+  <text x="1215" y="192" text-anchor="middle" class="t-sm" fill="#991B1B">LD 2c / ST 5c</text>
+
+  <!-- Phase 2A-1 Pipelined Stages -->
+  <rect x="686" y="232" width="594" height="176" rx="8" fill="#F0FDF4" stroke="#86EFAC" stroke-width="1.5"/>
+  <rect x="698" y="242" width="166" height="22" rx="4" fill="#059669"/>
+  <text x="781" y="257" text-anchor="middle" class="t-bdg">Phase 2A-1 OPT 目标态</text>
+  <text x="876" y="257" class="t-hdr" fill="#065F46">两级寄存器切拍：每级 ltp ≤ 120 · 线速 ~1.05 cyc/32B</text>
+
+  <!-- Stage 0 -->
+  <rect x="698" y="276" width="164" height="84" rx="6" fill="#FFFFFF" stroke="#10B981" stroke-width="1.5"/>
+  <text x="780" y="295" text-anchor="middle" class="t-hdr" fill="#047857">Stage 0 (ltp ≤ 65)</text>
+  <text x="780" y="314" text-anchor="middle" class="t-sm">axi4_4kb_splitter</text>
+  <text x="780" y="331" text-anchor="middle" class="t-sm">拆包 + f_off 预计算</text>
+  <text x="780" y="348" text-anchor="middle" class="t-mono">→ AR/AW 16-Outstd</text>
+
+  <!-- DFF Cut 1 -->
+  <rect x="870" y="276" width="18" height="84" rx="3" fill="#0F766E"/>
+  <text x="879" y="312" text-anchor="middle" class="t-bdg">D</text>
+  <text x="879" y="328" text-anchor="middle" class="t-bdg">F</text>
+  <text x="879" y="344" text-anchor="middle" class="t-bdg">F</text>
+
+  <!-- Stage 1 -->
+  <rect x="896" y="276" width="174" height="84" rx="6" fill="#FFFFFF" stroke="#10B981" stroke-width="1.5"/>
+  <text x="983" y="295" text-anchor="middle" class="t-hdr" fill="#047857">Stage 1 (ltp ≤ 95)</text>
+  <text x="983" y="314" text-anchor="middle" class="t-sm">粗粒度 8B/16B 移位</text>
+  <text x="983" y="331" text-anchor="middle" class="t-sm">与 64 B 环形缓冲拼装</text>
+  <text x="983" y="348" text-anchor="middle" class="t-mono">切碎 512b 大多路器</text>
+
+  <!-- DFF Cut 2 -->
+  <rect x="1078" y="276" width="18" height="84" rx="3" fill="#0F766E"/>
+  <text x="1087" y="312" text-anchor="middle" class="t-bdg">D</text>
+  <text x="1087" y="328" text-anchor="middle" class="t-bdg">F</text>
+  <text x="1087" y="344" text-anchor="middle" class="t-bdg">F</text>
+
+  <!-- Stage 2 -->
+  <rect x="1104" y="276" width="164" height="84" rx="6" fill="#FFFFFF" stroke="#10B981" stroke-width="1.5"/>
+  <text x="1186" y="295" text-anchor="middle" class="t-hdr" fill="#047857">Stage 2 (ltp ≤ 110)</text>
+  <text x="1186" y="314" text-anchor="middle" class="t-sm">细粒度 0..7 B 微调</text>
+  <text x="1186" y="331" text-anchor="middle" class="t-sm">pad_val / WSTRB 合成</text>
+  <text x="1186" y="348" text-anchor="middle" class="t-mono">→ M0 / AXI W 寄存出</text>
+
+  <text x="698" y="384" class="t-sm" fill="#065F46">• 拆拍不改外部 ISA / Pinlist 端口签名（L1 代价更新），全核 4T 综合逻辑深度稳定落入 ≤ 120 红线内</text>
+  <text x="698" y="400" class="t-sm" fill="#065F46">• 16 KB (512 Lines) 理想耗时：TMA_LD 1,089→528 cyc (-51.5%)；TMA_ST 2,564→528 cyc (-79.4%)</text>
+
+  <!-- ==================== PANEL 3 (BOTTOM): OPT-I2-01 & OPT-I2-03 DECOUPLED QUEUES ==================== -->
+  <rect x="24" y="436" width="1272" height="312" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <rect x="24" y="436" width="1272" height="32" rx="10" fill="#EEF2FF" stroke="#C7D2FE" stroke-width="1"/>
+  <text x="38" y="457" class="t-sec" fill="#312E81">③ Phase 2A-1 双工解耦微架构：OPT-I2-01（16-Outstanding 读流水）‖ OPT-I2-03（16-Beat 流式写回 + 多在途 BRESP 栅栏）</text>
+
+  <!-- Left Half: OPT-I2-01 TMA_LD -->
+  <rect x="40" y="482" width="606" height="250" rx="8" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.5"/>
+  <text x="54" y="504" class="t-hdr" fill="#1D4ED8">OPT-I2-01 · TMA_LD 16-Outstanding 读流水（掩盖 80–120 cyc DDR 往返延迟）</text>
+
+  <!-- Boxes in OPT-I2-01 -->
+  <rect x="54" y="520" width="136" height="72" rx="6" fill="#EFF6FF" stroke="#3B82F6"/>
+  <text x="122" y="540" text-anchor="middle" class="t-hdr">AR 预发引擎</text>
+  <text x="122" y="558" text-anchor="middle" class="t-sm">rd_outst &lt; 16 放行</text>
+  <text x="122" y="575" text-anchor="middle" class="t-mono">ARID=8 连续压发</text>
+
+  <line x1="190" y1="556" x2="216" y2="556" stroke="#1D4ED8" stroke-width="1.8" marker-end="url(#arrBlue)"/>
+
+  <rect x="218" y="520" width="144" height="72" rx="6" fill="#DBEAFE" stroke="#2563EB"/>
+  <text x="290" y="540" text-anchor="middle" class="t-hdr">在途元信息队列</text>
+  <text x="290" y="558" text-anchor="middle" class="t-sm">16-Entry Desc FIFO</text>
+  <text x="290" y="575" text-anchor="middle" class="t-mono">f_off / rem / l1_dst</text>
+
+  <line x1="362" y1="556" x2="388" y2="556" stroke="#1D4ED8" stroke-width="1.8" marker-end="url(#arrBlue)"/>
+
+  <rect x="390" y="520" width="242" height="72" rx="6" fill="#ECFDF5" stroke="#10B981"/>
+  <text x="511" y="540" text-anchor="middle" class="t-hdr">R 拍解耦数据 FIFO → M0 写器</text>
+  <text x="511" y="558" text-anchor="middle" class="t-sm">16×256b 吸收 M0 仲裁抖动</text>
+  <text x="511" y="575" text-anchor="middle" class="t-mono">R 收拍 ‖ M0 写 100% 重叠 (1 cyc/32B)</text>
+
+  <!-- Little's Law Annotation -->
+  <rect x="54" y="608" width="578" height="108" rx="6" fill="#F8FAFC" stroke="#CBD5E1"/>
+  <text x="68" y="630" class="t-hdr">Little's Law 队列深度定量核算（对齐 npu_sku_params.jsonc）：</text>
+  <text x="68" y="650" class="t-sm">• GEN1_4T (32 B/beat, L≈120 c)：带宽延迟积 3,840 B ≈ 7.5 笔 16-beat 突发</text>
+  <text x="68" y="668" class="t-sm">• AXI_OUTSTANDING=16 留 2× 余量，读吞吐由 50% 升至 ≥ 95% (~1.05 c/beat)</text>
+  <text x="68" y="686" class="t-sm">• 同 ARID=4'b1000 由 AXI4 协议严格保序，Desc FIFO 队头与 R 拍 1:1 匹配</text>
+  <text x="68" y="704" class="t-sm">• 遇 SLVERR / drain_req=1：封锁新 AR，Desc FIFO 随 RLAST 抽干至 rd_outst=0</text>
+
+  <!-- Right Half: OPT-I2-03 TMA_ST -->
+  <rect x="674" y="482" width="606" height="250" rx="8" fill="#FFFFFF" stroke="#86EFAC" stroke-width="1.5"/>
+  <text x="688" y="504" class="t-hdr" fill="#047857">OPT-I2-03 · TMA_ST 16-Beat 流式写回 + 多在途 BRESP 栅栏（消除 5 cyc/32B 瓶颈）</text>
+
+  <!-- Boxes in OPT-I2-03 -->
+  <rect x="688" y="520" width="150" height="72" rx="6" fill="#ECFDF5" stroke="#10B981"/>
+  <text x="763" y="540" text-anchor="middle" class="t-hdr">M1 L1 预读 FIFO</text>
+  <text x="763" y="558" text-anchor="middle" class="t-sm">8×256b 主动预取</text>
+  <text x="763" y="575" text-anchor="middle" class="t-mono">提前喂满 st_stage_q</text>
+
+  <line x1="838" y1="556" x2="862" y2="556" stroke="#047857" stroke-width="1.8" marker-end="url(#arrGreen)"/>
+
+  <rect x="864" y="520" width="184" height="72" rx="6" fill="#DCFCE7" stroke="#16A34A"/>
+  <text x="956" y="540" text-anchor="middle" class="t-hdr">AW/W 16-Beat 流式出站</text>
+  <text x="956" y="558" text-anchor="middle" class="t-sm">消除判缺与 w_hold 气泡</text>
+  <text x="956" y="575" text-anchor="middle" class="t-mono">首尾精确 WSTRB 1 cyc/beat</text>
+
+  <line x1="1048" y1="556" x2="1072" y2="556" stroke="#047857" stroke-width="1.8" marker-end="url(#arrGreen)"/>
+
+  <rect x="1074" y="520" width="192" height="72" rx="6" fill="#FEF3C7" stroke="#D97706"/>
+  <text x="1170" y="540" text-anchor="middle" class="t-hdr" fill="#92400E">多在途 BRESP 栅栏</text>
+  <text x="1170" y="558" text-anchor="middle" class="t-sm">wr_outst_q &lt; 16 限流</text>
+  <text x="1170" y="575" text-anchor="middle" class="t-mono">==0 方放行 SET_EVENT</text>
+
+  <!-- Store Optimization Annotation -->
+  <rect x="688" y="608" width="578" height="108" rx="6" fill="#F8FAFC" stroke="#CBD5E1"/>
+  <text x="702" y="630" class="t-hdr">Iter-1 5 拍/行瓶塞拆解与 OPT-I2-03 破局要点：</text>
+  <text x="702" y="650" class="t-sm">• Iter-1 根因：ST_W_BEAT 发现缺数才切 M1 读(2拍) 再回填 w_hold 等握手(2拍)，有效带宽仅 20%</text>
+  <text x="702" y="668" class="t-sm">• OPT-I2-03：独立 M1 预取机持续填满 8-Entry FIFO，W 通道零气泡连发 16-beat（带宽提速 5×）</text>
+  <text x="702" y="686" class="t-sm">• 写背压守门：补齐 wr_outst_q &lt; AXI_OUTSTANDING 限流，防止高速连发 AW 撑爆下游从端写队列</text>
+  <text x="702" y="704" class="t-sm">• 严格一致性：命令末拍 WLAST 发出后仍守 ST_WAIT_BRESP 至全部 BVALID 落盘，杜绝跨层读脏</text>
+</svg>

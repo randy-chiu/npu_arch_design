@@ -1,0 +1,184 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 780" width="1280" height="780">
+  <defs>
+    <style>
+      .bg { fill: #FFFFFF; }
+      .title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 19px; font-weight: 700; fill: #0F172A; }
+      .subtitle { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 13.5px; font-weight: 700; }
+      .card-title { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #0F172A; }
+      .body { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 11px; fill: #1E293B; }
+      .small { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10.5px; fill: #334155; }
+      .mono { font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 10px; font-weight: 600; fill: #0F172A; }
+      .badge { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #FFFFFF; }
+      .lane { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #1E293B; }
+      .bar-txt { font-family: 'PingFang SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #FFFFFF; }
+    </style>
+    <marker id="arr-v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7C3AED"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1280" height="780"/>
+
+  <!-- Header -->
+  <text class="title" x="640" y="30" text-anchor="middle">Vector ALU &amp; SFU 16-Lane 架构、尾块 WSTRB 走查、OPT-I2-05 流水与 Iter-2B LUT / V_MASK</text>
+  <text class="subtitle" x="640" y="50" text-anchor="middle">左上：VEC_MAX (vec_len=25, S0) 尾块字节保护 · 右上：Iter-2B 4 KB LUT_SRAM 二次插值与 V_MASK · 下：Iter-1 串行 vs. OPT-I2-05</text>
+
+  <!-- Upper-Left: VEC_MAX Tail WSTRB Walkthrough -->
+  <rect x="20" y="66" width="636" height="352" rx="10" fill="#F0FDFA" stroke="#0F766E" stroke-width="1.5"/>
+  <text class="sec-title" x="36" y="90" fill="#115E59">① VEC_MAX(0x1200, S0, vec_len = 25) 跳过 RD1 与尾块 WSTRB 保护</text>
+
+  <!-- Source routing row -->
+  <rect x="36" y="106" width="286" height="68" rx="7" fill="#FFFFFF" stroke="#0D9488" stroke-width="1.2"/>
+  <text class="card-title" x="48" y="126">SRC0 = 0x1200（L1 Port M7 读 32B）</text>
+  <text class="small" x="48" y="144">stride=0 自动推导 (25+31)&gt;&gt;5 = 1 Line</text>
+  <text class="small" x="48" y="162">两步共享同一行 0x1200（half_sel 0 / 1）</text>
+
+  <rect x="336" y="106" width="304" height="68" rx="7" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+  <text class="card-title" x="348" y="126">SRC1 = 0xF000（硬连线 S0 = 0）</text>
+  <text class="small" x="348" y="144">零延迟组合读取 Scalar RF，广播至 16 通道</text>
+  <text class="small" x="348" y="162" fill="#1D4ED8">命中模式 2：全程跳过 VEC_RD1_REQ/RSP！</text>
+
+  <!-- 32-Byte L1 Line Physical Strip -->
+  <rect x="36" y="188" width="604" height="140" rx="8" fill="#FFFFFF" stroke="#14B8A6" stroke-width="1.3"/>
+  <text class="card-title" x="48" y="208">L1 Line 0x1200（32 B 物理字节布局与两步精确 exec_strb_c 写使能）</text>
+
+  <!-- Strip graphic: 32 bytes => 580px (x=48..628), 16B=290px, 9B=163px, 7B=127px -->
+  <rect x="48" y="220" width="290" height="44" rx="4" fill="#10B981" stroke="#047857" stroke-width="1.2"/>
+  <text class="bar-txt" x="193" y="238" text-anchor="middle">Byte 0..15（低半行 16 B）</text>
+  <text class="bar-txt" x="193" y="255" text-anchor="middle">Step 1 写：valid=16</text>
+
+  <rect x="338" y="220" width="163" height="44" rx="4" fill="#0D9488" stroke="#0F766E" stroke-width="1.2"/>
+  <text class="bar-txt" x="419" y="238" text-anchor="middle">Byte 16..24 (9 B)</text>
+  <text class="bar-txt" x="419" y="255" text-anchor="middle">Step 2 写：valid=9</text>
+
+  <rect x="501" y="220" width="127" height="44" rx="4" fill="#E2E8F0" stroke="#64748B" stroke-width="1.2"/>
+  <text class="card-title" x="564" y="238" text-anchor="middle" fill="#475569">Byte 25..31</text>
+  <text class="small" x="564" y="255" text-anchor="middle" fill="#475569">WSTRB=0 零踩脏</text>
+
+  <text class="mono" x="48" y="286" fill="#047857">Step 1 (elem=0, half=0): res_strb_q = 32'h0000_FFFF（仅写 Byte 0..15）</text>
+  <text class="mono" x="48" y="304" fill="#0F766E">Step 2 (elem=16, half=1): res_strb_q = 32'h01FF_0000（仅写 Byte 16..24，护 0..15 &amp; 25..31）</text>
+
+  <!-- 4-Mode Strip -->
+  <rect x="36" y="340" width="604" height="64" rx="7" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.1"/>
+  <text class="card-title" x="48" y="360">统一 16-bit 地址空间驱动的 4 种寻址模式（无独立标量 CPU，0 专用标量 Opcode）</text>
+  <text class="small" x="48" y="380">① 2D SIMD (L1⊕L1) · ② 张量×标量 · ③ row_bcast 1D · ④ 1-Lane (dst∈S)</text>
+  <text class="small" x="48" y="396">只读槽：S0=0（ReLU/清零/取反）· S1=CORE · S2=NCORE · S3=CYC_LO</text>
+
+  <!-- Upper-Right: Iter-2B LUT_SRAM & V_MASK -->
+  <rect x="674" y="66" width="586" height="352" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
+  <text class="sec-title" x="690" y="90" fill="#5B21B6">② Iter-2B 演进：CLASS 0x9 4 KB LUT_SRAM 二次插值与 V_MASK 谓词</text>
+
+  <!-- LUT_SRAM card -->
+  <rect x="690" y="106" width="554" height="176" rx="8" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1.3"/>
+  <rect x="690" y="106" width="554" height="24" rx="8" fill="#7C3AED"/>
+  <text class="badge" x="967" y="122" text-anchor="middle">8-Lane SFU（内置并行硬化 ROM ‖ 4 KB 自定义 8-Bank LUT_SRAM）</text>
+
+  <rect x="704" y="142" width="224" height="126" rx="6" fill="#EDE9FE" stroke="#A78BFA" stroke-width="1.1"/>
+  <text class="card-title" x="716" y="160">双路查表防单口冲突</text>
+  <text class="small" x="716" y="178">• 内置 0..7 (EXP/RSQRT/SILU 等)：</text>
+  <text class="small" x="716" y="196">  8-Lane 并行硬化 ROM (8/c, 0 冲突)</text>
+  <text class="small" x="716" y="214">• 自定义 8..15 (4 KB LUT_SRAM)：</text>
+  <text class="small" x="716" y="232">  8×512B 单口宏，同段广播/异段多拍</text>
+  <text class="mono" x="716" y="252" fill="#5B21B6">64b: c0(FP32)|c1(FP16)|c2(FP16)</text>
+
+  <line x1="928" y1="204" x2="948" y2="204" stroke="#7C3AED" stroke-width="2" marker-end="url(#arr-p)"/>
+
+  <rect x="954" y="142" width="276" height="126" rx="6" fill="#FAF5FF" stroke="#C084FC" stroke-width="1.1"/>
+  <text class="card-title" x="966" y="160">8-Lane Horner 二次插值与归约</text>
+  <text class="small" x="966" y="178">1. 主区间规约，高 6b 索引 64 段号</text>
+  <text class="mono" x="966" y="198">2. y = c0 + δ·(c1 + c2·δ) (FP32)</text>
+  <text class="small" x="966" y="216">   2 级 FMA 流水，FP16 误差 ≤1–2 ULP</text>
+  <text class="small" x="966" y="234">3. VEC_REDUCE：FP32 树归约写 S4..255</text>
+  <text class="small" x="966" y="252" fill="#5B21B6">   无效尾道自动垫单位元 (0 / -inf)</text>
+
+  <!-- V_MASK card -->
+  <rect x="690" y="294" width="554" height="110" rx="8" fill="#FFFFFF" stroke="#6366F1" stroke-width="1.3"/>
+  <text class="card-title" x="704" y="314" fill="#3730A3">专用谓词寄存器 V_MASK（无分支条件执行 · 严格单写单读零隐式污染）</text>
+
+  <rect x="704" y="326" width="150" height="64" rx="6" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.1"/>
+  <text class="card-title" x="779" y="346" text-anchor="middle">VEC_CMP</text>
+  <text class="small" x="779" y="364" text-anchor="middle">EQ/NE/LT/LE/GT/GE</text>
+  <text class="small" x="779" y="380" text-anchor="middle" fill="#4338CA">唯一写者</text>
+
+  <line x1="854" y1="358" x2="884" y2="358" stroke="#7C3AED" stroke-width="2" marker-end="url(#arr-p)"/>
+
+  <rect x="890" y="326" width="144" height="64" rx="6" fill="#4F46E5"/>
+  <text class="badge" x="962" y="346" text-anchor="middle">V_MASK (512 B)</text>
+  <text class="bar-txt" x="962" y="364" text-anchor="middle">256×16b (4,096 elem)</text>
+  <text class="bar-txt" x="962" y="381" text-anchor="middle">超限报 IRQ_L1_OOB</text>
+
+  <line x1="1034" y1="358" x2="1064" y2="358" stroke="#7C3AED" stroke-width="2" marker-end="url(#arr-p)"/>
+
+  <rect x="1070" y="326" width="160" height="64" rx="6" fill="#EEF2FF" stroke="#6366F1" stroke-width="1.1"/>
+  <text class="card-title" x="1150" y="346" text-anchor="middle">VEC_SEL</text>
+  <text class="small" x="1150" y="364" text-anchor="middle">(m^inv)?SRC0:SRC1</text>
+  <text class="small" x="1150" y="380" text-anchor="middle" fill="#4338CA">Causal Mask/Where</text>
+
+  <!-- Lower Zone: Iter-1 Serial vs OPT-I2-05 2-Stage Pipeline -->
+  <rect x="20" y="434" width="1240" height="330" rx="10" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5"/>
+  <text class="sec-title" x="36" y="458" fill="#115E59">下：Iter-1 7 态串行 FSM（4 / 6 拍）vs. Phase 2A-1 OPT-I2-05 2 级全流水（16 elems/cyc）与 M7 带宽天花板</text>
+
+  <!-- Iter-1 Serial Band -->
+  <rect x="36" y="472" width="1208" height="82" rx="7" fill="#FFFBEB" stroke="#D97706" stroke-width="1.2"/>
+  <text class="card-title" x="48" y="492" fill="#92400E">Iter-1 当前实现态（7 态串行 FSM · ltp = 168 · L1⊕L1 6 cyc / L1⊕S 4 cyc / 纯标量 2 cyc）</text>
+  <text class="lane" x="48" y="532">2D L1⊕L1</text>
+  <rect x="160" y="510" width="94" height="28" rx="4" fill="#D97706"/><text class="bar-txt" x="207" y="528" text-anchor="middle">C0: RD0_RQ</text>
+  <rect x="258" y="510" width="94" height="28" rx="4" fill="#B45309"/><text class="bar-txt" x="305" y="528" text-anchor="middle">C1: RD0_RS</text>
+  <rect x="356" y="510" width="94" height="28" rx="4" fill="#92400E"/><text class="bar-txt" x="403" y="528" text-anchor="middle">C2: RD1_RQ</text>
+  <rect x="454" y="510" width="94" height="28" rx="4" fill="#78350F"/><text class="bar-txt" x="501" y="528" text-anchor="middle">C3: RD1_RS</text>
+  <rect x="552" y="510" width="94" height="28" rx="4" fill="#EA580C"/><text class="bar-txt" x="599" y="528" text-anchor="middle">C4: EXEC</text>
+  <rect x="650" y="510" width="94" height="28" rx="4" fill="#C2410C"/><text class="bar-txt" x="697" y="528" text-anchor="middle">C5: M8 写</text>
+  <rect x="756" y="510" width="472" height="28" rx="4" fill="#FEF2F2" stroke="#EF4444" stroke-width="1"/>
+  <text class="small" x="992" y="528" text-anchor="middle" fill="#B91C1C">每 16 INT8 需 6 拍（仅 2.67 elems/cyc），未利用 32B 整行读缓存复用</text>
+
+  <!-- OPT-I2-05 2-Stage Pipeline Band -->
+  <rect x="36" y="566" width="1208" height="184" rx="7" fill="#F0FDF4" stroke="#15803D" stroke-width="1.3"/>
+  <text class="card-title" x="48" y="586" fill="#14532D">Phase 2A-1 目标态（OPT-I2-05 2 级真流水 · ltp ≤ 120 · 单 M7 交替 32B 整行预取喂满 16 INT8 elems/cyc！）</text>
+
+  <!-- Ticks x=210..850 step=92 -->
+  <text class="mono" x="256" y="606" text-anchor="middle">C0</text>
+  <text class="mono" x="348" y="606" text-anchor="middle">C1</text>
+  <text class="mono" x="440" y="606" text-anchor="middle">C2</text>
+  <text class="mono" x="532" y="606" text-anchor="middle">C3</text>
+  <text class="mono" x="624" y="606" text-anchor="middle">C4</text>
+  <text class="mono" x="716" y="606" text-anchor="middle">C5</text>
+  <text class="mono" x="808" y="606" text-anchor="middle">C6</text>
+
+  <!-- Rail 1: M7 32B Alternated Prefetch -->
+  <text class="lane" x="48" y="632">M7 读 (32 B/c)</text>
+  <rect x="210" y="614" width="88" height="26" rx="4" fill="#2563EB"/><text class="bar-txt" x="254" y="631" text-anchor="middle">A[0..31]</text>
+  <rect x="302" y="614" width="88" height="26" rx="4" fill="#0D9488"/><text class="bar-txt" x="346" y="631" text-anchor="middle">B[0..31]</text>
+  <rect x="394" y="614" width="88" height="26" rx="4" fill="#2563EB"/><text class="bar-txt" x="438" y="631" text-anchor="middle">A[32..63]</text>
+  <rect x="486" y="614" width="88" height="26" rx="4" fill="#0D9488"/><text class="bar-txt" x="530" y="631" text-anchor="middle">B[32..63]</text>
+  <rect x="578" y="614" width="88" height="26" rx="4" fill="#2563EB"/><text class="bar-txt" x="622" y="631" text-anchor="middle">A[64..95]</text>
+  <rect x="670" y="614" width="88" height="26" rx="4" fill="#0D9488"/><text class="bar-txt" x="714" y="631" text-anchor="middle">B[64..95]</text>
+  <rect x="762" y="614" width="88" height="26" rx="4" fill="#2563EB"/><text class="bar-txt" x="806" y="631" text-anchor="middle">A[96..]</text>
+
+  <!-- Rail 2: Stage 1 EX1 (16-Lane ALU) -->
+  <text class="lane" x="48" y="668">S1: 16-Lane EX</text>
+  <rect x="394" y="650" width="88" height="26" rx="4" fill="#0284C7"/><text class="bar-txt" x="438" y="667" text-anchor="middle">E[0..15]</text>
+  <rect x="486" y="650" width="88" height="26" rx="4" fill="#0284C7"/><text class="bar-txt" x="530" y="667" text-anchor="middle">E[16..31]</text>
+  <rect x="578" y="650" width="88" height="26" rx="4" fill="#0284C7"/><text class="bar-txt" x="622" y="667" text-anchor="middle">E[32..47]</text>
+  <rect x="670" y="650" width="88" height="26" rx="4" fill="#0284C7"/><text class="bar-txt" x="714" y="667" text-anchor="middle">E[48..63]</text>
+  <rect x="762" y="650" width="88" height="26" rx="4" fill="#0284C7"/><text class="bar-txt" x="806" y="667" text-anchor="middle">E[64..79]</text>
+
+  <!-- Rail 3: Stage 2 Sat/Pack + M8 WR -->
+  <text class="lane" x="48" y="704">S2 + M8 写回</text>
+  <rect x="486" y="686" width="88" height="26" rx="4" fill="#15803D"/><text class="bar-txt" x="530" y="703" text-anchor="middle">低半行写</text>
+  <rect x="578" y="686" width="88" height="26" rx="4" fill="#15803D"/><text class="bar-txt" x="622" y="703" text-anchor="middle">高半行写</text>
+  <rect x="670" y="686" width="88" height="26" rx="4" fill="#15803D"/><text class="bar-txt" x="714" y="703" text-anchor="middle">低半行写</text>
+  <rect x="762" y="686" width="88" height="26" rx="4" fill="#15803D"/><text class="bar-txt" x="806" y="703" text-anchor="middle">高半行写</text>
+
+  <!-- Right Roofline / ECO Callout -->
+  <rect x="868" y="608" width="360" height="128" rx="6" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.2"/>
+  <text class="card-title" x="880" y="628">Port M7 (32 B/c) 带宽天花板与 ECO-02 分析</text>
+  <text class="small" x="880" y="648">• INT8 双目 L1⊕L1：单 M7 奇偶交替读 32 B</text>
+  <text class="small" x="880" y="666">  精确喂满 16 elems/cyc（II=1，提速 6×）。</text>
+  <text class="small" x="880" y="684">• FP16 单目/标量/row_bcast：单 M7 达 16/c。</text>
+  <text class="small" x="880" y="702" fill="#B45309">• FP16 双目 L1⊕L1 需 64 B/c 读：单 M7</text>
+  <text class="small" x="880" y="720" fill="#B45309">  物理地板 II=2 (8/c)；满速需 ECO 增 M7b。</text>
+</svg>
