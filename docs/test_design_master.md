@@ -246,11 +246,11 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 | **独立盲测 QA** | `4.2` 独立算子 QA | `verif/kernel_qa/` | [4.2 详设 · 表 4-2 (`TC-KRN-01..14`, 含 56 次 RTL)](../verif/docs/4.2_kernel_qa_lld.md) |
 | **独立盲测 QA** | `4.3` 独立编译器 QA | `verif/compiler_qa/` | [4.3 详设 · 表 6-4 (`TC-CMP-01..46`, 23 负例+3 切片)](../verif/docs/4.3_compiler_qa_lld.md) |
 | **独立盲测 QA** | `4.4` 驱动与系统 E2E QA | `verif/e2e/` | [4.4 详设 · 表 6-1 (磁盘 `.onnx` → C Runtime → RTL)](../verif/docs/4.4_sys_e2e_qa_lld.md) |
-| **研发白盒自测** | `1.3` 冻结 IR 与 Contract v2 | `sw/compiler/ir/` | [3.2 编译器总览 · 表 6-2 (`TC-IR-01..10`)](../sw/compiler/docs/3.2_compiler_overview_lld.md) |
+| **研发白盒自测** | `1.3` 冻结 IR 与 Contract v2 | `sw/compiler/ir/` | [3.2 编译器总览 · 附录 B 表 B-1 (`TC-IR-01..10`)](../sw/compiler/docs/3.2_compiler_overview_lld.md) |
 | **研发白盒自测** | `3.1` NPU 算子微核库 | `sw/kernels/` | [3.1 详设 · 表 6-2 (`UT-KRN-01..06` 验证不变量与负例边界)](../sw/kernels/docs/p1_kernels_lld.md) |
-| **研发白盒自测** | `3.2a` 编译器前端与量化 | `sw/compiler/tests/` | [3.2a 详设 · 表 7-3 (`UT-32A-01..21`)](../sw/compiler/docs/3.2a_frontend_quant_lld.md) |
-| **研发白盒自测** | `3.2b` 编译器调度与 L1 规划 | `sw/compiler/tests/` | [3.2b 详设 · 表 7-5 (`TC-32B-01..26`)](../sw/compiler/docs/3.2b_scheduler_l1_lld.md) |
-| **研发白盒自测** | `3.2c` 编译器代码生成与门禁 | `sw/compiler/tests/` | [3.2c 详设 · 表 6-4a/b (向量时钟/LICM/39 ISA)](../sw/compiler/docs/3.2c_codegen_npub_lld.md) |
+| **研发白盒自测** | `3.2a` 编译器前端与量化 | `sw/compiler/tests/` | [3.2a 详设 · 附录 B 表 B-1 (`UT-32A-01..21`)](../sw/compiler/docs/3.2a_frontend_quant_lld.md) |
+| **研发白盒自测** | `3.2b` 编译器调度与 L1 规划 | `sw/compiler/tests/` | [3.2b 详设 · 附录 B 表 B-1 (`TC-32B-01..26`)](../sw/compiler/docs/3.2b_scheduler_l1_lld.md) |
+| **研发白盒自测** | `3.2c` 编译器代码生成与门禁 | `sw/compiler/tests/` | [3.2c 详设 · 附录 B 表 B-1 / B-2 (`TC-32C-*` / `TC-CMP-*`)](../sw/compiler/docs/3.2c_codegen_npub_lld.md) |
 | **研发白盒自测** | `3.3` Host Runtime & HAL | `sw/runtime/tests/` | [3.3 详设 · §8 表 8-1 / 8-2 (验证不变量与双层分工, ASan+UBSan)](../sw/runtime/docs/p1_runtime_hal_lld.md) |
 
 *注：芯片研发席位（`2.1a-c / 2.2 / 2.3`）的硬件白盒自检（RTL 内嵌 SVA 断言、Verilator `-Wall` 零警告、Yosys 存储宏/锁存器/`ltp` 审计与 KV260 Vivado 物理断言）统一归口于 [芯片总设计 §5.2](chip_design_master.md) 及对应硬件详设分册，不重复单列 `TC-ID` 表。*
