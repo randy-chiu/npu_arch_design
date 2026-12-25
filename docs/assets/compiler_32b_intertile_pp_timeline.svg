@@ -1,0 +1,184 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 580" width="1280" height="580">
+<defs>
+  <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#475569"/>
+  </marker>
+</defs>
+
+<!-- Outer canvas -->
+<rect x="0" y="0" width="1280" height="580" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+
+<!-- Top Banner -->
+<rect x="20" y="14" width="1240" height="56" rx="10" fill="#0F172A" stroke="#0F172A" stroke-width="1.6"/>
+<text x="640" y="38" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle">Linear(64, 192, 192) 四块跨块奇偶双槽四管道并发时间轴（(64, 192, 48) MN, pp=On）</text>
+<text x="640" y="58" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.2" font-weight="normal" fill="#CBD5E1" text-anchor="middle">基准档 GEN1_4T（32 B/cyc AXI, F_K=1）· 严格满足 LD_i → MXU_i → PPU_i → ST_i 因果偏序与 BG1/3、ACC0/1、BG2 零冲突交替复用</text>
+
+<!-- Phase bracket headers (y=82..124) -->
+<rect x="150" y="82" width="442" height="42" rx="6" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.2"/>
+<text x="371" y="100" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#0F172A" text-anchor="middle">冷启动 [0, 1033) · 1,033 cyc</text>
+<text x="371" y="116" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">TMA_LD(688) + MXU0(313) + 派发税(32) · 同步预取 T1</text>
+
+<rect x="596" y="82" width="167" height="42" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.2"/>
+<text x="679" y="100" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#1E3A8A" text-anchor="middle">稳态轮 1 [1033, 1429)</text>
+<text x="679" y="116" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#1D4ED8" text-anchor="middle">II = 396 (LD 364 + ctrl 32)</text>
+
+<rect x="767" y="82" width="166" height="42" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.2"/>
+<text x="850" y="100" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#1E3A8A" text-anchor="middle">稳态轮 2 [1429, 1825)</text>
+<text x="850" y="116" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#1D4ED8" text-anchor="middle">II = 396 (LD 364 + ctrl 32)</text>
+
+<rect x="937" y="82" width="166" height="42" rx="6" fill="#F8FAFC" stroke="#64748B" stroke-width="1.2"/>
+<text x="1020" y="100" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#334155" text-anchor="middle">稳态轮 3 [1825, 2221)</text>
+<text x="1020" y="116" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="middle">II = 396 (解析保守计账)</text>
+
+<rect x="1107" y="82" width="133" height="42" rx="6" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+<text x="1173" y="100" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#92400E" text-anchor="middle">尾排空 [2221, 2534)</text>
+<text x="1173" y="116" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#B45309" text-anchor="middle">201 + 112 = 313 cyc</text>
+
+<!-- Lane backgrounds -->
+<rect x="148" y="136" width="1096" height="62" rx="6" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="148" y="206" width="1096" height="62" rx="6" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="148" y="276" width="1096" height="62" rx="6" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+<rect x="148" y="346" width="1096" height="62" rx="6" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+
+<!-- Vertical phase gridlines -->
+<line x1="150" y1="132" x2="150" y2="424" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="4,3"/>
+<line x1="446" y1="132" x2="446" y2="424" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="4,3"/>
+<line x1="594" y1="132" x2="594" y2="424" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="4,3"/>
+<line x1="765" y1="132" x2="765" y2="424" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="4,3"/>
+<line x1="935" y1="132" x2="935" y2="424" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="4,3"/>
+<line x1="1105" y1="132" x2="1105" y2="424" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="4,3"/>
+<line x1="1240" y1="132" x2="1240" y2="424" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="4,3"/>
+
+<!-- Left Lane Labels -->
+<rect x="20" y="136" width="120" height="62" rx="6" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.3"/>
+<text x="80" y="163" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="bold" fill="#1E3A8A" text-anchor="middle">TMA_LD</text>
+<text x="80" y="182" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1D4ED8" text-anchor="middle">BG0 / BG1·3 s0·s1</text>
+
+<rect x="20" y="206" width="120" height="62" rx="6" fill="#D1FAE5" stroke="#059669" stroke-width="1.3"/>
+<text x="80" y="233" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="bold" fill="#065F46" text-anchor="middle">MXU</text>
+<text x="80" y="252" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#047857" text-anchor="middle">ACC0 ↔ ACC1 交替</text>
+
+<rect x="20" y="276" width="120" height="62" rx="6" fill="#FEF3C7" stroke="#D97706" stroke-width="1.3"/>
+<text x="80" y="303" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="bold" fill="#92400E" text-anchor="middle">PPU</text>
+<text x="80" y="322" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#B45309" text-anchor="middle">ACC → BG2 s0·s1</text>
+
+<rect x="20" y="346" width="120" height="62" rx="6" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.3"/>
+<text x="80" y="373" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="bold" fill="#5B21B6" text-anchor="middle">TMA_ST</text>
+<text x="80" y="392" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#6D28D9" text-anchor="middle">BG2 s0·s1 → DDR</text>
+
+<!-- Lane 0: TMA_LD blocks -->
+<rect x="152" y="144" width="292" height="46" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.4"/>
+<text x="298" y="163" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#1E3A8A" text-anchor="middle">T0: A→BG0(常驻), B0→BG1/3 s0</text>
+<text x="298" y="180" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="normal" fill="#1D4ED8" text-anchor="middle">688 cyc [0, 688) (未计 Aux0)</text>
+
+<rect x="448" y="144" width="144" height="46" rx="5" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1.4"/>
+<text x="520" y="163" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#312E81" text-anchor="middle">预取 T1: B1+Aux1→s1</text>
+<text x="520" y="180" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="normal" fill="#4338CA" text-anchor="middle">364 cyc (同步预取)</text>
+
+<rect x="596" y="144" width="154" height="46" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.4"/>
+<text x="673" y="163" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#1E3A8A" text-anchor="middle">预取 T2: B2+Aux2→s0</text>
+<text x="673" y="180" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="normal" fill="#1D4ED8" text-anchor="middle">364 cyc (+32 ctrl)</text>
+
+<rect x="767" y="144" width="154" height="46" rx="5" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1.4"/>
+<text x="844" y="163" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#312E81" text-anchor="middle">预取 T3: B3+Aux3→s1</text>
+<text x="844" y="180" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="normal" fill="#4338CA" text-anchor="middle">364 cyc (+32 ctrl)</text>
+
+<rect x="937" y="144" width="164" height="46" rx="5" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.2" stroke-dasharray="5,3"/>
+<text x="1019" y="163" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#475569" text-anchor="middle">TMA_LD 空闲 (4 块全载)</text>
+<text x="1019" y="180" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.8" font-weight="normal" fill="#64748B" text-anchor="middle">解析模型保守按 II=396 计</text>
+
+<!-- Lane 1: MXU blocks -->
+<rect x="448" y="214" width="132" height="46" rx="5" fill="#D1FAE5" stroke="#059669" stroke-width="1.4"/>
+<text x="514" y="233" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#065F46" text-anchor="middle">T0 → ACC0 (读 s0)</text>
+<text x="514" y="250" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="normal" fill="#047857" text-anchor="middle">313 cyc [688,1001)</text>
+
+<rect x="582" y="214" width="10" height="46" rx="2" fill="#CBD5E1" stroke="#64748B" stroke-width="0.9"/>
+
+<rect x="596" y="214" width="132" height="46" rx="5" fill="#A7F3D0" stroke="#047857" stroke-width="1.4"/>
+<text x="662" y="233" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#065F46" text-anchor="middle">T1 → ACC1 (读 s1)</text>
+<text x="662" y="250" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="normal" fill="#047857" text-anchor="middle">313 cyc</text>
+
+<rect x="767" y="214" width="132" height="46" rx="5" fill="#D1FAE5" stroke="#059669" stroke-width="1.4"/>
+<text x="833" y="233" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#065F46" text-anchor="middle">T2 → ACC0 (读 s0)</text>
+<text x="833" y="250" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="normal" fill="#047857" text-anchor="middle">313 cyc</text>
+
+<rect x="937" y="214" width="132" height="46" rx="5" fill="#A7F3D0" stroke="#047857" stroke-width="1.4"/>
+<text x="1003" y="233" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#065F46" text-anchor="middle">T3 → ACC1 (读 s1)</text>
+<text x="1003" y="250" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="normal" fill="#047857" text-anchor="middle">313 cyc</text>
+
+<!-- Lane 2: PPU blocks -->
+<rect x="596" y="284" width="84" height="46" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.4"/>
+<text x="638" y="303" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#92400E" text-anchor="middle">T0:ACC0→s0</text>
+<text x="638" y="319" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#B45309" text-anchor="middle">201 cyc</text>
+
+<rect x="767" y="284" width="84" height="46" rx="5" fill="#FDE68A" stroke="#B45309" stroke-width="1.4"/>
+<text x="809" y="303" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#92400E" text-anchor="middle">T1:ACC1→s1</text>
+<text x="809" y="319" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#B45309" text-anchor="middle">201 cyc</text>
+
+<rect x="937" y="284" width="84" height="46" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.4"/>
+<text x="979" y="303" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#92400E" text-anchor="middle">T2:ACC0→s0</text>
+<text x="979" y="319" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#B45309" text-anchor="middle">201 cyc</text>
+
+<rect x="1107" y="284" width="84" height="46" rx="5" fill="#FDE68A" stroke="#B45309" stroke-width="1.4"/>
+<text x="1149" y="303" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#92400E" text-anchor="middle">T3:ACC1→s1</text>
+<text x="1149" y="319" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#B45309" text-anchor="middle">201 cyc</text>
+
+<!-- Lane 3: TMA_ST blocks -->
+<rect x="682" y="354" width="48" height="46" rx="5" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.4"/>
+<text x="706" y="373" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="bold" fill="#5B21B6" text-anchor="middle">T0(s0)</text>
+<text x="706" y="389" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.6" font-weight="normal" fill="#6D28D9" text-anchor="middle">112</text>
+
+<rect x="853" y="354" width="48" height="46" rx="5" fill="#DDD6FE" stroke="#6D28D9" stroke-width="1.4"/>
+<text x="877" y="373" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="bold" fill="#5B21B6" text-anchor="middle">T1(s1)</text>
+<text x="877" y="389" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.6" font-weight="normal" fill="#6D28D9" text-anchor="middle">112</text>
+
+<rect x="1023" y="354" width="48" height="46" rx="5" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.4"/>
+<text x="1047" y="373" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="bold" fill="#5B21B6" text-anchor="middle">T2(s0)</text>
+<text x="1047" y="389" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.6" font-weight="normal" fill="#6D28D9" text-anchor="middle">112</text>
+
+<rect x="1193" y="354" width="47" height="46" rx="5" fill="#DDD6FE" stroke="#6D28D9" stroke-width="1.4"/>
+<text x="1216" y="373" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.8" font-weight="bold" fill="#5B21B6" text-anchor="middle">T3(s1)</text>
+<text x="1216" y="389" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.6" font-weight="normal" fill="#6D28D9" text-anchor="middle">112</text>
+
+<!-- Causal partial-order arrows (LD_i -> MXU_i -> PPU_i -> ST_i) -->
+<line x1="444" y1="190" x2="452" y2="212" stroke="#475569" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+<line x1="580" y1="260" x2="598" y2="282" stroke="#475569" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+<line x1="680" y1="330" x2="684" y2="352" stroke="#475569" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+
+<line x1="592" y1="190" x2="598" y2="212" stroke="#475569" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+<line x1="728" y1="260" x2="769" y2="282" stroke="#475569" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+<line x1="851" y1="330" x2="855" y2="352" stroke="#475569" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+
+<line x1="750" y1="190" x2="769" y2="212" stroke="#475569" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+<line x1="899" y1="260" x2="939" y2="282" stroke="#475569" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+<line x1="1021" y1="330" x2="1025" y2="352" stroke="#475569" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+
+<line x1="921" y1="190" x2="939" y2="212" stroke="#475569" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+<line x1="1069" y1="260" x2="1109" y2="282" stroke="#475569" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+<line x1="1191" y1="330" x2="1195" y2="352" stroke="#475569" stroke-width="1.2" marker-end="url(#arr-slate)"/>
+
+<!-- Time Axis -->
+<line x1="150" y1="424" x2="1244" y2="424" stroke="#334155" stroke-width="1.6" marker-end="url(#arr-slate)"/>
+<text x="150" y="442" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="bold" fill="#334155" text-anchor="middle">0</text>
+<text x="446" y="442" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="normal" fill="#475569" text-anchor="middle">688</text>
+<text x="594" y="442" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="bold" fill="#1E3A8A" text-anchor="middle">1033</text>
+<text x="765" y="442" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="bold" fill="#1E3A8A" text-anchor="middle">1429</text>
+<text x="935" y="442" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="bold" fill="#1E3A8A" text-anchor="middle">1825</text>
+<text x="1105" y="442" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="bold" fill="#92400E" text-anchor="middle">2221</text>
+<text x="1236" y="442" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" font-weight="bold" fill="#0F172A" text-anchor="end">2534 cyc</text>
+
+<!-- Bottom Summary Cards -->
+<rect x="20" y="458" width="608" height="106" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.3"/>
+<text x="34" y="478" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A" text-anchor="start">双槽交替与硬件因果偏序（零冲突复用验证）</text>
+<text x="34" y="499" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#334155" text-anchor="start">• 严格因果：每块遵循 LD_i → MXU_i → PPU_i → ST_i，稳态期 4 条硬件管道并行重叠</text>
+<text x="34" y="519" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#334155" text-anchor="start">• BG1/3 s0/s1：T2 于 1033 拍复用 s0（MXU T0 已于 1001 拍读毕）；T3 于 1429 拍复用 s1</text>
+<text x="34" y="539" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#334155" text-anchor="start">• ACC0/1 与 BG2 s0/s1：ACC0/1 交替掩盖 PPU 排空，BG2 s0/s1 交替掩盖 TMA_ST 写回</text>
+<text x="34" y="556" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#047857" text-anchor="start">• 灰色细条表示派发税 32 cyc；A 矩阵一次搬入 BG0 常驻，后续 3 块免重搬</text>
+
+<rect x="644" y="458" width="616" height="106" rx="8" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.3"/>
+<text x="658" y="478" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#92400E" text-anchor="start">闭式周期对账与模型边界注记</text>
+<text x="658" y="499" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#334155" text-anchor="start">• 整层总周期 = 冷启动 1,033 + 稳态 3 × 396 + 尾排空 313 = 2,534 cyc（目标态 +6 为 2,540）</text>
+<text x="658" y="519" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#334155" text-anchor="start">• 闭式模型冷启动未计 Aux0：首块 TMA_LD=688 仅含 A+B0，不含 Aux0 60 拍（详见附录 C.2）</text>
+<text x="658" y="539" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#334155" text-anchor="start">• 稳态轮 3 保守计账：4 块已于轮 2 全加载，轮 3 TMA_LD 空闲，解析方程仍按统一 II=396 计</text>
+<text x="658" y="556" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#B45309" text-anchor="start">• 基准档最优 4 块解比 3 块解省 94 拍，比碎片切块快 6.25×（详见正文 §3.3 与表 3-3）</text>
+</svg>
