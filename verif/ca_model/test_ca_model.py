@@ -221,11 +221,11 @@ class TestCaModelP1(unittest.TestCase):
         self.assertTrue(len(ISA_SHA256) == 64 and len(SKU_SHA256) == 64)
         k8 = SkuHardwareConfig.from_sku("GEN1_4T")
         self.assertEqual((k8.k_fold_factor, k8.axi_beat_bytes, k8.l1_max_lines, k8.l1_addr_width), (1, 32, 8192, 13))
-        self.assertEqual((k8.macs_per_core, k8.axi_outstanding), (2048, 16))
+        self.assertEqual((k8.macs_per_core, k8.axi_outstanding, k8.ibuf_a_kb, k8.ibuf_b_kb, k8.ibuf_a_slots), (2048, 16, 4, 2, 4))
 
         k2 = SkuHardwareConfig.from_sku("KV260_ITER1_K2")
         self.assertEqual((k2.k_fold_factor, k2.axi_beat_bytes, k2.l1_max_lines, k2.axi_outstanding), (4, 16, 8192, 8))
-        self.assertEqual((k2.macs_per_core, k2.freq_mhz), (512, 100))
+        self.assertEqual((k2.macs_per_core, k2.freq_mhz, k2.ibuf_a_kb, k2.ibuf_b_kb), (512, 100, 4, 2))
 
         k4 = SkuHardwareConfig.from_sku("KV260_ITER3A_K4")
         self.assertEqual((k4.k_fold_factor, k4.macs_per_core), (2, 1024))
@@ -404,7 +404,7 @@ class TestCaModelP1(unittest.TestCase):
             self.assertEqual(r8.pipe_busy[int(PipeId.MXU)], exp_k8, f"K8 mismatch for {(m_t, n_t, k_t, acc_en)}")
             self.assertEqual(r2.pipe_busy[int(PipeId.MXU)], exp_k2, f"K2 mismatch for {(m_t, n_t, k_t, acc_en)}")
 
-        # Also verify Phase 2A-1 RTL OPT-I2-04 2KB diagonal IBUF_A & serial MXU_PRELOAD_ACC anchors (rtl/mxu/mxu_top.sv)
+        # Also verify Phase 2A-1 CONTRACT-ECO-21C-04 4KB (4-slot) diagonal IBUF_A & serial MXU_PRELOAD_ACC anchors
         prof_rtl = replace(
             PRESET_PHASE2A_RTL_CALIBRATED,
             model_ifetch_axi=False,
@@ -416,8 +416,8 @@ class TestCaModelP1(unittest.TestCase):
         for m_t, n_t, k_t, acc_en, exp_k8, exp_k2 in [
             (1, 1, 8, 0, 39, 63),
             (4, 4, 8, 0, 279, 543),
-            (4, 4, 16, 0, 360, 1063),
-            (4, 4, 32, 0, 1055, 2087),
+            (4, 4, 16, 0, 303, 1063),
+            (4, 4, 32, 0, 626, 2087),
             (1, 4, 8, 1, 188, 284),
             (4, 4, 8, 1, 716, 1100),
         ]:
@@ -428,6 +428,17 @@ class TestCaModelP1(unittest.TestCase):
             ]
             self.assertEqual(m_rtl_k8.simulate_insns(prog).pipe_busy[int(PipeId.MXU)], exp_k8)
             self.assertEqual(m_rtl_k2.simulate_insns(prog).pipe_busy[int(PipeId.MXU)], exp_k2)
+
+        # Regime B (K_t > 256, num_slices >= 5): 4-slot sliding-window streaming (4x4x48 live RTL: 1487/3111)
+        prog_s6 = [
+            _cfg(CsrId.CSR_MXU_SHAPE, _mxu_shape(4, 4, 48)),
+            _enc("MXU_GEMM", flags=1 << 5, dst=0xC000, src0=0x0000, src1=0x0800),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        s6_k8 = m_rtl_k8.simulate_insns(prog_s6).pipe_busy[int(PipeId.MXU)]
+        s6_k2 = m_rtl_k2.simulate_insns(prog_s6).pipe_busy[int(PipeId.MXU)]
+        self.assertLessEqual(abs(s6_k8 - 1487) / 1487.0, 0.06)
+        self.assertEqual(s6_k2, 3111)
 
     def test_tc_ca_ut_06_ppu_store_bias_perch_res(self) -> None:
         """TC-CA-UT-06: PPU_STORE 16 elems/cyc, bias=2*N_t, gran=1 (never special-casing zp_addr=0), res_add."""
@@ -609,6 +620,14 @@ class TestCaModelP1(unittest.TestCase):
         self.assertGreater(r_col.l1.total_conflict_stall_cycles, 0)
         self.assertGreater(r_col.total_cycles, r_iso.total_cycles)
 
+        # Verify fixed_priority symmetrically enforces l1_model_atomic_group_contention
+        prof_fp = replace(prof, l1_arb_policy="fixed_priority", l1_model_atomic_group_contention=True)
+        r_fp_iso = CaModel.from_sku("GEN1_4T", profile=prof_fp).simulate_insns(prog_iso)
+        r_fp_col = CaModel.from_sku("GEN1_4T", profile=prof_fp).simulate_insns(prog_col)
+        self.assertEqual(r_fp_iso.l1.total_conflict_stall_cycles, 0)
+        self.assertGreater(r_fp_col.l1.total_conflict_stall_cycles, 0)
+        self.assertGreater(r_fp_col.total_cycles, r_fp_iso.total_cycles)
+
     def test_tc_ca_ut_11_pingpong_double_buffering_and_chrome_trace(self) -> None:
         """TC-CA-UT-11: Ping-Pong 5-pipe overlap (total_cycles << sum(pipe_busy)) + Chrome Trace export."""
         prof = replace(PRESET_ITER1_VERILATOR, model_ifetch_axi=False)
@@ -768,14 +787,14 @@ class TestCaModelP1(unittest.TestCase):
 
         # Locked Phase 2A-1 Verilator npu_top RTL measurements (live Vnpu_top + l2_runner PMU
         # CSU_PERF_CYCLE/PIPE_BUSY0..4, seed=17, max_stall=0, axi_check=1, 0 AXI violations) after
-        # OPT-I2-01..05 (TMA 16-Outst/16-beat, PPU 3-stage, MXU OPT-I2-04 8-macro IBUF_A, VEC 2-stage)
+        # OPT-I2-01..05 + CONTRACT-ECO-21C-04 (4KB 4-slot diagonal IBUF_A = 8x32x128b, K_t <= 256)
         # and W4-2B software stack (OPT-I2-06 / L1-XBG, SW-ECO-01..03).
         mlp_rtl_baselines = [
             ("mlp_16x64x64_res", 16, 64, 64, 64, False, 744, (422, 55, 174, 176, 0), 1227, (774, 87, 318, 176, 0), True),
             ("mlp_13x48x48_tail", 13, 48, 32, 48, False, 509, (250, 46, 120, 116, 0), 689, (380, 59, 158, 116, 0), True),
             ("mlp_13x37x53_postrelu", 13, 37, 45, 53, True, 621, (285, 54, 153, 156, 0), 895, (482, 76, 218, 156, 0), True),
-            ("mlp_32x128x128_res", 32, 128, 128, 128, False, 2396, (1414, 167, 644, 592, 0), 5176, (2758, 295, 2126, 592, 0), True),
-            ("mlp_64x192x192_res", 64, 192, 192, 192, False, 8021, (4343, 1608, 5545, 1718, 0), 13551, (7426, 2248, 9606, 1718, 0), False),
+            ("mlp_32x128x128_res", 32, 128, 128, 128, False, 2358, (1414, 167, 606, 592, 0), 5176, (2758, 295, 2126, 592, 0), True),
+            ("mlp_64x192x192_res", 64, 192, 192, 192, False, 6346, (4347, 1608, 3768, 1728, 0), 13551, (7426, 2248, 9606, 1718, 0), False),
         ]
         rel_errs: List[float] = []
         for name, m, di, dh, do, post_relu, rtl8, pb8, rtl2, pb2, expect_zero_l1c in mlp_rtl_baselines:

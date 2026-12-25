@@ -297,11 +297,14 @@ def compute_l1_arb_rates(
     else:
         # Fixed-priority order: MXU(2) > PPU(3) > TMA_LD(0) > TMA_ST(1) > VEC(4)
         rem_cap = [1.0] * num_banks
+        rem_bg_cap = [float(prof.l1_bg_port_cap)] * num_bgs
+        rem_bg_excl = [1.0] * num_bgs
         for p in (2, 3, 0, 1, 4):
             act = active[p]
             if act is None or act.bank_rate is None or act.rem_work <= 1e-9:
                 continue
             br = act.bank_rate
+            ag_mask = getattr(act, "atomic_group_bgs", 0)
             rate = min(1.0, float(getattr(act, "rho_self", 1.0)))
             for b in range(num_banks):
                 req = br[b]
@@ -309,8 +312,43 @@ def compute_l1_arb_rates(
                     cand = rem_cap[b] / req
                     if cand < rate:
                         rate = cand
+            for g in range(num_bgs):
+                bg_req_p = sum(br[g * bpg : (g + 1) * bpg])
+                if bg_req_p > 0.0:
+                    cand = rem_bg_cap[g] / bg_req_p
+                    if cand < rate:
+                        rate = cand
+                    if (
+                        prof.l1_model_atomic_group_contention
+                        and bg_has_atomic[g]
+                        and bg_contenders[g] >= 2
+                    ):
+                        excl_p = (
+                            min(1.0, bg_req_p / float(bpg))
+                            if ((ag_mask >> g) & 1)
+                            else min(1.0, bg_req_p)
+                        )
+                        if excl_p > 0.0:
+                            cand = rem_bg_excl[g] / excl_p
+                            if cand < rate:
+                                rate = cand
             rate = max(0.0, min(1.0, rate))
             rho[p] = rate
             for b in range(num_banks):
                 rem_cap[b] = max(0.0, rem_cap[b] - br[b] * rate)
+            for g in range(num_bgs):
+                bg_req_p = sum(br[g * bpg : (g + 1) * bpg])
+                if bg_req_p > 0.0:
+                    rem_bg_cap[g] = max(0.0, rem_bg_cap[g] - bg_req_p * rate)
+                    if (
+                        prof.l1_model_atomic_group_contention
+                        and bg_has_atomic[g]
+                        and bg_contenders[g] >= 2
+                    ):
+                        excl_p = (
+                            min(1.0, bg_req_p / float(bpg))
+                            if ((ag_mask >> g) & 1)
+                            else min(1.0, bg_req_p)
+                        )
+                        rem_bg_excl[g] = max(0.0, rem_bg_excl[g] - excl_p * rate)
     return rho

@@ -155,6 +155,8 @@ class SkuHardwareConfig:
     axi_data_bits: int
     axi_num_ports: int
     axi_outstanding: int
+    ibuf_a_kb: int = 4
+    ibuf_b_kb: int = 2
     sku_sha256: str = SKU_SHA256
 
     @classmethod
@@ -196,6 +198,8 @@ class SkuHardwareConfig:
             macs_per_core=macs,
             l1_kb=s["l1_kb"],
             ibuf_each_kb=s["ibuf_each_kb"],
+            ibuf_a_kb=s.get("ibuf_a_kb", s["ibuf_each_kb"]),
+            ibuf_b_kb=s.get("ibuf_b_kb", s["ibuf_each_kb"]),
             inst_fifo_kb=s["inst_fifo_kb"],
             vec_lanes=s["vec_lanes"],
             shared_l2_kb=s["shared_l2_kb"],
@@ -232,6 +236,11 @@ class SkuHardwareConfig:
     def lut_sram_lines(self) -> int:
         return (self.lut_sram_kb * 1024) // self.l1_line_bytes
 
+    @property
+    def ibuf_a_slots(self) -> int:
+        """Number of 1 KB (16 rows x 64 B) K-slice slots in diagonal IBUF_A (4 KB -> 4 slots)."""
+        return max(1, self.ibuf_a_kb)
+
 
 # ---------------------------------------------------------------------------
 # Layer-2 Calibratable Microarchitecture Timing Profile
@@ -250,7 +259,7 @@ class MicroarchTimingProfile:
     halt_drain_overhead: int = 1
     model_ifetch_axi: bool = True
     ifetch_blocking_window: bool = False       # True: core_frontend.sv single-port BRAM FE_FETCH_WAIT fills min(N,512) insns before FE_RUN
-    ifetch_cold_start_cycles: int = 0          # Additional CSU->IFETCH->InstFIFO->Decode startup latency (RTL: 6 w/ blocking window, 9 legacy)
+    ifetch_cold_start_cycles: int = 0          # Additional CSU->IFETCH->InstFIFO->Decode startup latency (Phase 2A-1 RTL: 5 w/ blocking window, 9 legacy)
     # MXU (3-stage pipelined mac_pe AREG/MREG/PREG + 2x1KB PREG/aux_reg + 64 B/cyc 512b ACC SRAM)
     mxu_fill_cycles: int = 4
     mxu_drain_cycles: int = 2
@@ -260,7 +269,7 @@ class MicroarchTimingProfile:
     mxu_l1_rd_lines_per_cyc: int = 8
     mxu_overlap_l1_compute: bool = True
     mxu_w4_dequant_fill: int = 2
-    mxu_ibuf_a_diag_2kb: bool = False          # True: Phase 2A-1 OPT-I2-04 2KB diagonal 8x(16x128b) 1R1W ping-pong IBUF_A (8/16 cyc/slice)
+    mxu_ibuf_a_diag_sram: bool = False         # True: Phase 2A-1 CONTRACT-ECO-21C-04 diagonal 1R1W IBUF_A (slots = sku.ibuf_a_slots, 4 KB = 4 slots)
     mxu_ibuf_a_fast_max_stride: int = 0        # 0: ideal unlimited IBUF_A; 4: Iter-1 legacy 2KB IBUF_A fast/slow mode threshold
     mxu_slow_a_block_cycles: int = 18          # Iter-1 legacy slow mode: 16 lines @ 1 line/cyc + 2 FSM cycles per 4-k_t block
     mxu_fast_a_refill_per_mt: bool = False     # True: Iter-1 legacy 4-line/cyc IBUF_A reload on each m_t band
@@ -328,12 +337,12 @@ PRESET_ITER1_VERILATOR = MicroarchTimingProfile(
 
 PRESET_PHASE2A_RTL_CALIBRATED = MicroarchTimingProfile(
     profile_name="phase2a_rtl_full_pipelined_calibrated",
-    # Derived 100% from white-box RTL pipeline stages in Phase 2A-1 OPT-I2-01..05:
-    # - core_frontend.sv: single-port BRAM FE_FETCH_WAIT blocking window + 6 cyc CSU/FE/BRAM startup
+    # Derived 100% from white-box RTL pipeline stages in Phase 2A-1 OPT-I2-01..05 + CONTRACT-ECO-21C-04:
+    # - core_frontend.sv: single-port BRAM FE_FETCH_WAIT blocking window + 5 cyc CSU/FE/BRAM startup
     #   + 2 cyc registered SET_EVENT/WAIT_EVENT FIFO-head handoff
     # - tma_top.sv (OPT-I2-01/03): 16/8-Outst 3-stage TMA_LD (7 cyc pipe), 16-beat streaming TMA_ST (7 cyc pipe),
     #   and Verilator npu_sim_bridge.cpp 1-cyc BRESP-head W bubble between bursts
-    # - mxu_top.sv (OPT-I2-04): 2KB diagonal 8x(16x128b) 1R1W ping-pong IBUF_A (8/16 cyc/slice) + serial ACC preload
+    # - mxu_top.sv (CONTRACT-ECO-21C-04): 4KB diagonal 8x(32x128b) 1R1W 4-slot IBUF_A (8/16 cyc/slice) + serial ACC preload
     # - ppu_top.sv (OPT-I2-02): true 3-stage pipeline II=1 cyc/half-line (7 cyc pipe + 1 cyc preload tail)
     # - vector_top.sv (OPT-I2-05): true 2-stage SIMD II=1 (16 INT8/cyc, 4 cyc CHK+M7 fill overhead; INT32 L1+L1 II=2)
     ifetch_blocking_window=True,
@@ -358,7 +367,7 @@ PRESET_PHASE2A_RTL_CALIBRATED = MicroarchTimingProfile(
     mxu_fill_cycles=4,
     mxu_drain_cycles=2,
     mxu_pipe_drain_cycles=3,
-    mxu_ibuf_a_diag_2kb=True,
+    mxu_ibuf_a_diag_sram=True,
     mxu_ibuf_a_fast_max_stride=0,
     mxu_fast_a_refill_per_mt=False,
     mxu_serial_acc_preload=True,

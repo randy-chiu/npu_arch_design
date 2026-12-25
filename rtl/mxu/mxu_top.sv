@@ -1,8 +1,8 @@
 // Design-Doc: rtl/docs/2.1c_mxu_ppu_vec_lld.md, rtl/docs/p1_mas_pinlist.md
-// Sections: §3.1, §3.2.1, §3.2.2, §3.2.3, §3.2.4, §3.3, §7.2.2, 附录 A
+// Sections: §3.1, §3.2.1, §3.2.2, §3.2.3, §3.2.4, §3.3, §7.2.2, 附录 A, 附录 C
 // Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // Seat 4: MXU (3-Stage Pipelined 16 x PHYS_K0 x 16 Signed INT8 mac_pe Array +
-//         OPT-I2-04 2KB Diagonal-Interleaved 8x(16x128b) 1R1W IBUF_A + 64B Row-Pairing Buffer +
+//         OPT-I2-04/ECO-21C-04 4KB Diagonal-Interleaved 8x(32x128b) 1R1W IBUF_A (4 Slots) + 64B Pairing Buffer +
 //         Continuous 2x128B Ping-Pong IBUF_B + 1KB PREG/1KB Aux Flush/Preload + Dual-Bank 32KB ACC)
 // Supports compile-time PHYS_K0 in {8, 4, 2} with 100% Bit-Exact Identical ACC Output!
 `include "npu_p1_pkg.sv"
@@ -53,6 +53,7 @@ module mxu_top #(
 
   localparam int unsigned FOLD_STEPS   = NPU_K0 / PHYS_K0; // 1 (K0=8), 2 (K0=4), 4 (K0=2)
   localparam int unsigned L1_MAX_LINES = (L1_KB * 1024) / NPU_L1_LINE_BYTES;
+  localparam int unsigned SLICE_SLOTS  = 4;                // 4 x 1 KB K-slice slots = 4 KB IBUF_A
 
   // Bounded 5-bit x 13-bit shift-and-add helper for MXU_IDLE pre-registered bounds check
   // (Eliminates wide combinational $mul cells in control/bounds path)
@@ -106,28 +107,30 @@ module mxu_top #(
   );
 
   // ===========================================================================
-  // OPT-I2-04: 2 KB IBUF_A Diagonal-Interleaved 8 x (16 x 128b) 1R1W Sync Macro
-  // + 64 B Even-Row Pairing Buffer (replaces 16,384-FF ibuf_a_lines array)
+  // OPT-I2-04 + CONTRACT-ECO-21C-04: 4 KB IBUF_A Diagonal-Interleaved 8 x (32 x 128b) 1R1W Macro
+  // 4 K-Slice Slots (1 KB each) + 64 B Even-Row Pairing Buffer
   // ===========================================================================
   logic          ibuf_a_wr_en;
-  logic          ibuf_a_wr_bank;
+  logic [1:0]    ibuf_a_wr_slot;
   logic [2:0]    ibuf_a_wr_g;
   logic [511:0]  ibuf_a_wr_even;
   logic [511:0]  ibuf_a_wr_odd;
   logic          ibuf_a_rd_en;
-  logic          ibuf_a_rd_bank;
+  logic [1:0]    ibuf_a_rd_slot;
   logic [2:0]    ibuf_a_rd_c;
   logic [1023:0] ibuf_a_rd_col;
 
-  ibuf_a_diag_8x256b u_ibuf_a_diag (
+  ibuf_a_diag_8x256b #(
+      .SLICE_SLOTS   (SLICE_SLOTS)
+  ) u_ibuf_a_diag (
       .clk           (clk_core),
       .wr_en_i       (ibuf_a_wr_en),
-      .wr_bank_i     (ibuf_a_wr_bank),
+      .wr_slot_i     (ibuf_a_wr_slot),
       .wr_g_i        (ibuf_a_wr_g),
       .wr_row_even_i (ibuf_a_wr_even),
       .wr_row_odd_i  (ibuf_a_wr_odd),
       .rd_en_i       (ibuf_a_rd_en),
-      .rd_bank_i     (ibuf_a_rd_bank),
+      .rd_slot_i     (ibuf_a_rd_slot),
       .rd_c_i        (ibuf_a_rd_c),
       .rd_col_data_o (ibuf_a_rd_col)
   );
@@ -171,19 +174,26 @@ module mxu_top #(
   logic [13:0]  m_idx_q;
   logic [13:0]  n_idx_q;
   logic [13:0]  k_idx_q;
+  logic [13:0]  m_last_q;
+  logic [13:0]  n_last_q;
+  logic [13:0]  k_last_q;
   logic [2:0]   sub_k_q;
   logic [7:0]   cur_tile_acc_row_q;
   logic [15:0]  a_m_base_q;
+  logic [15:0]  a_m_next_base_q;
+  logic [15:0]  a_cur_s_addr_q;
   logic [15:0]  a_m_stride_q;
 
-  // OPT-I2-04: Dual-Half Ping-Pong IBUF_A Tag & Background Refill Engine
-  logic         a_bank_vld_q  [0:1];
-  logic [3:0]   a_bank_m_q    [0:1];
-  logic [10:0]  a_bank_s_q    [0:1];
+  // OPT-I2-04/ECO-21C-04: 4-Slot IBUF_A Tag Table & Background Refill Engine
+  //   - num_slices <= 4 (K_t <= 256): full row-band residency across n_tiles (0 eviction)
+  //   - num_slices >= 5 (K_t > 256):  4-slot streaming circular ping-pong refill
+  logic [SLICE_SLOTS-1:0]       a_slot_vld_q;
+  logic [SLICE_SLOTS-1:0][3:0]  a_slot_m_q;
+  logic [SLICE_SLOTS-1:0][10:0] a_slot_s_q;
   logic         a_rd_vld_q;        // 1 when u_ibuf_a_diag.rd_col_data_o holds current (m, k)
 
   logic         a_fill_busy_q;
-  logic         a_fill_bank_q;
+  logic [1:0]   a_fill_slot_q;
   logic [3:0]   a_fill_m_q;
   logic [10:0]  a_fill_s_q;
   logic         a_fill_pair_mode_q; // 1 when a_row_stride_q <= 2 (8 reqs/slice), 0 for >=3 (16 reqs)
@@ -192,7 +202,7 @@ module mxu_top #(
   logic [4:0]   a_fill_tot_q;       // 8 or 16
   logic [15:0]  a_fill_addr_q;
   logic         a_req_inflight_q;
-  logic         a_rsp_bank_q;
+  logic [1:0]   a_rsp_slot_q;
   logic [3:0]   a_rsp_m_q;
   logic [10:0]  a_rsp_s_q;
   logic         a_rsp_pair_mode_q;
@@ -282,22 +292,32 @@ module mxu_top #(
                           (({16'd0, cmd_q.l1_b} + b_need_lines) > L1_MAX_LINES);
 
   // ===========================================================================
-  // IBUF_A Bank Residency Lookup & Compute Step Fire Control
+  // IBUF_A 4-Slot Residency Lookup & Compute Step Fire Control
   // ===========================================================================
   logic [10:0] cur_s_c;
-  logic        cur_a_hit0, cur_a_hit1, cur_a_hit, cur_a_bank;
-  assign cur_s_c    = k_idx_q[13:3];
-  assign cur_a_hit0 = a_bank_vld_q[0] && (a_bank_m_q[0] == m_idx_q[3:0]) && (a_bank_s_q[0] == cur_s_c);
-  assign cur_a_hit1 = a_bank_vld_q[1] && (a_bank_m_q[1] == m_idx_q[3:0]) && (a_bank_s_q[1] == cur_s_c);
-  assign cur_a_hit  = cur_a_hit0 || cur_a_hit1;
-  assign cur_a_bank = cur_a_hit1 ? 1'b1 : 1'b0;
+  logic [3:0]  cur_a_hit_vec;
+  logic        cur_a_hit;
+  logic [1:0]  cur_a_slot;
+  assign cur_s_c = k_idx_q[13:3];
+  always_comb begin
+    for (int i = 0; i < SLICE_SLOTS; i = i + 1) begin
+      cur_a_hit_vec[i] = a_slot_vld_q[i] &&
+                         (a_slot_m_q[i] == m_idx_q[3:0]) &&
+                         (a_slot_s_q[i] == cur_s_c);
+    end
+    cur_a_hit = |cur_a_hit_vec;
+    if (cur_a_hit_vec[0])      cur_a_slot = 2'd0;
+    else if (cur_a_hit_vec[1]) cur_a_slot = 2'd1;
+    else if (cur_a_hit_vec[2]) cur_a_slot = 2'd2;
+    else                       cur_a_slot = 2'd3;
+  end
 
   logic pipe_flushing_or_pending;
   assign pipe_flushing_or_pending = flush_busy_q || s1_last_k_q || s2_last_k_q || s3_done_q;
 
   logic comp_is_last_subk, comp_is_last_k, comp_is_first_step, comp_is_first_acc;
   assign comp_is_last_subk  = (sub_k_q == 3'(FOLD_STEPS - 1));
-  assign comp_is_last_k     = comp_is_last_subk && ((k_idx_q + 14'd1) >= cmd_q.k_tiles);
+  assign comp_is_last_k     = comp_is_last_subk && (k_idx_q == k_last_q);
   assign comp_is_first_step = (k_idx_q == 14'd0) && (sub_k_q == 3'd0) && !cmd_q.acc_en;
   assign comp_is_first_acc  = (k_idx_q == 14'd0) && (sub_k_q == 3'd0) &&  cmd_q.acc_en;
 
@@ -313,8 +333,8 @@ module mxu_top #(
   // Next Tile Coordinates
   logic        tile_is_last_n, tile_is_last_m;
   logic [13:0] next_m_idx, next_n_idx;
-  assign tile_is_last_n = ((n_idx_q + 14'd1) >= cmd_q.n_tiles);
-  assign tile_is_last_m = ((m_idx_q + 14'd1) >= cmd_q.m_tiles);
+  assign tile_is_last_n = (n_idx_q == n_last_q);
+  assign tile_is_last_m = (m_idx_q == m_last_q);
   assign next_n_idx     = tile_is_last_n ? 14'd0 : (n_idx_q + 14'd1);
   assign next_m_idx     = tile_is_last_n ? (m_idx_q + 14'd1) : m_idx_q;
 
@@ -325,7 +345,9 @@ module mxu_top #(
   logic [3:0]  next_a_rd_m;
   logic [13:0] next_a_rd_k;
   logic [10:0] next_a_rd_s;
-  logic        next_a_hit0, next_a_hit1, next_a_hit, next_a_bank;
+  logic [3:0]  next_a_hit_vec;
+  logic        next_a_hit;
+  logic [1:0]  next_a_slot;
 
   always_comb begin
     want_next_a_rd = 1'b0;
@@ -342,113 +364,417 @@ module mxu_top #(
     end
   end
   assign next_a_rd_s = next_a_rd_k[13:3];
-  assign next_a_hit0 = a_bank_vld_q[0] && (a_bank_m_q[0] == next_a_rd_m) && (a_bank_s_q[0] == next_a_rd_s);
-  assign next_a_hit1 = a_bank_vld_q[1] && (a_bank_m_q[1] == next_a_rd_m) && (a_bank_s_q[1] == next_a_rd_s);
-  assign next_a_hit  = next_a_hit0 || next_a_hit1;
-  assign next_a_bank = next_a_hit1 ? 1'b1 : 1'b0;
+  always_comb begin
+    for (int i = 0; i < SLICE_SLOTS; i = i + 1) begin
+      next_a_hit_vec[i] = a_slot_vld_q[i] &&
+                          (a_slot_m_q[i] == next_a_rd_m) &&
+                          (a_slot_s_q[i] == next_a_rd_s);
+    end
+    next_a_hit = |next_a_hit_vec;
+    if (next_a_hit_vec[0])      next_a_slot = 2'd0;
+    else if (next_a_hit_vec[1]) next_a_slot = 2'd1;
+    else if (next_a_hit_vec[2]) next_a_slot = 2'd2;
+    else                        next_a_slot = 2'd3;
+  end
 
   always_comb begin
     ibuf_a_rd_en   = 1'b0;
-    ibuf_a_rd_bank = 1'b0;
+    ibuf_a_rd_slot = 2'd0;
     ibuf_a_rd_c    = 3'd0;
     if (comp_fire && comp_is_last_subk) begin
       if (want_next_a_rd && next_a_hit) begin
         ibuf_a_rd_en   = 1'b1;
-        ibuf_a_rd_bank = next_a_bank;
+        ibuf_a_rd_slot = next_a_slot;
         ibuf_a_rd_c    = next_a_rd_k[2:0];
       end
     end else if (!a_rd_vld_q &&
                  ((state_q == MXU_COMPUTE) || (state_q == MXU_PRELOAD_ACC) || (state_q == MXU_FILL_A)) &&
                  cur_a_hit) begin
       ibuf_a_rd_en   = 1'b1;
-      ibuf_a_rd_bank = cur_a_bank;
+      ibuf_a_rd_slot = cur_a_slot;
       ibuf_a_rd_c    = k_idx_q[2:0];
     end
   end
 
   // ===========================================================================
-  // IBUF_A Background Ping-Pong Refill Candidate Selection
+  // IBUF_A 4-Slot Background Prefetch, Residency Protection & Victim Allocator
+  //   - Regime A (num_slices_q <= 4): keep all slices of current m resident across n_tiles;
+  //     during n_tiles-1 (tile_is_last_n) or when free slots exist, prefetch m+1 slices.
+  //   - Regime B (num_slices_q >= 5): 4-slot sliding-window streaming ping-pong without
+  //     evicting cur_s or lookahead +1/+2/+3 slices.
   // ===========================================================================
+  logic        a_req_fire, a_fill_last_req;
+  assign a_req_fire      = l1_a_rd_valid_o && l1_a_rd_ready_i;
+  assign a_fill_last_req = a_req_fire && ((a_fill_step_q + 5'd1) == a_fill_tot_q);
+
+  logic        regime_fit4;
+  logic [3:0]  cur_m4, nxt_m4;
+  logic [10:0] s_p1, s_p2, s_p3;
+  logic        s_p1_lt, s_p2_lt, s_p3_lt;
+  logic        cur_slice_done_rd;
+
+  assign regime_fit4       = (num_slices_q <= 11'd4);
+  assign cur_m4            = m_idx_q[3:0];
+  assign nxt_m4            = m_idx_q[3:0] + 4'd1;
+  assign s_p1              = cur_s_c + 11'd1;
+  assign s_p2              = cur_s_c + 11'd2;
+  assign s_p3              = cur_s_c + 11'd3;
+  assign s_p1_lt           = (s_p1 < num_slices_q);
+  assign s_p2_lt           = (s_p2 < num_slices_q);
+  assign s_p3_lt           = (s_p3 < num_slices_q);
+  // For K_t > 64 (!pair_mode), once c=7 of cur_s_c is being read on k=6 (or already latched on k=7),
+  // cur_s_c will never be read from sb_mem again; newly launched fill won't write sb_mem until +2 cyc.
+  assign cur_slice_done_rd = (a_row_stride_q > 16'd2) &&
+                             (((k_idx_q[2:0] == 3'd7) && a_rd_vld_q) ||
+                              ((k_idx_q[2:0] == 3'd6) && comp_fire && comp_is_last_subk &&
+                               !comp_is_last_k && cur_a_hit));
+
+  // Precompute constant-offset candidate addresses & M3 read counts in parallel with tag lookup
+  logic [15:0] addr_cur_s0, addr_cur_s1, addr_cur_s2, addr_cur_s3;
+  logic [15:0] addr_m0, addr_m1, addr_m2;
+  logic [15:0] addr_nm0, addr_nm1, addr_nm2;
+  logic [2:0]  cnt_base_c, cnt_s0_c, cnt_s1_c, cnt_s2_c, cnt_s3_c, cnt_c0_c, cnt_c1_c, cnt_c2_c;
+
+  assign addr_cur_s0 = a_cur_s_addr_q;
+  assign addr_cur_s1 = a_cur_s_addr_q + 16'd2;
+  assign addr_cur_s2 = a_cur_s_addr_q + 16'd4;
+  assign addr_cur_s3 = a_cur_s_addr_q + 16'd6;
+  assign addr_m0     = a_m_base_q;
+  assign addr_m1     = a_m_base_q + 16'd2;
+  assign addr_m2     = a_m_base_q + 16'd4;
+  assign addr_nm0    = a_m_next_base_q;
+  assign addr_nm1    = a_m_next_base_q + 16'd2;
+  assign addr_nm2    = a_m_next_base_q + 16'd4;
+
+  assign cnt_base_c  = (a_row_stride_q == 16'd1) ? 3'd2 : 3'd4;
+  assign cnt_s0_c    = (a_row_stride_q <= 16'd2) ? cnt_base_c :
+                       (({4'd0, cur_s_c, 1'b1} < a_row_stride_q) ? 3'd2 : 3'd1);
+  assign cnt_s1_c    = (a_row_stride_q <= 16'd2) ? cnt_base_c :
+                       (({4'd0, s_p1,    1'b1} < a_row_stride_q) ? 3'd2 : 3'd1);
+  assign cnt_s2_c    = (a_row_stride_q <= 16'd2) ? cnt_base_c :
+                       (({4'd0, s_p2,    1'b1} < a_row_stride_q) ? 3'd2 : 3'd1);
+  assign cnt_s3_c    = (a_row_stride_q <= 16'd2) ? cnt_base_c :
+                       (({4'd0, s_p3,    1'b1} < a_row_stride_q) ? 3'd2 : 3'd1);
+  assign cnt_c0_c    = (a_row_stride_q <= 16'd2) ? cnt_base_c : 3'd2;
+  assign cnt_c1_c    = (a_row_stride_q <= 16'd2) ? cnt_base_c :
+                       ((a_row_stride_q > 16'd3) ? 3'd2 : 3'd1);
+  assign cnt_c2_c    = (a_row_stride_q <= 16'd2) ? cnt_base_c :
+                       ((a_row_stride_q > 16'd5) ? 3'd2 : 3'd1);
+
+  logic [6:0]       cand_vld;
+  logic [6:0][3:0]  cand_m;
+  logic [6:0][10:0] cand_s;
+  logic [6:0][15:0] cand_addr;
+  logic [6:0][2:0]  cand_cnt;
+  logic [6:0]       cand_pres;
+  logic [6:0]       cand_miss;
+
+  logic [3:0]  slot_busy_wr;
+  logic [3:0]  slot_keep;
+  logic [3:0]  slot_evictable;
+  logic [3:0]  free_inv_c;
+  logic [3:0]  evict_oh_inv_c;
+  logic [3:0]  evict_oh_val_c;
+  logic [3:0]  evict_oh_c;
+  logic        evict_vld;
+  logic [1:0]  evict_slot;
+  logic        defensive_a_fill;
+  logic [3:0]  rsp_set_oh_c;
+  logic [3:0]  launch_clr_oh_c;
+
+  logic        ga_vld, gb_vld;
+  logic [3:0]  ga_m, gb_m;
+  logic [10:0] ga_s, gb_s;
+  logic [15:0] ga_addr, gb_addr;
+  logic [2:0]  ga_cnt, gb_cnt;
+
   logic        pf_a_cand_vld;
   logic [3:0]  pf_a_cand_m;
   logic [10:0] pf_a_cand_s;
   logic [15:0] pf_a_cand_addr;
-  logic        pf_a_cand_res;
-  logic        pf_a_launch;
   logic [2:0]  pf_a_cnt_c;
-
-  logic        a_req_fire, a_fill_last_req;
   logic        pf_a_chain_launch;
-  assign a_req_fire      = l1_a_rd_valid_o && l1_a_rd_ready_i;
-  assign a_fill_last_req = a_req_fire && ((a_fill_step_q + 5'd1) == a_fill_tot_q);
+  logic        pf_a_launch;
 
   always_comb begin
-    pf_a_cand_vld  = 1'b0;
-    pf_a_cand_m    = m_idx_q[3:0];
-    pf_a_cand_s    = 11'd0;
-    pf_a_cand_addr = a_m_base_q;
+    cand_vld  = 7'd0;
+    for (int c = 0; c < 7; c = c + 1) begin
+      cand_m[c]    = cur_m4;
+      cand_s[c]    = 11'd0;
+      cand_addr[c] = addr_m0;
+      cand_cnt[c]  = cnt_c0_c;
+    end
 
-    if ((cur_s_c + 11'd1) < num_slices_q) begin
-      // More slices remain in the current (m, n) tile -> prefetch (m, cur_s + 1)
-      pf_a_cand_vld  = 1'b1;
-      pf_a_cand_m    = m_idx_q[3:0];
-      pf_a_cand_s    = cur_s_c + 11'd1;
-      pf_a_cand_addr = a_m_base_q + {4'd0, (cur_s_c + 11'd1), 1'b0};
-    end else if (!tile_is_last_n) begin
-      // Last slice of current (m, n), more n_tiles in same row-band m:
-      if (num_slices_q == 11'd1) begin
-        // Entire m fits in 1 bank -> other bank is free to prefetch (m + 1, 0)
-        if (!tile_is_last_m) begin
-          pf_a_cand_vld  = 1'b1;
-          pf_a_cand_m    = m_idx_q[3:0] + 4'd1;
-          pf_a_cand_s    = 11'd0;
-          pf_a_cand_addr = a_m_base_q + a_m_stride_q;
-        end
-      end else if (num_slices_q > 11'd2) begin
-        // Slice 0 was evicted -> prefetch (m, 0) for next n_tile
-        pf_a_cand_vld  = 1'b1;
-        pf_a_cand_m    = m_idx_q[3:0];
-        pf_a_cand_s    = 11'd0;
-        pf_a_cand_addr = a_m_base_q;
+    // Candidate 0: current slice itself (only if not latched and not already done reading)
+    cand_vld[0]  = !a_rd_vld_q && !cur_slice_done_rd;
+    cand_m[0]    = cur_m4;
+    cand_s[0]    = cur_s_c;
+    cand_addr[0] = addr_cur_s0;
+    cand_cnt[0]  = cnt_s0_c;
+
+    if (regime_fit4) begin
+      // Regime A (num_slices_q <= 4): fill remaining slices of m, then prefetch m+1 slices
+      if (s_p1_lt) begin
+        cand_vld[1]  = 1'b1;
+        cand_m[1]    = cur_m4;
+        cand_s[1]    = s_p1;
+        cand_addr[1] = addr_cur_s1;
+        cand_cnt[1]  = cnt_s1_c;
       end
-      // Note: if num_slices_q == 2, both slices 0 & 1 stay resident across n -> 0 reload!
-    end else if (!tile_is_last_m) begin
-      // Last slice of last n_tile in row-band m -> prefetch (m + 1, 0) into ~cur_a_bank
-      pf_a_cand_vld  = 1'b1;
-      pf_a_cand_m    = m_idx_q[3:0] + 4'd1;
-      pf_a_cand_s    = 11'd0;
-      pf_a_cand_addr = a_m_base_q + a_m_stride_q;
-    end
-
-    pf_a_cand_res = (a_bank_vld_q[0] && (a_bank_m_q[0] == pf_a_cand_m) && (a_bank_s_q[0] == pf_a_cand_s)) ||
-                    (a_bank_vld_q[1] && (a_bank_m_q[1] == pf_a_cand_m) && (a_bank_s_q[1] == pf_a_cand_s));
-
-    // Zero-idle chaining: when the last M3 req of the awaited slice fires, ~a_fill_bank_q is
-    // already idle, so launch the next slice into ~a_fill_bank_q immediately (16 cyc/slice exact).
-    pf_a_chain_launch = a_fill_last_req &&
-                        ((state_q == MXU_FILL_A) || ((state_q == MXU_COMPUTE) && !cur_a_hit)) &&
-                        (a_fill_m_q == m_idx_q[3:0]) && (a_fill_s_q == cur_s_c) &&
-                        pf_a_cand_vld && !pf_a_cand_res;
-
-    pf_a_launch   = !a_fill_busy_q && !a_req_inflight_q &&
-                    ((state_q == MXU_COMPUTE) || (state_q == MXU_PRELOAD_ACC)) &&
-                    cur_a_hit &&
-                    !(comp_fire && comp_is_last_k) &&
-                    pf_a_cand_vld && !pf_a_cand_res;
-
-    if (a_row_stride_q == 16'd1) begin
-      pf_a_cnt_c = 3'd2;
-    end else if (a_row_stride_q == 16'd2) begin
-      pf_a_cnt_c = 3'd4;
+      if (s_p2_lt) begin
+        cand_vld[2]  = 1'b1;
+        cand_m[2]    = cur_m4;
+        cand_s[2]    = s_p2;
+        cand_addr[2] = addr_cur_s2;
+        cand_cnt[2]  = cnt_s2_c;
+      end
+      if (s_p3_lt) begin
+        cand_vld[3]  = 1'b1;
+        cand_m[3]    = cur_m4;
+        cand_s[3]    = s_p3;
+        cand_addr[3] = addr_cur_s3;
+        cand_cnt[3]  = cnt_s3_c;
+      end
+      if (!tile_is_last_m) begin
+        cand_vld[4]  = 1'b1;
+        cand_m[4]    = nxt_m4;
+        cand_s[4]    = 11'd0;
+        cand_addr[4] = addr_nm0;
+        cand_cnt[4]  = cnt_c0_c;
+        if (11'd1 < num_slices_q) begin
+          cand_vld[5]  = 1'b1;
+          cand_m[5]    = nxt_m4;
+          cand_s[5]    = 11'd1;
+          cand_addr[5] = addr_nm1;
+          cand_cnt[5]  = cnt_c1_c;
+        end
+        if (11'd2 < num_slices_q) begin
+          cand_vld[6]  = 1'b1;
+          cand_m[6]    = nxt_m4;
+          cand_s[6]    = 11'd2;
+          cand_addr[6] = addr_nm2;
+          cand_cnt[6]  = cnt_c2_c;
+        end
+      end
     end else begin
-      pf_a_cnt_c = ({4'd0, pf_a_cand_s, 1'b1} < a_row_stride_q) ? 3'd2 : 3'd1;
+      // Regime B (num_slices_q >= 5): 3-slice streaming lookahead across n_tiles and m_tiles
+      // Lookahead +1
+      if (s_p1_lt) begin
+        cand_vld[1]  = 1'b1;
+        cand_m[1]    = cur_m4;
+        cand_s[1]    = s_p1;
+        cand_addr[1] = addr_cur_s1;
+        cand_cnt[1]  = cnt_s1_c;
+      end else if (!tile_is_last_n) begin
+        cand_vld[1]  = 1'b1;
+        cand_m[1]    = cur_m4;
+        cand_s[1]    = 11'd0;
+        cand_addr[1] = addr_m0;
+        cand_cnt[1]  = cnt_c0_c;
+      end else if (!tile_is_last_m) begin
+        cand_vld[1]  = 1'b1;
+        cand_m[1]    = nxt_m4;
+        cand_s[1]    = 11'd0;
+        cand_addr[1] = addr_nm0;
+        cand_cnt[1]  = cnt_c0_c;
+      end
+
+      // Lookahead +2
+      if (s_p2_lt) begin
+        cand_vld[2]  = 1'b1;
+        cand_m[2]    = cur_m4;
+        cand_s[2]    = s_p2;
+        cand_addr[2] = addr_cur_s2;
+        cand_cnt[2]  = cnt_s2_c;
+      end else if (s_p1_lt) begin
+        if (!tile_is_last_n) begin
+          cand_vld[2]  = 1'b1;
+          cand_m[2]    = cur_m4;
+          cand_s[2]    = 11'd0;
+          cand_addr[2] = addr_m0;
+          cand_cnt[2]  = cnt_c0_c;
+        end else if (!tile_is_last_m) begin
+          cand_vld[2]  = 1'b1;
+          cand_m[2]    = nxt_m4;
+          cand_s[2]    = 11'd0;
+          cand_addr[2] = addr_nm0;
+          cand_cnt[2]  = cnt_c0_c;
+        end
+      end else begin
+        if (!tile_is_last_n) begin
+          cand_vld[2]  = 1'b1;
+          cand_m[2]    = cur_m4;
+          cand_s[2]    = 11'd1;
+          cand_addr[2] = addr_m1;
+          cand_cnt[2]  = cnt_c1_c;
+        end else if (!tile_is_last_m) begin
+          cand_vld[2]  = 1'b1;
+          cand_m[2]    = nxt_m4;
+          cand_s[2]    = 11'd1;
+          cand_addr[2] = addr_nm1;
+          cand_cnt[2]  = cnt_c1_c;
+        end
+      end
+
+      // Lookahead +3
+      if (s_p3_lt) begin
+        cand_vld[3]  = 1'b1;
+        cand_m[3]    = cur_m4;
+        cand_s[3]    = s_p3;
+        cand_addr[3] = addr_cur_s3;
+        cand_cnt[3]  = cnt_s3_c;
+      end else if (s_p2_lt) begin
+        if (!tile_is_last_n) begin
+          cand_vld[3]  = 1'b1;
+          cand_m[3]    = cur_m4;
+          cand_s[3]    = 11'd0;
+          cand_addr[3] = addr_m0;
+          cand_cnt[3]  = cnt_c0_c;
+        end else if (!tile_is_last_m) begin
+          cand_vld[3]  = 1'b1;
+          cand_m[3]    = nxt_m4;
+          cand_s[3]    = 11'd0;
+          cand_addr[3] = addr_nm0;
+          cand_cnt[3]  = cnt_c0_c;
+        end
+      end else if (s_p1_lt) begin
+        if (!tile_is_last_n) begin
+          cand_vld[3]  = 1'b1;
+          cand_m[3]    = cur_m4;
+          cand_s[3]    = 11'd1;
+          cand_addr[3] = addr_m1;
+          cand_cnt[3]  = cnt_c1_c;
+        end else if (!tile_is_last_m) begin
+          cand_vld[3]  = 1'b1;
+          cand_m[3]    = nxt_m4;
+          cand_s[3]    = 11'd1;
+          cand_addr[3] = addr_nm1;
+          cand_cnt[3]  = cnt_c1_c;
+        end
+      end else begin
+        if (!tile_is_last_n) begin
+          cand_vld[3]  = 1'b1;
+          cand_m[3]    = cur_m4;
+          cand_s[3]    = 11'd2;
+          cand_addr[3] = addr_m2;
+          cand_cnt[3]  = cnt_c2_c;
+        end else if (!tile_is_last_m) begin
+          cand_vld[3]  = 1'b1;
+          cand_m[3]    = nxt_m4;
+          cand_s[3]    = 11'd2;
+          cand_addr[3] = addr_nm2;
+          cand_cnt[3]  = cnt_c2_c;
+        end
+      end
     end
+
+    // Check whether each candidate is already resident or currently being filled
+    for (int c = 0; c < 7; c = c + 1) begin
+      cand_pres[c] =
+          (a_slot_vld_q[0] && (a_slot_m_q[0] == cand_m[c]) && (a_slot_s_q[0] == cand_s[c])) ||
+          (a_slot_vld_q[1] && (a_slot_m_q[1] == cand_m[c]) && (a_slot_s_q[1] == cand_s[c])) ||
+          (a_slot_vld_q[2] && (a_slot_m_q[2] == cand_m[c]) && (a_slot_s_q[2] == cand_s[c])) ||
+          (a_slot_vld_q[3] && (a_slot_m_q[3] == cand_m[c]) && (a_slot_s_q[3] == cand_s[c])) ||
+          (a_fill_busy_q   && (a_fill_m_q    == cand_m[c]) && (a_fill_s_q    == cand_s[c])) ||
+          (a_req_inflight_q && (a_rsp_m_q    == cand_m[c]) && (a_rsp_s_q     == cand_s[c]));
+    end
+    cand_miss = cand_vld & ~cand_pres;
+
+    // Balanced 2-level priority tree (Group A: 0..3, Group B: 4..6) with precomputed addr/cnt
+    ga_vld  = |cand_miss[3:0];
+    if (cand_miss[0]) begin
+      ga_m = cand_m[0]; ga_s = cand_s[0]; ga_addr = cand_addr[0]; ga_cnt = cand_cnt[0];
+    end else if (cand_miss[1]) begin
+      ga_m = cand_m[1]; ga_s = cand_s[1]; ga_addr = cand_addr[1]; ga_cnt = cand_cnt[1];
+    end else if (cand_miss[2]) begin
+      ga_m = cand_m[2]; ga_s = cand_s[2]; ga_addr = cand_addr[2]; ga_cnt = cand_cnt[2];
+    end else begin
+      ga_m = cand_m[3]; ga_s = cand_s[3]; ga_addr = cand_addr[3]; ga_cnt = cand_cnt[3];
+    end
+
+    gb_vld  = |cand_miss[6:4];
+    if (cand_miss[4]) begin
+      gb_m = cand_m[4]; gb_s = cand_s[4]; gb_addr = cand_addr[4]; gb_cnt = cand_cnt[4];
+    end else if (cand_miss[5]) begin
+      gb_m = cand_m[5]; gb_s = cand_s[5]; gb_addr = cand_addr[5]; gb_cnt = cand_cnt[5];
+    end else begin
+      gb_m = cand_m[6]; gb_s = cand_s[6]; gb_addr = cand_addr[6]; gb_cnt = cand_cnt[6];
+    end
+
+    pf_a_cand_vld  = ga_vld || gb_vld;
+    pf_a_cand_m    = ga_vld ? ga_m    : gb_m;
+    pf_a_cand_s    = ga_vld ? ga_s    : gb_s;
+    pf_a_cand_addr = ga_vld ? ga_addr : gb_addr;
+    pf_a_cnt_c     = ga_vld ? ga_cnt  : gb_cnt;
+
+    // Determine per-slot protection and pick victim slot (prefer invalid free slot first)
+    for (int i = 0; i < SLICE_SLOTS; i = i + 1) begin
+      slot_busy_wr[i] = (a_fill_busy_q && (a_fill_slot_q == 2'(i))) ||
+                        (a_req_inflight_q && (a_rsp_slot_q == 2'(i)));
+      if (!a_slot_vld_q[i]) begin
+        slot_keep[i] = 1'b0;
+      end else if (regime_fit4) begin
+        if (a_slot_m_q[i] == cur_m4) begin
+          if (!tile_is_last_n) begin
+            slot_keep[i] = 1'b1;
+          end else begin
+            slot_keep[i] = (a_slot_s_q[i] > cur_s_c) ||
+                           ((a_slot_s_q[i] == cur_s_c) && !cur_slice_done_rd);
+          end
+        end else if (!tile_is_last_m && (a_slot_m_q[i] == nxt_m4)) begin
+          slot_keep[i] = 1'b1;
+        end else begin
+          slot_keep[i] = 1'b0;
+        end
+      end else begin
+        slot_keep[i] = ((a_slot_m_q[i] == cur_m4) && (a_slot_s_q[i] == cur_s_c)) ||
+                       (cand_vld[1] && (a_slot_m_q[i] == cand_m[1]) && (a_slot_s_q[i] == cand_s[1])) ||
+                       (cand_vld[2] && (a_slot_m_q[i] == cand_m[2]) && (a_slot_s_q[i] == cand_s[2])) ||
+                       (cand_vld[3] && (a_slot_m_q[i] == cand_m[3]) && (a_slot_s_q[i] == cand_s[3]));
+      end
+      slot_evictable[i] = !slot_busy_wr[i] && !slot_keep[i];
+    end
+
+    evict_vld      = |slot_evictable;
+    free_inv_c     = slot_evictable & ~a_slot_vld_q;
+    evict_oh_inv_c = { free_inv_c[3] & ~(|free_inv_c[2:0]),
+                       free_inv_c[2] & ~(|free_inv_c[1:0]),
+                       free_inv_c[1] & ~free_inv_c[0],
+                       free_inv_c[0] };
+    evict_oh_val_c = { slot_evictable[3] & ~(|slot_evictable[2:0]),
+                       slot_evictable[2] & ~(|slot_evictable[1:0]),
+                       slot_evictable[1] & ~slot_evictable[0],
+                       slot_evictable[0] };
+    evict_oh_c     = (|free_inv_c) ? evict_oh_inv_c : evict_oh_val_c;
+    evict_slot     = { evict_oh_c[3] | evict_oh_c[2], evict_oh_c[3] | evict_oh_c[1] };
+
+    // Zero-idle chaining: on the last M3 req of any slice, immediately chain the next missing
+    // slice into a free/evictable slot (guaranteed != a_fill_slot_q via slot_busy_wr).
+    pf_a_chain_launch = a_fill_last_req &&
+                        ((state_q == MXU_FILL_A) || (state_q == MXU_PRELOAD_ACC) || (state_q == MXU_COMPUTE)) &&
+                        !(comp_fire && comp_is_last_k && tile_is_last_m && tile_is_last_n) &&
+                        pf_a_cand_vld && evict_vld;
+
+    pf_a_launch       = !a_fill_busy_q && !a_req_inflight_q &&
+                        ((state_q == MXU_COMPUTE) || (state_q == MXU_PRELOAD_ACC)) &&
+                        (cur_a_hit || a_rd_vld_q) &&
+                        !(comp_fire && comp_is_last_k) &&
+                        pf_a_cand_vld && evict_vld;
+
+    defensive_a_fill  = (state_q == MXU_COMPUTE) && !a_rd_vld_q && !cur_a_hit &&
+                        !a_fill_busy_q && !a_req_inflight_q;
+    rsp_set_oh_c      = (l1_a_rd_rvalid_i && a_req_inflight_q && a_rsp_last_q)
+                        ? { (a_rsp_slot_q == 2'd3), (a_rsp_slot_q == 2'd2),
+                            (a_rsp_slot_q == 2'd1), (a_rsp_slot_q == 2'd0) }
+                        : 4'b0000;
+    launch_clr_oh_c   = (pf_a_chain_launch || pf_a_launch) ? evict_oh_c :
+                        defensive_a_fill ? (evict_vld ? evict_oh_c : 4'b0001) : 4'b0000;
   end
 
   // Drive IBUF_A Write Port from M3 Response (decoupled via a_rsp_*_q for 0-bubble slice chaining)
   always_comb begin
     ibuf_a_wr_en   = 1'b0;
-    ibuf_a_wr_bank = a_rsp_bank_q;
+    ibuf_a_wr_slot = a_rsp_slot_q;
     ibuf_a_wr_g    = 3'd0;
     ibuf_a_wr_even = 512'd0;
     ibuf_a_wr_odd  = 512'd0;
@@ -645,19 +971,21 @@ module mxu_top #(
       m_idx_q            <= 14'd0;
       n_idx_q            <= 14'd0;
       k_idx_q            <= 14'd0;
+      m_last_q           <= 14'd0;
+      n_last_q           <= 14'd0;
+      k_last_q           <= 14'd0;
       sub_k_q            <= 3'd0;
       cur_tile_acc_row_q <= 8'd0;
       a_m_base_q         <= 16'd0;
+      a_m_next_base_q    <= 16'd0;
+      a_cur_s_addr_q     <= 16'd0;
       a_m_stride_q       <= 16'd0;
-      a_bank_vld_q[0]    <= 1'b0;
-      a_bank_vld_q[1]    <= 1'b0;
-      a_bank_m_q[0]      <= 4'd0;
-      a_bank_m_q[1]      <= 4'd0;
-      a_bank_s_q[0]      <= 11'd0;
-      a_bank_s_q[1]      <= 11'd0;
+      a_slot_vld_q       <= '0;
+      a_slot_m_q         <= '0;
+      a_slot_s_q         <= '0;
       a_rd_vld_q         <= 1'b0;
       a_fill_busy_q      <= 1'b0;
-      a_fill_bank_q      <= 1'b0;
+      a_fill_slot_q      <= 2'd0;
       a_fill_m_q         <= 4'd0;
       a_fill_s_q         <= 11'd0;
       a_fill_pair_mode_q <= 1'b0;
@@ -666,7 +994,7 @@ module mxu_top #(
       a_fill_tot_q       <= 5'd8;
       a_fill_addr_q      <= 16'd0;
       a_req_inflight_q   <= 1'b0;
-      a_rsp_bank_q       <= 1'b0;
+      a_rsp_slot_q       <= 2'd0;
       a_rsp_m_q          <= 4'd0;
       a_rsp_s_q          <= 11'd0;
       a_rsp_pair_mode_q  <= 1'b0;
@@ -706,8 +1034,7 @@ module mxu_top #(
       fault_oob_q        <= 1'b0;
     end else if (soft_rst_i) begin
       state_q            <= MXU_IDLE;
-      a_bank_vld_q[0]    <= 1'b0;
-      a_bank_vld_q[1]    <= 1'b0;
+      a_slot_vld_q       <= '0;
       a_rd_vld_q         <= 1'b0;
       a_fill_busy_q      <= 1'b0;
       a_req_inflight_q   <= 1'b0;
@@ -779,7 +1106,7 @@ module mxu_top #(
       // -----------------------------------------------------------------------
       a_req_inflight_q <= a_req_fire;
       if (a_req_fire) begin
-        a_rsp_bank_q      <= a_fill_bank_q;
+        a_rsp_slot_q      <= a_fill_slot_q;
         a_rsp_m_q         <= a_fill_m_q;
         a_rsp_s_q         <= a_fill_s_q;
         a_rsp_pair_mode_q <= a_fill_pair_mode_q;
@@ -788,23 +1115,38 @@ module mxu_top #(
         a_rsp_last_q      <= ((a_fill_step_q + 5'd1) == a_fill_tot_q);
       end
 
+      a_slot_vld_q <= (a_slot_vld_q | rsp_set_oh_c) & ~launch_clr_oh_c;
       if (l1_a_rd_rvalid_i && a_req_inflight_q && a_rsp_last_q) begin
-        a_bank_vld_q[a_rsp_bank_q] <= 1'b1;
-        a_bank_m_q[a_rsp_bank_q]   <= a_rsp_m_q;
-        a_bank_s_q[a_rsp_bank_q]   <= a_rsp_s_q;
+        case (a_rsp_slot_q)
+          2'd0: begin
+            a_slot_m_q[0] <= a_rsp_m_q;
+            a_slot_s_q[0] <= a_rsp_s_q;
+          end
+          2'd1: begin
+            a_slot_m_q[1] <= a_rsp_m_q;
+            a_slot_s_q[1] <= a_rsp_s_q;
+          end
+          2'd2: begin
+            a_slot_m_q[2] <= a_rsp_m_q;
+            a_slot_s_q[2] <= a_rsp_s_q;
+          end
+          default: begin
+            a_slot_m_q[3] <= a_rsp_m_q;
+            a_slot_s_q[3] <= a_rsp_s_q;
+          end
+        endcase
       end
 
       if (pf_a_chain_launch) begin
-        a_fill_busy_q                 <= 1'b1;
-        a_fill_bank_q                 <= ~a_fill_bank_q;
-        a_bank_vld_q[~a_fill_bank_q]  <= 1'b0;
-        a_fill_m_q                    <= pf_a_cand_m;
-        a_fill_s_q                    <= pf_a_cand_s;
-        a_fill_pair_mode_q            <= (a_row_stride_q <= 16'd2);
-        a_fill_cnt_q                  <= pf_a_cnt_c;
-        a_fill_step_q                 <= 5'd0;
-        a_fill_tot_q                  <= (a_row_stride_q <= 16'd2) ? 5'd8 : 5'd16;
-        a_fill_addr_q                 <= pf_a_cand_addr;
+        a_fill_busy_q      <= 1'b1;
+        a_fill_slot_q      <= evict_slot;
+        a_fill_m_q         <= pf_a_cand_m;
+        a_fill_s_q         <= pf_a_cand_s;
+        a_fill_pair_mode_q <= (a_row_stride_q <= 16'd2);
+        a_fill_cnt_q       <= pf_a_cnt_c;
+        a_fill_step_q      <= 5'd0;
+        a_fill_tot_q       <= (a_row_stride_q <= 16'd2) ? 5'd8 : 5'd16;
+        a_fill_addr_q      <= pf_a_cand_addr;
       end else if (a_fill_last_req) begin
         a_fill_busy_q <= 1'b0;
         a_fill_step_q <= a_fill_step_q + 5'd1;
@@ -812,16 +1154,15 @@ module mxu_top #(
         a_fill_step_q <= a_fill_step_q + 5'd1;
         a_fill_addr_q <= a_fill_addr_q + a_fill_step_inc_c;
       end else if (pf_a_launch) begin
-        a_fill_busy_q              <= 1'b1;
-        a_fill_bank_q              <= ~cur_a_bank;
-        a_bank_vld_q[~cur_a_bank]  <= 1'b0;
-        a_fill_m_q                 <= pf_a_cand_m;
-        a_fill_s_q                 <= pf_a_cand_s;
-        a_fill_pair_mode_q         <= (a_row_stride_q <= 16'd2);
-        a_fill_cnt_q               <= pf_a_cnt_c;
-        a_fill_step_q              <= 5'd0;
-        a_fill_tot_q               <= (a_row_stride_q <= 16'd2) ? 5'd8 : 5'd16;
-        a_fill_addr_q              <= pf_a_cand_addr;
+        a_fill_busy_q      <= 1'b1;
+        a_fill_slot_q      <= evict_slot;
+        a_fill_m_q         <= pf_a_cand_m;
+        a_fill_s_q         <= pf_a_cand_s;
+        a_fill_pair_mode_q <= (a_row_stride_q <= 16'd2);
+        a_fill_cnt_q       <= pf_a_cnt_c;
+        a_fill_step_q      <= 5'd0;
+        a_fill_tot_q       <= (a_row_stride_q <= 16'd2) ? 5'd8 : 5'd16;
+        a_fill_addr_q      <= pf_a_cand_addr;
       end
 
       // -----------------------------------------------------------------------
@@ -872,12 +1213,15 @@ module mxu_top #(
             m_idx_q            <= 14'd0;
             n_idx_q            <= 14'd0;
             k_idx_q            <= 14'd0;
+            m_last_q           <= cmd_i.m_tiles - 14'd1;
+            n_last_q           <= cmd_i.n_tiles - 14'd1;
+            k_last_q           <= cmd_i.k_tiles - 14'd1;
             sub_k_q            <= 3'd0;
             cur_tile_acc_row_q <= cmd_i.acc_dst[8:1];
             a_m_base_q         <= cmd_i.l1_a;
+            a_cur_s_addr_q     <= cmd_i.l1_a;
             a_m_stride_q       <= {cmd_a_stride_c[11:0], 4'd0};
-            a_bank_vld_q[0]    <= 1'b0;
-            a_bank_vld_q[1]    <= 1'b0;
+            a_slot_vld_q       <= '0;
             a_fill_busy_q      <= 1'b0;
             b_pref_m_q         <= 14'd0;
             b_pref_n_q         <= 14'd0;
@@ -903,9 +1247,10 @@ module mxu_top #(
             fault_oob_q <= 1'b1;
             state_q     <= MXU_IDLE;
           end else begin
-            // Launch initial fill of (m=0, slice=0) into Bank 0
+            // Launch initial fill of (m=0, slice=0) into Slot 0
+            a_m_next_base_q    <= a_m_base_q + a_m_stride_q;
             a_fill_busy_q      <= 1'b1;
-            a_fill_bank_q      <= 1'b0;
+            a_fill_slot_q      <= 2'd0;
             a_fill_m_q         <= 4'd0;
             a_fill_s_q         <= 11'd0;
             a_fill_pair_mode_q <= (a_row_stride_q <= 16'd2);
@@ -945,20 +1290,17 @@ module mxu_top #(
         end
 
         MXU_COMPUTE: begin
-          if (!cur_a_hit && !a_fill_busy_q && !a_req_inflight_q) begin
+          if (defensive_a_fill) begin
             // Defensive on-demand fill if current slice is not resident and no background fill active
             a_fill_busy_q      <= 1'b1;
-            a_fill_bank_q      <= 1'b0;
-            a_bank_vld_q[0]    <= 1'b0;
+            a_fill_slot_q      <= evict_vld ? evict_slot : 2'd0;
             a_fill_m_q         <= m_idx_q[3:0];
             a_fill_s_q         <= cur_s_c;
             a_fill_pair_mode_q <= (a_row_stride_q <= 16'd2);
-            a_fill_cnt_q       <= (a_row_stride_q == 16'd1) ? 3'd2 :
-                                  (a_row_stride_q == 16'd2) ? 3'd4 :
-                                  (({4'd0, cur_s_c, 1'b1} < a_row_stride_q) ? 3'd2 : 3'd1);
+            a_fill_cnt_q       <= cnt_s0_c;
             a_fill_step_q      <= 5'd0;
             a_fill_tot_q       <= (a_row_stride_q <= 16'd2) ? 5'd8 : 5'd16;
-            a_fill_addr_q      <= a_m_base_q + {4'd0, cur_s_c, 1'b0};
+            a_fill_addr_q      <= a_cur_s_addr_q;
             state_q            <= MXU_FILL_A;
           end else if (comp_fire) begin
             if (!comp_is_last_subk) begin
@@ -970,6 +1312,9 @@ module mxu_top #(
 
               if (!comp_is_last_k) begin
                 k_idx_q <= k_idx_q + 14'd1;
+                if (k_idx_q[2:0] == 3'd7) begin
+                  a_cur_s_addr_q <= a_cur_s_addr_q + 16'd2;
+                end
               end else begin
                 // Final beat of current (m_t, n_t) tile launched into Stage 1!
                 if (tile_is_last_n && tile_is_last_m) begin
@@ -980,7 +1325,11 @@ module mxu_top #(
                   k_idx_q            <= 14'd0;
                   cur_tile_acc_row_q <= cur_tile_acc_row_q + 8'd16;
                   if (tile_is_last_n) begin
-                    a_m_base_q <= a_m_base_q + a_m_stride_q;
+                    a_m_base_q      <= a_m_next_base_q;
+                    a_m_next_base_q <= a_m_next_base_q + a_m_stride_q;
+                    a_cur_s_addr_q  <= a_m_next_base_q;
+                  end else begin
+                    a_cur_s_addr_q  <= a_m_base_q;
                   end
                   if (cmd_q.acc_en) begin
                     pre_req_row_q <= 5'd0;

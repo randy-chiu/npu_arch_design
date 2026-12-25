@@ -493,8 +493,10 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
     t_acc_rw = (t_flush + t_preload + d_pipe) if acc_en else t_flush
     w4_extra = prof.mxu_w4_dequant_fill if eff_wgt_dtype in (int(DType.INT4), int(DType.UINT4)) else 0
 
-    # OPT-I2-04: Phase 2A-1 2KB diagonal-interleaved 8x(16x128b) 1R1W ping-pong IBUF_A (rtl/mxu/mxu_top.sv)
-    if prof.mxu_ibuf_a_diag_2kb:
+    # CONTRACT-ECO-21C-04: Phase 2A-1 4KB diagonal-interleaved 8x(32x128b) 1R1W IBUF_A (rtl/mxu/mxu_top.sv)
+    #   slots = sku.ibuf_a_slots (4 slots = 4 KB, covering K_t <= 256 zero-eviction reuse across n_tiles)
+    if prof.mxu_ibuf_a_diag_sram:
+        slots = sku.ibuf_a_slots
         num_slices = math.ceil(k_eff / 8)
         slice_fill = 8 if a_row_lines <= 2 else 16
         # MXU_CHK_BOUNDS(1) + initial slice fill(8 or 16) + 1-cyc M3 sync rsp / IBUF_A read align(1)
@@ -525,15 +527,25 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
                     + d_pipe
                     + prof.mxu_drain_cycles
                 )
-        elif num_slices == 2:
-            # Both slices 0 & 1 of row-band m stay resident across all n_tiles -> 0 reload for n >= 1!
-            t_m0_n0 = max(full_s_comp, slice_fill) + last_s_comp
-            m_switch_extra = 3 if min(full_s_comp, last_s_comp) < slice_fill else 0
-            t_m_next_n0 = max(
-                t_comp,
-                t_acc_rw,
-                max(last_s_comp, slice_fill) + max(full_s_comp, slice_fill) + m_switch_extra,
-            )
+        elif num_slices <= slots:
+            # Regime A (2 <= num_slices <= 4): all slices of row-band m stay resident across n_tiles;
+            # free slots (slots - num_slices) early-prefetch m+1 slices during earlier n_tiles, and
+            # cur_slice_done_rd releases finished slots of m during the last column (k >= 6).
+            t_m0_n0 = (num_slices - 1) * max(full_s_comp, slice_fill) + last_s_comp
+            tile_steady = max(t_comp, t_acc_rw)
+            free_slots = slots - num_slices
+            prefilled_m_next = min(free_slots, ((n_tiles - 1) * tile_steady) // slice_fill)
+            rem_slices = num_slices - prefilled_m_next
+            if rem_slices <= 0:
+                t_m_next_n0 = tile_steady
+            else:
+                # Overlap window during final column of m after k=6 releases slot 0
+                overlap_budget = max(0, tile_steady - 6 * c_step)
+                refill_span = rem_slices * slice_fill + last_s_comp - overlap_budget
+                # When refill extends past tile_steady on K8, add 3-cyc M3 rsp + sync read alignment
+                m_switch_sync = 3 if (refill_span > tile_steady and full_s_comp < slice_fill) else 0
+                t_m_next_n0 = max(tile_steady, refill_span + m_switch_sync)
+
             if acc_en and prof.mxu_serial_acc_preload:
                 t_step_acc = (t_flush + d_pipe) + (t_preload + 1) + t_comp
                 nominal = float(
@@ -547,16 +559,16 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
                 )
             else:
                 if gemv_fold == 1 and m_tiles == 1:
-                    tile_sum = t_m0_n0 + (n_out_eff - 1) * max(t_comp, t_acc_rw)
+                    tile_sum = t_m0_n0 + (n_out_eff - 1) * tile_steady
                 else:
                     tile_sum = (
                         t_m0_n0
-                        + (n_tiles - 1) * max(t_comp, t_acc_rw)
-                        + (m_tiles - 1) * (t_m_next_n0 + (n_tiles - 1) * max(t_comp, t_acc_rw))
+                        + (n_tiles - 1) * tile_steady
+                        + (m_tiles - 1) * (t_m_next_n0 + (n_tiles - 1) * tile_steady)
                     )
                 nominal = float(t_cold + tile_sum + t_flush + d_pipe + prof.mxu_drain_cycles)
         else:
-            # num_slices >= 3: 2-bank ping-pong streams all N_out * num_slices slices with 0-bubble chaining
+            # Regime B (num_slices >= 5): 4-slot sliding-window streaming with 3-slice lookahead
             full_s_cyc = max(full_s_comp, slice_fill)
             tile_nonlast = (num_slices - 1) * full_s_cyc + max(last_s_comp, slice_fill)
             tile_last = (num_slices - 1) * full_s_cyc + last_s_comp
