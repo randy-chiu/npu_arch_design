@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 620" width="1280" height="620">
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#334155"/>
+  </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#2563EB"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#DC2626"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#059669"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#D97706"/>
+  </marker>
+  <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#7C3AED"/>
+  </marker>
+</defs>
+<rect x="0" y="0" width="1280" height="620" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5"/>
+<rect x="20" y="14" width="1240" height="56" rx="10" fill="#0F172A" stroke="#0F172A" stroke-width="1.6"/>
+<text x="640" y="39" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="17" font-weight="bold" fill="#FFFFFF" text-anchor="middle">3.2b 图级联合 Tiling DP 三模式决策、Multi-Tile M-条带级联与多消费者共享保活机制</text>
+<text x="640" y="58" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="normal" fill="#CBD5E1" text-anchor="middle">统一 (M, K, N) 坐标系：联合权衡 DDR 往返节省 vs 权重重载代价，在单块级联、M-条带交错级联与 DDR Arena 间求全局最小总周期</text>
+<rect x="20" y="84" width="390" height="270" rx="10" fill="#ECFDF5" stroke="#059669" stroke-width="1.6"/>
+<rect x="20" y="84" width="390" height="30" rx="10" fill="#059669" stroke="#059669" stroke-width="1.6"/>
+<rect x="21" y="104" width="388" height="10" fill="#059669" stroke="none"/>
+<text x="215" y="104" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">模式 A：1×1×1 单宏块全片上级联 (arena = 0 B)</text>
+<rect x="34" y="126" width="362" height="74" rx="6" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.2"/>
+<text x="215" y="145" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#065F46" text-anchor="middle">典型例：mlp_16x64x64_res (满足全部 7 条硬准入判据)</text>
+<rect x="46" y="156" width="102" height="34" rx="5" fill="#D1FAE5" stroke="#059669" stroke-width="1.2"/>
+<text x="97" y="171" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#065F46" text-anchor="middle">Layer 0 (ACC0)</text>
+<text x="97" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#047857" text-anchor="middle">写 H → BG2</text>
+<line x1="148" y1="173" x2="184" y2="173" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-green)"/>
+<rect x="186" y="156" width="78" height="34" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+<text x="225" y="171" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#92400E" text-anchor="middle">pin_slice(H)</text>
+<text x="225" y="184" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#B45309" text-anchor="middle">BG2[0x1000]</text>
+<line x1="264" y1="173" x2="294" y2="173" stroke="#059669" stroke-width="1.8" marker-end="url(#arr-green)"/>
+<rect x="296" y="156" width="90" height="34" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+<text x="341" y="171" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#1E3A8A" text-anchor="middle">Layer 1 (ACC1)</text>
+<text x="341" y="184" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#1D4ED8" text-anchor="middle">写 Y → BG0!</text>
+<rect x="34" y="212" width="362" height="128" rx="6" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.2"/>
+<text x="46" y="232" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#0F172A" text-anchor="start">核心防错不变量与 BG2 ↔ BG0 动态车道互换：</text>
+<text x="46" y="252" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="start">• 7 判据：非输出 / fanout==1 / 接 inputs[0] / 上下游 1×1 / k=1 / 步长齐</text>
+<text x="46" y="272" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="start">• 动态换道：若 A 驻 BG2，则新 Out 切入 BG0 (out_pref_bg=0)，防自踩</text>
+<text x="46" y="292" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="start">• 多层串行自动走出 BG2 → BG0 → BG2 乒乓接力，每层末精准 release_pin</text>
+<text x="46" y="314" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#047857" text-anchor="start">收益：省 2×(ceil(1024/32)+16)=96 cyc + 41 nJ；arena_size = 0 B</text>
+<text x="46" y="331" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="normal" fill="#065F46" text-anchor="start">TensorBinding: keep_in_l1=True → already_loaded=True</text>
+<rect x="426" y="84" width="428" height="270" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+<rect x="426" y="84" width="428" height="30" rx="10" fill="#2563EB" stroke="#2563EB" stroke-width="1.6"/>
+<rect x="427" y="104" width="426" height="10" fill="#2563EB" stroke="none"/>
+<text x="640" y="104" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">模式 B：Multi-Tile M-条带交错级联 (超 16KB ACC 仍 0 Arena)</text>
+<rect x="440" y="126" width="400" height="114" rx="6" fill="#FFFFFF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="640" y="144" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.2" font-weight="bold" fill="#1E3A8A" text-anchor="middle">例：Linear1(128×64×64) → Relu → Linear2(128×64×64) [m_strip=64, m_chunks=2]</text>
+<rect x="452" y="154" width="62" height="32" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+<text x="483" y="174" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#1E3A8A" text-anchor="middle">条带 m=0</text>
+<rect x="524" y="154" width="90" height="32" rx="4" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.2"/>
+<text x="569" y="174" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#1D4ED8" text-anchor="middle">Node0 (m0)</text>
+<line x1="614" y1="170" x2="634" y2="170" stroke="#2563EB" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+<rect x="636" y="154" width="86" height="32" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+<text x="679" y="174" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#92400E" text-anchor="middle">Node1 (m0)</text>
+<line x1="722" y1="170" x2="742" y2="170" stroke="#2563EB" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+<rect x="744" y="154" width="86" height="32" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.2"/>
+<text x="787" y="174" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#065F46" text-anchor="middle">Node2 (m0)</text>
+<rect x="452" y="198" width="62" height="32" rx="4" fill="#E0E7FF" stroke="#4F46E5" stroke-width="1.2"/>
+<text x="483" y="218" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#3730A3" text-anchor="middle">条带 m=1</text>
+<rect x="524" y="198" width="90" height="32" rx="4" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.2"/>
+<text x="569" y="218" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#1D4ED8" text-anchor="middle">Node0 (m1)</text>
+<line x1="614" y1="214" x2="634" y2="214" stroke="#2563EB" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+<rect x="636" y="198" width="86" height="32" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+<text x="679" y="218" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#92400E" text-anchor="middle">Node1 (m1)</text>
+<line x1="722" y1="214" x2="742" y2="214" stroke="#2563EB" stroke-width="1.6" marker-end="url(#arr-blue)"/>
+<rect x="744" y="198" width="86" height="32" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.2"/>
+<text x="787" y="218" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#065F46" text-anchor="middle">Node2 (m1)</text>
+<rect x="440" y="250" width="400" height="90" rx="6" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2"/>
+<text x="452" y="269" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.8" font-weight="bold" fill="#0F172A" text-anchor="start">图级联合 DP 代价判据（仅当净收益严格为正才启用）：</text>
+<text x="452" y="288" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#334155" text-anchor="start">• 下传 external_tile_constraints={'M': m_strip} 联查对齐条带对 (n_chunks==1)</text>
+<text x="452" y="306" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#334155" text-anchor="start">• 发射序交错为 [0, 1, 2, 0, 1, 2]；H1/R1 均原地 L1 接力，arena_size = 0 B</text>
+<text x="452" y="326" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#1D4ED8" text-anchor="start">• 判定：T_strip_total &lt; T_non_cascade (省 DDR 写读 &gt; 跨条带权重重载税)</text>
+<rect x="870" y="84" width="390" height="270" rx="10" fill="#FFFBEB" stroke="#D97706" stroke-width="1.6"/>
+<rect x="870" y="84" width="390" height="30" rx="10" fill="#D97706" stroke="#D97706" stroke-width="1.6"/>
+<rect x="871" y="104" width="388" height="10" fill="#D97706" stroke="none"/>
+<text x="1065" y="104" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">模式 C：DDR Arena 64B 区间着色回退 (省 33.3% 内存)</text>
+<rect x="884" y="126" width="362" height="126" rx="6" fill="#FFFFFF" stroke="#FCD34D" stroke-width="1.2"/>
+<text x="1065" y="144" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#92400E" text-anchor="middle">例：4 层非级联 128×128 链 (每张量 16,384 B，64B 对齐)</text>
+<text x="912" y="166" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#64748B" text-anchor="middle">Op 0</text>
+<text x="986" y="166" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#64748B" text-anchor="middle">Op 1</text>
+<text x="1062" y="166" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#64748B" text-anchor="middle">Op 2</text>
+<text x="1138" y="166" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#64748B" text-anchor="middle">Op 3</text>
+<text x="894" y="193" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#475569" text-anchor="start">0KB</text>
+<rect x="924" y="176" width="118" height="28" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+<text x="983" y="194" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#1E3A8A" text-anchor="middle">H1 [0,1] (Slot A)</text>
+<rect x="1070" y="176" width="118" height="28" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.2"/>
+<text x="1129" y="194" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#065F46" text-anchor="middle">H3 [2,3] 复用 A!</text>
+<line x1="1042" y1="190" x2="1068" y2="190" stroke="#059669" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arr-green)"/>
+<text x="894" y="232" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#475569" text-anchor="start">16KB</text>
+<rect x="996" y="214" width="118" height="28" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+<text x="1055" y="232" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#92400E" text-anchor="middle">H2 [1,2] (Slot B)</text>
+<rect x="884" y="262" width="362" height="78" rx="6" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1.2"/>
+<text x="896" y="281" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#0F172A" text-anchor="start">回退条件与 EXT_BASE[1] 区间着色收益：</text>
+<text x="896" y="300" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#334155" text-anchor="start">• 触发：大权重多块 (n_chunks&gt;1) 或跨条带重载高于 DDR 节省</text>
+<text x="896" y="319" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="bold" fill="#B45309" text-anchor="start">• 确定性按 (birth_op, name) 着色：峰值 32 KB vs 48 KB (-33.3%)</text>
+<text x="896" y="333" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#475569" text-anchor="start">• I/O 绑定：输入≤2 路 EXT_BASE[4/7]，输出=1 路 EXT_BASE[5]</text>
+<rect x="20" y="370" width="1240" height="232" rx="10" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.6"/>
+<rect x="20" y="370" width="1240" height="30" rx="10" fill="#7C3AED" stroke="#7C3AED" stroke-width="1.6"/>
+<rect x="21" y="390" width="1238" height="10" fill="#7C3AED" stroke="none"/>
+<text x="640" y="390" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="bold" fill="#FFFFFF" text-anchor="middle">多消费者 L1 共享保活机制（引用计数 pin_slice(refcount) —— 以 Transformer QKV 投影 X[16,64] → {Q, K, V} 为例）</text>
+<rect x="36" y="412" width="310" height="174" rx="8" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.3"/>
+<text x="191" y="432" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">① 多扇出计算图拓扑 (consumer_cnt = 3)</text>
+<rect x="52" y="476" width="86" height="44" rx="6" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1.4"/>
+<text x="95" y="495" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#4C1D95" text-anchor="middle">X[16, 64]</text>
+<text x="95" y="511" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#6D28D9" text-anchor="middle">1,024 B (32L)</text>
+<rect x="196" y="444" width="134" height="30" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+<text x="263" y="463" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#1E3A8A" text-anchor="middle">Linear_Q (Op0)</text>
+<line x1="138" y1="498" x2="194" y2="459" stroke="#7C3AED" stroke-width="1.6" marker-end="url(#arr-purple)"/>
+<rect x="196" y="486" width="134" height="30" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+<text x="263" y="505" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#1E3A8A" text-anchor="middle">Linear_K (Op1)</text>
+<line x1="138" y1="498" x2="194" y2="501" stroke="#7C3AED" stroke-width="1.6" marker-end="url(#arr-purple)"/>
+<rect x="196" y="528" width="134" height="30" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+<text x="263" y="547" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#1E3A8A" text-anchor="middle">Linear_V (Op2)</text>
+<line x1="138" y1="498" x2="194" y2="543" stroke="#7C3AED" stroke-width="1.6" marker-end="url(#arr-purple)"/>
+<text x="191" y="576" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="normal" fill="#475569" text-anchor="middle">准入：主槽 a、单份 ≤ bg_lines/2、过 fits_budget</text>
+<rect x="364" y="412" width="540" height="174" rx="8" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.3"/>
+<text x="634" y="432" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">② L1ArenaAllocator 引用计数生命周期 (BG0[0x0000..0x0020) 仅搬 1 次 DDR)</text>
+<rect x="380" y="448" width="156" height="82" rx="6" fill="#ECFDF5" stroke="#059669" stroke-width="1.3"/>
+<text x="458" y="467" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#065F46" text-anchor="middle">Op 0: Linear_Q</text>
+<text x="458" y="484" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#047857" text-anchor="middle">TMA_LD 搬 X → BG0</text>
+<text x="458" y="501" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#065F46" text-anchor="middle">pin_slice(X, ref=2)</text>
+<text x="458" y="519" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#047857" text-anchor="middle">shared_l1_keep=True</text>
+<line x1="536" y1="489" x2="562" y2="489" stroke="#7C3AED" stroke-width="1.8" marker-end="url(#arr-purple)"/>
+<rect x="564" y="448" width="156" height="82" rx="6" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+<text x="642" y="467" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#1E3A8A" text-anchor="middle">Op 1: Linear_K</text>
+<text x="642" y="484" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#1D4ED8" text-anchor="middle">直读 BG0 (0 TMA_LD)</text>
+<text x="642" y="501" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#1E3A8A" text-anchor="middle">release_pin → ref=1</text>
+<text x="642" y="519" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#1D4ED8" text-anchor="middle">return False (保活)</text>
+<line x1="720" y1="489" x2="746" y2="489" stroke="#7C3AED" stroke-width="1.8" marker-end="url(#arr-purple)"/>
+<rect x="748" y="448" width="144" height="82" rx="6" fill="#FEF3C7" stroke="#D97706" stroke-width="1.3"/>
+<text x="820" y="467" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#92400E" text-anchor="middle">Op 2: Linear_V</text>
+<text x="820" y="484" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.8" font-weight="normal" fill="#B45309" text-anchor="middle">直读 BG0 (0 TMA_LD)</text>
+<text x="820" y="501" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.5" font-weight="bold" fill="#92400E" text-anchor="middle">release_pin → ref=0</text>
+<text x="820" y="519" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9" font-weight="normal" fill="#B45309" text-anchor="middle">return True (释放!)</text>
+<rect x="380" y="542" width="512" height="34" rx="5" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1.1"/>
+<text x="636" y="563" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#5B21B6" text-anchor="middle">扣除不重算：Op1/Op2 查询 fits_budget(budget, pinned_roles=('a',)) 自动剔除已驻留 X</text>
+<rect x="922" y="412" width="322" height="174" rx="8" fill="#FFFFFF" stroke="#C4B5FD" stroke-width="1.3"/>
+<text x="1083" y="432" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11" font-weight="bold" fill="#5B21B6" text-anchor="middle">③ 契约绑定与量化收益（TC-32B-25）</text>
+<text x="936" y="458" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#0F172A" text-anchor="start">• 外部搬运降幅：X 的 TMA_LOAD_2D 3 次 → 1 次</text>
+<text x="936" y="478" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="bold" fill="#059669" text-anchor="start">• 节省流量：少读 2 × 1,024 B = 2,048 B (-66.7%)</text>
+<text x="936" y="498" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#0F172A" text-anchor="start">• TensorBinding 统一驱动 3.1 微核免搬：</text>
+<text x="944" y="517" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.3" font-weight="normal" fill="#4C1D95" text-anchor="start">Op1/2: TensorBinding('a', loc='L1',</text>
+<text x="944" y="533" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.3" font-weight="normal" fill="#4C1D95" text-anchor="start">  addr=0x0000, already_loaded=True)</text>
+<text x="936" y="556" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="start">• 与 3.2c 协同：共享区 WAR 延至末消费者</text>
+<text x="936" y="574" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="normal" fill="#334155" text-anchor="start">  Op2 读毕后释放，PVModel 0-ULP 逐字节对齐</text>
+</svg>

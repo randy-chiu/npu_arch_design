@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1480" height="720" viewBox="0 0 1480 720">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#15803D"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#B45309"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1480" height="720" fill="#FFFFFF"/>
+  <text x="28" y="34" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" fill="#0F172A">SW-ECO-03 双零点隔离机理（act_zp vs. relu_zp）与全目标混合精度四大硬件落点</text>
+  <text x="28" y="57" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" fill="#475569">显式分离输入尾块填充零点 act_zp 与输出激活零点 relu_zp 消除非对称边界偏置，并闭环 INT8 / UINT8 / W4A8 + FP16 / BF16 硬件落点</text>
+  <line x1="24" y1="68" x2="1456" y2="68" stroke="#E2E8F0" stroke-width="1.5"/>
+  <rect x="24" y="82" width="686" height="324" rx="10" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.6"/>
+  <rect x="40" y="96" width="376" height="26" rx="13.0" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.2"/>
+  <text x="228.0" y="113.2" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" text-anchor="middle" fill="#991B1B">① 痛点：单零点混用或硬编码 pad_val=0 引发边界偏置灾难</text>
+  <rect x="40" y="134" width="654" height="72" rx="8" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.2"/>
+  <text x="54" y="157" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" text-anchor="start" fill="#0F172A">为什么同一算子必然同时存在两个不同的零点（z_x ≠ z_y）？</text>
+  <text x="54" y="179" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#334155">• fc1+relu1：残差类输入 X (z_x = 0) → 非对称非负输出 relu1_out (z_y = -128)</text>
+  <text x="54" y="198" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#DC2626">• fc2+res_add：非对称输入 relu1_out (z_x = -128) → 残差类输出 Y (z_y = 0)</text>
+  <rect x="40" y="218" width="654" height="174" rx="8" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.3"/>
+  <text x="54" y="242" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" text-anchor="start" fill="#991B1B">数学痛点推导（Conv2D Im2Col 边缘补零 &amp; 非对齐尾块）：</text>
+  <text x="54" y="266" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#0F172A">离线偏置已折入 -z_x · Σw_q，故任意填充抽头的净贡献 = (pad_val - z_x) · w_q</text>
+  <text x="54" y="290" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#334155">• 若 TMA 硬编码 pad_val = 0（或误传输出零点 relu_zp = 0）：</text>
+  <text x="70" y="312" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#DC2626">每 1 个填充抽头向 ACC 凭空注入虚假偏置 (0 - (-128)) · w_q = +128 · w_q！</text>
+  <text x="54" y="336" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#334155">• 数值实算：3×3 卷积图像边缘 3 抽头 (Σw_q = +180, z_x = -128)：</text>
+  <text x="70" y="358" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#DC2626">pad_val = 0 → ACC 暴增 +23,040（边缘严重亮边失真！）</text>
+  <text x="70" y="380" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#15803D">pad_val = act_zp (-128) → (-128 - (-128)) × 180 = 0（精确零偏置！）</text>
+  <rect x="734" y="82" width="722" height="324" rx="10" fill="#FFFBEB" stroke="#B45309" stroke-width="1.6"/>
+  <rect x="750" y="96" width="392" height="26" rx="13.0" fill="#FEF3C7" stroke="#B45309" stroke-width="1.2"/>
+  <text x="946.0" y="113.2" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" text-anchor="middle" fill="#92400E">② SW-ECO-03 闭环：显式双零点正交路由（当前态 vs. 目标态）</text>
+  <rect x="1154" y="96" width="286" height="26" rx="13.0" fill="#FFFFFF" stroke="#B45309" stroke-width="1.2" stroke-dasharray="4,2"/>
+  <text x="1297.0" y="112.675" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#92400E">Iter-1 单 relu_zp → Wave 4 全链补齐 act_zp</text>
+  <rect x="750" y="138" width="178" height="176" rx="8" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.4"/>
+  <text x="839" y="162" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" text-anchor="middle" fill="#0F172A">3.2a 产出契约</text>
+  <text x="839" y="180" font-family="'SFMono-Regular', Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="400" text-anchor="middle" fill="#475569">OpNode.attrs</text>
+  <rect x="766" y="196" width="146" height="28" rx="14.0" fill="#FEF3C7" stroke="#B45309" stroke-width="1.2"/>
+  <text x="839.0" y="214.025" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#92400E">act_zp = z_x</text>
+  <text x="839" y="244" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" text-anchor="middle" fill="#92400E">输入激活零点</text>
+  <rect x="766" y="262" width="146" height="28" rx="14.0" fill="#DCFCE7" stroke="#15803D" stroke-width="1.2"/>
+  <text x="839.0" y="280.025" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#166534">relu_zp = z_y</text>
+  <text x="839" y="306" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="400" text-anchor="middle" fill="#166534">输出激活零点</text>
+  <rect x="976" y="138" width="464" height="82" rx="8" fill="#FFFFFF" stroke="#D97706" stroke-width="1.4"/>
+  <text x="990" y="160" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" text-anchor="start" fill="#92400E">输入侧通路 A（由 act_zp = z_x 唯一驱动 · SW-ECO-03 新增）</text>
+  <text x="990" y="182" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">1) 离线 Bias 折叠：b_eff[n] = b_q[n] - z_x · Σ_k w_q[k,n]（无原 Bias 自动补槽）</text>
+  <text x="990" y="204" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#92400E">2) 硬件尾块/边界填零：TMA_LD / IM2COL 写 CSR_TMA_LD_SHAPE.pad_val[7:0] = act_zp</text>
+  <rect x="976" y="232" width="464" height="82" rx="8" fill="#FFFFFF" stroke="#15803D" stroke-width="1.4"/>
+  <text x="990" y="254" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" text-anchor="start" fill="#166534">输出侧通路 B（由 relu_zp = z_y 唯一驱动 · 与输入侧彻底正交）</text>
+  <text x="990" y="276" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">1) 硬件激活钳位下界：PPU_STORE 第 ③ 级与独立 VEC_MAX 统一执行 max(q, relu_zp)</text>
+  <text x="990" y="298" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#166534">2) 整数残差锁零：Union-Find 残差类自动锁 z_C = 0（FP16/BF16 残差流免锁）</text>
+  <line x1="928" y1="210" x2="974" y2="178" stroke="#B45309" stroke-width="2.0" marker-end="url(#arr-amber)"/>
+  <line x1="928" y1="276" x2="974" y2="276" stroke="#15803D" stroke-width="2.0" marker-end="url(#arr-green)"/>
+  <rect x="750" y="328" width="690" height="64" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <text x="764" y="350" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#0F172A">定点乘子精度与安全裕度保障：derive_fixed_point_scale 贪心最大化移位 s* ∈ [0..47]</text>
+  <text x="764" y="374" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#475569">• s* &lt; 47 时尾数落入 [32768, 65535]（相对误差 ≤ 2^-16）  • b_eff 折入 INT32 在 K=32768 下仍有 &gt;4× 防溢出裕度</text>
+  <line x1="710" y1="244" x2="732" y2="244" stroke="#B45309" stroke-width="2.2" marker-end="url(#arr-amber)"/>
+  <rect x="24" y="428" width="1432" height="268" rx="10" fill="#F8FAFC" stroke="#475569" stroke-width="1.6"/>
+  <text x="40" y="454" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" text-anchor="start" fill="#0F172A">③ 全目标混合精度（INT8 / UINT8 / W4A8 + FP16 / BF16 / FP32）量化与反量化四大硬件落点</text>
+  <text x="40" y="474" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#475569">原则：能折叠进 PPU / IBUF_B 随路完成则零额外指令；确需跨精度域转换则在片上 L1 内由 VEC_QUANT 原地闭环，杜绝 DDR 冗余搬运</text>
+  <rect x="40" y="490" width="338" height="190" rx="8" fill="#FFFFFF" stroke="#15803D" stroke-width="1.5"/>
+  <text x="54" y="514" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="start" fill="#0F172A">落点 ① · 整数层间随路重量化</text>
+  <rect x="54" y="524" width="152" height="22" rx="11.0" fill="#DCFCE7" stroke="#15803D" stroke-width="1.2"/>
+  <text x="130.0" y="538.675" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#166534">Iter-1 当前实现态</text>
+  <text x="54" y="570" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">场景：INT8/W4A8 MXU → INT8 层</text>
+  <text x="54" y="594" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">落点：PPU_STORE(out=INT8)</text>
+  <text x="54" y="618" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">CSR：scale_is_fp16=0, shift&lt;=47</text>
+  <text x="54" y="642" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">动作：ACC→L1 单遍 ×m&gt;&gt;s+z_y</text>
+  <text x="54" y="666" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#15803D">代价：0 额外指令 · 0 L1 往返</text>
+  <rect x="394" y="490" width="338" height="190" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="5,3"/>
+  <text x="408" y="514" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="start" fill="#0F172A">落点 ② · 出站直出反量化</text>
+  <rect x="408" y="524" width="152" height="22" rx="11.0" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="1.2" stroke-dasharray="3,2"/>
+  <text x="484.0" y="538.675" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1E40AF">Iter-2A 目标态</text>
+  <text x="408" y="570" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">场景：INT8/W4A8 → FP16 VEC/头</text>
+  <text x="408" y="594" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">落点：PPU_STORE(out=FP16)</text>
+  <text x="408" y="618" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">CSR：scale_is_fp16=1 (FP16 因子)</text>
+  <text x="408" y="642" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">动作：ACC 直转 FP16 落盘 L1</text>
+  <text x="408" y="666" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#15803D">代价：0 额外算子（免写 INT8）</text>
+  <rect x="748" y="490" width="338" height="190" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="5,3"/>
+  <text x="762" y="514" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="start" fill="#0F172A">落点 ③ · L1 片上双向转换</text>
+  <rect x="762" y="524" width="152" height="22" rx="11.0" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="1.2" stroke-dasharray="3,2"/>
+  <text x="838.0" y="538.675" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1E40AF">Iter-2B 目标态</text>
+  <text x="762" y="570" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">场景：FP16 VEC/SFU ↔ INT8 MXU</text>
+  <text x="762" y="594" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">落点：片上 VEC_QUANT 指令</text>
+  <text x="762" y="618" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">模式：is_dequant=0(量) / 1(反)</text>
+  <text x="762" y="642" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">动作：L1 原地转换 + 动态 absmax</text>
+  <text x="762" y="666" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#15803D">代价：1 条向量指令 · 0 B DDR</text>
+  <rect x="1102" y="490" width="338" height="190" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.5" stroke-dasharray="5,3"/>
+  <text x="1116" y="514" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="start" fill="#0F172A">落点 ④ · W4 解包与子图边界</text>
+  <rect x="1116" y="524" width="152" height="22" rx="11.0" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="1.2" stroke-dasharray="3,2"/>
+  <text x="1192.0" y="538.675" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#1E40AF">Iter-2B 目标态 + QAT</text>
+  <text x="1116" y="570" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">场景：W4A8 权重 &amp; NPU/CPU 边界</text>
+  <text x="1116" y="594" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">落点：IBUF_B (CSR_WGT_DEQUANT)</text>
+  <text x="1116" y="618" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">粒度：per_group (g=64/128)</text>
+  <text x="1116" y="642" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#1E293B">边界：刻度载于 GraphIR &amp; report-json</text>
+  <text x="1116" y="666" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="start" fill="#15803D">代价：IBUF_B 后台解包 0 周期</text>
+</svg>

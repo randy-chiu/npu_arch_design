@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 740" width="1320" height="740">
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#334155"/>
+  </marker>
+  <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#2563EB"/>
+  </marker>
+  <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#059669"/>
+  </marker>
+  <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#D97706"/>
+  </marker>
+  <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#DC2626"/>
+  </marker>
+  <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,1 L9,5 L0,9 z" fill="#7C3AED"/>
+  </marker>
+</defs>
+<rect x="0" y="0" width="1320" height="740" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+<rect x="20" y="16" width="1280" height="52" rx="10" fill="#0F172A" stroke="#0F172A" stroke-width="1.5"/>
+<text x="660" y="38" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="16.5" font-weight="bold" fill="#FFFFFF" text-anchor="middle">SW-ECO-01：跨段静态链接与全 16 槽 EVT[0..15] 活跃期干涉图着色机理</text>
+<text x="660" y="57" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="normal" fill="#CBD5E1" text-anchor="middle">从非阻塞派单痛点与静态分区瓶颈 → 硬件保序前提与干涉图着色充要定理 → 当前实现态 (Iter-1) vs. 目标态 (SW-ECO-01)</text>
+<rect x="20" y="82" width="398" height="636" rx="10" fill="#F8FAFC" stroke="#DC2626" stroke-width="1.6"/>
+<rect x="20" y="82" width="398" height="30" rx="8" fill="#DC2626" stroke="#DC2626" stroke-width="1.5"/>
+<text x="219" y="102" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">① 底层痛点：非阻塞抢跑与异构共槽串扰</text>
+<rect x="34" y="126" width="370" height="178" rx="8" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.2"/>
+<text x="46" y="146" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#991B1B" text-anchor="start">痛点 A：5 管道非阻塞派单引发跨 Tile 抢跑</text>
+<text x="46" y="166" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="normal" fill="#1E293B" text-anchor="start">• Core Frontend 1.0 IPC 派入 5 条独立 FIFO，不等上块退休</text>
+<rect x="46" y="178" width="346" height="48" rx="5" fill="#FFFFFF" stroke="#FECACA" stroke-width="1.0"/>
+<text x="56" y="196" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#B91C1C" text-anchor="start">WAR 踩烂：T1 TMA_LD 提前覆写 W2→0x0800</text>
+<text x="56" y="214" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="normal" fill="#475569" text-anchor="start">此时 T0 MXU 正耗时 81 拍 (D_pipe=3) 读 W1@0x0800</text>
+<rect x="46" y="234" width="346" height="56" rx="5" fill="#FFFFFF" stroke="#FECACA" stroke-width="1.0"/>
+<text x="56" y="252" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#B91C1C" text-anchor="start">RAW 抢读：T1 MXU 见阵列空闲第 106 拍直接点火</text>
+<text x="56" y="270" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="normal" fill="#475569" text-anchor="start">此时 T0 PPU 才刚开始耗时 75 拍往 0x1000 写 H</text>
+<rect x="34" y="318" width="370" height="186" rx="8" fill="#FFF7ED" stroke="#FDBA74" stroke-width="1.2"/>
+<text x="46" y="338" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#9A3412" text-anchor="start">痛点 B：异构重叠边共用无标签 EVT 必然误唤醒</text>
+<text x="46" y="358" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#334155" text-anchor="start">硬件 EVT[0..15] 是无标签 4-bit 计数器 (不记录源/目管道)：</text>
+<rect x="46" y="370" width="166" height="46" rx="5" fill="#FFFFFF" stroke="#FB923C" stroke-width="1.1"/>
+<text x="129" y="389" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#9A3412" text-anchor="middle">慢边 e1: MXU→PPU</text>
+<text x="129" y="406" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#64748B" text-anchor="middle">均错用物理 EVT 2</text>
+<rect x="226" y="370" width="166" height="46" rx="5" fill="#FFFFFF" stroke="#FB923C" stroke-width="1.1"/>
+<text x="309" y="389" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#9A3412" text-anchor="middle">快边 e2: TMA_LD→VEC</text>
+<text x="309" y="406" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#64748B" text-anchor="middle">均错用物理 EVT 2</text>
+<text x="46" y="438" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#DC2626" text-anchor="start">✗ 快边 TMA_LD 先 SET(2)，被慢边队头 PPU WAIT(2) 偷走！</text>
+<text x="46" y="458" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="start">✗ PPU 读走未算完脏 ACC；随后 VEC 拿错令牌，数据静默损坏</text>
+<text x="46" y="478" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#475569" text-anchor="start">✗ 静态死分区还会浪费空闲槽并卡死多 Pass 复杂融合微核</text>
+<rect x="34" y="518" width="370" height="186" rx="8" fill="#FEFCE8" stroke="#FDE047" stroke-width="1.2"/>
+<text x="46" y="538" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.6" font-weight="bold" fill="#854D0E" text-anchor="start">痛点 C：4-bit 计数上限 (MAX=15) 与漏同步失衡</text>
+<text x="46" y="560" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">• 单槽在途令牌 &gt; 15 时硬件反压报错 IRQ_EVENT_OVF：</text>
+<text x="56" y="580" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="normal" fill="#475569" text-anchor="start">例：Layer1 20 个输出 Tile 写 DDR，若逐块发 SET(11)</text>
+<text x="56" y="598" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="bold" fill="#92400E" text-anchor="start">→ 计数冲到 16 &gt; 15 触发溢出错！须合并为末块单令牌</text>
+<text x="46" y="624" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="normal" fill="#1E293B" text-anchor="start">• 跨块盲目预发 SET_EVENT 若无人消费：</text>
+<text x="56" y="644" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="normal" fill="#475569" text-anchor="start">→ HALT 残留非零令牌，违背 #SET == #WAIT 守恒律</text>
+<text x="46" y="672" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="bold" fill="#854D0E" text-anchor="start">→ 必须由 3.2c 像 ld 链接器统一建图、着色与证明！</text>
+<line x1="418" y1="380" x2="438" y2="380" stroke="#2563EB" stroke-width="2.0" marker-end="url(#arr-blue)"/>
+<rect x="438" y="82" width="460" height="636" rx="10" fill="#F8FAFC" stroke="#2563EB" stroke-width="1.6"/>
+<rect x="438" y="82" width="460" height="30" rx="8" fill="#2563EB" stroke="#2563EB" stroke-width="1.5"/>
+<text x="668" y="102" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">② SW-ECO-01 核心机制：统一同步图与 16 槽干涉着色</text>
+<rect x="452" y="124" width="432" height="104" rx="8" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1.2"/>
+<text x="464" y="144" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#1E40AF" text-anchor="start">Step 1：汇合块内虚拟令牌 + 跨块 SyncAnchor 依赖边</text>
+<rect x="464" y="154" width="200" height="62" rx="5" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.1"/>
+<text x="564" y="173" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E3A8A" text-anchor="middle">3.1 KernelSegment</text>
+<text x="564" y="190" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="normal" fill="#334155" text-anchor="middle">虚拟 local_evt(0..k-1)</text>
+<text x="564" y="206" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="normal" fill="#334155" text-anchor="middle">+ 4 类 SyncAnchor 边界</text>
+<rect x="674" y="154" width="198" height="62" rx="5" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.1"/>
+<text x="773" y="173" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.6" font-weight="bold" fill="#1E3A8A" text-anchor="middle">3.2c 跨块依赖构造器</text>
+<text x="773" y="190" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="normal" fill="#334155" text-anchor="middle">行级写者 / 分桶多读者账本</text>
+<text x="773" y="206" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="bold" fill="#059669" text-anchor="middle">强制对齐 loop_depth==0</text>
+<line x1="668" y1="228" x2="668" y2="246" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)"/>
+<rect x="452" y="248" width="432" height="92" rx="8" fill="#F5F3FF" stroke="#C4B5FD" stroke-width="1.2"/>
+<text x="464" y="268" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.4" font-weight="bold" fill="#5B21B6" text-anchor="start">Step 2：硬件保序前提 (npu_isa_v1.md §5.2 / §6.1)</text>
+<text x="464" y="289" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#1E293B" text-anchor="start">• §6.1 无条件分支跳转：不存在运行期跳过 WAIT_EVENT 的分支</text>
+<text x="464" y="308" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="normal" fill="#1E293B" text-anchor="start">• §5.2 管道 FIFO 队头退休序：TMA_LD 多在途 AXI 按命令 FIFO</text>
+<text x="474" y="326" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#5B21B6" text-anchor="start">队头数据落位可见后才触发 SET_EVENT，绝不乱序提前置位</text>
+<line x1="668" y1="340" x2="668" y2="358" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)"/>
+<rect x="452" y="360" width="432" height="226" rx="8" fill="#F0FDF4" stroke="#6EE7B7" stroke-width="1.3"/>
+<text x="464" y="380" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.5" font-weight="bold" fill="#065F46" text-anchor="start">Step 3：5 管道活跃期干涉图 G=(E_sync, I) 与安全共槽定理</text>
+<text x="464" y="401" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#0F172A" text-anchor="start">两条同步边 e1=(p1→c1), e2=(p2→c2) 允许共用同一物理槽 s ⇔</text>
+<rect x="464" y="412" width="408" height="46" rx="5" fill="#FFFFFF" stroke="#34D399" stroke-width="1.1"/>
+<text x="474" y="430" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="bold" fill="#065F46" text-anchor="start">条件 A (严格串行)：e1.wait ≺_hb e2.set (或反向)，生命周期零重叠</text>
+<text x="474" y="448" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.9" font-weight="normal" fill="#475569" text-anchor="start">→ 前一枚令牌必已消耗归零，后一枚才可能发出，天然可复用槽位</text>
+<rect x="464" y="466" width="408" height="54" rx="5" fill="#FFFFFF" stroke="#34D399" stroke-width="1.1"/>
+<text x="474" y="484" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="bold" fill="#065F46" text-anchor="start">条件 B (同队保序)：(p1,c1)==(p2,c2) 且两端入队序严格同向单调</text>
+<text x="474" y="502" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.9" font-weight="normal" fill="#475569" text-anchor="start">且峰值在途令牌 &lt;= 15 → FIFO 先入先出严格配对，绝不乱序偷令牌</text>
+<rect x="464" y="528" width="408" height="46" rx="5" fill="#FEF2F2" stroke="#F87171" stroke-width="1.1"/>
+<text x="474" y="546" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="bold" fill="#B91C1C" text-anchor="start">干涉建边 (禁共槽)：活跃期重叠且 (p1,c1) ≠ (p2,c2) 的异构边</text>
+<text x="474" y="564" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.9" font-weight="normal" fill="#7F1D1D" text-anchor="start">→ 必加干涉边并赋不同物理色号，从根源阻断跨管道误唤醒！</text>
+<line x1="668" y1="586" x2="668" y2="604" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-green)"/>
+<rect x="452" y="606" width="432" height="98" rx="8" fill="#FFFBEB" stroke="#FBBF24" stroke-width="1.2"/>
+<text x="464" y="626" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="10.3" font-weight="bold" fill="#92400E" text-anchor="start">Step 4：亲和提示着色 (hint-first) &amp; χ(G)&gt;16 回溯排空</text>
+<text x="464" y="647" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="normal" fill="#1E293B" text-anchor="start">• 优先命中语义亲和提示槽，无提示/冲突时取最小可用色 0..15</text>
+<text x="464" y="667" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E293B" text-anchor="start">• χ(G)&gt;16 (Iter-1 无 BARRIER)：loop_depth==0 切点回溯腾出</text>
+<text x="474" y="687" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.0" font-weight="bold" fill="#92400E" text-anchor="start">瞬态屏障槽 s_bar 建 e_k≺e_next 后即归还，Gen-2 可选 BARRIER</text>
+<line x1="898" y1="380" x2="918" y2="380" stroke="#059669" stroke-width="2.0" marker-end="url(#arr-green)"/>
+<rect x="918" y="82" width="382" height="636" rx="10" fill="#F8FAFC" stroke="#0F766E" stroke-width="1.6"/>
+<rect x="918" y="82" width="382" height="30" rx="8" fill="#0F766E" stroke="#0F766E" stroke-width="1.5"/>
+<text x="1109" y="102" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="11.8" font-weight="bold" fill="#FFFFFF" text-anchor="middle">③ 物理槽位映射：当前实现态 vs. 目标态</text>
+<rect x="932" y="124" width="354" height="252" rx="8" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.3" stroke-dasharray="5,3"/>
+<rect x="942" y="134" width="210" height="22" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.0"/>
+<text x="1047" y="149" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#92400E" text-anchor="middle">当前实现态：Iter-1 静态正交分区</text>
+<rect x="944" y="168" width="39" height="30" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="963.5" y="187" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#1E3A8A" text-anchor="middle">E0</text>
+<rect x="986" y="168" width="39" height="30" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="1005.5" y="187" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#1E3A8A" text-anchor="middle">E1</text>
+<rect x="1028" y="168" width="39" height="30" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="1047.5" y="187" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#1E3A8A" text-anchor="middle">E2</text>
+<rect x="1070" y="168" width="39" height="30" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="1089.5" y="187" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#1E3A8A" text-anchor="middle">E3</text>
+<rect x="1112" y="168" width="39" height="30" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="1131.5" y="187" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#1E3A8A" text-anchor="middle">E4</text>
+<rect x="1154" y="168" width="39" height="30" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="1173.5" y="187" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#1E3A8A" text-anchor="middle">E5</text>
+<rect x="1196" y="168" width="39" height="30" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="1215.5" y="187" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#92400E" text-anchor="middle">E6</text>
+<rect x="1238" y="168" width="39" height="30" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="1257.5" y="187" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#92400E" text-anchor="middle">E7</text>
+<rect x="944" y="204" width="39" height="30" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="963.5" y="223" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#92400E" text-anchor="middle">E8</text>
+<rect x="986" y="204" width="39" height="30" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="1005.5" y="223" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#92400E" text-anchor="middle">E9</text>
+<rect x="1028" y="204" width="39" height="30" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="1047.5" y="223" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#92400E" text-anchor="middle">E10</text>
+<rect x="1070" y="204" width="39" height="30" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="1089.5" y="223" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#92400E" text-anchor="middle">E11</text>
+<rect x="1112" y="204" width="39" height="30" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="1131.5" y="223" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#92400E" text-anchor="middle">E12</text>
+<rect x="1154" y="204" width="39" height="30" rx="4" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.1"/>
+<text x="1173.5" y="223" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#1E3A8A" text-anchor="middle">E13</text>
+<rect x="1196" y="204" width="39" height="30" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+<text x="1215.5" y="223" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#92400E" text-anchor="middle">E14</text>
+<rect x="1238" y="204" width="39" height="30" rx="4" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.1"/>
+<text x="1257.5" y="223" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#64748B" text-anchor="middle">E15</text>
+<rect x="944" y="246" width="12" height="12" rx="2" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.0"/>
+<text x="962" y="256" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E293B" text-anchor="start">E0..5, E13：3.1 块内硬编码固定槽 (7 槽)</text>
+<rect x="944" y="266" width="12" height="12" rx="2" fill="#FEF3C7" stroke="#D97706" stroke-width="1.0"/>
+<text x="962" y="276" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E293B" text-anchor="start">E6..12, E14：3.2c 块间固定分配表 (8 槽)</text>
+<rect x="944" y="286" width="12" height="12" rx="2" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1.0"/>
+<text x="962" y="296" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#64748B" text-anchor="start">E15：架构永久空闲保留 (1 槽浪费)</text>
+<text x="944" y="322" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="bold" fill="#B45309" text-anchor="start">局限：3.1 与物理槽耦合；复杂融合算子受限</text>
+<text x="944" y="342" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#475569" text-anchor="start">7 槽天花板，且无法借用空闲块间槽位；</text>
+<text x="944" y="360" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#475569" text-anchor="start">异构块同时活跃时无法自动重定位隔离。</text>
+<line x1="1109" y1="376" x2="1109" y2="404" stroke="#059669" stroke-width="2.0" marker-end="url(#arr-green)"/>
+<rect x="1032" y="380" width="154" height="18" rx="4" fill="#ECFDF5" stroke="#059669" stroke-width="1.0"/>
+<text x="1109" y="393" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="8.8" font-weight="bold" fill="#065F46" text-anchor="middle">Wave 4 单向升级闭环</text>
+<rect x="932" y="408" width="354" height="296" rx="8" fill="#ECFDF5" stroke="#059669" stroke-width="1.5"/>
+<rect x="942" y="418" width="260" height="22" rx="4" fill="#059669" stroke="#059669" stroke-width="1.0"/>
+<text x="1072" y="433" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.4" font-weight="bold" fill="#FFFFFF" text-anchor="middle">目标态：SW-ECO-01 全 16 槽动态着色池</text>
+<rect x="944" y="452" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="963.5" y="471" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E0</text>
+<rect x="986" y="452" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1005.5" y="471" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E1</text>
+<rect x="1028" y="452" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1047.5" y="471" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E2</text>
+<rect x="1070" y="452" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1089.5" y="471" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E3</text>
+<rect x="1112" y="452" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1131.5" y="471" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E4</text>
+<rect x="1154" y="452" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1173.5" y="471" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E5</text>
+<rect x="1196" y="452" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1215.5" y="471" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E6</text>
+<rect x="1238" y="452" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1257.5" y="471" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E7</text>
+<rect x="944" y="488" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="963.5" y="507" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E8</text>
+<rect x="986" y="488" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1005.5" y="507" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E9</text>
+<rect x="1028" y="488" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1047.5" y="507" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E10</text>
+<rect x="1070" y="488" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1089.5" y="507" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E11</text>
+<rect x="1112" y="488" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1131.5" y="507" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E12</text>
+<rect x="1154" y="488" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1173.5" y="507" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E13</text>
+<rect x="1196" y="488" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1215.5" y="507" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E14</text>
+<rect x="1238" y="488" width="39" height="30" rx="4" fill="#D1FAE5" stroke="#059669" stroke-width="1.1"/>
+<text x="1257.5" y="507" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="middle">E15</text>
+<text x="944" y="536" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.2" font-weight="bold" fill="#065F46" text-anchor="start">✓ 硬件全 16 槽完全对称无标签，零闲置释放 E15</text>
+<text x="944" y="558" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="normal" fill="#1E293B" text-anchor="start">✓ 3.1 仅发虚拟 local_evt(0..k-1)，彻底解耦物理号</text>
+<text x="944" y="578" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="normal" fill="#1E293B" text-anchor="start">✓ 双 ACC0/ACC1 跨块边自然获配不同色，100% 重叠</text>
+<text x="944" y="598" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.1" font-weight="normal" fill="#1E293B" text-anchor="start">✓ 异构重叠边 (MXU→PPU vs TMA_LD→VEC) 强制异色</text>
+<text x="944" y="618" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.0" font-weight="normal" fill="#1E293B" text-anchor="start">✓ 同构链经 hint-first 亲和提示，兼容 Iter-1 落位与 CRC</text>
+<rect x="944" y="634" width="330" height="54" rx="6" fill="#FFFFFF" stroke="#34D399" stroke-width="1.1"/>
+<text x="1109" y="654" font-family="PingFang SC, Helvetica Neue, Arial, sans-serif" font-size="9.3" font-weight="bold" fill="#065F46" text-anchor="middle">出厂形式化不变式 (由 VC[5] 门禁终审)</text>
+<text x="1109" y="674" font-family="SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="9.3" font-weight="bold" fill="#0F172A" text-anchor="middle">∀s∈[0..15]: max_inflight[s] ≤ 15 ∧ final[s] == 0</text>
+</svg>

@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1480" height="660" viewBox="0 0 1480 660">
+  <defs>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#15803D"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#B45309"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1480" height="660" fill="#FFFFFF"/>
+  <text x="28" y="34" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" fill="#0F172A">Seat 3.2a 前端解析、无环切分、两层融合与混合精度量化全景架构</text>
+  <text x="28" y="57" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" fill="#475569">四阶单向流水将外部 .onnx 规整为硬件地址无关的冻结 GraphIR 与伴随常量仓（显式区分当前实现态 vs. 目标态）</text>
+  <line x1="24" y1="68" x2="1456" y2="68" stroke="#E2E8F0" stroke-width="1.5"/>
+  <rect x="276" y="78" width="175" height="24" rx="12.0" fill="#DCFCE7" stroke="#15803D" stroke-width="1.2"/>
+  <text x="363.5" y="93.85" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="middle" fill="#166534">● Iter-1 当前实现态</text>
+  <rect x="464" y="78" width="224" height="24" rx="12.0" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="1.2" stroke-dasharray="4,3"/>
+  <text x="576.0" y="93.85" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="middle" fill="#1E40AF">◌ Iter-2A/2B 混合精度目标态</text>
+  <rect x="701" y="78" width="214" height="24" rx="12.0" fill="#FEF3C7" stroke="#B45309" stroke-width="1.2"/>
+  <text x="808.0" y="93.85" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="middle" fill="#92400E">★ SW-ECO-03 本轮目标态升级</text>
+  <rect x="24" y="114" width="224" height="420" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="136" y="138" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#0F172A">上游合法输入源</text>
+  <rect x="38" y="154" width="196" height="110" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="1.3"/>
+  <text x="50" y="178" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="start" fill="#0F172A">标准 .onnx 二进制模型</text>
+  <text x="50" y="202" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#334155">• 原生 FP32 PTQ 模型</text>
+  <text x="50" y="224" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#334155">• QAT 预量化 QDQ 模型</text>
+  <text x="50" y="246" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#334155">• 强制静态正整数维度</text>
+  <rect x="38" y="278" width="196" height="116" rx="8" fill="#FFFFFF" stroke="#64748B" stroke-width="1.3"/>
+  <text x="50" y="302" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="start" fill="#0F172A">校准集与 QuantConfig</text>
+  <text x="50" y="326" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#334155">• calib.json 代表性样本集</text>
+  <text x="50" y="348" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#334155">• 权重: per_channel/tensor</text>
+  <text x="50" y="370" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#334155">• 激活: sym/asym + mse</text>
+  <rect x="38" y="408" width="196" height="110" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="50" y="432" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="start" fill="#0F172A">硬件真源 SSOT（只读）</text>
+  <text x="50" y="456" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#334155">• npu_isa_v1.jsonc 枚举</text>
+  <text x="50" y="478" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#334155">• npu_sku_params CAP_MASK</text>
+  <text x="50" y="500" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="start" fill="#334155">• 3.1 FusionShardingSpec</text>
+  <rect x="276" y="114" width="898" height="420" rx="10" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.5"/>
+  <text x="725" y="138" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#0F172A">Seat 3.2a 四阶单向前端与量化流水（Pass 1–2 · 硬件容量与物理地址无关）</text>
+  <rect x="292" y="152" width="200" height="368" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4"/>
+  <rect x="292" y="152" width="200" height="50" rx="8" fill="#EEF2FF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="392" y="174" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" text-anchor="middle" fill="#0F172A">① 解析与规范化</text>
+  <text x="392" y="193" font-family="'SFMono-Regular', Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="400" text-anchor="middle" fill="#475569">onnx_proto + importer</text>
+  <rect x="312" y="212" width="160" height="24" rx="12.0" fill="#DCFCE7" stroke="#15803D" stroke-width="1.2"/>
+  <text x="392.0" y="227.85" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="middle" fill="#166534">Iter-1 当前态</text>
+  <text x="304" y="260" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">纯 Python TLV 零依赖解码</text>
+  <text x="304" y="291" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">Gemm/MatMul → Linear(M,K,N)</text>
+  <text x="304" y="322" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">transB=1 权重离线转置 [K,N]</text>
+  <text x="304" y="353" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">Add 消歧: Bias vs Residual</text>
+  <text x="304" y="384" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">QAT QDQ 刻度旁路锁定直通</text>
+  <text x="304" y="415" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">Kahn DAG 拓扑无环入口校验</text>
+  <text x="304" y="446" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#1D4ED8">[2A] Conv2D+BN 离线代数折算</text>
+  <text x="304" y="477" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#1D4ED8">[2B] LLM Safetensors 多桶导入</text>
+  <rect x="514" y="152" width="200" height="368" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4"/>
+  <rect x="514" y="152" width="200" height="50" rx="8" fill="#EEF2FF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="614" y="174" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" text-anchor="middle" fill="#0F172A">② 商图无环切分</text>
+  <text x="614" y="193" font-family="'SFMono-Regular', Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="400" text-anchor="middle" fill="#475569">partitioner</text>
+  <rect x="534" y="212" width="160" height="24" rx="12.0" fill="#DCFCE7" stroke="#15803D" stroke-width="1.2"/>
+  <text x="614.0" y="227.85" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="middle" fill="#166534">Iter-1 当前态</text>
+  <text x="526" y="260" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">CapabilityTable(CAP_MASK)</text>
+  <text x="526" y="291" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">白名单准入 NPU / 回退 CPU</text>
+  <text x="526" y="322" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">阶段 1: 沿直接边 Union-Find</text>
+  <text x="526" y="353" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">阶段 2: 同源 Fork-Join 聚合</text>
+  <text x="526" y="384" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">每次合并精确 Kahn 商图判环</text>
+  <text x="526" y="415" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">杜绝 NPU→CPU→NPU 死锁</text>
+  <text x="526" y="446" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#15803D">切分边界强制 Row-Major</text>
+  <text x="526" y="477" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#1D4ED8">[2A/2B] 按 CAP 放行新算子</text>
+  <rect x="736" y="152" width="200" height="368" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4"/>
+  <rect x="736" y="152" width="200" height="50" rx="8" fill="#EEF2FF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="836" y="174" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" text-anchor="middle" fill="#0F172A">③ 两层算子融合</text>
+  <text x="836" y="193" font-family="'SFMono-Regular', Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="400" text-anchor="middle" fill="#475569">graph_fusion</text>
+  <rect x="756" y="212" width="160" height="24" rx="12.0" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.2"/>
+  <text x="836.0" y="227.85" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="middle" fill="#1E40AF">70% 底座 + 30% 插件</text>
+  <text x="748" y="260" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#1D4ED8">Layer B (30%) 插件注册表:</text>
+  <text x="748" y="291" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">按 (priority, name) 不动点</text>
+  <text x="748" y="322" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#1D4ED8">[2B] FlashAttn/RMSNorm/RoPE</text>
+  <text x="748" y="353" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#15803D">Layer A (70%) PPU 尾融合:</text>
+  <text x="748" y="384" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">严守 Bias→Req→Act→Res</text>
+  <text x="748" y="415" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">G1 单扇出 · G3 拓扑防环</text>
+  <text x="748" y="446" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">G2 锁后置激活交 VEC_MAX</text>
+  <text x="748" y="477" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#1D4ED8">[2A] Conv2D 复用 PPU 尾融合</text>
+  <rect x="958" y="152" width="200" height="368" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.4"/>
+  <rect x="958" y="152" width="200" height="50" rx="8" fill="#EEF2FF" stroke="#94A3B8" stroke-width="1.2"/>
+  <text x="1058" y="174" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="13.5" font-weight="700" text-anchor="middle" fill="#0F172A">④ 混合精度量化</text>
+  <text x="1058" y="193" font-family="'SFMono-Regular', Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="400" text-anchor="middle" fill="#475569">quantizer</text>
+  <rect x="978" y="212" width="160" height="24" rx="12.0" fill="#FEF3C7" stroke="#B45309" stroke-width="1.2"/>
+  <text x="1058.0" y="227.85" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="middle" fill="#92400E">SW-ECO-03 目标态</text>
+  <text x="970" y="260" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">minmax / percentile / mse</text>
+  <text x="970" y="291" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">整数残差等价类锁 z_C = 0</text>
+  <text x="970" y="322" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">非对称 -z_x·ΣW 折入 Bias</text>
+  <text x="970" y="353" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#1E293B">16b 尾数最大移位 (&lt;=2^-16)</text>
+  <text x="970" y="384" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#B45309">[ECO-03] 分离 act_zp/relu_zp</text>
+  <text x="970" y="415" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#B45309">act_zp 驱动 TMA pad_val</text>
+  <text x="970" y="446" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#1D4ED8">[2A] UINT8 + PPU 直出 FP16</text>
+  <text x="970" y="477" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#1D4ED8">[2B] W4A8 + VEC_QUANT/SQ</text>
+  <line x1="248" y1="320" x2="288" y2="320" stroke="#475569" stroke-width="2.0" marker-end="url(#arr-slate)"/>
+  <line x1="492" y1="320" x2="512" y2="320" stroke="#475569" stroke-width="2.0" marker-end="url(#arr-slate)"/>
+  <line x1="714" y1="320" x2="734" y2="320" stroke="#475569" stroke-width="2.0" marker-end="url(#arr-slate)"/>
+  <line x1="936" y1="320" x2="956" y2="320" stroke="#475569" stroke-width="2.0" marker-end="url(#arr-slate)"/>
+  <rect x="276" y="554" width="898" height="82" rx="10" fill="#F0FDF4" stroke="#15803D" stroke-width="1.5"/>
+  <text x="725" y="580" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="13" font-weight="700" text-anchor="middle" fill="#166534">伴随双黄金参考解释器闭环校验（graph_interpreter · 零外部依赖纯 Python 确定性执行）</text>
+  <text x="725" y="604" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11.5" font-weight="400" text-anchor="middle" fill="#1E293B">FP64 浮点解释器 (校准分布采集 + 融合前后 &lt;1e-12 数值等价门禁)   ◀═══▶   7 步位精确 PPU 整数解释器 (0-ULP 对齐 RTL / PVModel)</text>
+  <text x="725" y="624" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="middle" fill="#475569">所有违规输入（损坏 Protobuf / 动态维 / 成环 / 空校准 / 乘子溢出）在对应阶段立即抛 CompilerError，绝不静默产出坏 IR</text>
+  <line x1="1058" y1="520" x2="1058" y2="552" stroke="#15803D" stroke-width="1.8" marker-end="url(#arr-green)"/>
+  <line x1="836" y1="554" x2="836" y2="522" stroke="#15803D" stroke-width="1.8" marker-end="url(#arr-green)"/>
+  <line x1="1194" y1="104" x2="1194" y2="636" stroke="#DC2626" stroke-width="2.0" stroke-dasharray="6,4"/>
+  <rect x="1134" y="78" width="120" height="24" rx="12.0" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.2"/>
+  <text x="1194.0" y="93.675" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#991B1B">冻结 IR 防火墙</text>
+  <rect x="1214" y="114" width="242" height="522" rx="10" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.6"/>
+  <text x="1335" y="138" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="14" font-weight="700" text-anchor="middle" fill="#0F172A">下游移交冻结产物</text>
+  <rect x="1226" y="156" width="218" height="152" rx="8" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="1238" y="180" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" text-anchor="start" fill="#0F172A">冻结契约 #1: GraphIR v1.0</text>
+  <text x="1238" y="204" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#334155">• 无环 Subgraph 商图拓扑序</text>
+  <text x="1238" y="225" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#334155">• 融合 OpNode 与混合精度标注</text>
+  <text x="1238" y="246" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="700" text-anchor="start" fill="#B45309">• [ECO-03] 显式 act_zp + relu_zp</text>
+  <text x="1238" y="267" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#334155">• (scale_u16, shift_u8) 定点表</text>
+  <text x="1238" y="288" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#334155">• 同输入 JSON SHA-256 确定性</text>
+  <rect x="1226" y="322" width="218" height="132" rx="8" fill="#FFFFFF" stroke="#475569" stroke-width="1.3"/>
+  <text x="1238" y="346" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" text-anchor="start" fill="#0F172A">伴随数值仓 TensorDataStore</text>
+  <text x="1238" y="370" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#334155">• 逻辑 2D [K,N] INT8/W4 权重</text>
+  <text x="1238" y="391" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#334155">• INT32 有效偏置 b_eff[N]</text>
+  <text x="1238" y="412" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#334155">• Per-Channel Scale/ZP 表</text>
+  <text x="1238" y="433" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#334155">• 不污染原图与原浮点常量</text>
+  <rect x="1226" y="468" width="218" height="150" rx="8" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.3"/>
+  <text x="1238" y="492" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700" text-anchor="start" fill="#0F172A">单向移交 Seat 3.2b（Non-Goals）</text>
+  <text x="1238" y="516" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#991B1B">✗ 不决 (M_t, K_t, N_t) 分块</text>
+  <text x="1238" y="537" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#991B1B">✗ 不分 L1/ACC/DDR 物理地址</text>
+  <text x="1238" y="558" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#991B1B">✗ 不做 6D 分形权重重排</text>
+  <text x="1238" y="579" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#991B1B">✗ 不生成 EVT 同步与机器码</text>
+  <text x="1238" y="600" font-family="'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif" font-size="11" font-weight="400" text-anchor="start" fill="#334155">→ 3.2b 零源码盲读直接调度</text>
+  <line x1="1158" y1="320" x2="1212" y2="320" stroke="#1D4ED8" stroke-width="2.2" marker-end="url(#arr-blue)"/>
+</svg>
