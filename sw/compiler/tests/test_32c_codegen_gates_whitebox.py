@@ -1,12 +1,17 @@
 """White-box unit tests for 3.2c Codegen, Pipe Scheduler, CSR Optimizer, 39-ISA Encode/Disasm & .npub Layout.
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
-Sections: §2.3, §2.4, §3.4, §4.4, §5.4, §6.1, §6.2
+Sections: §3.2, §3.3, §4.3, §5.3, §6.3, §7.2
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/compiler/ir/npub_format.py
 """
 from __future__ import annotations
 
+import contextlib
+import io
+import json
+import pathlib
 import struct
+import tempfile
 import unittest
 import zlib
 from typing import Dict, List, Tuple
@@ -22,9 +27,11 @@ from sw.compiler.backend.pipe_scheduler import (
     EVT_PPU2MXU_ACC1,
     EVT_ST2LD_DDR,
     EVT_ST2PPU,
+    color_event_edges,
     schedule_tiles,
-    verify_static_gates,
 )
+from sw.compiler.backend.static_gate import GateReport, verify_static_gates
+from sw.compiler.cli import main as cli_main
 from sw.compiler.frontend import build_mlp_2layer_onnx
 from sw.compiler.ir.npu_isa_v1 import CsrId, DType, PipeId
 from sw.compiler.ir.npub_format import NPUB_HEADER_SIZE, NPUB_MAGIC, pack_npub, unpack_npub
@@ -34,6 +41,7 @@ from sw.compiler.isa_spec import ITER1_P1_ALLOWED_INSNS, CompilerError, IsaSpec
 from sw.kernels.base import (
     KernelOp,
     agu_alias,
+    agu_init_ext,
     agu_init_l1,
     agu_step,
     cfg_seti,
@@ -1142,6 +1150,326 @@ class Test32cFull39IsaCodegenAndNpubWhitebox(unittest.TestCase):
             unpack_npub(blob[:64])
         with self.assertRaises(ValueError):
             pack_npub(b"\x01\x02\x03")
+
+    def test_sw_eco01_full_16slot_graph_coloring_heterogeneous_evt15_and_overflow_fallback(self) -> None:
+        # 1) SW-ECO-01 Condition A (zero head-of-line theft) & Condition B coloring verification
+        edges_33 = [
+            ("e0", PipeId.MXU, PipeId.PPU, 10, 20, 1, None),
+            ("e1", PipeId.TMA_LD, PipeId.MXU, 13, 15, 2, (12, 28)),
+            ("e2", PipeId.MXU, PipeId.TMA_LD, 17, 12, 2, (12, 28)),
+            ("e3", PipeId.TMA_LD, PipeId.VEC, 11, 19, 1, None),
+            ("e4", PipeId.PPU, PipeId.MXU, 22, 31, 1, None),
+            ("e5", PipeId.TMA_LD, PipeId.MXU, 29, 33, 1, None),
+            ("e6", PipeId.PPU, PipeId.VEC, 23, 34, 1, None),
+            # e7 waits on same dst_pipe=PPU after e0.wait@20 -> e4(22->31 on MXU) -> e7(32->36 on MXU->PPU)
+            ("e7", PipeId.MXU, PipeId.PPU, 32, 36, 1, None),
+        ]
+        cmap_33 = color_event_edges(edges_33, use_hints=False)
+        self.assertEqual(len({cmap_33["e0"], cmap_33["e1"], cmap_33["e2"], cmap_33["e3"]}), 4)
+        self.assertEqual(cmap_33["e5"], cmap_33["e1"])     # Cond B reuse: same (TMA_LD->MXU), monotonic, w=2+1<=15
+        self.assertEqual(cmap_33["e7"], cmap_33["e0"])     # Cond A reuse: e0.wait@20 <_hb e7.set@32 & same dst_pipe=PPU
+        self.assertNotEqual(cmap_33["e5"], cmap_33["e3"])  # Critical: 19 < 29 has NO HB (VEC vs TMA_LD) -> MUST NOT co-color
+        self.assertNotEqual(cmap_33["e4"], cmap_33["e0"])  # Head-of-line theft guard: MXU must not steal PPU's e0 token
+        self.assertNotEqual(cmap_33["e6"], cmap_33["e4"])  # Heterogeneous overlap -> distinct slot
+
+        # 2) Virtual local events (3.1 local_evt 0..k-1) on overlapping heterogeneous GEMM + VEC tiles:
+        #    Both segments emit virtual local slot 0 (TMA_LD->MXU vs TMA_LD->VEC) with disjoint L1 slices.
+        t_gemm_v = TileSpec(
+            op_kind="gemm_int8",
+            m_tile=16,
+            n_tile=16,
+            k_tile=16,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={
+                "a": L1Slice(0x0000, 16, bank_group=0),
+                "b": L1Slice(0x0800, 8, bank_group=1),
+                "out": L1Slice(0x1000, 16, bank_group=2),
+            },
+            acc_bank_id=0,
+            ext_base_ids={"a": 4, "b": 0, "out": 5},
+            bias_en=False,
+            extra={
+                "virtual_events": True,
+                "m_valid": 16,
+                "n_valid": 16,
+                "k_last_valid": 16,
+                "ext_offsets": {"a": 0, "b": 0, "out": 0},
+                "ext_strides_b": {"a": 16, "out": 16},
+                "quant_cfg": {"scale_is_fp16": 0, "gran": 0, "shift_amt": 8, "scale_or_l1": 256, "zp_or_l1": 0},
+                "postop_cfg": {"res_add_en": 0, "round_mode": 0, "act_type": 0, "clamp_max": 127, "clamp_min": -128},
+                "out_to_ddr": True,
+                "out_tensor": "Y0",
+                "in_tensors": ["X0", "W0"],
+            },
+        )
+        t_vec_v = TileSpec(
+            op_kind="relu_int8",
+            m_tile=16,
+            n_tile=16,
+            k_tile=1,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={
+                "a": L1Slice(0x0200, 16, bank_group=0),
+                "out": L1Slice(0x1200, 16, bank_group=2),
+            },
+            acc_bank_id=0,
+            ext_base_ids={"a": 4, "out": 5},
+            extra={
+                "virtual_events": True,
+                "m_valid": 16,
+                "n_valid": 16,
+                "ext_offsets": {"a": 256, "out": 256},
+                "ext_strides_b": {"a": 16, "out": 16},
+                "relu_zp": 0,
+                "out_to_ddr": True,
+                "out_tensor": "Y1",
+                "in_tensors": ["X1"],
+            },
+        )
+        seg_g = emit_kernel_segment(t_gemm_v)
+        seg_v = emit_kernel_segment(t_vec_v)
+        # Confirm both segments independently started from virtual local slot 0
+        self.assertIn(0, seg_g.used_events)
+        self.assertIn(0, seg_v.used_events)
+        spliced_v = schedule_tiles([seg_g, seg_v], [t_gemm_v, t_vec_v], append_halt=True)
+        rep_v = verify_static_gates(spliced_v, self.isa)
+        self.assertTrue(rep_v.passed)
+        self.assertTrue(all(v == 0 for v in rep_v.final_events.values()))
+        self.assertTrue(all(v <= 15 for v in rep_v.max_in_flight_events.values()))
+
+        # 3) Full 16-slot unlocking (EVT 15 actively used) AND >16 chromatic-number Star Barrier fallback:
+        #    Each independent tile emits 8x SET(TMA_LD) + 8x WAIT(MXU) (w_max=8; 8+8=16 > 15 hardware limit,
+        #    and no reverse MXU->TMA_LD HB edge), forcing exact pairwise conflict across all tiles!
+        def _make_dummy_tile(idx: int) -> TileSpec:
+            base = idx * 32
+            return TileSpec(
+                op_kind="relu_int8",
+                m_tile=16,
+                n_tile=16,
+                k_tile=1,
+                k_chunks=1,
+                act_dtype="INT8",
+                wgt_dtype="INT8",
+                out_dtype="INT8",
+                l1_bufs={"a": L1Slice(base, 16, bank_group=base // 2048), "out": L1Slice(base + 16, 16, bank_group=(base + 16) // 2048)},
+                acc_bank_id=0,
+                ext_base_ids={"out": 5},
+                extra={"virtual_events": True, "a_in_l1": True, "out_to_ddr": False},
+            )
+
+        def _make_w8_ops(tag: str) -> List[KernelOp]:
+            return (
+                [set_event(PipeId.TMA_LD, 1 << 0, f"{tag}_s{k}") for k in range(8)]
+                + [wait_event(PipeId.MXU, 1 << 0, consume=1, comment=f"{tag}_w{k}") for k in range(8)]
+            )
+
+        # 3a) Exactly 16 mutually conflicting tiles -> MUST use all 16 slots EVT[0..15] including EVT 15
+        tiles_16 = [_make_dummy_tile(i) for i in range(16)]
+        ops_16 = [_make_w8_ops(f"t16_{i}") for i in range(16)]
+        spliced_16 = schedule_tiles(ops_16, tiles_16, append_halt=True)
+        rep_16 = verify_static_gates(spliced_16, self.isa)
+        self.assertTrue(rep_16.passed)
+        self.assertGreater(rep_16.max_in_flight_events[15], 0)
+        self.assertTrue(all(rep_16.max_in_flight_events[s] > 0 for s in range(16)))
+        self.assertTrue(all(v == 0 for v in rep_16.final_events.values()))
+
+        # 3b) 18 mutually conflicting tiles (chromatic number 18 > 16!) -> MUST trigger Star Barrier fallback
+        tiles_18 = [_make_dummy_tile(i) for i in range(18)]
+        ops_18 = [_make_w8_ops(f"t18_{i}") for i in range(18)]
+        spliced_18 = schedule_tiles(ops_18, tiles_18, append_halt=True)
+        self.assertTrue(any("Barrier#" in op.comment for op in spliced_18))
+        rep_18 = verify_static_gates(spliced_18, self.isa)
+        self.assertTrue(rep_18.passed)
+        self.assertTrue(all(v == 0 for v in rep_18.final_events.values()))
+        self.assertTrue(all(v <= 15 for v in rep_18.max_in_flight_events.values()))
+
+    def test_sw_eco02_agu_pp_xor_gate_counterexamples_cross_bg_and_out_of_phase(self) -> None:
+        # 1) Counterexample 1: (a=0, span=5, b=4, pp_xor=2) internal flip -> E_CG_L1_OOB
+        ce1_ops = [
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(5, 32, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+            agu_init_l1(0, init_l1=0x0000, pp_xor=0x0002, pp_lvl_mask=0x1),
+            tma_load_2d_lit(4, agu_alias(0), 0),
+            halt_op(),
+        ]
+        with self.assertRaises(CompilerError) as c1:
+            verify_static_gates(ce1_ops, self.isa)
+        self.assertEqual(c1.exception.code, "E_CG_L1_OOB")
+
+        # 2) Counterexample 2: (a=2, span=3, b=4, pp_xor=4) carry wrap -> E_CG_L1_OOB
+        ce2_ops = [
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(3, 32, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+            agu_init_l1(0, init_l1=0x0002, pp_xor=0x0004, pp_lvl_mask=0x1),
+            tma_load_2d_lit(4, agu_alias(0), 0),
+            halt_op(),
+        ]
+        with self.assertRaises(CompilerError) as c2:
+            verify_static_gates(ce2_ops, self.isa)
+        self.assertEqual(c2.exception.code, "E_CG_L1_OOB")
+
+        # 3) Partner OOB: init_l1=0x0000, pp_xor=0x2000 -> pong=0x2000 exceeds 256 KB (0x2000 lines)
+        oob_partner = [
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 32, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+            agu_init_l1(0, init_l1=0x0000, pp_xor=0x2000, pp_lvl_mask=0x1),
+            tma_load_2d_lit(4, agu_alias(0), 0),
+            halt_op(),
+        ]
+        with self.assertRaises(CompilerError) as c3:
+            verify_static_gates(oob_partner, self.isa)
+        self.assertEqual(c3.exception.code, "E_CG_L1_OOB")
+
+        # 4) All 6 cross-BG pairs (including 2-bit masks 0x1800 for BG0<->BG3 and BG1<->BG2),
+        #    verifying BOTH canonical Ping init_l1=base AND 180-deg out-of-phase consumer init_l1=base^pp_xor!
+        all_6_cross_bg = [
+            (0x0000, 0x0800),  # BG0 <-> BG1
+            (0x0000, 0x1000),  # BG0 <-> BG2
+            (0x0000, 0x1800),  # BG0 <-> BG3 (2-bit mask)
+            (0x0800, 0x1800),  # BG1 <-> BG2 (2-bit mask)
+            (0x0800, 0x1000),  # BG1 <-> BG3
+            (0x1000, 0x0800),  # BG2 <-> BG3
+        ]
+        for base_l1, pp_xor in all_6_cross_bg:
+            pong_l1 = base_l1 ^ pp_xor
+            for phase_tag, init_l1 in (("canonical_ping", base_l1), ("out_of_phase_pong", pong_l1)):
+                with self.subTest(base=hex(base_l1), pp_xor=hex(pp_xor), phase=phase_tag):
+                    loop_ops = [
+                        cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 32, 0)),
+                        cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+                        agu_init_l1(0, init_l1=init_l1, pp_xor=pp_xor, pp_lvl_mask=0x1),
+                        loop_begin(0, 2, end_pc_off=2),
+                        tma_load_2d_lit(4, agu_alias(0), 0),
+                        loop_end(0, agu_update_mask=1 << 0),
+                        halt_op(),
+                    ]
+                    rep = verify_static_gates(loop_ops, self.isa)
+                    self.assertIsInstance(rep, GateReport)
+                    self.assertTrue(rep.passed)
+
+    def test_sw_eco03_ext_io_min_bytes_derivation_npub_0x58_crc32_and_legacy_fallback(self) -> None:
+        # 1) Static gate derives ext_io_min_bytes for Slot 4 (lit + @AGU), Slot 5 (lit), and Slot 7 (@AGU)
+        ext_ops = [
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 24, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(24, 1)),
+            agu_init_ext(0, 0),
+            agu_step(0, 0, 128),
+            loop_begin(0, 2, end_pc_off=2),
+            tma_load_2d_agu(4, 0x0000, agu_alias(0)),  # iter0: 0+384=384; iter1: 128+384=512
+            loop_end(0, agu_update_mask=1 << 0),
+            # Slot 7 load: rows=4, row_bytes=64, ext_stride=128, ext_off=64 -> 64 + 3*128 + 64 = 512
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(4, 64, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(128, 2)),
+            tma_load_2d_lit(7, 0x0400, 64),
+            # Sync TMA_LD -> TMA_ST then store Slot 5: rows=16, row_bytes=16, ext_stride=16, ext_off=0 -> 256
+            set_event(PipeId.TMA_LD, 1 << 0),
+            wait_event(PipeId.TMA_ST, 1 << 0, consume=1),
+            cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(16, 16, 0)),
+            cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(16, 1)),
+            tma_store_2d_lit(5, 0, 0x0000),
+            halt_op(),
+        ]
+        rep = verify_static_gates(ext_ops, self.isa)
+        self.assertTrue(rep.passed)
+        self.assertEqual(rep.ext_io_min_bytes, (512, 256, 512))
+
+        # 2) LLD §6.3 bit-exact 4-insn + 140B weight .npub anchor verification (target vs legacy CRC32)
+        ops_4 = [
+            mxu_gemm(0xC800, 0x0200, 0x0100, DType.INT8, acc_en=0, wgt_same_as_act=1),
+            cfg_seti(CsrId.CSR_MXU_SHAPE, pack_csr_mxu_shape(1, 1, 1, DType.INT8)),
+            wait_event(PipeId.MXU, 1 << 12, consume=1),
+            halt_op(notify_host=1, completion_code=0),
+        ]
+        cmd_4 = assemble_ops(ops_4, self.isa).to_bytes()
+        wgt_140 = bytes(range(140))
+        blob_eco = pack_npub(cmd_4, wgt_bytes=wgt_140, arena_size=1024, ext_io_min_bytes=(384, 256, 0))
+        blob_leg = pack_npub(cmd_4, wgt_bytes=wgt_140, arena_size=1024, ext_io_min_bytes=(0, 0, 0))
+        self.assertEqual(len(blob_eco), 384)
+        self.assertEqual(struct.unpack_from("<3Q", blob_eco, 0x58), (384, 256, 0))
+        self.assertEqual(blob_eco[0x70:0x80], b"\x00" * 16)
+        hdr_eco, _, _, _ = unpack_npub(blob_eco)
+        hdr_leg, _, _, _ = unpack_npub(blob_leg)
+        self.assertEqual(hdr_eco.payload_crc32, 0x3DFEFBDC)
+        self.assertEqual(hdr_leg.payload_crc32, 0x3DFEFBDC)
+        self.assertEqual(hdr_eco.header_crc32, 0x63D2F3DE)
+        self.assertEqual(hdr_leg.header_crc32, 0xE9401652)
+        self.assertEqual(hdr_eco.ext_io_min_bytes, (384, 256, 0))
+        self.assertEqual(hdr_leg.ext_io_min_bytes, (0, 0, 0))
+
+    def test_cli_inspect_ext_io_fence_json_legacy_and_disasm_closed_loop(self) -> None:
+        # Verify canonical mlp2_16x64x64_res.onnx benchmark (66 insns, 9,920 B, SW-ECO-03 CRC 0x4e401961 / 0xad8a9078)
+        # AND legacy (0,0,0) fallback (header CRC 0x948a92c0 / payload 0xad8a9078) via CLI inspect/disasm.
+        fixture = pathlib.Path(__file__).resolve().parents[3] / "verif" / "e2e" / "fixtures" / "mlp2_16x64x64_res.onnx"
+        self.assertTrue(fixture.is_file(), f"Missing benchmark fixture: {fixture}")
+
+        with tempfile.TemporaryDirectory() as td:
+            npub_p = pathlib.Path(td) / "mlp2_eco03.npub"
+            legacy_p = pathlib.Path(td) / "mlp2_legacy.npub"
+            rep_p = pathlib.Path(td) / "report.json"
+
+            buf_cmp = io.StringIO()
+            with contextlib.redirect_stdout(buf_cmp):
+                rc_cmp = cli_main(["compile", str(fixture), "-o", str(npub_p), "--report-json", str(rep_p)])
+            self.assertEqual(rc_cmp, 0)
+
+            hdr, cmd_b, wgt_b, const_b = unpack_npub(npub_p.read_bytes())
+            self.assertEqual(hdr.cmd_size, 66 * 8)
+            self.assertEqual(hdr.ext_io_min_bytes, (1024, 1024, 0))
+            self.assertEqual(hdr.header_crc32, 0x4E401961)
+            self.assertEqual(hdr.payload_crc32, 0xAD8A9078)
+
+            # Inspect text output
+            buf_ins = io.StringIO()
+            with contextlib.redirect_stdout(buf_ins):
+                rc_ins = cli_main(["inspect", str(npub_p)])
+            self.assertEqual(rc_ins, 0)
+            ins_txt = buf_ins.getvalue()
+            self.assertIn("header=0x4e401961, payload=0xad8a9078", ins_txt)
+            self.assertIn("Ext IO Fence   : input0=1024 B, output=1024 B, ext7=0 B", ins_txt)
+
+            # Inspect --json output
+            buf_json = io.StringIO()
+            with contextlib.redirect_stdout(buf_json):
+                rc_json = cli_main(["inspect", "--json", str(npub_p)])
+            self.assertEqual(rc_json, 0)
+            jdata = json.loads(buf_json.getvalue())
+            self.assertEqual(jdata["ext_io_min_bytes"], [1024, 1024, 0])
+            self.assertEqual(jdata["header_crc32"], "0x4e401961")
+            self.assertEqual(jdata["payload_crc32"], "0xad8a9078")
+
+            # Legacy (0,0,0) .npub backward compatibility check
+            legacy_blob = pack_npub(
+                cmd_b,
+                wgt_bytes=wgt_b,
+                const_bytes=const_b,
+                isa_major=hdr.isa_major,
+                isa_minor=hdr.isa_minor,
+                req_cap_mask=hdr.req_cap_mask,
+                arena_size=hdr.arena_size,
+                kv_size=hdr.kv_size,
+                ext_io_min_bytes=(0, 0, 0),
+            )
+            legacy_p.write_bytes(legacy_blob)
+            buf_leg = io.StringIO()
+            with contextlib.redirect_stdout(buf_leg):
+                rc_leg = cli_main(["inspect", str(legacy_p)])
+            self.assertEqual(rc_leg, 0)
+            leg_txt = buf_leg.getvalue()
+            self.assertIn("header=0x948a92c0, payload=0xad8a9078", leg_txt)
+            self.assertIn("Ext IO Fence   : input0=0 B, output=0 B, ext7=0 B", leg_txt)
+
+            # Disasm check
+            buf_dis = io.StringIO()
+            with contextlib.redirect_stdout(buf_dis):
+                rc_dis = cli_main(["disasm", str(npub_p)])
+            self.assertEqual(rc_dis, 0)
+            self.assertIn("0065: 0x0fc1000000000000  HALT", buf_dis.getvalue())
 
 
 if __name__ == "__main__":

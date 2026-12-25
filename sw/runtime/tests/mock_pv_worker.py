@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
-# Sections: §3.1, §3.2
+# Sections: §4.2, §8.1
 # Contracts: sw/runtime/hal/npu_pv_ipc.h
 """Mock PVBackend worker implementing canonical P0-1 binary IPC + POSIX mmap protocol.
 

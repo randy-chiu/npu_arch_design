@@ -1,33 +1,57 @@
-"""3.2c Cross-Tile/Layer Event Scheduler (P0-3) & 5-Pipe Abstract-State-Machine Static Gate.
+"""3.2c Cross-Tile/Layer Static Linker & Full 16-Slot EVT[0..15] Interference-Graph Colorer (SW-ECO-01).
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
-Sections: §1.4, §2.3, §2.4, §4.3, §4.4
+Sections: §3.2, §3.3, §5.2, §5.3
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/op_contract.py, sw/compiler/ir/machine_ir.py
+
+Implements:
+  - Explicit `SyncAnchor`-driven cross-tile/layer dependency edge synthesis (RAW-1/2, WAR-1a/1b/2/3/4)
+    with loop-exterior alignment invariant (`loop_depth == 0`).
+  - SW-ECO-01 unified full 16-slot `EVT[0..15]` live-range interference-graph coloring across both
+    intra-tile (virtual local events `0..k-1` or legacy slots) and inter-tile sync channels,
+    enforcing the Happens-Before `prec_hb` Condition A/B co-coloring theorem, unlocking `EVT 15`,
+    and safely falling back to loop-exterior serializing barriers when chromatic number > 16.
+  - Thin re-export of `GateReport` & `verify_static_gates` from `static_gate.py` for 100% compatibility.
 """
 from __future__ import annotations
 
-from collections import deque
 from dataclasses import dataclass
-from typing import Deque, Dict, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
-from sw.compiler.ir.machine_ir import EventSlotBudget
-from sw.compiler.ir.npu_isa_v1 import ONCHIP_ADDR_MAP, PipeId
-from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
-from sw.compiler.ir.op_contract import KernelSegment, SyncAnchor
+from sw.compiler.ir.npu_isa_v1 import PipeId
+from sw.compiler.ir.op_contract import KernelSegment
 from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec
-from sw.compiler.isa_spec import CompilerError, IsaSpec
-from sw.kernels.base import KernelOp, ceil_div, halt_op, set_event, wait_event
+from sw.compiler.isa_spec import CompilerError
+from sw.kernels.base import KernelOp, halt_op, set_event, wait_event
 
-# Orthogonal cross-tile / cross-layer event slots (P0-3: slots 0..5 & 13 intra-tile; 6..12, 14 inter-tile/layer)
-# Single-consumer-pipe invariant: each slot maps to exactly one consumer pipe to eliminate cross-pipe token theft.
-EVT_ST2PPU = 6        # WAR/WAW: TMA_ST/MXU/VEC -> PPU on L1_out / L1 strip reuse
-EVT_MXU2LD_TILE = 7   # WAR: MXU/VEC -> TMA_LD on L1_a/b reuse
-EVT_PPU2LD_AUX = 8    # WAR/WAW: PPU/VEC -> TMA_LD on L1_aux / L1 reuse
-EVT_PPU2MXU_ACC0 = 9  # WAR: PPU -> MXU on ACC_BANK0 reuse
-EVT_PPU2MXU_ACC1 = 10 # WAR: PPU -> MXU on ACC_BANK1 reuse
-EVT_ST2LD_DDR = 11    # RAW/WAR: TMA_ST -> TMA_LD across layers via EXT_BASE_1 or L1 BG swap
-EVT_CASC_TO_MXU = 12  # RAW: PPU/VEC/TMA_LD -> MXU across L1-cascaded layers
-EVT_CASC_TO_VEC = 14  # RAW/WAR: PPU/MXU/TMA_ST/TMA_LD -> VEC (dedicated VEC consumer slot)
+# Thin re-exports from static_gate.py (1.3 architecture ruling: Wave 4 split)
+from .static_gate import (
+    ACC_BANK0_BASE,
+    ACC_BANK0_END,
+    ACC_BANK1_BASE,
+    ACC_BANK1_END,
+    AGU_ALIAS_BASE,
+    AGU_ALIAS_END,
+    L1_LINE_BYTES,
+    SCALAR_BASE,
+    SCALAR_END,
+    GateReport,
+    verify_static_gates,
+)
+
+# Semantic affinity hint slots (SW-ECO-01: all 16 slots EVT[0..15] are unified in the coloring pool;
+# hint-first preserves canonical slot placement on homogeneous chains while re-coloring freely on conflict)
+EVT_ST2PPU = 6        # WAR/WAW hint: TMA_ST/MXU/VEC -> PPU on L1_out / L1 strip reuse
+EVT_MXU2LD_TILE = 7   # WAR hint: MXU/VEC -> TMA_LD on L1_a/b reuse
+EVT_PPU2LD_AUX = 8    # WAR/WAW hint: PPU/VEC -> TMA_LD on L1_aux / L1 reuse
+EVT_PPU2MXU_ACC0 = 9  # WAR hint: PPU -> MXU on ACC_BANK0 reuse
+EVT_PPU2MXU_ACC1 = 10 # WAR hint: PPU -> MXU on ACC_BANK1 reuse
+EVT_ST2LD_DDR = 11    # RAW/WAR hint: TMA_ST -> TMA_LD across layers via EXT_BASE_1 or L1 BG swap
+EVT_CASC_TO_MXU = 12  # RAW hint: PPU/VEC/TMA_LD -> MXU across L1-cascaded layers
+EVT_CASC_TO_VEC = 14  # RAW/WAR hint: PPU/MXU/TMA_ST/TMA_LD -> VEC
+
+_NUM_EVENT_SLOTS = 16
+_MAX_EVENT_TOKENS = 15
 
 _ANCHOR_PIPE_TO_ID: Dict[str, int] = {
     "TMA_LD": PipeId.TMA_LD,
@@ -39,26 +63,6 @@ _ANCHOR_PIPE_TO_ID: Dict[str, int] = {
 _COMPUTE_READ_PIPES = frozenset({"MXU", "PPU", "VEC"})
 _COMPUTE_WRITE_PIPES = frozenset({"PPU", "VEC"})
 _VEC_MNEMS = ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_FMA", "VEC_MAX", "VEC_MIN")
-
-L1_LINE_BYTES = COMMON_PARAMS["L1_LINE_BYTES"]
-AGU_ALIAS_BASE = ONCHIP_ADDR_MAP["AGU_ALIAS_BASE"]
-AGU_ALIAS_END = ONCHIP_ADDR_MAP["AGU_ALIAS_END"]
-ACC_BANK0_BASE = ONCHIP_ADDR_MAP["ACC_BANK0_BASE"]
-ACC_BANK0_END = ONCHIP_ADDR_MAP["ACC_BANK0_END"]
-ACC_BANK1_BASE = ONCHIP_ADDR_MAP["ACC_BANK1_BASE"]
-ACC_BANK1_END = ONCHIP_ADDR_MAP["ACC_BANK1_END"]
-SCALAR_BASE = ONCHIP_ADDR_MAP["SCALAR_BASE"]
-SCALAR_END = ONCHIP_ADDR_MAP["SCALAR_END"]
-
-
-@dataclass(frozen=True)
-class GateReport:
-    passed: bool
-    total_insns: int
-    max_in_flight_events: Dict[int, int]
-    final_events: Dict[int, int]
-    max_l1_line_used: int
-    max_loop_depth: int
 
 
 def _slice_lines(sl: L1Slice) -> Set[int]:
@@ -140,7 +144,7 @@ def _find_first_load_idx(ops: List[KernelOp], target_lines: Set[int], include_ag
     return -1
 
 
-def _compute_outermost_loops(ops: List[KernelOp]) -> List[Optional[Tuple[int, int]]]:
+def _compute_outermost_loops(ops: Sequence[KernelOp]) -> List[Optional[Tuple[int, int]]]:
     """Map each op index in ops to its enclosing outermost [loop_begin, loop_end] span, or None."""
     outer: List[Optional[Tuple[int, int]]] = [None] * len(ops)
     stack: List[int] = []
@@ -158,7 +162,7 @@ def _compute_outermost_loops(ops: List[KernelOp]) -> List[Optional[Tuple[int, in
 
 
 def _select_l1_sync_slot(prod_pipe: int, cons_pipe: int, prod_roles: Set[str]) -> int:
-    """Map (producer_pipe, consumer_pipe, roles) to an orthogonal single-consumer-pipe event slot."""
+    """Map (producer_pipe, consumer_pipe, roles) to a semantic affinity hint slot."""
     if cons_pipe == PipeId.TMA_LD:
         if prod_pipe == PipeId.TMA_ST:
             return EVT_ST2LD_DDR
@@ -248,18 +252,542 @@ def _tile_role_accesses(
     return tma_ld_writes, compute_reads, compute_writes, tma_st_reads
 
 
+# ── SW-ECO-01: Unified Full 16-Slot EVT[0..15] Live-Range Interference-Graph Colorer ──
+
+
+@dataclass
+class _TaggedOp:
+    """Instruction annotated with tile provenance and logical sync channel IDs (prior to coloring)."""
+
+    op: KernelOp
+    tile_idx: int
+    channel_ids: Tuple[Any, ...] = ()
+
+
+@dataclass
+class _SyncChannel:
+    """One logical synchronization channel (intra-tile local slot or inter-tile/barrier edge)."""
+
+    cid: Any
+    set_positions: List[int]
+    wait_positions: List[int]
+    set_sync_idxs: List[int]
+    wait_sync_idxs: List[int]
+    src_pipes: Set[int]
+    dst_pipes: Set[int]
+    w_max: int
+    hint_slot: Optional[int]
+    outer_loop: Optional[Tuple[int, int]]
+    in_skippable_loop: bool
+    first_tile: int
+    last_tile: int
+    order_tie: int
+
+    @property
+    def first_set(self) -> int:
+        return min(self.set_positions) if self.set_positions else -1
+
+    @property
+    def last_set(self) -> int:
+        return max(self.set_positions) if self.set_positions else -1
+
+    @property
+    def first_wait(self) -> int:
+        return min(self.wait_positions) if self.wait_positions else -1
+
+    @property
+    def last_wait(self) -> int:
+        return max(self.wait_positions) if self.wait_positions else -1
+
+    @property
+    def eff_set_lo(self) -> int:
+        lo = self.first_set
+        if self.outer_loop is not None and lo >= 0:
+            return min(lo, self.outer_loop[0])
+        return lo
+
+    @property
+    def eff_set_hi(self) -> int:
+        hi = self.last_set
+        if self.outer_loop is not None and hi >= 0:
+            return max(hi, self.outer_loop[1])
+        return hi
+
+    @property
+    def eff_wait_lo(self) -> int:
+        lo = self.first_wait
+        if self.outer_loop is not None and lo >= 0:
+            return min(lo, self.outer_loop[0])
+        return lo
+
+    @property
+    def eff_wait_hi(self) -> int:
+        hi = self.last_wait
+        if self.outer_loop is not None and hi >= 0:
+            return max(hi, self.outer_loop[1])
+        return hi
+
+
+def _extract_mask_bits(mask: int) -> Tuple[int, ...]:
+    bits: List[int] = []
+    m = mask & 0xFFFF
+    slot = 0
+    while m:
+        if m & 1:
+            bits.append(slot)
+        m >>= 1
+        slot += 1
+    return tuple(bits)
+
+
+def _estimate_intra_channel_wmax(tile_ops: Sequence[KernelOp], local_slot: int) -> int:
+    """Compute exact peak in-flight tokens for an intra-tile local event slot (respecting HW loops)."""
+    bit = 1 << local_slot
+    in_flight = 0
+    peak = 0
+    pc = 0
+    n = len(tile_ops)
+    loop_start = [0] * 4
+    loop_rem = [0] * 4
+    steps = 0
+    max_steps = 4096
+    while pc < n and steps < max_steps:
+        steps += 1
+        op = tile_ops[pc]
+        m = op.mnemonic
+        if m == "LOOP_BEGIN":
+            lvl = int(op.flags.get("lvl", 0))
+            dyn = int(op.flags.get("dyn_sreg_cnt", 0))
+            cnt = 2 if dyn else int(op.dst)
+            if cnt == 0:
+                pc = pc + 1 + op.src0
+            else:
+                loop_start[lvl] = pc + 1
+                loop_rem[lvl] = min(cnt, 16)
+                pc += 1
+        elif m == "LOOP_END":
+            lvl = int(op.flags.get("lvl", 0))
+            if loop_rem[lvl] > 1:
+                loop_rem[lvl] -= 1
+                pc = loop_start[lvl]
+            else:
+                pc += 1
+        elif m == "SET_EVENT":
+            if op.dst & bit:
+                in_flight += 1
+                if in_flight > peak:
+                    peak = in_flight
+            pc += 1
+        elif m == "WAIT_EVENT":
+            if (op.dst & bit) and int(op.flags.get("consume_en", 1)):
+                in_flight = max(0, in_flight - 1)
+            pc += 1
+        else:
+            pc += 1
+    return max(1, peak)
+
+
+def _color_tagged_stream(
+    tagged_ops: Sequence[_TaggedOp],
+    chan_hints: Dict[Any, Optional[int]],
+    chan_wmax: Dict[Any, int],
+    *,
+    use_hints: bool = True,
+    explicit_loops: Optional[Dict[Any, Tuple[int, int]]] = None,
+) -> Tuple[bool, Dict[Any, int], Optional[int], Optional[int], int]:
+    """Run SW-ECO-01 full 16-slot interference-graph coloring on a tagged instruction stream.
+
+    Returns:
+      (ok, color_map, fail_tile, first_16th_tile, suggested_barrier_start_pipe)
+    """
+    ops = [t.op for t in tagged_ops]
+    outer_loops = _compute_outermost_loops(ops)
+
+    # Identify skippable loops (cnt == 0 or dyn_sreg_cnt == 1) and multi-iteration loops
+    loop_skippable: Dict[Tuple[int, int], bool] = {}
+    loop_multi_iter: Dict[Tuple[int, int], bool] = {}
+    for idx, op in enumerate(ops):
+        if op.mnemonic == "LOOP_BEGIN":
+            span = outer_loops[idx]
+            if span is not None and span[0] == idx:
+                dyn = bool(op.flags.get("dyn_sreg_cnt", 0))
+                cnt = int(op.dst)
+                loop_skippable[span] = dyn or (cnt == 0)
+                loop_multi_iter[span] = dyn or (cnt != 1)
+
+    # Collect sync-event positions for the forward Happens-Before DAG H
+    pos_to_sync_idx: Dict[int, int] = {}
+    pipe_sync_idxs: List[List[int]] = [[] for _ in range(5)]
+    pipe_wait_idxs: List[List[int]] = [[] for _ in range(5)]
+    channels: Dict[Any, _SyncChannel] = {}
+    same_op_pairs: Set[Tuple[Any, Any]] = set()
+    order_counter = 0
+
+    for pos, item in enumerate(tagged_ops):
+        op = item.op
+        if op.mnemonic not in ("SET_EVENT", "WAIT_EVENT"):
+            continue
+        if op.mnemonic == "SET_EVENT":
+            pipe = int(op.flags.get("src_pipe_id", 0))
+            is_set = True
+        else:
+            pipe = int(op.flags.get("dst_pipe_id", 0))
+            is_set = False
+
+        sync_idx = len(pos_to_sync_idx)
+        pos_to_sync_idx[pos] = sync_idx
+        if 0 <= pipe < 5:
+            pipe_sync_idxs[pipe].append(sync_idx)
+            if not is_set:
+                pipe_wait_idxs[pipe].append(sync_idx)
+
+        cids = item.channel_ids
+        if len(cids) > 1:
+            for a_i in range(len(cids)):
+                for b_i in range(a_i + 1, len(cids)):
+                    same_op_pairs.add((cids[a_i], cids[b_i]))
+                    same_op_pairs.add((cids[b_i], cids[a_i]))
+
+        enclosing = outer_loops[pos]
+        eff_loop = enclosing if (enclosing is not None and loop_multi_iter.get(enclosing, False)) else None
+        is_skip = enclosing is not None and loop_skippable.get(enclosing, False)
+
+        for cid in cids:
+            cid_eff_loop = (
+                explicit_loops.get(cid)
+                if explicit_loops is not None
+                else eff_loop
+            )
+            ch = channels.get(cid)
+            if ch is None:
+                ch = _SyncChannel(
+                    cid=cid,
+                    set_positions=[],
+                    wait_positions=[],
+                    set_sync_idxs=[],
+                    wait_sync_idxs=[],
+                    src_pipes=set(),
+                    dst_pipes=set(),
+                    w_max=chan_wmax.get(cid, 1),
+                    hint_slot=chan_hints.get(cid) if use_hints else None,
+                    outer_loop=cid_eff_loop,
+                    in_skippable_loop=is_skip,
+                    first_tile=item.tile_idx,
+                    last_tile=item.tile_idx,
+                    order_tie=order_counter,
+                )
+                order_counter += 1
+                channels[cid] = ch
+            else:
+                if cid_eff_loop is not None and ch.outer_loop is None:
+                    ch.outer_loop = cid_eff_loop
+                if is_skip:
+                    ch.in_skippable_loop = True
+                if item.tile_idx < ch.first_tile:
+                    ch.first_tile = item.tile_idx
+                if item.tile_idx > ch.last_tile:
+                    ch.last_tile = item.tile_idx
+
+            if is_set:
+                ch.set_positions.append(pos)
+                ch.set_sync_idxs.append(sync_idx)
+                ch.src_pipes.add(pipe)
+            else:
+                ch.wait_positions.append(pos)
+                ch.wait_sync_idxs.append(sync_idx)
+                ch.dst_pipes.add(pipe)
+
+    if not channels:
+        return True, {}, None, None, 0
+
+    # Build strict forward Happens-Before DAG H over 0..M-1 (every edge goes strictly u -> v with u < v)
+    num_sync = len(pos_to_sync_idx)
+    adj: List[List[int]] = [[] for _ in range(num_sync)]
+    for p in range(5):
+        seq = pipe_sync_idxs[p]
+        for k in range(len(seq) - 1):
+            adj[seq[k]].append(seq[k + 1])
+
+    for ch in channels.values():
+        if ch.in_skippable_loop:
+            continue
+        if len(ch.set_sync_idxs) == 1 and len(ch.wait_sync_idxs) == 1:
+            s_i = ch.set_sync_idxs[0]
+            w_i = ch.wait_sync_idxs[0]
+            if s_i < w_i:
+                adj[s_i].append(w_i)
+        elif len(ch.src_pipes) > 1 and len(ch.dst_pipes) == 1 and ch.wait_sync_idxs:
+            # Multi-producer fan-in barrier: all producer SETs must complete before the final WAIT retires
+            last_w = ch.wait_sync_idxs[-1]
+            for s_i in ch.set_sync_idxs:
+                if s_i < last_w:
+                    adj[s_i].append(last_w)
+        else:
+            # 1:1 FIFO pairing for multi-pair intra-tile channels (e.g. K-loop double buffering)
+            for s_i, w_i in zip(ch.set_sync_idxs, ch.wait_sync_idxs):
+                if s_i < w_i:
+                    adj[s_i].append(w_i)
+
+    # Transitive closure bitsets in O(M * edges / 64)
+    reach: List[int] = [0] * num_sync
+    for u in range(num_sync - 1, -1, -1):
+        bits = 0
+        for v in adj[u]:
+            bits |= (1 << v) | reach[v]
+        reach[u] = bits
+
+    def _ordered_strictly_no_theft(first: _SyncChannel, second: _SyncChannel) -> bool:
+        """Return True iff `first` completely retires before `second` can either produce OR steal a token.
+
+        On non-blocking 5-pipe FIFOs with untagged EVT[0..15]:
+          1) Every `first.wait` must happen-before every `second.set` (prevents token production overlap);
+          2) Every `second.wait` must be blocked behind `first.wait` so `second.dst_pipe` cannot sit at
+             its FIFO head and steal `first`'s token before `first.wait` retires:
+             - Same consumer pipe (`first.dst_pipes == second.dst_pipes`): `first.last_wait < second.first_wait`;
+             - Different consumer pipe: there must exist a preceding `WAIT_EVENT` guard `w_guard` on each
+               `second.dst_pipe` with `w_guard < second.wait` and `first.wait <_hb w_guard`.
+        """
+        if not all((reach[w] >> s) & 1 for w in first.wait_sync_idxs for s in second.set_sync_idxs):
+            return False
+        if len(first.dst_pipes) == 1 and first.dst_pipes == second.dst_pipes:
+            return first.last_wait < second.first_wait
+        # Different consumer pipe(s): every wait of `second` must have an earlier WAIT guard on its pipe
+        # that strictly happens-after all waits of `first`.
+        for dp in second.dst_pipes:
+            if not (0 <= dp < 5):
+                return False
+            dp_waits = pipe_wait_idxs[dp]
+            first_sec_w = min(second.wait_sync_idxs)
+            has_guard = False
+            for w_guard in dp_waits:
+                if w_guard >= first_sec_w:
+                    break
+                if all((reach[fw] >> w_guard) & 1 for fw in first.wait_sync_idxs):
+                    has_guard = True
+                    break
+            if not has_guard:
+                return False
+        return True
+
+    def _cond_a(u: _SyncChannel, v: _SyncChannel) -> bool:
+        if (u.cid, v.cid) in same_op_pairs:
+            return False
+        if u.outer_loop is not None and u.outer_loop == v.outer_loop:
+            return False
+        if not u.set_sync_idxs or not u.wait_sync_idxs or not v.set_sync_idxs or not v.wait_sync_idxs:
+            return False
+        return _ordered_strictly_no_theft(u, v) or _ordered_strictly_no_theft(v, u)
+
+    def _cond_b(u: _SyncChannel, v: _SyncChannel) -> bool:
+        if (u.cid, v.cid) in same_op_pairs:
+            return False
+        if u.outer_loop is not None and u.outer_loop == v.outer_loop:
+            return False
+        if len(u.src_pipes) != 1 or len(u.dst_pipes) != 1:
+            return False
+        if u.src_pipes != v.src_pipes or u.dst_pipes != v.dst_pipes:
+            return False
+        # Only hardware execution pipes 0..4 guarantee strict FIFO head-of-line retirement
+        sp = next(iter(u.src_pipes))
+        dp = next(iter(u.dst_pipes))
+        if not (0 <= sp < 5 and 0 <= dp < 5):
+            return False
+        if u.eff_set_hi < v.eff_set_lo and u.eff_wait_hi < v.eff_wait_lo:
+            return True
+        if v.eff_set_hi < u.eff_set_lo and v.eff_wait_hi < u.eff_wait_lo:
+            return True
+        return False
+
+    def _interferes(u: _SyncChannel, v: _SyncChannel) -> bool:
+        return (not _cond_a(u, v)) and (not _cond_b(u, v))
+
+    # Deterministic total ordering: (first_set, first_wait, src_pipe, dst_pipe, order_tie)
+    ordered = sorted(
+        channels.values(),
+        key=lambda c: (
+            c.first_set,
+            c.first_wait,
+            min(c.src_pipes) if c.src_pipes else 9,
+            min(c.dst_pipes) if c.dst_pipes else 9,
+            c.order_tie,
+        ),
+    )
+
+    color_members: Dict[int, List[_SyncChannel]] = {s: [] for s in range(_NUM_EVENT_SLOTS)}
+    assigned: Dict[Any, int] = {}
+    used_colors: Set[int] = set()
+    tile_at_color_count: Dict[int, int] = {}
+
+    for ch in ordered:
+        if ch.hint_slot is not None and 0 <= ch.hint_slot < _NUM_EVENT_SLOTS:
+            candidates = [ch.hint_slot] + [s for s in range(_NUM_EVENT_SLOTS) if s != ch.hint_slot]
+        else:
+            candidates = list(range(_NUM_EVENT_SLOTS))
+
+        chosen: Optional[int] = None
+        for slot in candidates:
+            members = color_members[slot]
+            if any(_interferes(ch, m) for m in members):
+                continue
+            # Enforce <= 15 concurrent in-flight tokens across overlapping Condition-B peers
+            overlap_u = ch.w_max + sum(m.w_max for m in members if not _cond_a(ch, m))
+            if overlap_u > _MAX_EVENT_TOKENS:
+                continue
+            cap_ok = True
+            for m in members:
+                if not _cond_a(ch, m):
+                    overlap_m = m.w_max + ch.w_max + sum(
+                        w.w_max for w in members if w is not m and not _cond_a(m, w)
+                    )
+                    if overlap_m > _MAX_EVENT_TOKENS:
+                        cap_ok = False
+                        break
+            if not cap_ok:
+                continue
+            chosen = slot
+            break
+
+        if chosen is None:
+            # Prefer backtracking to where <= 11 colors were live so the 5-slot Star Barrier always fits
+            cut_hint = tile_at_color_count.get(12) or tile_at_color_count.get(16)
+            return False, {}, ch.first_tile, cut_hint, 0
+
+        assigned[ch.cid] = chosen
+        color_members[chosen].append(ch)
+        if chosen not in used_colors:
+            used_colors.add(chosen)
+            n_used = len(used_colors)
+            if n_used not in tile_at_color_count:
+                tile_at_color_count[n_used] = ch.first_tile
+
+    return True, assigned, None, tile_at_color_count.get(16), 0
+
+
+def _build_serializing_barrier_ops(
+    cut_tile: int,
+    barrier_seq: int,
+    start_pipe: int = 0,
+) -> Tuple[List[_TaggedOp], Dict[Any, Optional[int]], Dict[Any, int]]:
+    """Build a deadlock-free, token-theft-free all-5-pipe Star Barrier at loop_depth == 0.
+
+    Phase 1 (Fan-in to hub pipe `p0`, 1 transient slot):
+      Pipes {p1, p2, p3, p4} each emit SET_EVENT(s_in); hub `p0` emits 4x WAIT_EVENT(s_in).
+      Single consumer (`p0`) eliminates any possibility of cross-pipe token theft; peak = 4 <= 15.
+    Phase 2 (Fan-out from hub `p0`, 4 transient slots — each reusable with same-dst prior channels):
+      Hub `p0` emits SET_EVENT(s_k) -> pipe `p_k` emits WAIT_EVENT(s_k) for each k in {1..4}.
+    Result: establishes strict `u.wait <_hb v.set` AND a blocking `w_guard < v.wait` on every pipe
+    0..4, freeing all 16 physical slots EVT[0..15] for tiles >= cut_tile with 0 deadlock & 0 races.
+    """
+    hub = start_pipe % 5
+    others = [(hub + d) % 5 for d in range(1, 5)]
+    ops_out: List[_TaggedOp] = []
+    hints: Dict[Any, Optional[int]] = {}
+    wmax: Dict[Any, int] = {}
+
+    cid_in = ("barrier_in", barrier_seq)
+    hints[cid_in] = None
+    wmax[cid_in] = 4
+    for p in others:
+        ops_out.append(
+            _TaggedOp(set_event(p, 1, f"Barrier#{barrier_seq} in {p}->{hub}"), cut_tile, (cid_in,))
+        )
+    for k in range(4):
+        ops_out.append(
+            _TaggedOp(wait_event(hub, 1, consume=1, comment=f"Barrier#{barrier_seq} in wait {k}"), cut_tile, (cid_in,))
+        )
+
+    for p in others:
+        cid_out = ("barrier_out", barrier_seq, p)
+        hints[cid_out] = None
+        wmax[cid_out] = 1
+        ops_out.append(
+            _TaggedOp(set_event(hub, 1, f"Barrier#{barrier_seq} out {hub}->{p}"), cut_tile, (cid_out,))
+        )
+        ops_out.append(
+            _TaggedOp(wait_event(p, 1, consume=1, comment=f"Barrier#{barrier_seq} out wait {p}"), cut_tile, (cid_out,))
+        )
+    return ops_out, hints, wmax
+
+
+def color_event_edges(
+    edges: Sequence[Tuple[str, int, int, int, int, int, Optional[Tuple[int, int]]]],
+    *,
+    use_hints: bool = False,
+    hints: Optional[Dict[str, int]] = None,
+) -> Dict[str, int]:
+    """Pure SW-ECO-01 full 16-slot graph coloring helper over abstract sync edges (mirrors LLD §3.3).
+
+    Each edge tuple is `(edge_id, src_pipe, dst_pipe, set_pos, wait_pos, w_max, loop_span_or_None)`.
+    Returns `{edge_id: physical_slot_in_0..15}` using exact Condition A/B `prec_hb` interference rules.
+    """
+    if not edges:
+        return {}
+    # Synthesize a minimal ordered sequence of TaggedOps at the exact relative positions
+    events_by_pos: List[Tuple[int, int, str, bool, int]] = []
+    wmax_map: Dict[Any, int] = {}
+    hint_map: Dict[Any, Optional[int]] = {}
+    explicit_loops_raw: Dict[Any, Tuple[int, int]] = {}
+    for eid, sp, dp, spos, wpos, wm, lspan in edges:
+        wmax_map[eid] = max(1, int(wm))
+        hint_map[eid] = hints.get(eid) if (use_hints and hints) else None
+        if lspan is not None:
+            explicit_loops_raw[eid] = lspan
+        events_by_pos.append((spos, 0, eid, True, sp))
+        events_by_pos.append((wpos, 1, eid, False, dp))
+    events_by_pos.sort(key=lambda x: (x[0], x[1], x[2]))
+
+    min_p = min(
+        [e[0] for e in events_by_pos]
+        + [ls[0] for ls in explicit_loops_raw.values()]
+    )
+    max_p = max(
+        [e[0] for e in events_by_pos]
+        + [ls[1] for ls in explicit_loops_raw.values()]
+    )
+    by_coord: Dict[int, List[Tuple[str, bool, int]]] = {}
+    for pos, _ko, eid, is_set, pipe in events_by_pos:
+        by_coord.setdefault(pos, []).append((eid, is_set, pipe))
+
+    tagged: List[_TaggedOp] = []
+    coord_start: Dict[int, int] = {}
+    coord_end: Dict[int, int] = {}
+    for coord in range(min_p, max_p + 1):
+        coord_start[coord] = len(tagged)
+        items = by_coord.get(coord, ())
+        if items:
+            for eid, is_set, pipe in items:
+                op = set_event(pipe, 1, eid) if is_set else wait_event(pipe, 1, consume=1, comment=eid)
+                tagged.append(_TaggedOp(op, 0, (eid,)))
+        else:
+            tagged.append(_TaggedOp(KernelOp("NOP"), 0, ()))
+        coord_end[coord] = len(tagged) - 1
+
+    explicit_loops = {
+        eid: (coord_start[lb], coord_end[le])
+        for eid, (lb, le) in explicit_loops_raw.items()
+    }
+    ok, cmap, _ft, _t16, _sp = _color_tagged_stream(
+        tagged, hint_map, wmax_map, use_hints=use_hints, explicit_loops=explicit_loops
+    )
+    if not ok:
+        raise CompilerError("E_CG_EVT_OVF", "codegen", "Event edge set requires >16 concurrent physical slots")
+    return {str(k): v for k, v in cmap.items()}
+
+
 def schedule_tiles(
     tile_op_lists: Sequence[Union[Sequence[KernelOp], KernelSegment]],
     tiles: Sequence[TileSpec],
     *,
     append_halt: bool = True,
 ) -> List[KernelOp]:
-    """Splice per-tile KernelSegments / KernelOp lists with line-granular 1:1 paired cross-tile WAR & cross-layer RAW sync.
+    """Splice per-tile KernelSegments / KernelOp lists with line-granular 1:1 paired cross-tile WAR & cross-layer RAW sync,
+    then run SW-ECO-01 unified full 16-slot `EVT[0..15]` interference-graph coloring.
 
     Consumes explicit `KernelSegment.anchors` (`SyncAnchor`) when provided by 3.1 kernels (calling
     `seg.validate()`), with automatic fallback to `_compute_outermost_loops()` + mnemonic search for
-    legacy `emit()`-only kernels. All injected `SET_EVENT / WAIT_EVENT` instructions are double-guarded
-    to remain strictly outside outermost hardware loops (`loop_depth == 0`).
+    legacy `emit()`-only kernels. Supports both 3.1 virtual local events (`local_evt(0..k-1)`) and
+    legacy fixed local events; all injected cross-tile `SET_EVENT / WAIT_EVENT` instructions are
+    double-guarded to remain strictly outside outermost hardware loops (`loop_depth == 0`).
     """
     if len(tile_op_lists) != len(tiles):
         raise CompilerError("E_CG_EVT_UNBALANCED", "codegen", "tile_op_lists length mismatches tiles")
@@ -280,20 +808,23 @@ def schedule_tiles(
             norm_ops.append(list(item))
             segments.append(None)
 
-    # Per-tile mutable insertion maps: tile_idx -> {op_idx: [ops]}
-    before_ins: List[Dict[int, List[KernelOp]]] = [{} for _ in tiles]
-    after_ins: List[Dict[int, List[KernelOp]]] = [{} for _ in tiles]
+    # Per-tile mutable insertion maps: tile_idx -> {op_idx: [_TaggedOp]}
+    before_ins: List[Dict[int, List[_TaggedOp]]] = [{} for _ in tiles]
+    after_ins: List[Dict[int, List[_TaggedOp]]] = [{} for _ in tiles]
     outer_loops: List[List[Optional[Tuple[int, int]]]] = [_compute_outermost_loops(ops) for ops in norm_ops]
+    inter_hints: Dict[Any, Optional[int]] = {}
+    inter_wmax: Dict[Any, int] = {}
+    inter_seq = 0
 
-    def _add_before(t_idx: int, op_idx: int, op: KernelOp) -> None:
+    def _add_before(t_idx: int, op_idx: int, tagged: _TaggedOp) -> None:
         span = outer_loops[t_idx][op_idx]
         target_idx = span[0] if span is not None else op_idx
-        before_ins[t_idx].setdefault(target_idx, []).append(op)
+        before_ins[t_idx].setdefault(target_idx, []).append(tagged)
 
-    def _add_after(t_idx: int, op_idx: int, op: KernelOp) -> None:
+    def _add_after(t_idx: int, op_idx: int, tagged: _TaggedOp) -> None:
         span = outer_loops[t_idx][op_idx]
         target_idx = span[1] if span is not None else op_idx
-        after_ins[t_idx].setdefault(target_idx, []).append(op)
+        after_ins[t_idx].setdefault(target_idx, []).append(tagged)
 
     def _find_anchor_idx(
         t_idx: int,
@@ -375,10 +906,7 @@ def schedule_tiles(
     last_readers_by_line: Dict[int, Dict[int, Tuple[int, str]]] = {}      # line -> {reader_pipe: (tile_idx, role)}
     last_acc_ppu: Dict[int, int] = {}                                     # acc_bank_id -> last tile_idx whose PPU read it
     ddr_writers: Dict[str, List[int]] = {}                                # tensor_name -> tile indices writing EXT_BASE_1
-    # Monotonic sync frontier per (producer_pipe, consumer_pipe, event_slot) prevents FIFO token inversion
-    last_synced: Dict[Tuple[int, int, int], int] = {}
-    # Highest producer tile index that emitted SET_EVENT on each slot (prevents cross-producer FIFO crossing)
-    last_slot_prod_t: Dict[int, int] = {}
+    last_synced: Dict[Tuple[int, int, int], int] = {}                     # (prod_pipe, cons_pipe, hint_slot) -> prod_t
 
     def _emit_sync_if_newer(
         prod_t: int,
@@ -389,30 +917,19 @@ def schedule_tiles(
         cons_pipe: int,
         cons_kind: str,
         cons_roles: Optional[Set[str]],
-        evt_slot: int,
+        evt_slot_hint: int,
         label: str,
         *,
         conflict_lines: Optional[Set[int]] = None,
         include_agu: bool = False,
     ) -> None:
+        nonlocal inter_seq
         if prod_pipe == cons_pipe:
             return
-        key = (prod_pipe, cons_pipe, evt_slot)
+        key = (prod_pipe, cons_pipe, evt_slot_hint)
         if prod_t <= last_synced.get(key, -1):
             return
-        eff_prod_t = prod_t
-        eff_prod_roles = prod_roles
-        # If another producer pipe already emitted a SET on `evt_slot` at a later tile index,
-        # advance `eff_prod_t` to an in-order later op on `prod_pipe` (when available) so FIFO
-        # token arrival order on `evt_slot` stays monotonic with consumer WAIT order.
-        slot_frontier = last_slot_prod_t.get(evt_slot, -1)
-        if eff_prod_t < slot_frontier:
-            for cand_t in range(slot_frontier, cons_t):
-                if _resolve_set_idx(cand_t, prod_pipe, prod_kind, None) >= 0:
-                    eff_prod_t = cand_t
-                    eff_prod_roles = None
-                    break
-        prod_op_idx = _resolve_set_idx(eff_prod_t, prod_pipe, prod_kind, eff_prod_roles)
+        prod_op_idx = _resolve_set_idx(prod_t, prod_pipe, prod_kind, prod_roles)
         cons_op_idx = _resolve_wait_idx(
             cons_t,
             cons_pipe,
@@ -423,11 +940,21 @@ def schedule_tiles(
         )
         if prod_op_idx < 0 or cons_op_idx < 0:
             return
-        _add_after(eff_prod_t, prod_op_idx, set_event(prod_pipe, 1 << evt_slot, label))
-        _add_before(cons_t, cons_op_idx, wait_event(cons_pipe, 1 << evt_slot, consume=1, comment=f"Wait {label}"))
-        last_synced[key] = eff_prod_t
-        if eff_prod_t > slot_frontier:
-            last_slot_prod_t[evt_slot] = eff_prod_t
+        cid = ("inter", inter_seq)
+        inter_seq += 1
+        inter_hints[cid] = evt_slot_hint
+        inter_wmax[cid] = 1
+        _add_after(
+            prod_t,
+            prod_op_idx,
+            _TaggedOp(set_event(prod_pipe, 1 << evt_slot_hint, label), prod_t, (cid,)),
+        )
+        _add_before(
+            cons_t,
+            cons_op_idx,
+            _TaggedOp(wait_event(cons_pipe, 1 << evt_slot_hint, consume=1, comment=f"Wait {label}"), cons_t, (cid,)),
+        )
+        last_synced[key] = prod_t
 
     for t, (spec, seg) in enumerate(zip(tiles, segments)):
         tb_map = _tile_binding_map(spec)
@@ -442,7 +969,7 @@ def schedule_tiles(
         out_tensor = ex.get("out_tensor", "")
         in_tensors = list(ex.get("in_tensors", []))
 
-        # ── RAW-1: Cross-layer DDR Arena (EXT_BASE_1) RAW (e_st2ld_ddr = 11) ──
+        # ── RAW-1: Cross-layer DDR Arena (EXT_BASE_1) RAW (single-token coalesced hint 11) ──
         if tma_ld_writes:
             for in_t in in_tensors:
                 if in_t in ddr_writers:
@@ -462,12 +989,10 @@ def schedule_tiles(
                     )
 
         # ── RAW-2: Cross-layer L1 Cascading & Multi-Consumer Shared L1 RAW ──
-        # Covers any resident L1 input (not loaded by TMA_LD in this tile) across all consumer pipes
-        # without popping writer state, so multiple consumers (e.g. X -> {Q, K, V}) all observe RAW.
         raw_conflicts: Dict[Tuple[int, int], Tuple[int, Set[str], Set[str]]] = {}
         for cons_pipe, cons_role, lines in compute_reads:
             if cons_role in tma_ld_writes:
-                continue  # Intra-tile TMA_LD -> compute sync handles loads in this same tile
+                continue
             for line in lines:
                 wr = last_l1_writer_by_line.get(line)
                 if wr is None:
@@ -501,9 +1026,8 @@ def schedule_tiles(
                 f"L1 RAW {','.join(sorted(croles))}",
             )
 
-        # ── WAR / WAW on TMA_LD writes (covers WAR-1b ST->LD, WAR-2 MXU/VEC->LD, WAR-3 PPU/VEC->LD) ──
+        # ── WAR / WAW on TMA_LD writes (WAR-1b ST->LD, WAR-2 MXU/VEC->LD, WAR-3 PPU/VEC->LD) ──
         if tma_ld_writes:
-            # Map (prev_pipe, evt_slot) -> (max_prev_t, prev_kind, prev_roles, cons_roles, conflict_lines)
             ld_war: Dict[Tuple[int, int], Tuple[int, str, Set[str], Set[str], Set[int]]] = {}
             for cons_role, lines in tma_ld_writes.items():
                 for line in lines:
@@ -554,8 +1078,7 @@ def schedule_tiles(
                     include_agu=bool(clines & loaded_ab_lines),
                 )
 
-        # ── WAR / WAW on Compute Writes (PPU / VEC writing L1_out or reused L1 strip) ──
-        # Covers WAR-1a (TMA_ST -> PPU/VEC) AND Multi-Tile Strip Cascading WAR (MXU/VEC/PPU -> PPU/VEC).
+        # ── WAR / WAW on Compute Writes (WAR-1a TMA_ST->PPU/VEC & Multi-Tile Strip Cascading) ──
         for wr_pipe, wr_role, out_lines in compute_writes:
             cw_war: Dict[Tuple[int, int], Tuple[int, str, Set[str]]] = {}
             for line in out_lines:
@@ -598,7 +1121,7 @@ def schedule_tiles(
                     f"WAR L1_{wr_role}",
                 )
 
-        # ── WAR-4: PPU -> MXU per ACC_BANK0/1 reuse (e_ppu2mxu_acc0 = 9 / acc1 = 10) ──
+        # ── WAR-4: PPU -> MXU per ACC_BANK0/1 reuse (hints 9 / 10) ──
         if is_gemm:
             b = spec.acc_bank_id
             if b in last_acc_ppu:
@@ -619,12 +1142,10 @@ def schedule_tiles(
             last_acc_ppu[b] = t
 
         # ── Update line-granular state in exact intra-tile execution order ──
-        # 1) TMA_LD writes (and record intra-tile TMA_LD -> compute pipe sync frontiers)
         for role, lines in tma_ld_writes.items():
             for line in lines:
                 last_l1_writer_by_line[line] = (t, PipeId.TMA_LD, role)
                 last_readers_by_line.pop(line, None)
-        # Intra-tile events already order this tile's TMA_LD before its own compute readers of loaded roles
         for rd_pipe, role, _lines in compute_reads:
             if role in tma_ld_writes and rd_pipe != PipeId.TMA_LD:
                 intra_slot = _select_l1_sync_slot(PipeId.TMA_LD, rd_pipe, {role})
@@ -632,16 +1153,13 @@ def schedule_tiles(
                 if t > last_synced.get(key, -1):
                     last_synced[key] = t
 
-        # 2) Compute reads (MXU / PPU / VEC) — preserve per-pipe readers for multi-consumer WAR
         for rd_pipe, role, lines in compute_reads:
             for line in lines:
                 last_readers_by_line.setdefault(line, {})[rd_pipe] = (t, role)
 
-        # 3) Compute writes (PPU / VEC)
         has_mxu_read = any(rp == PipeId.MXU for rp, _, _ in compute_reads)
         has_ppu_write = any(wp == PipeId.PPU for wp, _, _ in compute_writes)
         if has_mxu_read and has_ppu_write:
-            # Intra-tile mxu_to_ppu (EVT 2) strictly orders MXU(t) -> PPU(t) -> PPU(t' > t)
             mxu_ppu_key = (PipeId.MXU, PipeId.PPU, EVT_ST2PPU)
             if t > last_synced.get(mxu_ppu_key, -1):
                 last_synced[mxu_ppu_key] = t
@@ -650,535 +1168,119 @@ def schedule_tiles(
                 last_l1_writer_by_line[line] = (t, wr_pipe, role)
                 last_readers_by_line.pop(line, None)
 
-        # 4) TMA_ST reads (and DDR Arena writer tracking)
         for role, lines in tma_st_reads:
             for line in lines:
                 last_readers_by_line.setdefault(line, {})[PipeId.TMA_ST] = (t, role)
         if out_to_ddr and out_tensor and spec.ext_base_ids.get("out") == 1:
             ddr_writers.setdefault(out_tensor, []).append(t)
 
-    # Materialize combined instruction list (note: insertions are strictly outside loops, so end_pc_off stays exact)
-    combined: List[KernelOp] = []
-    for t, ops in enumerate(norm_ops):
+    # ── Build per-tile tagged streams (tagging both intra-tile virtual/legacy slots and inter-tile edges) ──
+    base_hints: Dict[Any, Optional[int]] = dict(inter_hints)
+    base_wmax: Dict[Any, int] = dict(inter_wmax)
+    tile_tagged: List[List[_TaggedOp]] = []
+
+    for t, (ops, spec) in enumerate(zip(norm_ops, tiles)):
+        ex = spec.extra or {}
+        is_virtual = bool(ex.get("virtual_events", False)) or (ex.get("events") == "virtual")
+        local_wmax_cache: Dict[int, int] = {}
         bmap = before_ins[t]
         amap = after_ins[t]
+        t_list: List[_TaggedOp] = []
         for idx, op in enumerate(ops):
             if idx in bmap:
-                combined.extend(bmap[idx])
-            combined.append(op)
+                t_list.extend(bmap[idx])
+            if op.mnemonic in ("SET_EVENT", "WAIT_EVENT"):
+                bits = _extract_mask_bits(op.dst)
+                cids: List[Any] = []
+                for s in bits:
+                    cid = ("intra", t, s)
+                    if cid not in base_hints:
+                        base_hints[cid] = None if is_virtual else s
+                    if cid not in base_wmax:
+                        if s not in local_wmax_cache:
+                            local_wmax_cache[s] = _estimate_intra_channel_wmax(ops, s)
+                        base_wmax[cid] = local_wmax_cache[s]
+                    cids.append(cid)
+                t_list.append(_TaggedOp(op, t, tuple(cids)))
+            else:
+                t_list.append(_TaggedOp(op, t, ()))
             if idx in amap:
-                combined.extend(amap[idx])
+                t_list.extend(amap[idx])
+        tile_tagged.append(t_list)
+
+    # ── SW-ECO-01 Full 16-Slot Interference-Graph Coloring with Loop-Exterior Barrier Backtracking ──
+    barriers: Dict[int, Tuple[int, int]] = {}  # cut_tile -> (barrier_seq, start_pipe)
+    barrier_seq = 0
+    num_tiles = len(tile_tagged)
+
+    while True:
+        flat_tagged: List[_TaggedOp] = []
+        cur_hints = dict(base_hints)
+        cur_wmax = dict(base_wmax)
+        for t in range(num_tiles):
+            if t in barriers:
+                b_seq, b_pipe = barriers[t]
+                b_ops, b_h, b_w = _build_serializing_barrier_ops(t, b_seq, b_pipe)
+                flat_tagged.extend(b_ops)
+                cur_hints.update(b_h)
+                cur_wmax.update(b_w)
+            flat_tagged.extend(tile_tagged[t])
+
+        ok, color_map, fail_tile, first_16th_tile, start_pipe = _color_tagged_stream(
+            flat_tagged, cur_hints, cur_wmax, use_hints=True
+        )
+        if ok:
+            break
+
+        # Backtrack to nearest loop_depth == 0 tile boundary before full 16-slot saturation
+        cut_tile: Optional[int] = None
+        if (
+            first_16th_tile is not None
+            and fail_tile is not None
+            and 0 < first_16th_tile <= fail_tile
+            and first_16th_tile not in barriers
+        ):
+            cut_tile = first_16th_tile
+        elif fail_tile is not None:
+            for cand in range(fail_tile, 0, -1):
+                if cand not in barriers:
+                    cut_tile = cand
+                    break
+        if cut_tile is None:
+            for cand in range(1, num_tiles):
+                if cand not in barriers:
+                    cut_tile = cand
+                    break
+        if cut_tile is None:
+            raise CompilerError(
+                "E_CG_EVT_OVF",
+                "codegen",
+                f"SW-ECO-01 event coloring exceeded 16 physical slots with no available cut boundary (tile={fail_tile})",
+            )
+        barriers[cut_tile] = (barrier_seq, start_pipe)
+        barrier_seq += 1
+
+    # Rewrite SET_EVENT / WAIT_EVENT bitmasks with colored physical slots in 0..15
+    combined: List[KernelOp] = []
+    for item in flat_tagged:
+        op = item.op
+        if op.mnemonic in ("SET_EVENT", "WAIT_EVENT") and item.channel_ids:
+            new_mask = 0
+            for cid in item.channel_ids:
+                new_mask |= 1 << color_map[cid]
+            if new_mask != op.dst:
+                op = KernelOp(
+                    mnemonic=op.mnemonic,
+                    flags=dict(op.flags),
+                    dst=new_mask,
+                    src0=op.src0,
+                    src1=op.src1,
+                    imm48=op.imm48,
+                    csr_id=op.csr_id,
+                    comment=op.comment,
+                )
+        combined.append(op)
 
     if append_halt:
         combined.append(halt_op(notify_host=1, completion_code=0, comment="Subgraph HALT"))
     return combined
-
-
-# ── 5-Pipe Abstract State Machine + Vector-Clock Happens-Before Static Verification Gate ──
-
-@dataclass
-class _SimAgu:
-    mode: int = 0
-    base_acc: int = 0
-    pp_xor: int = 0
-    pp_lvl_mask: int = 0
-    pp_phase: int = 0
-    reset_on_exit: int = 0
-    reset_lvl: int = 0
-    init_saved: int = 0
-    steps: List[int] = None  # type: ignore[assignment]
-
-    def __post_init__(self) -> None:
-        if self.steps is None:
-            self.steps = [0, 0, 0, 0]
-
-    def eff_addr(self) -> int:
-        if self.mode == 1:
-            return (self.base_acc ^ (self.pp_xor if self.pp_phase else 0)) & 0xFFFF
-        return self.base_acc & 0xFFFF_FFFF
-
-
-@dataclass
-class _PipeEventItem:
-    mnemonic: str
-    pipe_id: int
-    dst: int
-    consume: int
-    reads: Set[Tuple[str, int]]
-    writes: Set[Tuple[str, int]]
-    pc: int
-
-
-def _resolve_onchip(addr: int, agus: List[_SimAgu]) -> int:
-    if AGU_ALIAS_BASE <= addr <= AGU_ALIAS_END:
-        slot = addr - AGU_ALIAS_BASE
-        return agus[slot].eff_addr()
-    return addr
-
-
-def _check_l1_range(base: int, count: int, l1_max_lines: int, pc: int, what: str) -> Set[int]:
-    if base < 0 or count <= 0 or base + count > l1_max_lines:
-        raise CompilerError(
-            "E_CG_L1_OOB",
-            "codegen",
-            f"pc={pc}: {what} L1 range [{base:#x}, {base + count:#x}) exceeds L1 capacity {l1_max_lines:#x}",
-        )
-    return set(range(base, base + count))
-
-
-def _check_acc_addr(addr: int, m_tiles: int, n_tiles: int, pc: int) -> int:
-    need = m_tiles * n_tiles * 32
-    if ACC_BANK0_BASE <= addr <= ACC_BANK0_END and addr + need - 1 <= ACC_BANK0_END:
-        return 0
-    if ACC_BANK1_BASE <= addr <= ACC_BANK1_END and addr + need - 1 <= ACC_BANK1_END:
-        return 1
-    raise CompilerError(
-        "E_CG_ACC_OOB", "codegen", f"pc={pc}: ACC range [{addr:#x}, {addr + need:#x}) out of ACC_BANK0/1 bounds"
-    )
-
-
-def verify_static_gates(
-    ops: List[KernelOp],
-    isa: IsaSpec,
-    sku_name: str = "GEN1_4T",
-    iter1_p1_only: bool = True,
-) -> GateReport:
-    """Exhaustive static gate: opcode/CSR/rsvd, HW loops, @AGU L1/ACC/SREG OOB,
-    5-pipe FIFO deadlock/overflow/balance, and Vector-Clock RAW/WAR/WAW race detection."""
-    if not ops:
-        raise CompilerError("E_CG_MISSING_HALT", "codegen", "Program is empty (missing HALT)")
-    if ops[-1].mnemonic != "HALT":
-        raise CompilerError("E_CG_MISSING_HALT", "codegen", f"Program must end with HALT, got {ops[-1].mnemonic!r}")
-
-    sku = isa.get_sku(sku_name)
-    l1_max_lines = (int(sku["l1_kb"]) * 1024) // L1_LINE_BYTES
-
-    # ── Phase 1: Structural, Opcode, CSR, rsvd(0), and HW Loop Verification ──
-    loop_stack: List[Tuple[int, int]] = []
-    active_lvls: Set[int] = set()
-    max_loop_depth = 0
-    loop_begin_to_end: Dict[int, int] = {}
-
-    for pc, op in enumerate(ops):
-        desc = isa.get_insn(op.mnemonic)
-        if iter1_p1_only and not isa.is_iter1_p1_allowed(op.mnemonic):
-            raise CompilerError(
-                "E_CG_OPCODE_DISALLOWED", "codegen", f"pc={pc}: {op.mnemonic!r} disallowed in Iter-1 19-insn P1 set"
-            )
-        if op.mnemonic == "CFG_SETI":
-            cid = op.csr_id if op.csr_id is not None else int(op.flags.get("csr_id", -1))
-            isa.validate_csr_iter1_payload(cid, op.imm48)
-        else:
-            f_u6 = isa.pack_flags(op.mnemonic, op.flags)
-            word = (
-                ((desc.class_id & 0xF) << 60)
-                | ((desc.opcode & 0x3F) << 54)
-                | ((f_u6 & 0x3F) << 48)
-                | ((op.dst & 0xFFFF) << 32)
-                | ((op.src0 & 0xFFFF) << 16)
-                | (op.src1 & 0xFFFF)
-            )
-            if word & isa.rsvd_zero_mask(op.mnemonic, f_u6):
-                raise CompilerError("E_CG_RSVD_NONZERO", "codegen", f"pc={pc}: {op.mnemonic} has non-zero rsvd(0)")
-            if iter1_p1_only:
-                if op.mnemonic == "PPU_STORE" and int(op.flags.get("out_dtype", 0)) != 0:
-                    raise CompilerError("E_CG_OPCODE_DISALLOWED", "codegen", f"pc={pc}: Iter-1 PPU_STORE requires INT8")
-                if op.mnemonic == "TMA_LOAD_2D" and int(op.flags.get("bcast_en", 0)) != 0:
-                    raise CompilerError("E_CG_OPCODE_DISALLOWED", "codegen", f"pc={pc}: Iter-1 disallows bcast_en=1")
-                if op.mnemonic == "MOVI":
-                    if not (SCALAR_BASE + 4 <= op.dst <= SCALAR_END):
-                        raise CompilerError("E_CG_SREG_RO", "codegen", f"pc={pc}: MOVI target {op.dst:#x} is RO or OOB")
-
-        if op.mnemonic == "LOOP_BEGIN":
-            lvl = int(op.flags.get("lvl", 0))
-            if lvl in active_lvls or len(loop_stack) >= COMMON_PARAMS["HW_LOOP_LEVELS"]:
-                raise CompilerError("E_CG_LOOP_ERR", "codegen", f"pc={pc}: Loop stack depth/re-entry error lvl={lvl}")
-            if op.flags.get("dyn_sreg_cnt", 0) and not (SCALAR_BASE <= op.dst <= SCALAR_END):
-                raise CompilerError("E_CG_SREG_RO", "codegen", f"pc={pc}: LOOP_BEGIN dyn_sreg {op.dst:#x} OOB")
-            active_lvls.add(lvl)
-            loop_stack.append((pc, lvl))
-            max_loop_depth = max(max_loop_depth, len(loop_stack))
-        elif op.mnemonic == "LOOP_END":
-            lvl = int(op.flags.get("lvl", 0))
-            if not loop_stack or loop_stack[-1][1] != lvl:
-                raise CompilerError("E_CG_LOOP_ERR", "codegen", f"pc={pc}: Mismatched LOOP_END lvl={lvl}")
-            b_pc, _ = loop_stack.pop()
-            active_lvls.remove(lvl)
-            if ops[b_pc].src0 != (pc - b_pc):
-                raise CompilerError(
-                    "E_CG_LOOP_ERR",
-                    "codegen",
-                    f"pc={b_pc}: LOOP_BEGIN end_pc_off={ops[b_pc].src0} != actual {pc - b_pc}",
-                )
-            loop_begin_to_end[b_pc] = pc
-
-    if loop_stack:
-        raise CompilerError("E_CG_LOOP_ERR", "codegen", f"Unclosed LOOP_BEGIN at pc={loop_stack[-1][0]}")
-
-    # ── Phase 2: Dynamic Loop + @AGU Expansion & L1/ACC/SREG OOB + Resource Extraction ──
-    csrs: Dict[int, int] = {i: 0 for i in range(64)}
-    for cid in range(0x0C, 0x10):
-        csrs[cid] = 0x0000_007F_FF80  # Doorbell reset defaults (#30 P0-5)
-    agus = [_SimAgu() for _ in range(COMMON_PARAMS["AGU_SLOTS"])]
-    pipe_q: List[Deque[_PipeEventItem]] = [deque() for _ in range(5)]
-
-    # Loop runtime state per level
-    loop_start_pc = [0] * 4
-    loop_rem = [0] * 4
-    loop_init = [0] * 4
-    max_l1_used = 0
-    pc = 0
-    dyn_steps = 0
-    max_dyn_steps = 200_000
-
-    while pc < len(ops):
-        dyn_steps += 1
-        if dyn_steps > max_dyn_steps:
-            raise CompilerError("E_CG_LOOP_ERR", "codegen", "Static simulation exceeded max_dyn_steps (infinite loop?)")
-        op = ops[pc]
-        m = op.mnemonic
-
-        if m == "NOP" or m == "MOVI":
-            pc += 1
-        elif m == "HALT":
-            break
-        elif m == "CFG_SETI":
-            cid = op.csr_id if op.csr_id is not None else int(op.flags["csr_id"])
-            csrs[cid] = op.imm48
-            pc += 1
-        elif m == "AGU_INIT":
-            slot = int(op.flags["slot"])
-            mode = int(op.flags["mode"])
-            roe = int(op.flags.get("reset_on_exit", 0))
-            a = agus[slot]
-            a.mode = mode
-            a.reset_on_exit = roe
-            a.pp_phase = 0
-            a.reset_lvl = (op.src1 >> 4) & 0x3
-            if mode == 1:
-                a.pp_xor = op.dst
-                a.base_acc = op.src0
-                a.pp_lvl_mask = op.src1 & 0xF
-            else:
-                a.pp_xor = 0
-                a.base_acc = ((op.dst & 0xFFFF) << 16) | (op.src0 & 0xFFFF)
-                a.pp_lvl_mask = 0
-            a.init_saved = a.base_acc
-            pc += 1
-        elif m == "AGU_STEP":
-            slot = int(op.flags["slot"])
-            lvl = int(op.flags["lvl"])
-            raw_u32 = ((op.dst & 0xFFFF) << 16) | (op.src0 & 0xFFFF)
-            step_i32 = raw_u32 - (1 << 32) if (raw_u32 & (1 << 31)) else raw_u32
-            agus[slot].steps[lvl] = step_i32
-            pc += 1
-        elif m == "LOOP_BEGIN":
-            lvl = int(op.flags["lvl"])
-            cnt = op.dst
-            for a in agus:
-                if a.reset_on_exit and a.reset_lvl == lvl:
-                    a.init_saved = a.base_acc
-            if cnt == 0:
-                pc = pc + 1 + op.src0
-            else:
-                loop_start_pc[lvl] = pc + 1
-                loop_rem[lvl] = cnt
-                loop_init[lvl] = cnt
-                pc += 1
-        elif m == "LOOP_END":
-            lvl = int(op.flags["lvl"])
-            if loop_rem[lvl] > 1:
-                loop_rem[lvl] -= 1
-                mask = op.dst & 0xFF
-                for s in range(8):
-                    if (mask >> s) & 1:
-                        a = agus[s]
-                        if a.mode == 1:
-                            step16 = a.steps[lvl] & 0xFFFF
-                            a.base_acc = (a.base_acc + step16) & 0xFFFF
-                        else:
-                            a.base_acc = (a.base_acc + a.steps[lvl]) & 0xFFFF_FFFF
-                        if (a.pp_lvl_mask >> lvl) & 1:
-                            a.pp_phase ^= 1
-                pc = loop_start_pc[lvl]
-            else:
-                loop_rem[lvl] = loop_init[lvl]
-                for a in agus:
-                    if a.reset_on_exit and a.reset_lvl == lvl:
-                        a.base_acc = a.init_saved
-                        a.pp_phase = 0
-                pc += 1
-        elif m == "SET_EVENT":
-            sp = int(op.flags["src_pipe_id"])
-            pipe_q[sp].append(_PipeEventItem("SET_EVENT", sp, op.dst, 0, set(), set(), pc))
-            pc += 1
-        elif m == "WAIT_EVENT":
-            dp = int(op.flags["dst_pipe_id"])
-            if dp < 5:
-                pipe_q[dp].append(
-                    _PipeEventItem("WAIT_EVENT", dp, op.dst, int(op.flags.get("consume_en", 1)), set(), set(), pc)
-                )
-            pc += 1
-        elif m == "TMA_LOAD_2D":
-            dst_l1 = _resolve_onchip(op.dst, agus)
-            rows = (csrs[0x19] >> 32) & 0xFFFF
-            row_bytes = (csrs[0x19] >> 16) & 0xFFFF
-            l1_stride = csrs[0x18] & 0xFFFF
-            eff_stride = l1_stride if l1_stride > 0 else ceil_div(row_bytes, L1_LINE_BYTES)
-            row_lines = ceil_div(row_bytes, L1_LINE_BYTES)
-            span = (rows - 1) * eff_stride + row_lines if rows > 0 else 0
-            w_lines = _check_l1_range(dst_l1, span, l1_max_lines, pc, "TMA_LOAD_2D dst")
-            max_l1_used = max(max_l1_used, dst_l1 + span)
-            pipe_q[PipeId.TMA_LD].append(
-                _PipeEventItem(m, PipeId.TMA_LD, 0, 0, set(), {("L1", l) for l in w_lines}, pc)
-            )
-            pc += 1
-        elif m == "TMA_STORE_2D":
-            src_l1 = _resolve_onchip(op.src1, agus)
-            rows = (csrs[0x21] >> 32) & 0xFFFF
-            row_bytes = (csrs[0x21] >> 16) & 0xFFFF
-            l1_stride = csrs[0x20] & 0xFFFF
-            eff_stride = l1_stride if l1_stride > 0 else ceil_div(row_bytes, L1_LINE_BYTES)
-            row_lines = ceil_div(row_bytes, L1_LINE_BYTES)
-            span = (rows - 1) * eff_stride + row_lines if rows > 0 else 0
-            r_lines = _check_l1_range(src_l1, span, l1_max_lines, pc, "TMA_STORE_2D src")
-            max_l1_used = max(max_l1_used, src_l1 + span)
-            pipe_q[PipeId.TMA_ST].append(
-                _PipeEventItem(m, PipeId.TMA_ST, 0, 0, {("L1", l) for l in r_lines}, set(), pc)
-            )
-            pc += 1
-        elif m == "TMA_COPY_L1":
-            dst_l1 = _resolve_onchip(op.dst, agus)
-            src_l1 = _resolve_onchip(op.src0, agus)
-            if op.flags.get("mode_2d", 0) == 0:
-                cnt = op.src1
-                r_lines = _check_l1_range(src_l1, cnt, l1_max_lines, pc, "TMA_COPY_L1 src")
-                w_lines = _check_l1_range(dst_l1, cnt, l1_max_lines, pc, "TMA_COPY_L1 dst")
-                max_l1_used = max(max_l1_used, src_l1 + cnt, dst_l1 + cnt)
-            else:
-                rows = (csrs[0x21] >> 32) & 0xFFFF
-                row_bytes = (csrs[0x21] >> 16) & 0xFFFF
-                dst_st = csrs[0x20] & 0xFFFF
-                src_st = op.src1
-                rl = ceil_div(row_bytes, L1_LINE_BYTES)
-                s_span = (rows - 1) * (src_st or rl) + rl if rows > 0 else 0
-                d_span = (rows - 1) * (dst_st or rl) + rl if rows > 0 else 0
-                r_lines = _check_l1_range(src_l1, s_span, l1_max_lines, pc, "TMA_COPY_L1 2d src")
-                w_lines = _check_l1_range(dst_l1, d_span, l1_max_lines, pc, "TMA_COPY_L1 2d dst")
-                max_l1_used = max(max_l1_used, src_l1 + s_span, dst_l1 + d_span)
-            pipe_q[PipeId.TMA_ST].append(
-                _PipeEventItem(
-                    m, PipeId.TMA_ST, 0, 0, {("L1", l) for l in r_lines}, {("L1", l) for l in w_lines}, pc
-                )
-            )
-            pc += 1
-        elif m == "MXU_GEMM":
-            acc_ea = _resolve_onchip(op.dst, agus)
-            a_ea = _resolve_onchip(op.src0, agus)
-            b_ea = _resolve_onchip(op.src1, agus)
-            mxu_s = csrs[0x28]
-            mt = (mxu_s >> 28) & 0x3FFF
-            nt = (mxu_s >> 14) & 0x3FFF
-            kt = mxu_s & 0x3FFF
-            bank_id = _check_acc_addr(acc_ea, mt, nt, pc)
-            a_span = mt * 16 * ceil_div(kt * 8, L1_LINE_BYTES)
-            b_span = kt * nt * 4
-            ra = _check_l1_range(a_ea, a_span, l1_max_lines, pc, "MXU_GEMM A")
-            rb = _check_l1_range(b_ea, b_span, l1_max_lines, pc, "MXU_GEMM B")
-            max_l1_used = max(max_l1_used, a_ea + a_span, b_ea + b_span)
-            reads = {("L1", l) for l in (ra | rb)}
-            if op.flags.get("acc_en", 0):
-                reads.add(("ACC", bank_id))
-            writes = {("ACC", bank_id)}
-            pipe_q[PipeId.MXU].append(_PipeEventItem(m, PipeId.MXU, 0, 0, reads, writes, pc))
-            pc += 1
-        elif m == "PPU_STORE":
-            dst_l1 = _resolve_onchip(op.dst, agus)
-            acc_ea = _resolve_onchip(op.src0, agus)
-            bias_l1 = _resolve_onchip(op.src1, agus)
-            mxu_s = csrs[0x28]
-            mt = (mxu_s >> 28) & 0x3FFF
-            nt = (mxu_s >> 14) & 0x3FFF
-            bank_id = _check_acc_addr(acc_ea, mt, nt, pc)
-            ppu_attr = csrs[0x29]
-            res_l1 = (ppu_attr >> 32) & 0xFFFF
-            dst_stride = (ppu_attr >> 16) & 0xFFFF
-            postop_id = (ppu_attr >> 2) & 0x3
-            quant_id = ppu_attr & 0x3
-            eff_st = dst_stride if dst_stride > 0 else ceil_div(nt * 16, L1_LINE_BYTES)
-            out_span = mt * 16 * eff_st
-            w_out = _check_l1_range(dst_l1, out_span, l1_max_lines, pc, "PPU_STORE dst")
-            max_l1_used = max(max_l1_used, dst_l1 + out_span)
-            reads: Set[Tuple[str, int]] = {("ACC", bank_id)}
-            if op.flags.get("bias_en", 0):
-                rb = _check_l1_range(bias_l1, 2 * nt, l1_max_lines, pc, "PPU_STORE bias")
-                max_l1_used = max(max_l1_used, bias_l1 + 2 * nt)
-                reads |= {("L1", l) for l in rb}
-            q_csr = csrs[0x08 + quant_id]
-            if ((q_csr >> 40) & 0x3) == 1:  # Per-Channel
-                sc_l1 = (q_csr >> 16) & 0xFFFF
-                zp_l1 = q_csr & 0xFFFF
-                rsc = _check_l1_range(sc_l1, nt, l1_max_lines, pc, "PPU_STORE scale")
-                rzp = _check_l1_range(zp_l1, nt, l1_max_lines, pc, "PPU_STORE zp")
-                max_l1_used = max(max_l1_used, sc_l1 + nt, zp_l1 + nt)
-                reads |= {("L1", l) for l in (rsc | rzp)}
-            p_csr = csrs[0x0C + postop_id]
-            if (p_csr >> 37) & 1:  # res_add_en
-                rres = _check_l1_range(res_l1, out_span, l1_max_lines, pc, "PPU_STORE res")
-                max_l1_used = max(max_l1_used, res_l1 + out_span)
-                reads |= {("L1", l) for l in rres}
-            pipe_q[PipeId.PPU].append(
-                _PipeEventItem(m, PipeId.PPU, 0, 0, reads, {("L1", l) for l in w_out}, pc)
-            )
-            pc += 1
-        elif m in ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_MAX"):
-            dst_ea = _resolve_onchip(op.dst, agus)
-            s0_ea = _resolve_onchip(op.src0, agus)
-            s1_ea = _resolve_onchip(op.src1, agus)
-            vs = csrs[0x30]
-            rows = (vs >> 32) & 0x7FFF
-            vlen = (vs >> 16) & 0xFFFF
-            rst = vs & 0xFFFF
-            eb = 4 if int(op.flags.get("dtype", 0)) == 3 else 1
-            rl = ceil_div(vlen * eb, L1_LINE_BYTES)
-            eff_st = rst if rst > 0 else rl
-            span = (rows - 1) * eff_st + rl if rows > 0 else 0
-            reads = set()
-            writes = set()
-            if SCALAR_BASE <= dst_ea <= SCALAR_END:
-                if dst_ea < SCALAR_BASE + 4:
-                    raise CompilerError("E_CG_SREG_RO", "codegen", f"pc={pc}: {m} writes RO scalar {dst_ea:#x}")
-            else:
-                wl = _check_l1_range(dst_ea, span, l1_max_lines, pc, f"{m} dst")
-                max_l1_used = max(max_l1_used, dst_ea + span)
-                writes |= {("L1", l) for l in wl}
-            if not (SCALAR_BASE <= s0_ea <= SCALAR_END):
-                r0 = _check_l1_range(s0_ea, span, l1_max_lines, pc, f"{m} src0")
-                max_l1_used = max(max_l1_used, s0_ea + span)
-                reads |= {("L1", l) for l in r0}
-            if op.flags.get("src1_scalar", 0):
-                if not (SCALAR_BASE <= s1_ea <= SCALAR_END):
-                    raise CompilerError("E_CG_SREG_RO", "codegen", f"pc={pc}: {m} src1_scalar {s1_ea:#x} OOB")
-            elif not (SCALAR_BASE <= s1_ea <= SCALAR_END):
-                r1 = _check_l1_range(s1_ea, span, l1_max_lines, pc, f"{m} src1")
-                max_l1_used = max(max_l1_used, s1_ea + span)
-                reads |= {("L1", l) for l in r1}
-            pipe_q[PipeId.VEC].append(_PipeEventItem(m, PipeId.VEC, 0, 0, reads, writes, pc))
-            pc += 1
-        else:
-            pc += 1
-
-    # ── Phase 3: 5-Pipe Discrete-Event Simulation + Vector-Clock RAW/WAR/WAW Race Detection ──
-    evt = [0] * 16
-    max_in_flight = {i: 0 for i in range(16)}
-    token_vc_q: List[Deque[List[int]]] = [deque() for _ in range(16)]
-    budget = EventSlotBudget(max_tokens=15)
-    vc: List[List[int]] = [[0] * 5 for _ in range(5)]
-    last_wr: Dict[Tuple[str, int], Tuple[int, List[int], int]] = {}          # res -> (pipe, vc, pc)
-    last_rds: Dict[Tuple[str, int], Dict[int, Tuple[List[int], int]]] = {}  # res -> {pipe: (vc, pc)}
-
-    while any(pipe_q[p] for p in range(5)):
-        progressed = False
-        for p in range(5):
-            if not pipe_q[p]:
-                continue
-            head = pipe_q[p][0]
-            if head.mnemonic == "WAIT_EVENT":
-                mask = head.dst
-                if all(evt[s] > 0 for s in range(16) if (mask >> s) & 1):
-                    for s in range(16):
-                        if (mask >> s) & 1:
-                            tok_vc = token_vc_q[s][0]
-                            for q_idx in range(5):
-                                if tok_vc[q_idx] > vc[p][q_idx]:
-                                    vc[p][q_idx] = tok_vc[q_idx]
-                            if head.consume:
-                                token_vc_q[s].popleft()
-                                evt[s] -= 1
-                    try:
-                        budget.record_wait(mask, consume=bool(head.consume))
-                    except ValueError as exc:
-                        raise CompilerError("E_CG_EVT_DEADLOCK", "codegen", str(exc)) from exc
-                    pipe_q[p].popleft()
-                    progressed = True
-            elif head.mnemonic == "SET_EVENT":
-                vc[p][p] += 1
-                mask = head.dst
-                for s in range(16):
-                    if (mask >> s) & 1:
-                        evt[s] += 1
-                        if evt[s] > max_in_flight[s]:
-                            max_in_flight[s] = evt[s]
-                        if evt[s] > 15:
-                            raise CompilerError(
-                                "E_CG_EVT_OVF", "codegen", f"pc={head.pc}: Event slot {s} overflow (>15)"
-                            )
-                        token_vc_q[s].append(list(vc[p]))
-                try:
-                    budget.record_set(mask)
-                except ValueError as exc:
-                    raise CompilerError("E_CG_EVT_OVF", "codegen", str(exc)) from exc
-                pipe_q[p].popleft()
-                progressed = True
-            else:
-                vc[p][p] += 1
-                # Check RAW: every read must happen-after any cross-pipe writer
-                for res in head.reads:
-                    if res in last_wr:
-                        wp, wvc, wpc = last_wr[res]
-                        if wp != p and wvc[wp] > vc[p][wp]:
-                            raise CompilerError(
-                                "E_CG_DATA_RACE",
-                                "codegen",
-                                f"RAW race on {res}: pipe {wp}@pc={wpc} -> pipe {p}@pc={head.pc}",
-                            )
-                # Check WAW & WAR: every write must happen-after any cross-pipe writer or reader
-                for res in head.writes:
-                    if res in last_wr:
-                        wp, wvc, wpc = last_wr[res]
-                        if wp != p and wvc[wp] > vc[p][wp]:
-                            raise CompilerError(
-                                "E_CG_DATA_RACE",
-                                "codegen",
-                                f"WAW race on {res}: pipe {wp}@pc={wpc} -> pipe {p}@pc={head.pc}",
-                            )
-                    if res in last_rds:
-                        for rp, (rvc, rpc) in last_rds[res].items():
-                            if rp != p and rvc[rp] > vc[p][rp]:
-                                raise CompilerError(
-                                    "E_CG_DATA_RACE",
-                                    "codegen",
-                                    f"WAR race on {res}: pipe {rp}@pc={rpc} -> pipe {p}@pc={head.pc}",
-                                )
-                # Update last_rds / last_wr
-                vc_snap = list(vc[p])
-                for res in head.reads:
-                    last_rds.setdefault(res, {})[p] = (vc_snap, head.pc)
-                for res in head.writes:
-                    last_wr[res] = (p, vc_snap, head.pc)
-                    last_rds.pop(res, None)
-                pipe_q[p].popleft()
-                progressed = True
-
-        if not progressed:
-            blocked = {p: (pipe_q[p][0].mnemonic, hex(pipe_q[p][0].dst)) for p in range(5) if pipe_q[p]}
-            raise CompilerError(
-                "E_CG_EVT_DEADLOCK", "codegen", f"5-pipe deadlock: blocked={blocked}, evt={evt}"
-            )
-
-    # ── Phase 4: Final Event Conservation ──
-    try:
-        budget.verify_balanced()
-    except ValueError as exc:
-        raise CompilerError("E_CG_EVT_UNBALANCED", "codegen", str(exc)) from exc
-    if any(v != 0 for v in evt):
-        raise CompilerError("E_CG_EVT_UNBALANCED", "codegen", f"Non-zero events at HALT: {evt}")
-
-    return GateReport(
-        passed=True,
-        total_insns=len(ops),
-        max_in_flight_events=max_in_flight,
-        final_events={i: evt[i] for i in range(16)},
-        max_l1_line_used=max_l1_used,
-        max_loop_depth=max_loop_depth,
-    )

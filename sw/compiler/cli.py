@@ -1,7 +1,7 @@
 """CLI entrypoint (`npuc`) for Edge-AI NPU Compiler: `compile`, `disasm`, and `inspect`.
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md, sw/compiler/docs/3.2_compiler_overview_lld.md
-Sections: §5.1, §5.2, §5.3
+Sections: §6.2, §7.2.1
 Contracts: sw/compiler/ir/npub_format.py, arch/configs/npu_isa_v1.jsonc
 """
 from __future__ import annotations
@@ -164,6 +164,7 @@ def _build_compile_report(
         "layers": layers,
         "tiling": tiling,
         "arena_size": art.arena_size,
+        "ext_io_min_bytes": list(hdr.ext_io_min_bytes),
         "max_l1_lines": art.gate_report.max_l1_line_used,
         "total_insns": art.gate_report.total_insns,
         "sections": {
@@ -197,6 +198,7 @@ def _build_inspect_dict(npub_path: str, blob: bytes, hdr: NpubHeader) -> Dict[st
         "total_insns": hdr.cmd_size // 8,
         "arena_size": hdr.arena_size,
         "kv_size": hdr.kv_size,
+        "ext_io_min_bytes": list(hdr.ext_io_min_bytes),
         "sections": {
             "CmdStream": {"offset": hdr.cmd_offset, "size": hdr.cmd_size},
             "WeightBlob": {"offset": hdr.wgt_offset, "size": hdr.wgt_size},
@@ -331,6 +333,8 @@ def main(argv: List[str] | None = None) -> int:
             print(f"Total Size     : {info['total_bytes']} B")
             print(f"Total Insns    : {info['total_insns']}")
             print(f"Arena Size     : {info['arena_size']} B (kv_size={info['kv_size']} B)")
+            e_in0, e_out, e_ext7 = info["ext_io_min_bytes"]
+            print(f"Ext IO Fence   : input0={e_in0} B, output={e_out} B, ext7={e_ext7} B")
             for sec_name in ("CmdStream", "WeightBlob", "ConstBlob"):
                 sec = info["sections"][sec_name]
                 print(f"{sec_name:14s} : offset={sec['offset']} (0x{sec['offset']:x}), size={sec['size']} B")

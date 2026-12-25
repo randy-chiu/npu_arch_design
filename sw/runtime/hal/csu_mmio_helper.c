@@ -1,6 +1,6 @@
 /* sw/runtime/hal/csu_mmio_helper.c — Shared Global CSU MMIO, IRQ RW1C & Soft-Reset Engine
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md, arch/specs/npu_isa_v1.md
- * Sections: §1.2, §5
+ * Sections: §4.1, §5, §5.1, §5.2
  * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/include/npu_isa_v1.h
  * Shared by SimBackend (Mac Verilator) and LinuxUioBackend (KV260 ARM64).
  */

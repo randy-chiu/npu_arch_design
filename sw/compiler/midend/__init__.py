@@ -1,5 +1,5 @@
 # Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
-# Sections: §1.0, §4, §5
+# Sections: §1.0, §2.1, §5, §6
 # Contracts: sw/compiler/ir/graph_ir.py
 """3.2a Compiler Midend: Operator Fusion, Static INT8 Quantization, and GraphIR Interpreter."""
 from .graph_fusion import (

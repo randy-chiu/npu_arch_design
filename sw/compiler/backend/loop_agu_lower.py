@@ -1,7 +1,7 @@
 """3.2b Declarative Loop/AGU Lowerer: role_specs/bind_roles-driven lowering, Multi-Tile Strip Cascading & Shared L1.
 
 Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
-Sections: §1.3, §4.3, §6.4, §7.3, §7.4
+Sections: §1.3, §4.2, §6.2.4, §7.2.2, §7.2.3, §7.3
 Contracts: sw/compiler/ir/op_contract.py, sw/kernels/registry.py, sw/kernels/base.py, sw/compiler/ir/schedule_ir.py
 """
 from __future__ import annotations
@@ -12,7 +12,7 @@ from sw.compiler.frontend.onnx_importer import TensorDataStore
 from sw.compiler.ir.graph_ir import OpNode, Subgraph, TensorDesc
 from sw.compiler.ir.npu_isa_v1 import ENUMS
 from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
-from sw.compiler.ir.op_contract import ResourceDemand, TensorRoleSpec
+from sw.compiler.ir.op_contract import ResourceDemand, TacticBudget, TensorRoleSpec
 from sw.compiler.ir.schedule_ir import (
     AguSpec,
     BufferAlloc,
@@ -51,6 +51,29 @@ def _alloc_pair(alloc: L1ArenaAllocator, line_count: int, preferred_bg: int, dou
         s1 = alloc.alloc_slice(line_count, preferred_bg=preferred_bg, is_ping_pong=False)
         return [s0, s1]
     return [s0, s0]
+
+
+_DEFAULT_ALLOC_PAIR = _alloc_pair
+
+
+def _resolve_act_zp(node: OpNode, tensors: Dict[str, TensorDesc], x_name: str) -> int:
+    """Resolve input activation zero-point (SW-ECO-03): attrs['act_zp'] -> input quant zp -> 0."""
+    if "act_zp" in node.attrs:
+        return int(node.attrs["act_zp"])
+    x_td = tensors.get(x_name)
+    if x_td is not None and x_td.quant is not None and x_td.quant.zero_point:
+        return int(x_td.quant.zero_point[0])
+    return 0
+
+
+def _resolve_relu_zp(node: OpNode, tensors: Dict[str, TensorDesc], out_name: str) -> int:
+    """Resolve output saturation zero-point (SW-ECO-03), strictly orthogonal to act_zp."""
+    out_td = tensors.get(out_name)
+    if out_td is not None and out_td.quant is not None and out_td.quant.zero_point:
+        return int(out_td.quant.zero_point[0])
+    if "relu_zp" in node.attrs:
+        return int(node.attrs["relu_zp"])
+    return 0
 
 
 def _make_binding(
@@ -96,8 +119,10 @@ def _compute_double_slot_roles(
     *,
     is_multi_out: bool,
     pinned_roles: Dict[str, L1Slice],
+    res_en: bool = False,
+    rem_budget: Optional[TacticBudget] = None,
 ) -> List[str]:
-    """Determine roles eligible for inter-tile double-slot ping-pong within a Bank Group."""
+    """Determine roles eligible for inter-tile double-slot ping-pong (with OPT-I2-06 / L1-XBG check)."""
     if not is_multi_out or not demand.uses_acc:
         return []
     ds_roles: List[str] = []
@@ -109,14 +134,19 @@ def _compute_double_slot_roles(
     )
     res_lines = demand.l1_buffers["res"].lines if "res" in demand.l1_buffers else 0
     total_aux_lines = fixed_aux_lines + res_lines
+    rem_bg3 = rem_budget.avail_l1_bg_lines[3] if rem_budget is not None else bg_lines
 
     if plan.k_chunks == 1:
         if eff_order == "NM":
             if "a" not in pinned_roles and a_lines > 0 and 2 * a_lines <= bg_lines:
                 ds_roles.append("a")
         else:
-            if "b" not in pinned_roles and b_lines > 0 and 2 * b_lines <= bg_lines:
-                ds_roles.append("b")
+            if "b" not in pinned_roles and b_lines > 0:
+                same_bg_ok = 2 * b_lines <= bg_lines
+                aux_need = 2 * fixed_aux_lines if (2 * fixed_aux_lines <= bg_lines) else fixed_aux_lines
+                xbg_bg3_ok = (not res_en) and (b_lines <= bg_lines) and (b_lines + aux_need <= rem_bg3)
+                if same_bg_ok or xbg_bg3_ok:
+                    ds_roles.append("b")
     if out_lines > 0 and 2 * out_lines <= bg_lines:
         ds_roles.append("out")
     if plan.k_chunks == 1 and eff_order == "NM":
@@ -128,6 +158,57 @@ def _compute_double_slot_roles(
                 if aux_r in demand.l1_buffers:
                     ds_roles.append(aux_r)
     return ds_roles
+
+
+def _compute_xbg_double_slot_bgs(
+    demand: ResourceDemand,
+    plan: TilePlan,
+    eff_order: str,
+    res_en: bool,
+    ds_roles: Sequence[str],
+    pinned_roles: Dict[str, L1Slice],
+    l1_alloc: L1ArenaAllocator,
+    rem_budget: TacticBudget,
+) -> Dict[str, int]:
+    """OPT-I2-06 / L1-XBG: map B_slot1 to light-load BG3 on k_chunks==1 MN layers without residual.
+
+    Falls back gracefully to same-BG1 allocation when BG3 lacks contiguous headroom for B_slot1 + Aux.
+    """
+    if _alloc_pair is not _DEFAULT_ALLOC_PAIR:
+        return {}
+    if not demand.uses_acc or plan.k_chunks != 1 or eff_order != "MN" or res_en:
+        return {}
+    if "b" not in ds_roles or "b" in pinned_roles or "b" not in demand.l1_buffers:
+        return {}
+    b_lines = demand.l1_buffers["b"].lines
+    ds_set = set(ds_roles)
+    aux_bg3_lines = sum(
+        (2 * demand.l1_buffers[r].lines if r in ds_set else demand.l1_buffers[r].lines)
+        for r in ("bias", "scale", "zp")
+        if r in demand.l1_buffers and r not in pinned_roles
+    )
+    if (b_lines + aux_bg3_lines) <= rem_budget.avail_l1_bg_lines[3] and l1_alloc.can_fit_in_bg(
+        b_lines, 3, align=4
+    ):
+        return {"b": 3}
+    return {}
+
+
+def _reconcile_xbg_double_slot_roles(
+    demand: ResourceDemand,
+    bg_lines: int,
+    ds_roles: Sequence[str],
+    double_slot_pong_bgs: Dict[str, int],
+) -> List[str]:
+    """Degrade B to single-slot if it requires cross-BG3 offload (2*b_lines > bg_lines) and XBG failed."""
+    if (
+        "b" in ds_roles
+        and "b" not in double_slot_pong_bgs
+        and "b" in demand.l1_buffers
+        and 2 * demand.l1_buffers["b"].lines > bg_lines
+    ):
+        return [r for r in ds_roles if r != "b"]
+    return list(ds_roles)
 
 
 def _emit_tile_for_node(
@@ -162,8 +243,8 @@ def _emit_tile_for_node(
     gran = int(node.attrs.get("quant_gran", 0))
     x_name = role_tensors.get("a", node.inputs[0])
     out_name = role_tensors.get("out", node.outputs[0])
-    out_td = tensors[out_name]
-    relu_zp = out_td.quant.zero_point[0] if out_td.quant is not None else 0
+    act_zp = _resolve_act_zp(node, tensors, x_name)
+    relu_zp = _resolve_relu_zp(node, tensors, out_name)
 
     m_off = m_idx * plan.m_tile
     m_valid = min(plan.m_tile, plan.m_total - m_off)
@@ -183,6 +264,7 @@ def _emit_tile_for_node(
         double_buf=(plan.k_chunks >= 2),
         m_valid=m_valid,
         n_valid=n_valid,
+        act_zp=act_zp,
         relu_zp=relu_zp,
     )
     agu_slots = tuple(range(tile_demand.agu_slots))
@@ -299,11 +381,10 @@ def _emit_tile_for_node(
         "ext_strides_b": ext_strides_b,
         "out_to_ddr": not keep_out_in_l1,
         "a_in_l1": reuse_a,
+        "act_zp": act_zp,
     }
 
     if demand.uses_acc:
-        x_td = tensors[x_name]
-        act_zp = x_td.quant.zero_point[0] if x_td.quant is not None else 0
         act_str = str(node.attrs.get("act_type", "NONE"))
         act_id = ENUMS["act_type"][act_str]
         round_id = int(node.attrs.get("round_mode", ENUMS["round_mode"]["RNE"]))
@@ -382,6 +463,7 @@ def _emit_tile_for_node(
         agu_slots=agu_slots,
         extra=extra,
         tensor_bindings=tuple(bindings),
+        act_zp=act_zp,
     )
     spec.validate(l1_max_lines=l1_max_lines)
 
@@ -461,8 +543,8 @@ def lower_to_schedule_ir(
                     role_specs, role_tensors = _bind_node_role_tensors(node, plan)
                     x_name = role_tensors.get("a", node.inputs[0])
                     out_name = role_tensors.get("out", node.outputs[0])
-                    out_td = tensors[out_name]
-                    relu_zp = out_td.quant.zero_point[0] if out_td.quant is not None else 0
+                    act_zp = _resolve_act_zp(node, tensors, x_name)
+                    relu_zp = _resolve_relu_zp(node, tensors, out_name)
                     m_valid = min(plan.m_tile, plan.m_total - m_idx * plan.m_tile)
 
                     demand = family.resources(
@@ -476,6 +558,7 @@ def lower_to_schedule_ir(
                         double_buf=(plan.k_chunks >= 2),
                         m_valid=m_valid if not family.get_trait(node.attrs).uses_acc else None,
                         n_valid=plan.n_total if not family.get_trait(node.attrs).uses_acc else None,
+                        act_zp=act_zp,
                         relu_zp=relu_zp,
                     )
                     pinned_roles: Dict[str, L1Slice] = {}
@@ -535,8 +618,9 @@ def lower_to_schedule_ir(
         role_specs, role_tensors = _bind_node_role_tensors(node, plan)
         x_name = role_tensors.get("a", node.inputs[0])
         out_name = role_tensors.get("out", node.outputs[0])
-        out_td = tensors[out_name]
-        relu_zp = out_td.quant.zero_point[0] if out_td.quant is not None else 0
+        act_zp = _resolve_act_zp(node, tensors, x_name)
+        relu_zp = _resolve_relu_zp(node, tensors, out_name)
+        res_en = bool(node.attrs.get("res_add_en", False))
 
         demand = family.resources(
             plan.m_tile,
@@ -544,9 +628,10 @@ def lower_to_schedule_ir(
             plan.n_tile,
             k_chunks=plan.k_chunks,
             bias_en=bool(node.attrs.get("bias_en", False)),
-            res_add_en=bool(node.attrs.get("res_add_en", False)),
+            res_add_en=res_en,
             per_channel=(int(node.attrs.get("quant_gran", 0)) == 1),
             double_buf=(plan.k_chunks >= 2),
+            act_zp=act_zp,
             relu_zp=relu_zp,
         )
 
@@ -555,6 +640,7 @@ def lower_to_schedule_ir(
 
         use_pinned_a = (plan.cascade_in_l1 or plan.shared_l1_in) and l1_alloc.is_pinned(x_name)
         pinned_roles = {"a": l1_alloc.get_pinned(x_name)} if use_pinned_a else {}
+        rem_budget = l1_alloc.remaining_budget()
         double_slot_roles = _compute_double_slot_roles(
             demand,
             plan,
@@ -562,14 +648,33 @@ def lower_to_schedule_ir(
             bg_lines,
             is_multi_out=is_multi_out,
             pinned_roles=pinned_roles,
+            res_en=res_en,
+            rem_budget=rem_budget,
+        )
+        double_slot_pong_bgs = _compute_xbg_double_slot_bgs(
+            demand,
+            plan,
+            eff_order,
+            res_en,
+            double_slot_roles,
+            pinned_roles,
+            l1_alloc,
+            rem_budget,
+        )
+        double_slot_roles = _reconcile_xbg_double_slot_roles(
+            demand,
+            bg_lines,
+            double_slot_roles,
+            double_slot_pong_bgs,
         )
 
         role_slots = l1_alloc.alloc_for_resource_demand(
             demand,
             pinned_roles=pinned_roles,
             double_slot_roles=double_slot_roles,
+            double_slot_pong_bgs=double_slot_pong_bgs,
             pair_allocator=_alloc_pair,
-            budget=l1_alloc.remaining_budget(),
+            budget=rem_budget,
         )
 
         if not is_multi_out and plan.cascade_out_l1:

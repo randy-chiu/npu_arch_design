@@ -1,6 +1,6 @@
 /* sw/runtime/core/npu_runtime.c — Host Runtime C API (Frozen sw/runtime/include/npu_hal.h)
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
- * Sections: §1.1, §1.2, §5, §7.3
+ * Sections: §1.2, §2.2, §3.1, §3.2, §7.1, §7.3
  * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/include/npu_isa_v1.h
  */
 #include "npu_hal.h"
@@ -11,6 +11,8 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+
+_Static_assert(sizeof(npu_ctrl_slot_t) == 64u, "npu_ctrl_slot_t must be 64 bytes");
 
 struct npu_runtime_ctx {
     const npu_hal_ops_t *hal_ops;
@@ -24,6 +26,7 @@ struct npu_runtime_ctx {
 struct npu_model {
     npu_runtime_ctx_t *ctx;
     npub_header_t      hdr;
+    uint64_t           eff_ext_io_min_bytes[3]; /* Effective Slot 4/5/7 min bytes (header or legacy scan) */
     npu_dma_buf_t      cmd_buf;
     npu_dma_buf_t      wgt_buf;       /* EXT_BASE_0 */
     npu_dma_buf_t      arena_buf;     /* EXT_BASE_1 */
@@ -39,6 +42,137 @@ struct npu_model {
     bool               has_ctrl_slot;
     bool               has_const;
 };
+
+static uint64_t read_insn_le64(const uint8_t *p) {
+    uint64_t lo = ((uint64_t)p[0]) |
+                  ((uint64_t)p[1] << 8u) |
+                  ((uint64_t)p[2] << 16u) |
+                  ((uint64_t)p[3] << 24u);
+    uint64_t hi = ((uint64_t)p[4]) |
+                  ((uint64_t)p[5] << 8u) |
+                  ((uint64_t)p[6] << 16u) |
+                  ((uint64_t)p[7] << 24u);
+    return lo | (hi << 32u);
+}
+
+static int ext_io_slot_to_idx(uint32_t base_id) {
+    if (base_id == 4u) { return 0; } /* Slot 4: Input 0 */
+    if (base_id == 5u) { return 1; } /* Slot 5: Output */
+    if (base_id == 7u) { return 2; } /* Slot 7: Ext / L2 */
+    return -1;
+}
+
+/* Load-time static fallback scan for legacy Iter-1 .npub binaries whose 0x58-0x6F
+ * ext_io_min_bytes[3] are all 0 (p1_runtime_hal_lld.md §2.1, 3.2c Table 6-1).
+ * Synthetic/mock command words without TMA_LOAD_2D/TMA_STORE_2D yield (0, 0, 0). */
+static void scan_legacy_ext_io_bounds(const uint8_t *cmd_bytes, uint64_t cmd_size,
+                                      uint64_t out_min[3]) {
+    uint64_t ld_stride = 0ULL;
+    uint64_t ld_shape  = 0ULL;
+    uint64_t st_stride = 0ULL;
+    uint64_t st_shape  = 0ULL;
+
+    out_min[0] = 0ULL;
+    out_min[1] = 0ULL;
+    out_min[2] = 0ULL;
+
+    if (cmd_bytes == NULL || cmd_size < 8ULL) {
+        return;
+    }
+
+    for (uint64_t off = 0ULL; off + 8ULL <= cmd_size; off += 8ULL) {
+        uint64_t insn  = read_insn_le64(cmd_bytes + off);
+        uint32_t cls   = (uint32_t)((insn >> 60u) & 0xFu);
+        uint32_t op    = (uint32_t)((insn >> 54u) & 0x3Fu);
+        uint32_t flags = (uint32_t)((insn >> 48u) & 0x3Fu);
+
+        if (cls == NPU_CLASS_CFG && op == NPU_OP_CFG_SETI) {
+            uint64_t imm48 = insn & 0x0000FFFFFFFFFFFFULL;
+            if (flags == CSR_TMA_LD_STRIDE) {
+                ld_stride = imm48;
+            } else if (flags == CSR_TMA_LD_SHAPE) {
+                ld_shape = imm48;
+            } else if (flags == CSR_TMA_ST_STRIDE) {
+                st_stride = imm48;
+            } else if (flags == CSR_TMA_ST_SHAPE) {
+                st_shape = imm48;
+            }
+            continue;
+        }
+
+        if (cls == NPU_CLASS_TMA_LD && op == NPU_OP_TMA_LOAD_2D) {
+            uint32_t base_id = flags & 0x7u;
+            uint32_t use_agu = (flags >> 3u) & 0x1u;
+            int idx = ext_io_slot_to_idx(base_id);
+            if (idx >= 0 && use_agu == 0u) {
+                uint64_t ext_off    = insn & 0xFFFFFFFFULL; /* {SRC0[31:16], SRC1[15:0]} */
+                uint64_t rows       = (ld_shape >> 32u) & 0xFFFFULL;
+                uint64_t row_bytes  = (ld_shape >> 16u) & 0xFFFFULL;
+                uint64_t ext_stride = (ld_stride >> 16u) & 0xFFFFFFFFULL;
+                if (rows > 0ULL && row_bytes > 0ULL) {
+                    uint64_t span = ext_off + (rows - 1ULL) * ext_stride + row_bytes;
+                    if (span > out_min[idx]) {
+                        out_min[idx] = span;
+                    }
+                }
+            }
+            continue;
+        }
+
+        if (cls == NPU_CLASS_TMA_ST && op == NPU_OP_TMA_STORE_2D) {
+            uint32_t base_id = flags & 0x7u;
+            uint32_t use_agu = (flags >> 3u) & 0x1u;
+            int idx = ext_io_slot_to_idx(base_id);
+            if (idx >= 0 && use_agu == 0u) {
+                uint64_t ext_off    = (insn >> 16u) & 0xFFFFFFFFULL; /* {DST[47:32], SRC0[31:16]} */
+                uint64_t rows       = (st_shape >> 32u) & 0xFFFFULL;
+                uint64_t row_bytes  = (st_shape >> 16u) & 0xFFFFULL;
+                uint64_t ext_stride = (st_stride >> 16u) & 0xFFFFFFFFULL;
+                if (rows > 0ULL && row_bytes > 0ULL) {
+                    uint64_t span = ext_off + (rows - 1ULL) * ext_stride + row_bytes;
+                    if (span > out_min[idx]) {
+                        out_min[idx] = span;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* O(1) per-slot physical DMA fence check (SW-ECO-03, p1_runtime_hal_lld.md §2.2):
+ * 64B alignment + unsigned 64-bit wraparound guard + 48-bit physical ceiling + min_bytes check. */
+static bool fence_validate_slot(const npu_dma_buf_t *buf, bool present, uint64_t min_bytes,
+                                uint64_t *out_ext_base) {
+    if (out_ext_base == NULL) {
+        return false;
+    }
+    if (!present) {
+        if (min_bytes > 0ULL) {
+            return false;
+        }
+        *out_ext_base = 0ULL;
+        return true;
+    }
+    if (buf == NULL || buf->dma_paddr == 0ULL || buf->size_bytes == 0u) {
+        return false;
+    }
+    uint64_t paddr = buf->dma_paddr;
+    uint64_t size  = (uint64_t)buf->size_bytes;
+    if ((paddr & (NPU_DMA_MIN_ALIGN - 1u)) != 0ULL) {
+        return false;
+    }
+    if (paddr > (UINT64_MAX - size)) {
+        return false;
+    }
+    if (!npu_paddr_range_valid(paddr, size)) {
+        return false;
+    }
+    if (min_bytes > 0ULL && size < min_bytes) {
+        return false;
+    }
+    *out_ext_base = paddr;
+    return true;
+}
 
 static bool hal_ops_valid(const npu_hal_ops_t *ops) {
     return ops != NULL &&
@@ -178,6 +312,16 @@ npu_status_t npu_model_load(npu_runtime_ctx_t *ctx, const void *npub_data, size_
     npu_hal_ctx_t *hctx = ctx->hal_ctx;
     const uint8_t *blob = (const uint8_t *)npub_data;
 
+    if (hdr.ext_io_min_bytes[0] == 0ULL &&
+        hdr.ext_io_min_bytes[1] == 0ULL &&
+        hdr.ext_io_min_bytes[2] == 0ULL) {
+        scan_legacy_ext_io_bounds(blob + hdr.cmd_offset, hdr.cmd_size, model->eff_ext_io_min_bytes);
+    } else {
+        model->eff_ext_io_min_bytes[0] = hdr.ext_io_min_bytes[0];
+        model->eff_ext_io_min_bytes[1] = hdr.ext_io_min_bytes[1];
+        model->eff_ext_io_min_bytes[2] = hdr.ext_io_min_bytes[2];
+    }
+
     /* (a) Command stream buffer (mandatory) */
     rc = ops->alloc_dma(hctx, (size_t)hdr.cmd_size, NPU_DMA_MIN_ALIGN, &model->cmd_buf);
     if (rc != NPU_OK) {
@@ -293,6 +437,9 @@ npu_status_t npu_kv_bind_table(npu_model_t *model, const npu_dma_buf_t *kv_pool,
     if (model == NULL || model->ctx == NULL || !dma_buf_valid_io(kv_pool) || max_seq_len == 0u) {
         return NPU_ERR_INVALID_ARG;
     }
+    if (model->hdr.kv_size > 0ULL && (uint64_t)kv_pool->size_bytes < model->hdr.kv_size) {
+        return NPU_ERR_INVALID_ARG;
+    }
 
     npu_runtime_ctx_t *ctx = model->ctx;
     pthread_mutex_lock(&ctx->submit_lock);
@@ -313,7 +460,7 @@ npu_status_t npu_session_run(npu_model_t *model, const npu_dma_buf_t *input_buf,
                              npu_dma_buf_t *output_buf, uint32_t seq_pos,
                              npu_job_result_t *out_res) {
     if (model == NULL || model->ctx == NULL || out_res == NULL ||
-        !dma_buf_valid_io(input_buf) || !dma_buf_valid_io(output_buf)) {
+        input_buf == NULL || output_buf == NULL) {
         return NPU_ERR_INVALID_ARG;
     }
 
@@ -325,13 +472,35 @@ npu_status_t npu_session_run(npu_model_t *model, const npu_dma_buf_t *input_buf,
 
     npu_status_t rc = NPU_OK;
 
-    /* Guard bound KV-Cache seq_pos against max_seq_len (p1_runtime_hal_lld.md §5.3) */
+    /* Guard bound KV-Cache seq_pos against max_seq_len (p1_runtime_hal_lld.md §3.1 / §7.1) */
     if (model->kv_max_seq_len > 0u && seq_pos >= model->kv_max_seq_len) {
         rc = NPU_ERR_INVALID_ARG;
         goto unlock;
     }
 
-    /* 1. Update 64B-aligned EXT_BASE_3 Runtime Control Slot (<5 us fast path) */
+    /* 1. Pre-doorbell O(1) full 8-slot + CmdStream physical DMA fence (SW-ECO-03 §2.2).
+     *    Any violation aborts immediately with zero hardware MMIO / cache / ctrl_slot writes. */
+    npu_job_desc_t job;
+    memset(&job, 0, sizeof(job));
+    job.core_mask     = 0x1u;
+    job.cmd_len_bytes = (uint32_t)model->hdr.cmd_size;
+    job.timeout_ms    = ctx->default_timeout_ms;
+
+    if (!fence_validate_slot(&model->cmd_buf, model->has_cmd, model->hdr.cmd_size, &job.cmd_paddr) ||
+        !fence_validate_slot(&model->wgt_buf, model->has_wgt, model->hdr.wgt_size, &job.ext_base[0]) ||
+        !fence_validate_slot(&model->arena_buf, model->has_arena, model->hdr.arena_size, &job.ext_base[1]) ||
+        !fence_validate_slot(&model->kv_buf, model->has_kv, model->hdr.kv_size, &job.ext_base[2]) ||
+        !fence_validate_slot(&model->ctrl_slot_buf, model->has_ctrl_slot,
+                             (uint64_t)sizeof(npu_ctrl_slot_t), &job.ext_base[3]) ||
+        !fence_validate_slot(input_buf, true, model->eff_ext_io_min_bytes[0], &job.ext_base[4]) ||
+        !fence_validate_slot(output_buf, true, model->eff_ext_io_min_bytes[1], &job.ext_base[5]) ||
+        !fence_validate_slot(&model->const_buf, model->has_const, model->hdr.const_size, &job.ext_base[6]) ||
+        !fence_validate_slot(NULL, false, model->eff_ext_io_min_bytes[2], &job.ext_base[7])) {
+        rc = NPU_ERR_INVALID_ARG;
+        goto unlock;
+    }
+
+    /* 2. Update 64B-aligned EXT_BASE_3 Runtime Control Slot (<5 us fast path) */
     npu_ctrl_slot_t *slot = (npu_ctrl_slot_t *)model->ctrl_slot_buf.cpu_vaddr;
     slot->seq_pos = seq_pos;
     slot->max_seq_len = model->kv_max_seq_len;
@@ -342,27 +511,11 @@ npu_status_t npu_session_run(npu_model_t *model, const npu_dma_buf_t *input_buf,
         goto unlock;
     }
 
-    /* 2. Clean user input tensor cache (CPU -> NPU DMA) */
+    /* 3. Clean user input tensor cache (CPU -> NPU DMA) */
     rc = ops->sync_cache(hctx, input_buf, NPU_CACHE_CLEAN);
     if (rc != NPU_OK) {
         goto unlock;
     }
-
-    /* 3. Assemble job descriptor with canonical EXT_BASE_0..7 binding (ISA v1.0 Table 2-3) */
-    npu_job_desc_t job;
-    memset(&job, 0, sizeof(job));
-    job.core_mask     = 0x1u;
-    job.cmd_paddr     = model->cmd_buf.dma_paddr;
-    job.cmd_len_bytes = (uint32_t)model->hdr.cmd_size;
-    job.ext_base[0]   = model->has_wgt   ? model->wgt_buf.dma_paddr   : 0ULL;
-    job.ext_base[1]   = model->has_arena ? model->arena_buf.dma_paddr : 0ULL;
-    job.ext_base[2]   = model->has_kv    ? model->kv_buf.dma_paddr    : 0ULL;
-    job.ext_base[3]   = model->ctrl_slot_buf.dma_paddr;
-    job.ext_base[4]   = input_buf->dma_paddr;
-    job.ext_base[5]   = output_buf->dma_paddr;
-    job.ext_base[6]   = model->has_const ? model->const_buf.dma_paddr : 0ULL;
-    job.ext_base[7]   = 0ULL;
-    job.timeout_ms    = ctx->default_timeout_ms;
 
     /* 4. Submit and wait */
     rc = ops->submit_and_wait(hctx, &job, out_res);

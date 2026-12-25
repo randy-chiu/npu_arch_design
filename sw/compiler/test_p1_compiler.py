@@ -1,7 +1,7 @@
 """Unit, Negative-Injection & End-to-End Test Suite for 3.2a/b/c P1 Compiler.
 
 Design-Doc: sw/compiler/docs/3.2_compiler_overview_lld.md, sw/compiler/docs/3.2c_codegen_npub_lld.md
-Sections: §3.3, §5.3, §6.2
+Sections: §4.2.2, §6.2, §7.2.2
 Contracts: arch/configs/npu_isa_v1.jsonc, sw/compiler/ir/npub_format.py
 """
 from __future__ import annotations
@@ -422,6 +422,10 @@ class TestP1Compiler(unittest.TestCase):
                 self.assertEqual(len(cmd) % 8, 0)
                 self.assertGreater(len(wgt), 0)
                 self.assertTrue(art.gate_report.passed)
+                self.assertEqual(hdr.ext_io_min_bytes, art.gate_report.ext_io_min_bytes)
+                self.assertGreater(hdr.ext_io_min_bytes[0], 0)
+                self.assertGreater(hdr.ext_io_min_bytes[1], 0)
+                self.assertEqual(hdr.ext_io_min_bytes[2], 0)
                 # Disassemble every emitted 64-bit word cleanly
                 for off in range(0, len(cmd), 8):
                     word = int.from_bytes(cmd[off : off + 8], "little")
@@ -441,6 +445,8 @@ class TestP1Compiler(unittest.TestCase):
             self.assertTrue(npub_p.exists())
             rc2 = cli_main(["disasm", str(npub_p)])
             self.assertEqual(rc2, 0)
+            rc3 = cli_main(["inspect", str(npub_p)])
+            self.assertEqual(rc3, 0)
 
 
 if __name__ == "__main__":

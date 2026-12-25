@@ -5,9 +5,12 @@
  */
 #include "npub_loader.h"
 #include "npu_crc32.h"
+#include "npu_sku_params.h"
 
 #include <limits.h>
 #include <string.h>
+
+#define NPUB_DMA_ADDR_LIMIT (1ULL << NPU_EXT_ADDR_BITS)
 
 static uint16_t read_le16(const uint8_t *p) {
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8u));
@@ -61,16 +64,18 @@ npu_status_t npub_parse_and_validate(const void *npub_data, size_t npub_size,
     hdr.const_size    = read_le64(blob + 56u);
     hdr.arena_size    = read_le64(blob + 64u);
     hdr.kv_size       = read_le64(blob + 72u);
-    hdr.header_crc32  = read_le32(blob + 80u);
-    hdr.payload_crc32 = read_le32(blob + 84u);
-    memcpy(hdr.reserved, blob + 88u, 40u);
+    hdr.header_crc32        = read_le32(blob + 80u);
+    hdr.payload_crc32       = read_le32(blob + 84u);
+    hdr.ext_io_min_bytes[0] = read_le64(blob + 88u);  /* 0x58: Slot 4 Input0 */
+    hdr.ext_io_min_bytes[1] = read_le64(blob + 96u);  /* 0x60: Slot 5 Output */
+    hdr.ext_io_min_bytes[2] = read_le64(blob + 104u); /* 0x68: Slot 7 Ext/L2 */
+    memcpy(hdr.reserved, blob + 112u, 16u);           /* 0x70-0x7F: reserved */
 
-    /* 1. Magic check */
+    /* 1. Magic, Dual IEEE CRC-32 (header first, then payload), and reserved[0..15] == 0 */
     if (memcmp(hdr.magic, "NPUB", 4u) != 0) {
         return NPU_ERR_INVALID_ARG;
     }
 
-    /* 2. Header & Payload IEEE CRC-32 check (matches sw/compiler/ir/npub_format.py) */
     uint8_t hdr_zero_crc[NPUB_HEADER_SIZE];
     memcpy(hdr_zero_crc, blob, NPUB_HEADER_SIZE);
     memset(hdr_zero_crc + 80u, 0, 4u);
@@ -80,10 +85,16 @@ npu_status_t npub_parse_and_validate(const void *npub_data, size_t npub_size,
     if (npu_crc32_ieee(blob + NPUB_HEADER_SIZE, npub_size - NPUB_HEADER_SIZE) != hdr.payload_crc32) {
         return NPU_ERR_INVALID_ARG;
     }
+    for (size_t i = 0u; i < sizeof(hdr.reserved); ++i) {
+        if (hdr.reserved[i] != 0u) {
+            return NPU_ERR_INVALID_ARG;
+        }
+    }
 
-    /* 3. ISA major, capability mask, and geometry validation */
+    /* 2. Three-axis negotiation: ISA major/minor, capability mask, and geometry */
     uint32_t hw_major = (hw_caps->isa_ver >> 16u) & 0xFFu;
-    if ((uint32_t)hdr.isa_major != hw_major) {
+    uint32_t hw_minor = (hw_caps->isa_ver >> 8u) & 0xFFu;
+    if ((uint32_t)hdr.isa_major != hw_major || (uint32_t)hdr.isa_minor > hw_minor) {
         return NPU_ERR_CAP_MISMATCH;
     }
     if ((hdr.req_cap_mask & ~hw_caps->cap_mask) != 0ULL) {
@@ -93,7 +104,8 @@ npu_status_t npub_parse_and_validate(const void *npub_data, size_t npub_size,
         return NPU_ERR_CAP_MISMATCH;
     }
 
-    /* 4. Section alignment, cmd 8B granularity, and overflow-safe bounds */
+    /* 3. Section alignment, cmd 8B granularity, overflow-safe bounds (ConstBlob needs no 64B tail pad),
+     *    and SW-ECO-03 ext_io_min_bytes 48-bit physical ceiling check */
     if (hdr.cmd_size == 0ULL || (hdr.cmd_size & 7ULL) != 0ULL || hdr.cmd_size > (uint64_t)UINT32_MAX) {
         return NPU_ERR_INVALID_ARG;
     }
@@ -105,6 +117,11 @@ npu_status_t npub_parse_and_validate(const void *npub_data, size_t npub_size,
     }
     if (validate_section_bounds(hdr.const_offset, hdr.const_size, npub_size) != NPU_OK) {
         return NPU_ERR_INVALID_ARG;
+    }
+    for (size_t i = 0u; i < 3u; ++i) {
+        if (hdr.ext_io_min_bytes[i] > NPUB_DMA_ADDR_LIMIT) {
+            return NPU_ERR_INVALID_ARG;
+        }
     }
 
     *out_hdr = hdr;

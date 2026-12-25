@@ -1,5 +1,5 @@
 # Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
-# Sections: §4.1, §4.2, §4.3, §4.4, §7.1
+# Sections: §5.1, §5.2, §5.3, §5.4, §5.5, §8.4
 # Contracts: sw/compiler/ir/graph_ir.py
 """3.2a Operator Fusion Pass (Layer-A PpuEpilogueCapability + Layer-B MacroFusionRegistry)."""
 from __future__ import annotations

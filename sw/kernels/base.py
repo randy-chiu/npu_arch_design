@@ -1,7 +1,7 @@
 """Base classes, 5-item OpFamily white-box contracts (re-exported from op_contract), TensorBinding parser & CSR packers.
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §2.1, §3.1, §3.3, §5.3
+Sections: §2.1, §3.1, §3.2, §3.3, §5.3
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 
 Strictly consumes frozen `sw.compiler.ir.op_contract` and `sw.compiler.ir.schedule_ir`
@@ -43,7 +43,7 @@ from sw.compiler.ir.op_contract import (
     make_resource_demand,
     register_tactic,
 )
-from sw.compiler.ir.schedule_ir import ACC_BANK_BYTES, TensorBinding, TileSpec
+from sw.compiler.ir.schedule_ir import ACC_BANK_BYTES, TensorBinding, TileSpec, is_valid_pp_xor
 from .tactic_cost_cache import TacticCostCache
 
 M0 = COMMON_PARAMS["M0"]
@@ -83,6 +83,71 @@ def collect_used_events(ops: Sequence["KernelOp"]) -> Tuple[int, ...]:
                 mask >>= 1
                 slot += 1
     return tuple(sorted(used))
+
+
+def validate_segment_events(
+    ops: Sequence["KernelOp"],
+    *,
+    intra_event_count: Optional[int] = None,
+) -> Tuple[int, ...]:
+    """Validate SW-ECO-01 intra-kernel event slot bounds (<= 16), non-zero loop counts & #SET == #WAIT."""
+    max_evt = int(COMMON_PARAMS.get("EVENT_SLOTS", 16))
+    used = collect_used_events(ops)
+    eff_count = len(used) if intra_event_count is None else int(intra_event_count)
+    if eff_count < 0 or eff_count > max_evt or len(used) > max_evt:
+        raise KernelValidationError(
+            "E_KRN_EVENT_INVALID",
+            f"intra_event_count={eff_count} (used={len(used)}) exceeds hardware limit {max_evt}",
+        )
+
+    set_counts: Dict[int, int] = {}
+    wait_counts: Dict[int, int] = {}
+    loop_stack: List[int] = []
+    mult = 1
+    for op in ops:
+        if op.mnemonic == "LOOP_BEGIN":
+            cnt = int(op.dst)
+            dyn = int(op.flags.get("dyn_sreg_cnt", 0))
+            if dyn == 0 and cnt <= 0:
+                raise KernelValidationError(
+                    "E_KRN_CSR_RANGE_ERR",
+                    f"Static LOOP_BEGIN must have count > 0, got cnt={cnt}",
+                )
+            loop_mult = cnt if dyn == 0 else 1
+            loop_stack.append(loop_mult)
+            mult *= loop_mult
+        elif op.mnemonic == "LOOP_END":
+            if loop_stack:
+                top = loop_stack.pop()
+                mult //= top
+        elif op.mnemonic in ("SET_EVENT", "WAIT_EVENT"):
+            raw_mask = int(op.dst)
+            if raw_mask <= 0 or (raw_mask >> max_evt) != 0:
+                raise KernelValidationError(
+                    "E_KRN_EVENT_INVALID",
+                    f"{op.mnemonic} has invalid event mask {raw_mask:#x} for {max_evt} slots",
+                )
+            consume = int(op.flags.get("consume_en", 1)) if op.mnemonic == "WAIT_EVENT" else 1
+            slot = 0
+            mask = raw_mask
+            while mask:
+                if mask & 1:
+                    if op.mnemonic == "SET_EVENT":
+                        set_counts[slot] = set_counts.get(slot, 0) + mult
+                    elif consume:
+                        wait_counts[slot] = wait_counts.get(slot, 0) + mult
+                mask >>= 1
+                slot += 1
+
+    for slot in sorted(set(set_counts) | set(wait_counts)):
+        sc = set_counts.get(slot, 0)
+        wc = wait_counts.get(slot, 0)
+        if sc != wc:
+            raise KernelValidationError(
+                "E_KRN_EVENT_INVALID",
+                f"Unbalanced intra-kernel event slot {slot}: #SET={sc} != #WAIT={wc}",
+            )
+    return used
 
 
 @dataclass(frozen=True)
@@ -141,6 +206,7 @@ class KernelExtraConfig:
     vec_loop_lvl: int = 0
     k_loop_lvl: int = 0
     tensor_bindings: Dict[str, TensorBinding] = field(default_factory=dict)
+    virtual_events: bool = False
 
     @classmethod
     def from_tile_spec(cls, spec: TileSpec) -> "KernelExtraConfig":
@@ -190,23 +256,6 @@ class KernelExtraConfig:
                 clamp_min=int(praw.get("clamp_min", -128)),
             )
 
-        default_events: Dict[str, int]
-        if spec.op_kind == "gemm_int8":
-            default_events = {
-                "tma_to_mxu": 0,
-                "mxu_to_tma": 1,
-                "mxu_to_ppu": 2,
-                "ppu_to_st": 3,
-                "tma_to_ppu": 4,
-            }
-        else:
-            # VEC kernels use dedicated slots so every event slot has exactly ONE producer pipe and
-            # ONE consumer pipe across the whole program (required for exact FIFO token matching).
-            default_events = {"tma_to_vec": 5, "vec_to_st": 13}
-
-        events_raw = ex.get("events", default_events)
-        events = {str(k): int(v) for k, v in events_raw.items()}
-
         # Unified TensorBinding precedence: resolve residency & writeback from spec.tensor_bindings
         # first, falling back to legacy extra switches only when a tensor is absent from tensor_bindings.
         a_in_l1 = bool(tb_map["a"].already_loaded) if "a" in tb_map else bool(ex.get("a_in_l1", False))
@@ -223,6 +272,63 @@ class KernelExtraConfig:
             quant_l1_loaded = bool(ex.get("quant_l1_loaded", False))
         out_to_ddr = (not bool(tb_map["out"].keep_in_l1)) if "out" in tb_map else bool(ex.get("out_to_ddr", True))
 
+        # SW-ECO-01: support virtual local events 0..k-1 for 3.2c full 16-slot graph coloring
+        # while retaining smooth backward compatibility with legacy default / explicit extra["events"].
+        raw_evts = ex.get("events")
+        use_virtual_events = bool(ex.get("virtual_events", False)) or (raw_evts == "virtual")
+        if isinstance(raw_evts, dict):
+            events = {str(k): int(v) for k, v in raw_evts.items()}
+            use_virtual_events = False
+        elif use_virtual_events:
+            events = {}
+            nxt_evt = 0
+            if spec.op_kind == "gemm_int8":
+                events["tma_to_mxu"] = nxt_evt
+                nxt_evt += 1
+                if spec.k_chunks >= 3:
+                    events["mxu_to_tma"] = nxt_evt
+                    nxt_evt += 1
+                events["mxu_to_ppu"] = nxt_evt
+                nxt_evt += 1
+                needs_aux = (
+                    (spec.bias_en and not bias_in_l1)
+                    or (spec.res_add_en and not res_in_l1)
+                    or (quant_cfg.gran == 1 and not quant_l1_loaded)
+                )
+                if needs_aux:
+                    events["tma_to_ppu"] = nxt_evt
+                    nxt_evt += 1
+                if out_to_ddr:
+                    events["ppu_to_st"] = nxt_evt
+                    nxt_evt += 1
+            else:
+                needs_vec_ld = (not a_in_l1)
+                if spec.op_kind == "bias_add_int8":
+                    needs_vec_ld = needs_vec_ld or (not bias_in_l1)
+                elif spec.op_kind == "residual_add_int8":
+                    needs_vec_ld = needs_vec_ld or (not res_in_l1)
+                if needs_vec_ld:
+                    events["tma_to_vec"] = nxt_evt
+                    nxt_evt += 1
+                if out_to_ddr:
+                    events["vec_to_st"] = nxt_evt
+                    nxt_evt += 1
+        else:
+            if spec.op_kind == "gemm_int8":
+                events = {
+                    "tma_to_mxu": 0,
+                    "mxu_to_tma": 1,
+                    "mxu_to_ppu": 2,
+                    "ppu_to_st": 3,
+                    "tma_to_ppu": 4,
+                }
+            else:
+                # Legacy VEC default slots (retained until 3.2c W4-2C activates full 16-slot coloring)
+                events = {"tma_to_vec": 5, "vec_to_st": 13}
+
+        # SW-ECO-03: read top-level TileSpec.act_zp first, falling back to extra["act_zp"]
+        act_zp = int(spec.act_zp) if getattr(spec, "act_zp", 0) != 0 else int(ex.get("act_zp", 0))
+
         return cls(
             sku_l1_kb=sku_l1_kb,
             m_valid=m_valid,
@@ -235,7 +341,7 @@ class KernelExtraConfig:
             quant_cfg=quant_cfg,
             postop_cfg=postop_cfg,
             events=events,
-            act_zp=int(ex.get("act_zp", 0)),
+            act_zp=act_zp,
             out_to_ddr=out_to_ddr,
             a_in_l1=a_in_l1,
             b_in_l1=b_in_l1,
@@ -246,6 +352,7 @@ class KernelExtraConfig:
             vec_loop_lvl=int(ex.get("vec_loop_lvl", 0)),
             k_loop_lvl=int(ex.get("k_loop_lvl", 0)),
             tensor_bindings=tb_map,
+            virtual_events=use_virtual_events,
         )
 
 
@@ -594,7 +701,13 @@ class MicroKernelTemplate(OpFamily):
     def emit_segment(self, spec: TileSpec) -> KernelSegment:
         """Emit a validated KernelSegment (subclasses override to attach explicit out-of-loop SyncAnchors)."""
         ops = tuple(self.emit(spec))
-        seg = KernelSegment(ops=ops, anchors=(), used_events=collect_used_events(ops))
+        used_evts = validate_segment_events(ops)
+        seg = KernelSegment(
+            ops=ops,
+            anchors=(),
+            used_events=used_evts,
+            intra_event_count=len(used_evts),
+        )
         seg.validate()
         return seg
 
@@ -628,6 +741,10 @@ class MicroKernelTemplate(OpFamily):
             raise KernelValidationError(
                 "E_KRN_SHAPE_INVALID", f"k_last_valid={cfg.k_last_valid} out of [1, {spec.k_tile}]"
             )
+        if not (-128 <= cfg.act_zp <= 255):
+            raise KernelValidationError(
+                "E_KRN_CSR_RANGE_ERR", f"act_zp={cfg.act_zp} out of [-128, 255] for pad_val[7:0]"
+            )
         if cfg.sku_l1_kb <= 0 or (cfg.sku_l1_kb * 1024) % L1_LINE_BYTES != 0:
             raise KernelValidationError("E_KRN_L1_OOB_OR_OVERLAP", f"Invalid sku_l1_kb={cfg.sku_l1_kb}")
         l1_max_lines = (cfg.sku_l1_kb * 1024) // L1_LINE_BYTES
@@ -644,12 +761,13 @@ class MicroKernelTemplate(OpFamily):
                     f"ACC tile {spec.m_tile}x{spec.n_tile} needs {acc_bytes}B > {ACC_BANK_BYTES}B",
                 )
 
-        # pp_xor power-of-two guard + frozen TileSpec L1 overlap/OOB validation
+        # SW-ECO-02 necessary & sufficient pp_xor guard + frozen TileSpec L1 overlap/OOB validation
         for bname, sl in spec.l1_bufs.items():
-            if sl.pp_xor < 0 or (sl.pp_xor > 0 and (sl.pp_xor & (sl.pp_xor - 1)) != 0):
+            if not is_valid_pp_xor(sl.base_line, sl.line_count, sl.pp_xor, require_canonical=True):
                 raise KernelValidationError(
                     "E_KRN_L1_OOB_OR_OVERLAP",
-                    f"L1Slice {bname!r} pp_xor={sl.pp_xor:#x} is not a power of 2",
+                    f"L1Slice {bname!r} violates SW-ECO-02 pp_xor invariant (a^b) < (pp_xor & -pp_xor): "
+                    f"base={sl.base_line:#x}, lines={sl.line_count}, pp_xor={sl.pp_xor:#x}",
                 )
         try:
             spec.validate(l1_max_lines=l1_max_lines)
@@ -663,12 +781,24 @@ class MicroKernelTemplate(OpFamily):
                     "E_KRN_EXT_BASE_INVALID", f"ext_base_ids[{name!r}]={bid} out of 0..7"
                 )
 
-        # Event slots: range & uniqueness
+        # Event slots: SW-ECO-01 count <= 16, range & uniqueness
+        max_evt_slots = int(COMMON_PARAMS["EVENT_SLOTS"])
+        if len(cfg.events) > max_evt_slots:
+            raise KernelValidationError(
+                "E_KRN_EVENT_INVALID",
+                f"Event count {len(cfg.events)} exceeds hardware limit {max_evt_slots}",
+            )
+        req_intra_cnt = int((spec.extra or {}).get("intra_event_count", 0))
+        if req_intra_cnt < 0 or req_intra_cnt > max_evt_slots:
+            raise KernelValidationError(
+                "E_KRN_EVENT_INVALID",
+                f"intra_event_count={req_intra_cnt} out of [0, {max_evt_slots}]",
+            )
         seen_evts = set()
         for ename, eslot in cfg.events.items():
-            if not (0 <= eslot < COMMON_PARAMS["EVENT_SLOTS"]):
+            if not (0 <= eslot < max_evt_slots):
                 raise KernelValidationError(
-                    "E_KRN_EVENT_INVALID", f"Event {ename!r} slot={eslot} out of 0..15"
+                    "E_KRN_EVENT_INVALID", f"Event {ename!r} slot={eslot} out of 0..{max_evt_slots - 1}"
                 )
             if eslot in seen_evts:
                 raise KernelValidationError(

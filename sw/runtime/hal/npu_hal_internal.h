@@ -1,6 +1,6 @@
 /* sw/runtime/hal/npu_hal_internal.h — Shared Internal HAL Definitions & Global CSU Helper API
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md, arch/specs/npu_isa_v1.md
- * Sections: §1.1, §1.2
+ * Sections: §1.2, §2.2, §3.2, §4.1, §5
  * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/include/npu_isa_v1.h, sw/runtime/include/npu_sku_params.h
  */
 #ifndef NPU_HAL_INTERNAL_H
@@ -126,6 +126,9 @@ static inline uint64_t npu_align_up_u64(uint64_t val, uint64_t align) {
 
 static inline bool npu_paddr_range_valid(uint64_t paddr, uint64_t size) {
     if (paddr >= NPU_DMA_ADDR_LIMIT) {
+        return false;
+    }
+    if (paddr > (UINT64_MAX - size)) {
         return false;
     }
     if (size > (NPU_DMA_ADDR_LIMIT - paddr)) {

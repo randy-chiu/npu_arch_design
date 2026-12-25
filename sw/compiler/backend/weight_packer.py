@@ -1,7 +1,7 @@
 """3.2b Contract-Driven Weight Packer: delegates fractal packing to 3.1 OpFamily.pack_weights() + 64B alignment.
 
 Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
-Sections: §1.3, §5.3, §5.4
+Sections: §1.3, §5.2, §5.3
 Contracts: sw/kernels/registry.py, sw/kernels/base.py, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations

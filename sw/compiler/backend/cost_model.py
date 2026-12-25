@@ -1,7 +1,7 @@
 """3.2b Contract-Driven 5-Pipe Cost Model (delegates to hw_cost_primitives, 3.1 OpFamily & TacticCostCache).
 
 Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
-Sections: §1.3, §3.2, §3.3
+Sections: §1.3, §3.2.2, §3.3
 Contracts: sw/common/hw_cost_primitives.py, sw/kernels/base.py, sw/kernels/tactic_cost_cache.py, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
@@ -18,6 +18,8 @@ from sw.common.hw_cost_primitives import (
     N0,
     TILE_CTRL_OVERHEAD_CYC,
     ceil_div,
+    estimate_ii_aux,
+    estimate_t_aux_fix,
     estimate_t_mxu,
     estimate_t_ppu,
     estimate_t_tma_ld,
@@ -159,7 +161,7 @@ def estimate_gemm_tile_cost(
     t_tma_ld = estimate_t_tma_ld(a_bytes + b_bytes, axi_bytes_per_cyc)
     t_tma_ld_b_only = estimate_t_tma_ld(b_bytes, axi_bytes_per_cyc)
     t_tma_ld_a_only = estimate_t_tma_ld(a_bytes, axi_bytes_per_cyc)
-    t_ppu = estimate_t_ppu(mt, nt, bias_en=bias_en)
+    t_ppu = estimate_t_ppu(mt, nt, bias_en=bias_en, per_channel=per_channel)
     t_tma_st = estimate_t_tma_st(mt * M0 * nt * N0, axi_bytes_per_cyc)
 
     eff_loop_order = loop_order if (k_chunks == 1 and loop_order in ("MN", "NM")) else "MN"
@@ -236,35 +238,32 @@ def estimate_gemm_tile_cost(
             )
             total_cycles = m_chunks * n_chunks * t_tile
     else:
+        t_aux_step = estimate_ii_aux(
+            mt,
+            nt,
+            k_chunks,
+            axi_bytes_per_cyc,
+            bias_en=bias_en,
+            per_channel=per_channel,
+            res_add_en=res_add_en,
+            loop_order=eff_loop_order,
+        )
         if k_chunks == 1:
             if eff_loop_order == "NM":
                 outer_chunks, inner_chunks = n_chunks, m_chunks
                 t_ld_stream = t_tma_ld_a_only
-                t_aux_step = estimate_t_tma_ld(res_bytes, axi_bytes_per_cyc) if res_add_en else 0
             else:
                 outer_chunks, inner_chunks = m_chunks, n_chunks
                 t_ld_stream = t_tma_ld_b_only
-                n_aux_cmds = (1 if bias_en else 0) + (2 if per_channel else 0) + (1 if res_add_en else 0)
-                t_aux_step = (
-                    ceil_div(aux_fixed_bytes + res_bytes, axi_bytes_per_cyc) + AXI_STARTUP_CYC * n_aux_cmds
-                    if n_aux_cmds > 0
-                    else 0
-                )
             t_ld_step = t_ld_stream + t_aux_step
             ii_ld_mxu = max(t_ld_step, t_mxu_first) if stream_pp else (t_ld_step + t_mxu_first)
             ii_ppu_st = max(t_ppu, t_tma_st) if out_pp else (t_ppu + t_tma_st)
-            ii_aux = t_ppu if aux_pp else (t_ppu + t_aux_step)
+            ii_aux = max(t_ppu, t_aux_step) if aux_pp else (t_ppu + t_aux_step)
             ii_inner = max(ii_ld_mxu, ii_ppu_st, ii_aux) + TILE_CTRL_OVERHEAD_CYC
             t_outer_body = t_tma_ld + t_mxu_first + TILE_CTRL_OVERHEAD_CYC + (inner_chunks - 1) * ii_inner
             t_drain = t_ppu + t_tma_st
             total_cycles = (outer_chunks * t_outer_body + t_drain) if out_pp else outer_chunks * (t_outer_body + t_drain)
         else:
-            n_aux_cmds = (1 if bias_en else 0) + (2 if per_channel else 0) + (1 if res_add_en else 0)
-            t_aux_step = (
-                ceil_div(aux_fixed_bytes + res_bytes, axi_bytes_per_cyc) + AXI_STARTUP_CYC * n_aux_cmds
-                if n_aux_cmds > 0
-                else 0
-            )
             t_kloop = (
                 t_tma_ld
                 + max(t_tma_ld, t_mxu_first)
@@ -272,7 +271,7 @@ def estimate_gemm_tile_cost(
                 + t_mxu_acc
             )
             ii_ppu_st = max(t_ppu, t_tma_st) if out_pp else (t_ppu + t_tma_st)
-            ii_aux = t_ppu if aux_pp else (t_ppu + t_aux_step)
+            ii_aux = max(t_ppu, t_aux_step) if aux_pp else (t_ppu + t_aux_step)
             ii_k = max(t_kloop, ii_ppu_st, ii_aux) + TILE_CTRL_OVERHEAD_CYC
             total_cycles = m_chunks * n_chunks * ii_k + t_ppu + t_tma_st
 
@@ -319,6 +318,8 @@ __all__ = [
     "TileCost",
     "ceil_div",
     "estimate_gemm_tile_cost",
+    "estimate_ii_aux",
+    "estimate_t_aux_fix",
     "estimate_t_mxu",
     "estimate_t_ppu",
     "estimate_t_tma_ld",

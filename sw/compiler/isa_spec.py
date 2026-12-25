@@ -4,7 +4,7 @@ Zero hardcoded opcodes/CSR IDs: loads directly from frozen JSONC SSOTs and verif
 against `sw/compiler/ir/npu_isa_v1.py` & `npu_sku_params.py`.
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
-Sections: §1.4, §4.4, §5.3, §5.4
+Sections: §5.2.3, §6.2.1
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, arch/specs/npu_isa_v1.md
 """
 from __future__ import annotations
@@ -300,6 +300,15 @@ class IsaSpec:
                     "E_CG_OPCODE_DISALLOWED",
                     "codegen",
                     f"Iter-1 disallowed CSR_QUANT fields: fp16={scale_is_fp16}, gran={gran}, shift={shift_amt}",
+                )
+        elif 0x0C <= csr_id <= 0x0F:  # CSR_POSTOP_0..3
+            round_mode = (imm48 >> 35) & 0x3
+            act_type = (imm48 >> 32) & 0x7
+            if round_mode >= 2 or act_type >= 4:
+                raise CompilerError(
+                    "E_CG_OPCODE_DISALLOWED",
+                    "codegen",
+                    f"Iter-1 disallowed CSR_POSTOP fields: round_mode={round_mode}, act_type={act_type}",
                 )
         elif csr_id == 0x1A:  # CSR_TMA_LD_ATTR
             if (imm48 >> 4) & 0x1:

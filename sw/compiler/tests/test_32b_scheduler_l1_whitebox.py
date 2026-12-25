@@ -1,8 +1,8 @@
 """White-box unit tests for 3.2b Scheduler & L1 Planning (cost_model, tiler, weight_packer, l1_allocator, loop_agu_lower).
 
 Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
-Sections: §3.3, §4.3, §5.3, §6.3, §7.3, §7.4
-Contracts: sw/kernels/registry.py, sw/kernels/base.py, sw/compiler/ir/schedule_ir.py
+Sections: §3.3, §4.3, §5.3, §6.2, §6.3, §7.2.3, §8.2.2, 附录 B
+Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, sw/kernels/registry.py, sw/kernels/base.py
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ from sw.compiler.frontend import (
 from sw.compiler.frontend.onnx_proto import ONNX_DTYPE_FLOAT
 from sw.compiler.ir.graph_ir import OpNode, QuantParam, Subgraph, TensorDesc
 from sw.compiler.ir.npu_isa_v1 import CsrId, DType, PipeId
-from sw.compiler.ir.schedule_ir import L1Slice
+from sw.compiler.ir.schedule_ir import L1Slice, is_valid_pp_xor
 from sw.compiler.isa_spec import CompilerError, IsaSpec
 from sw.compiler.midend import QuantConfig, fuse_graph, quantize_graph
 from sw.kernels.base import (
@@ -128,6 +128,49 @@ class Test32bCostModelWhitebox(unittest.TestCase):
         self.assertEqual(next_pow2(0), 1)
         self.assertEqual(next_pow2(1), 1)
         self.assertEqual(next_pow2(17), 32)
+
+        # Target-state T_PPU,tgt (per_channel=True adds +2*n_t preload cycles): Linear(64,192,192)
+        c_tgt_4t = estimate_gemm_tile_cost(
+            64, 192, 192, 64, 48, 192, self.sku_4t, bias_en=True, per_channel=True, loop_order="MN", inter_tile_pp=True
+        )
+        c_tgt_k2 = estimate_gemm_tile_cost(
+            64, 192, 192, 64, 32, 192, self.sku_k2, bias_en=True, per_channel=True, loop_order="MN", inter_tile_pp=True
+        )
+        self.assertEqual((c_tgt_4t.t_ppu, c_tgt_4t.total_cycles), (207, 2540))
+        self.assertEqual((c_tgt_k2.t_ppu, c_tgt_k2.total_cycles), (139, 6401))
+
+    def test_estimate_ii_aux_reexport_and_max_t_ppu_t_aux_step(self) -> None:
+        from sw.compiler.backend.cost_model import (
+            TILE_CTRL_OVERHEAD_CYC,
+            estimate_ii_aux,
+            estimate_t_aux_fix,
+        )
+
+        # Verify re-exports match hw_cost_primitives and avoid merging ceil_div across bursts
+        # axi_bytes_per_cyc=32, nt=1: bias(64B->18), scale(32B->17), zp(32B->17) => 52 cyc
+        self.assertEqual(estimate_t_aux_fix(1, 32, bias_en=True, per_channel=True), 52)
+        self.assertEqual(
+            estimate_ii_aux(1, 1, 1, 32, bias_en=True, per_channel=True, res_add_en=False, loop_order="MN"),
+            52,
+        )
+        self.assertEqual(
+            estimate_ii_aux(1, 1, 1, 32, bias_en=True, per_channel=True, res_add_en=False, loop_order="NM"),
+            0,
+        )
+
+        # Small tile (16x16x16, k_chunks=2, bias+per_channel+res_add) where t_aux_step > t_ppu with aux_pp=True:
+        # t_ppu = 2*1 + 2*1 + 16*1*1 + 3 = 23; t_aux_step = 52 + (256/32 + 16) = 76 > 23
+        c_aux = estimate_gemm_tile_cost(
+            16, 32, 32, 16, 16, 16, self.sku_4t,
+            bias_en=True, res_add_en=True, per_channel=True, loop_order="MN", inter_tile_pp=True,
+        )
+        t_aux_step = estimate_ii_aux(1, 1, 2, 32, bias_en=True, per_channel=True, res_add_en=True, loop_order="MN")
+        self.assertEqual((c_aux.t_ppu, t_aux_step), (23, 76))
+        t_kloop = c_aux.t_tma_ld + max(c_aux.t_tma_ld, c_aux.t_mxu_first) + c_aux.t_mxu_acc
+        ii_ppu_st = max(c_aux.t_ppu, c_aux.t_tma_st)
+        ii_aux = max(c_aux.t_ppu, t_aux_step)
+        expected_cyc = 2 * (max(t_kloop, ii_ppu_st, ii_aux) + TILE_CTRL_OVERHEAD_CYC) + c_aux.t_ppu + c_aux.t_tma_st
+        self.assertEqual(c_aux.total_cycles, expected_cyc)
 
     def test_intra_op_l1_a_stationary_reuse_cost_model_k1_nchunks(self) -> None:
         # (M, K, N) = (16, 64, 64) split along N into 4 macro-tiles (M_t, K_t, N_t) = (16, 64, 16)
@@ -421,6 +464,46 @@ class Test32bL1AllocatorWhitebox(unittest.TestCase):
         self.assertEqual(hole_pp.pp_xor, 16)
         self.assertEqual(hole_pp.ranges(), [(32, 48), (48, 64)])
 
+        # SW-ECO-02 necessary & sufficient pp_xor invariant: catch internal aliasing a=0, L=5, p=2 (b=4)
+        self.assertFalse(is_valid_pp_xor(0, 5, 2, require_canonical=True))
+        self.assertFalse(is_valid_pp_xor(0, 5, 2, require_canonical=False))
+        self.assertFalse(is_valid_pp_xor(2, 3, 4, require_canonical=True))
+        with self.assertRaises(ValueError):
+            L1Slice(base_line=0, line_count=5, pp_xor=2, bank_group=0).validate_pp_xor()
+        # 180-deg out-of-phase consumer AGU_INIT (a' = a ^ p) passes require_canonical=False, fails canonical=True
+        self.assertTrue(is_valid_pp_xor(0x1810, 16, 0x1000, require_canonical=False))
+        self.assertFalse(is_valid_pp_xor(0x1810, 16, 0x1000, require_canonical=True))
+
+        # SW-ECO-02 all 6 cross-BG pairs unlocked with 4-line aligned common offset (supports >1024L per slot)
+        all_6_pairs = (
+            (0, 1, 0x0800),
+            (0, 2, 0x1000),
+            (0, 3, 0x1800),
+            (1, 2, 0x1800),
+            (1, 3, 0x1000),
+            (2, 3, 0x0800),
+        )
+        for bg0, bg1, exp_xor in all_6_pairs:
+            with self.subTest(cross_bg=(bg0, bg1)):
+                alloc_x = L1ArenaAllocator(l1_kb=256, num_bank_groups=4)
+                alloc_x.alloc_slice(13, preferred_bg=bg1, is_ping_pong=False)  # unaligned prefix -> aligns to 16
+                sl_x = alloc_x.alloc_slice(1536, preferred_bg=bg0, is_ping_pong=True, pong_bg=bg1)
+                self.assertEqual(sl_x.pp_xor, exp_xor)
+                self.assertEqual(sl_x.bank_group, bg0)
+                self.assertEqual(sl_x.pong_bank_group, bg1)
+                self.assertEqual(sl_x.base_line, bg0 * 2048 + 16)
+                self.assertEqual(sl_x.base_line % 4, 0)
+                self.assertTrue(is_valid_pp_xor(sl_x.base_line, sl_x.line_count, sl_x.pp_xor, require_canonical=True))
+                self.assertEqual(
+                    sl_x.ranges(),
+                    [(bg0 * 2048 + 16, bg0 * 2048 + 1552), (bg1 * 2048 + 16, bg1 * 2048 + 1552)],
+                )
+                # Reversed (preferred_bg=bg1, pong_bg=bg0) still records canonical order lo_bg < hi_bg
+                alloc_rev = L1ArenaAllocator(l1_kb=256, num_bank_groups=4)
+                sl_rev = alloc_rev.alloc_slice(512, preferred_bg=bg1, is_ping_pong=True, pong_bg=bg0)
+                self.assertEqual((sl_rev.bank_group, sl_rev.pong_bank_group, sl_rev.pp_xor), (bg0, bg1, exp_xor))
+                self.assertLess(sl_rev.base_line, sl_rev.base_line ^ sl_rev.pp_xor)
+
     def test_ddr_arena_greedy_interval_coloring_reuse_and_io_limits(self) -> None:
         # 4-layer non-cascaded chain: X -> t1 -> t2 -> t3 -> Y
         # Live intervals: t1=[0,1], t2=[1,2], t3=[2,3] -> t3 MUST reuse t1's offset 0!
@@ -700,6 +783,11 @@ class Test32bLoopAguLowerWhitebox(unittest.TestCase):
         self.assertTrue(art.gate_report.passed)
         self.assertEqual(art.schedule_ir.tiles[0].k_tile, 512)
         self.assertEqual(art.schedule_ir.tiles[0].k_chunks, 1)
+        # OPT-I2-06 / L1-XBG: on k_chunks==1 MN light-Aux layer, B_slot0 @ BG1 and B_slot1 @ BG3 (4-line aligned)
+        self.assertEqual(art.schedule_ir.tiles[0].l1_bufs["b"].bank_group, 1)
+        self.assertEqual(art.schedule_ir.tiles[1].l1_bufs["b"].bank_group, 3)
+        self.assertEqual(art.schedule_ir.tiles[0].l1_bufs["b"].base_line % 4, 0)
+        self.assertEqual(art.schedule_ir.tiles[1].l1_bufs["b"].base_line % 4, 0)
         _, cmd, wgt, _ = unpack_npub(npub_blob)
         sx, zx = art.graph_ir.tensors["X"].quant.scale[0], art.graph_ir.tensors["X"].quant.zero_point[0]
         x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
@@ -835,6 +923,9 @@ class Test32bLoopAguLowerWhitebox(unittest.TestCase):
         self.assertTrue(art_pp.gate_report.passed)
         t0, t1 = art_pp.schedule_ir.tiles[0], art_pp.schedule_ir.tiles[1]
         self.assertEqual(t0.extra["loop_order"], "MN")
+        # OPT-I2-06 / L1-XBG: B_slot0 @ BG1 vs B_slot1 @ BG3 on light-Aux MN layer
+        self.assertEqual(t0.l1_bufs["b"].bank_group, 1)
+        self.assertEqual(t1.l1_bufs["b"].bank_group, 3)
 
         # Verify even/odd slots are strictly disjoint for streaming B, out, bias, scale, zp
         def _lines(sl: L1Slice) -> set[int]:
@@ -875,6 +966,65 @@ class Test32bLoopAguLowerWhitebox(unittest.TestCase):
         cyc_pp = ca.simulate_npub(npub_pp).total_cycles
         cyc_nopp = ca.simulate_npub(npub_nopp).total_cycles
         self.assertLess(cyc_pp, int(cyc_nopp * 0.85), f"Expected >=15% CaModel speedup, got pp={cyc_pp} vs nopp={cyc_nopp}")
+
+        # OPT-I2-06 graceful fallback: when BG3 lacks space for B_slot1, fall back cleanly to same-BG1
+        from sw.compiler.backend.tiler import _build_tactic_env
+        from sw.kernels.registry import get_op_family
+
+        alloc_fb = L1ArenaAllocator(l1_kb=256, num_bank_groups=4)
+        pin_bg3 = alloc_fb.alloc_slice(1900, preferred_bg=3)
+        alloc_fb.pin_slice("bg3_busy", pin_bg3)
+        dem_fb = get_op_family("gemm_int8").resources(64, 192, 48, k_chunks=1, bias_en=True, per_channel=True)
+        slots_fb = alloc_fb.alloc_for_resource_demand(
+            dem_fb, double_slot_roles=("b",), double_slot_pong_bgs={"b": 3}
+        )
+        self.assertEqual(slots_fb["b"][0].bank_group, 1)
+        self.assertEqual(slots_fb["b"][1].bank_group, 1)
+
+        # SW-ECO-03: strict separation of input act_zp vs output relu_zp in TacticEnv & TileSpec
+        lin_attrs = {
+            "bias_en": True,
+            "act_type": "NONE",
+            "res_add_en": False,
+            "quant_gran": 0,
+            "quant_shift": 16,
+            "quant_scale_u16": 200,
+            "quant_zp_i16": 27,
+            "act_zp": -13,
+            "relu_zp": 27,
+            "round_mode": 0,
+            "clamp_min_i16": -128,
+            "clamp_max_i16": 127,
+        }
+        sg_zp = Subgraph(
+            "sg_zp",
+            "NPU",
+            ["X"],
+            ["Y"],
+            [OpNode("fc_zp", "Linear", ("X", "W", "B"), ("Y",), attrs=lin_attrs)],
+        )
+        ts_zp = {
+            "X": TensorDesc("X", (13, 32), "INT8", quant=QuantParam("per_tensor", (0.1,), (-13,))),
+            "W": TensorDesc("W", (32, 32), "INT8", is_const=True),
+            "B": TensorDesc("B", (32,), "INT32", is_const=True),
+            "Y": TensorDesc("Y", (13, 32), "INT8", quant=QuantParam("per_tensor", (0.1,), (27,))),
+        }
+        ds_zp = TensorDataStore(int_tensors={"W": [1] * (32 * 32), "B": [0] * 32})
+        env_zp = _build_tactic_env(sg_zp.nodes[0], "gemm_int8", ts_zp, self.isa.get_sku("GEN1_4T"), "GEN1_4T")
+        self.assertEqual(env_zp.act_zp, -13)
+        self.assertEqual(env_zp.relu_zp, 27)
+        sched_zp, _, _ = lower_to_schedule_ir(sg_zp, ts_zp, ds_zp, sku_name="GEN1_4T", isa=self.isa)
+        t_zp = sched_zp.tiles[0]
+        self.assertEqual(t_zp.act_zp, -13)
+        self.assertEqual(t_zp.extra["act_zp"], -13)
+        self.assertNotEqual(t_zp.act_zp, 27)
+        # Fallback when node.attrs omits act_zp -> reads tensors['X'].quant.zero_point[0]; missing quant -> 0
+        node_no_attr = OpNode("fc_zp2", "Linear", ("X", "W", "B"), ("Y",), attrs={k: v for k, v in lin_attrs.items() if k != "act_zp"})
+        env_fb_q = _build_tactic_env(node_no_attr, "gemm_int8", ts_zp, self.isa.get_sku("GEN1_4T"), "GEN1_4T")
+        self.assertEqual(env_fb_q.act_zp, -13)
+        ts_no_q = dict(ts_zp, X=TensorDesc("X", (13, 32), "INT8"))
+        env_fb_0 = _build_tactic_env(node_no_attr, "gemm_int8", ts_no_q, self.isa.get_sku("GEN1_4T"), "GEN1_4T")
+        self.assertEqual(env_fb_0.act_zp, 0)
 
     def test_tiler_matches_exhaustive_legal_enumeration_optimality(self) -> None:
         from sw.compiler.backend.tiler import _can_fit_single_gemm_tile, align_up
@@ -1465,12 +1615,21 @@ class Test32bOpFamilyContractAndTensorBindingWhitebox(unittest.TestCase):
         self.assertEqual(c_agu.exception.code, "E_SCH_L1_OOM")
         self.assertIn("agu_slots", str(c_agu.exception))
 
-        # Event slot disallowed (15 not in avail_event_slots) -> E_SCH_L1_OOM
-        d_evt = make_resource_demand(base_bufs, uses_acc=False, acc_banks=0, acc_bytes=0, event_slots=(0, 15))
+        # SW-ECO-01: remaining_budget exposes all 16 event slots; intra_event_count=17 -> E_SCH_L1_OOM
+        rem = alloc.remaining_budget()
+        self.assertEqual(rem.max_intra_events, 16)
+        self.assertEqual(rem.avail_event_slots, tuple(range(16)))
+        d_evt_ok = make_resource_demand(
+            base_bufs, uses_acc=False, acc_banks=0, acc_bytes=0, event_slots=(0, 15), intra_event_count=16
+        )
+        self.assertTrue(d_evt_ok.fits_budget(rem))
+        d_evt = make_resource_demand(
+            base_bufs, uses_acc=False, acc_banks=0, acc_bytes=0, intra_event_count=17
+        )
         with self.assertRaises(CompilerError) as c_evt:
             alloc.alloc_for_resource_demand(d_evt)
         self.assertEqual(c_evt.exception.code, "E_SCH_L1_OOM")
-        self.assertIn("event_slots", str(c_evt.exception))
+        self.assertIn("intra_event_count", str(c_evt.exception))
 
         # ACC bank count overflow (> 2) -> E_SCH_L1_OOM
         d_acc = make_resource_demand(base_bufs, uses_acc=True, acc_banks=3, acc_bytes=16384)
@@ -1478,6 +1637,75 @@ class Test32bOpFamilyContractAndTensorBindingWhitebox(unittest.TestCase):
             alloc.alloc_for_resource_demand(d_acc)
         self.assertEqual(c_acc.exception.code, "E_SCH_L1_OOM")
         self.assertIn("acc_banks", str(c_acc.exception))
+
+    def test_xbg_fragmented_bg3_degrades_oversized_b_to_single_slot(self) -> None:
+        from sw.compiler.backend.loop_agu_lower import (
+            _compute_double_slot_roles,
+            _compute_xbg_double_slot_bgs,
+            _reconcile_xbg_double_slot_roles,
+        )
+        from sw.compiler.ir.op_contract import BufferDemand, make_resource_demand
+
+        # BG capacity = 128 lines (16 KB L1 / 4 BGs); b_lines = 80 => 2*b_lines=160 > 128 (not same_bg_ok).
+        # Fragment BG3 by pinning a 12-line slice in the middle so total free lines = 116 >= 80+4,
+        # yet max contiguous free span in BG3 is < 80 lines -> XBG fails and must degrade B to single-slot.
+        alloc = L1ArenaAllocator(l1_kb=16, num_bank_groups=4)
+        bg_lines = alloc.bg_lines
+        self.assertEqual(bg_lines, 128)
+        tmp_lo = alloc.alloc_slice(56, preferred_bg=3)
+        mid_pin = alloc.alloc_slice(12, preferred_bg=3)
+        alloc.pin_slice("bg3_frag_mid", mid_pin)
+        alloc.reset_unpinned()
+        _ = tmp_lo
+        rem_budget = alloc.remaining_budget()
+        self.assertGreaterEqual(rem_budget.avail_l1_bg_lines[3], 84)
+        self.assertFalse(alloc.can_fit_in_bg(80, 3, align=4))
+
+        demand = make_resource_demand(
+            {
+                "a": BufferDemand(lines=16, bank_group=0),
+                "b": BufferDemand(lines=80, bank_group=1),
+                "out": BufferDemand(lines=16, bank_group=2),
+                "bias": BufferDemand(lines=2, bank_group=3),
+            },
+            uses_acc=True,
+            acc_banks=2,
+            acc_bytes=4096,
+        )
+        plan = TilePlan(
+            node_name="fc_frag",
+            op_kind="gemm_int8",
+            m_total=16,
+            n_total=32,
+            k_total=64,
+            m_tile=16,
+            n_tile=16,
+            k_tile=64,
+            m_chunks=1,
+            n_chunks=2,
+            k_chunks=1,
+            loop_order="MN",
+        )
+        ds_roles = _compute_double_slot_roles(
+            demand, plan, "MN", bg_lines, is_multi_out=True, pinned_roles={}, res_en=False, rem_budget=rem_budget
+        )
+        self.assertIn("b", ds_roles)
+        pong_bgs = _compute_xbg_double_slot_bgs(demand, plan, "MN", False, ds_roles, {}, alloc, rem_budget)
+        self.assertEqual(pong_bgs, {})
+
+        reconciled = _reconcile_xbg_double_slot_roles(demand, bg_lines, ds_roles, pong_bgs)
+        self.assertNotIn("b", reconciled)
+        self.assertIn("out", reconciled)
+
+        # Allocation succeeds cleanly with B degraded to single-slot (slot0 == slot1 in BG1)
+        slots = alloc.alloc_for_resource_demand(
+            demand,
+            double_slot_roles=reconciled,
+            double_slot_pong_bgs=pong_bgs,
+            budget=rem_budget,
+        )
+        self.assertEqual(slots["b"][0].bank_group, 1)
+        self.assertEqual(slots["b"][0], slots["b"][1])
 
 
 if __name__ == "__main__":

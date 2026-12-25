@@ -1,6 +1,6 @@
 /* sw/runtime/tools/npu_mlp_smoke.cpp — Standalone Host Runtime & KV260 Bring-up Smoke CLI
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
- * Sections: §7.2, §7.3
+ * Sections: §7.1, §7.2, §7.3
  * Contracts: sw/runtime/include/npu_hal.h
  *
  * Polymorphic single binary linked against PVBackend + LinuxUioBackend + Core Runtime (zero Verilator deps).

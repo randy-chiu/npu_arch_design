@@ -1,7 +1,7 @@
 """3.2b Contract-Driven Graph-Level Joint Tiling DP, Multi-Tile Strip Cascading & Multi-Consumer L1 Planner.
 
 Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
-Sections: §1.3, §3.3, §3.4, §4.3, §4.4
+Sections: §1.3, §3.2.3, §3.3, §4.2, §4.3
 Contracts: sw/compiler/ir/op_contract.py, sw/kernels/registry.py, sw/kernels/base.py, sw/kernels/tactic_cost_cache.py, sw/compiler/ir/graph_ir.py
 """
 from __future__ import annotations
@@ -211,7 +211,16 @@ def _build_tactic_env(
                 if k_sz > 0:
                     k_total = k_sz
 
-    relu_zp = out_td.quant.zero_point[0] if out_td.quant is not None else 0
+    if "act_zp" in node.attrs:
+        act_zp = int(node.attrs["act_zp"])
+    elif in0_td.quant is not None and in0_td.quant.zero_point:
+        act_zp = int(in0_td.quant.zero_point[0])
+    else:
+        act_zp = 0
+    if out_td.quant is not None and out_td.quant.zero_point:
+        relu_zp = int(out_td.quant.zero_point[0])
+    else:
+        relu_zp = int(node.attrs.get("relu_zp", 0))
     wgt_dtype = (
         tensors[node.inputs[1]].dtype
         if len(node.inputs) > 1 and has_k_red and node.inputs[1] in tensors
@@ -239,6 +248,7 @@ def _build_tactic_env(
         external_tile_constraints=dict(external_tile_constraints or {}),
         pinned_inputs=dict(pinned_inputs or {}),
         consumer_count_out=consumer_count_out,
+        act_zp=act_zp,
     )
 
 

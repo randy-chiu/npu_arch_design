@@ -1,7 +1,7 @@
 """GemmInt8Kernel (op_kind='gemm_int8') — P1 INT8 GEMM + fused PPU_STORE + 5-item OpFamily contracts v2.
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §4.1, §4.2, §3.2
+Sections: §2.1, §2.2, §3.1, §3.2, §4.1, §4.2
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
@@ -9,8 +9,8 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sw.common.hw_cost_primitives import (
-    AXI_STARTUP_CYC,
     TILE_CTRL_OVERHEAD_CYC,
+    estimate_ii_aux,
     estimate_t_mxu,
     estimate_t_ppu,
     estimate_t_tma_ld,
@@ -19,7 +19,7 @@ from sw.common.hw_cost_primitives import (
 )
 from sw.compiler.ir.npu_isa_v1 import CsrId, DType, PipeId
 from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
-from sw.compiler.ir.schedule_ir import ACC_BANK_BYTES, TensorBinding, TileSpec
+from sw.compiler.ir.schedule_ir import ACC_BANK_BYTES, TensorBinding, TileSpec, is_valid_pp_xor
 
 from .base import (
     ACC_BANK0_BASE,
@@ -69,6 +69,7 @@ from .base import (
     tma_load_2d_agu,
     tma_load_2d_lit,
     tma_store_2d_lit,
+    validate_segment_events,
     wait_event,
 )
 from .tactic_cost_cache import TacticCostCache
@@ -195,6 +196,7 @@ class GemmInt8Kernel(MicroKernelTemplate):
         double_buf: bool = False,
         m_valid: Optional[int] = None,
         n_valid: Optional[int] = None,
+        act_zp: int = 0,
         relu_zp: int = 0,
     ) -> ResourceDemand:
         mt = ceil_div(m_tile, M0)
@@ -204,9 +206,11 @@ class GemmInt8Kernel(MicroKernelTemplate):
         a_lines = mt * M0 * ceil_div(kt * K0, L1_LINE_BYTES)
         b_lines = kt * nt * 4
         out_lines = mt * M0 * ceil_div(nt * N0, L1_LINE_BYTES)
+        # SW-ECO-02 (OPT-I2-06 / L1-XBG): split double-buffered weights across BG1 <-> BG3 under light Aux
+        b_pong_bg: Optional[int] = 3 if (db and not res_add_en) else None
         bufs: Dict[str, BufferDemand] = {
             "a": BufferDemand(lines=a_lines, bank_group=0, double_buffered=db),
-            "b": BufferDemand(lines=b_lines, bank_group=1, double_buffered=db),
+            "b": BufferDemand(lines=b_lines, bank_group=1, double_buffered=db, pong_bank_group=b_pong_bg),
             "out": BufferDemand(lines=out_lines, bank_group=2, double_buffered=False),
         }
         if bias_en:
@@ -231,6 +235,7 @@ class GemmInt8Kernel(MicroKernelTemplate):
             agu_slots=6 if k_chunks >= 3 else 0,
             srf_regs=0,
             event_slots=tuple(sorted(evts)),
+            intra_event_count=len(evts),
             hw_loop_levels=1 if k_chunks >= 3 else 0,
         )
 
@@ -524,30 +529,18 @@ class GemmInt8Kernel(MicroKernelTemplate):
             ops.append(mxu_gemm(acc_addr, a_pong, b_pong, DType.INT8, acc_en=1, wgt_same_as_act=1, comment="GEMM C1"))
             ops.append(set_event(PipeId.MXU, 1 << e_m2p, "MXU done"))
 
-        else:  # spec.k_chunks >= 3
+        else:  # spec.k_chunks >= 3 (strictly mutually exclusive with k_chunks == 2 static unroll)
             e_war = cfg.events["mxu_to_tma"]
-            a_pong = a_ping ^ spec.l1_bufs["a"].pp_xor
-            b_pong = b_ping ^ spec.l1_bufs["b"].pp_xor
+            a_pp_xor = spec.l1_bufs["a"].pp_xor
+            b_pp_xor = spec.l1_bufs["b"].pp_xor
+            a_pong = a_ping ^ a_pp_xor
+            b_pong = b_ping ^ b_pp_xor
             lvl = cfg.k_loop_lvl
             s_ald, s_amx, s_bld, s_bmx, s_ea, s_eb = spec.agu_slots[:6]
             has_k_tail = cfg.k_last_valid < spec.k_tile
             steady_cnt = (spec.k_chunks - 3) if has_k_tail else (spec.k_chunks - 2)
 
-            if steady_cnt > 0:
-                ops.append(agu_init_l1(s_ald, a_ping, spec.l1_bufs["a"].pp_xor, pp_lvl_mask=1 << lvl, comment="AGU a_ld"))
-                ops.append(agu_init_l1(s_amx, a_pong, spec.l1_bufs["a"].pp_xor, pp_lvl_mask=1 << lvl, comment="AGU a_mxu"))
-                ops.append(agu_init_l1(s_bld, b_ping, spec.l1_bufs["b"].pp_xor, pp_lvl_mask=1 << lvl, comment="AGU b_ld"))
-                ops.append(agu_init_l1(s_bmx, b_pong, spec.l1_bufs["b"].pp_xor, pp_lvl_mask=1 << lvl, comment="AGU b_mxu"))
-                ops.append(agu_init_ext(s_ea, ext_off_a0 + 2 * cfg.k_step_ext_a_b, comment="AGU ext_a"))
-                ops.append(agu_init_ext(s_eb, ext_off_b0 + 2 * cfg.k_step_ext_b_b, comment="AGU ext_b"))
-                # Explicit zero steps for L1 ping/pong slots: never rely on AGU_INIT clearing stale steps
-                for s_l1 in (s_ald, s_amx, s_bld, s_bmx):
-                    ops.append(agu_step(s_l1, lvl, 0, comment="STEP l1 pp = 0"))
-                ops.append(agu_step(s_ea, lvl, cfg.k_step_ext_a_b, comment="STEP ext_a"))
-                ops.append(agu_step(s_eb, lvl, cfg.k_step_ext_b_b, comment="STEP ext_b"))
-                agu_mask = (1 << s_ald) | (1 << s_amx) | (1 << s_bld) | (1 << s_bmx) | (1 << s_ea) | (1 << s_eb)
-
-            # Prologue: Load C0 -> Ping, Load C1 -> Pong, MXU C0 (acc=0) + WAR
+            # Prologue & Peel Iter 0: Load C0 -> Ping, Load C1 -> Pong, MXU C0 (acc=0) + WAR
             emit_load_ab_literal(a_ping, b_ping, ext_off_a0, ext_off_b0, spec.k_tile)
             ops.append(set_event(PipeId.TMA_LD, 1 << e_raw, "RAW C0"))
             emit_load_ab_literal(
@@ -563,8 +556,33 @@ class GemmInt8Kernel(MicroKernelTemplate):
             ops.append(mxu_gemm(acc_addr, a_ping, b_ping, DType.INT8, acc_en=0, wgt_same_as_act=1, comment="GEMM C0"))
             ops.append(set_event(PipeId.MXU, 1 << e_war, "WAR C0"))
 
-            # Steady hardware loop
+            # Steady hardware loop (strictly guarded by steady_cnt > 0; never emits LOOP_BEGIN(cnt=0))
             if steady_cnt > 0:
+                # SW-ECO-02: 180-deg out-of-phase AGU_INIT immediately before LOOP_BEGIN
+                # Producer starts at PING (writes freed PING), consumer starts at PONG = base_line ^ pp_xor
+                if not is_valid_pp_xor(a_pong, spec.l1_bufs["a"].line_count, a_pp_xor, require_canonical=False):
+                    raise KernelValidationError(
+                        "E_KRN_AGU_INVALID",
+                        f"180-deg out-of-phase consumer AGU init invalid for 'a': init={a_pong:#x}, pp_xor={a_pp_xor:#x}",
+                    )
+                if not is_valid_pp_xor(b_pong, spec.l1_bufs["b"].line_count, b_pp_xor, require_canonical=False):
+                    raise KernelValidationError(
+                        "E_KRN_AGU_INVALID",
+                        f"180-deg out-of-phase consumer AGU init invalid for 'b': init={b_pong:#x}, pp_xor={b_pp_xor:#x}",
+                    )
+                ops.append(agu_init_l1(s_ald, a_ping, a_pp_xor, pp_lvl_mask=1 << lvl, comment="AGU a_ld"))
+                ops.append(agu_init_l1(s_amx, a_pong, a_pp_xor, pp_lvl_mask=1 << lvl, comment="AGU a_mxu"))
+                ops.append(agu_init_l1(s_bld, b_ping, b_pp_xor, pp_lvl_mask=1 << lvl, comment="AGU b_ld"))
+                ops.append(agu_init_l1(s_bmx, b_pong, b_pp_xor, pp_lvl_mask=1 << lvl, comment="AGU b_mxu"))
+                ops.append(agu_init_ext(s_ea, ext_off_a0 + 2 * cfg.k_step_ext_a_b, comment="AGU ext_a"))
+                ops.append(agu_init_ext(s_eb, ext_off_b0 + 2 * cfg.k_step_ext_b_b, comment="AGU ext_b"))
+                # Explicit zero steps for L1 ping/pong slots: never rely on AGU_INIT clearing stale steps
+                for s_l1 in (s_ald, s_amx, s_bld, s_bmx):
+                    ops.append(agu_step(s_l1, lvl, 0, comment="STEP l1 pp = 0"))
+                ops.append(agu_step(s_ea, lvl, cfg.k_step_ext_a_b, comment="STEP ext_a"))
+                ops.append(agu_step(s_eb, lvl, cfg.k_step_ext_b_b, comment="STEP ext_b"))
+                agu_mask = (1 << s_ald) | (1 << s_amx) | (1 << s_bld) | (1 << s_bmx) | (1 << s_ea) | (1 << s_eb)
+
                 body_ops: List[KernelOp] = []
                 body_ops.append(wait_event(PipeId.TMA_LD, 1 << e_war, consume=1, comment="Wait WAR"))
                 if not cfg.a_in_l1:
@@ -789,10 +807,12 @@ class GemmInt8Kernel(MicroKernelTemplate):
             anchors.append(SyncAnchor("l1_read_start", "TMA_ST", "out", tma_st_idx, loop_depth=0))
             anchors.append(SyncAnchor("l1_read_end", "TMA_ST", "out", tma_st_idx, loop_depth=0))
 
+        used_evts = validate_segment_events(ops)
         seg = KernelSegment(
             ops=tuple(ops),
             anchors=tuple(anchors),
-            used_events=collect_used_events(ops),
+            used_events=used_evts,
+            intra_event_count=len(used_evts),
         )
         seg.validate()
         return seg
@@ -831,6 +851,8 @@ def _build_gemm_proposal(
         res_add_en=env.res_add_en,
         per_channel=env.per_channel,
         double_buf=(k_chunks >= 2),
+        act_zp=env.act_zp,
+        relu_zp=env.relu_zp,
     )
     if demand.acc_bytes > ACC_BANK_BYTES:
         return None
@@ -856,7 +878,7 @@ def _build_gemm_proposal(
     t_tma_ld = estimate_t_tma_ld(a_ld_bytes + b_bytes, axi_bpc)
     t_tma_ld_b_only = estimate_t_tma_ld(b_bytes, axi_bpc)
     t_tma_ld_a_only = estimate_t_tma_ld(a_ld_bytes, axi_bpc)
-    t_ppu = estimate_t_ppu(mt, nt, bias_en=env.bias_en)
+    t_ppu = estimate_t_ppu(mt, nt, bias_en=env.bias_en, per_channel=env.per_channel)
     t_tma_st = 0 if env.cascade_out_l1 else estimate_t_tma_st(out_bytes, axi_bpc)
 
     eff_order = loop_order if (k_chunks == 1 and loop_order in ("MN", "NM")) else "MN"
@@ -906,40 +928,37 @@ def _build_gemm_proposal(
             )
             total_cycles = m_chunks * n_chunks * t_tile
     else:
+        t_aux_step = estimate_ii_aux(
+            mt,
+            nt,
+            k_chunks,
+            axi_bpc,
+            bias_en=env.bias_en,
+            per_channel=env.per_channel,
+            res_add_en=env.res_add_en,
+            loop_order=eff_order,
+        )
         if k_chunks == 1:
             if eff_order == "NM":
                 outer_chunks, inner_chunks = n_chunks, m_chunks
                 stream_pp = 2 * a_lines <= bg_lines
                 t_ld_stream = t_tma_ld_a_only
-                t_aux_step = (ceil_div(res_bytes, axi_bpc) + AXI_STARTUP_CYC) if env.res_add_en else 0
                 res_pp = env.res_add_en and (fixed_aux_lines + 2 * out_lines <= bg_lines)
                 aux_pp = (not env.res_add_en) or res_pp
             else:
                 outer_chunks, inner_chunks = m_chunks, n_chunks
                 stream_pp = 2 * b_lines <= bg_lines
                 t_ld_stream = t_tma_ld_b_only
-                n_aux_cmds = (1 if env.bias_en else 0) + (2 if env.per_channel else 0) + (1 if env.res_add_en else 0)
-                t_aux_step = (
-                    ceil_div(aux_fixed_bytes + res_bytes, axi_bpc) + AXI_STARTUP_CYC * n_aux_cmds
-                    if n_aux_cmds > 0
-                    else 0
-                )
                 aux_pp = (aux_lines == 0) or (2 * aux_lines <= bg_lines)
             t_ld_step = t_ld_stream + t_aux_step
             ii_ld_mxu = max(t_ld_step, t_mxu_first) if stream_pp else (t_ld_step + t_mxu_first)
             ii_ppu_st = max(t_ppu, t_tma_st) if out_pp else (t_ppu + t_tma_st)
-            ii_aux = t_ppu if aux_pp else (t_ppu + t_aux_step)
+            ii_aux = max(t_ppu, t_aux_step) if aux_pp else (t_ppu + t_aux_step)
             ii_inner = max(ii_ld_mxu, ii_ppu_st, ii_aux) + TILE_CTRL_OVERHEAD_CYC
             t_outer_body = t_tma_ld + t_mxu_first + TILE_CTRL_OVERHEAD_CYC + (inner_chunks - 1) * ii_inner
             t_drain = t_ppu + t_tma_st
             total_cycles = (outer_chunks * t_outer_body + t_drain) if out_pp else outer_chunks * (t_outer_body + t_drain)
         else:
-            n_aux_cmds = (1 if env.bias_en else 0) + (2 if env.per_channel else 0) + (1 if env.res_add_en else 0)
-            t_aux_step = (
-                ceil_div(aux_fixed_bytes + res_bytes, axi_bpc) + AXI_STARTUP_CYC * n_aux_cmds
-                if n_aux_cmds > 0
-                else 0
-            )
             t_kloop = (
                 t_tma_ld
                 + max(t_tma_ld, t_mxu_first)
@@ -948,7 +967,7 @@ def _build_gemm_proposal(
             )
             ii_ppu_st = max(t_ppu, t_tma_st) if out_pp else (t_ppu + t_tma_st)
             aux_pp = (aux_lines == 0) or (2 * aux_lines <= bg_lines)
-            ii_aux = t_ppu if aux_pp else (t_ppu + t_aux_step)
+            ii_aux = max(t_ppu, t_aux_step) if aux_pp else (t_ppu + t_aux_step)
             ii_k = max(t_kloop, ii_ppu_st, ii_aux) + TILE_CTRL_OVERHEAD_CYC
             total_cycles = m_chunks * n_chunks * ii_k + t_ppu + t_tma_st
 

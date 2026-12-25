@@ -1,8 +1,8 @@
 """3.2b L1 256 KB Block-Partitioned Bank-Group Arena (ResourceDemand-driven) & DDR EXT_BASE_1 Allocator.
 
 Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
-Sections: §1.3, §4.3, §6.3, §6.4
-Contracts: sw/kernels/base.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_sku_params.jsonc
+Sections: §1.3, §4.2.4, §6.2, §6.3
+Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
 
@@ -10,8 +10,9 @@ import math
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from sw.compiler.ir.graph_ir import Subgraph, TensorDesc
-from sw.compiler.ir.op_contract import ResourceDemand, TacticBudget
-from sw.compiler.ir.schedule_ir import BufferAlloc, L1Slice
+from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
+from sw.compiler.ir.op_contract import ALL_EVENT_SLOTS, ResourceDemand, TacticBudget
+from sw.compiler.ir.schedule_ir import BufferAlloc, L1Slice, is_valid_pp_xor
 from sw.compiler.isa_spec import CompilerError
 
 from .cost_model import L1_LINE_BYTES, next_pow2
@@ -54,14 +55,15 @@ class L1ArenaAllocator:
         avail_lut_bytes: int = 4096,
         avail_agu_slots: int = 8,
         avail_hw_loop_levels: int = 4,
-        avail_event_slots: Tuple[int, ...] = (0, 1, 2, 3, 4, 5, 13),
+        avail_event_slots: Tuple[int, ...] = ALL_EVENT_SLOTS,
+        max_intra_events: int = int(COMMON_PARAMS.get("EVENT_SLOTS", 16)),
     ) -> TacticBudget:
         """Compute remaining 6-dimensional on-chip budget after deducting live pinned L1 slices."""
         bg_avail = [self.bg_lines] * self.num_bank_groups
         for sl in self._pinned.values():
-            used = sum(hi - lo for lo, hi in sl.ranges())
-            bg_idx = sl.bank_group % self.num_bank_groups
-            bg_avail[bg_idx] = max(0, bg_avail[bg_idx] - used)
+            for lo, hi in sl.ranges():
+                bg_idx = (lo // self.bg_lines) % self.num_bank_groups
+                bg_avail[bg_idx] = max(0, bg_avail[bg_idx] - (hi - lo))
         return TacticBudget(
             avail_l1_bg_lines=(bg_avail[0], bg_avail[1], bg_avail[2], bg_avail[3]),
             avail_acc_banks=avail_acc_banks,
@@ -69,6 +71,7 @@ class L1ArenaAllocator:
             avail_agu_slots=avail_agu_slots,
             avail_hw_loop_levels=avail_hw_loop_levels,
             avail_event_slots=avail_event_slots,
+            max_intra_events=max_intra_events,
         )
 
     def _occupied_intervals_in_bg(self, bg: int) -> List[Tuple[int, int]]:
@@ -82,34 +85,98 @@ class L1ArenaAllocator:
         iv.sort()
         return iv
 
-    def alloc_slice(self, line_count: int, preferred_bg: int, is_ping_pong: bool = False) -> L1Slice:
+    def can_fit_in_bg(self, line_count: int, bg: int, *, align: int = 1) -> bool:
+        """Return True iff `bg` has a contiguous `align`-aligned free window of `line_count` lines."""
+        if line_count <= 0 or not (0 <= bg < self.num_bank_groups):
+            return False
+        bg_lo = bg * self.bg_lines
+        bg_hi = bg_lo + self.bg_lines
+        occupied = self._occupied_intervals_in_bg(bg)
+        eff_align = max(1, align)
+        cand = _align_up(bg_lo, eff_align)
+        for occ_lo, occ_hi in occupied:
+            if cand + line_count <= occ_lo:
+                break
+            if cand < occ_hi:
+                cand = _align_up(occ_hi, eff_align)
+        return cand + line_count <= bg_hi
+
+    def alloc_slice(
+        self,
+        line_count: int,
+        preferred_bg: int,
+        is_ping_pong: bool = False,
+        pong_bg: Optional[int] = None,
+        *,
+        align: int = 1,
+    ) -> L1Slice:
         if line_count <= 0:
             raise CompilerError("E_SCH_L1_OOM", "scheduler", f"Invalid line_count={line_count}")
+        if pong_bg is not None and not (0 <= pong_bg < self.num_bank_groups):
+            raise CompilerError("E_SCH_L1_OOM", "scheduler", f"Invalid pong_bg={pong_bg}")
+
+        # SW-ECO-02: Cross-BG ping-pong allocation (4-line aligned common offset across two distinct BGs)
+        if is_ping_pong and pong_bg is not None:
+            bg_a = preferred_bg % self.num_bank_groups
+            bg_b = pong_bg % self.num_bank_groups
+            if bg_a != bg_b:
+                lo_bg, hi_bg = (bg_a, bg_b) if bg_a < bg_b else (bg_b, bg_a)
+                bg0_base = lo_bg * self.bg_lines
+                bg1_base = hi_bg * self.bg_lines
+                pp_xor = bg0_base ^ bg1_base
+                if line_count <= self.bg_lines:
+                    rel_occ: List[Tuple[int, int]] = [
+                        (lo - bg0_base, hi - bg0_base) for lo, hi in self._occupied_intervals_in_bg(lo_bg)
+                    ] + [
+                        (lo - bg1_base, hi - bg1_base) for lo, hi in self._occupied_intervals_in_bg(hi_bg)
+                    ]
+                    rel_occ.sort()
+                    rel_cand = 0
+                    for occ_lo, occ_hi in rel_occ:
+                        if rel_cand + line_count <= occ_lo:
+                            break
+                        if rel_cand < occ_hi:
+                            rel_cand = _align_up(occ_hi, 4)
+                    if rel_cand + line_count <= self.bg_lines:
+                        base_line = bg0_base + rel_cand
+                        sl = L1Slice(
+                            base_line=base_line,
+                            line_count=line_count,
+                            pp_xor=pp_xor,
+                            bank_group=lo_bg,
+                            pong_bank_group=hi_bg,
+                        )
+                        if not is_valid_pp_xor(sl.base_line, sl.line_count, sl.pp_xor, require_canonical=True):
+                            raise CompilerError(
+                                "E_SCH_PP_XOR_ALIGN", "scheduler", f"Cross-BG pp_xor alignment failure: {sl}"
+                            )
+                        self._ephemeral.append(sl)
+                        return sl
+
         if is_ping_pong:
             pp_xor = next_pow2(line_count)
             span = 2 * pp_xor
-            align = span
+            eff_align = max(span, align)
         else:
             pp_xor = 0
             span = line_count
-            align = 1
+            eff_align = max(1, align)
 
         bg_order = [(preferred_bg + i) % self.num_bank_groups for i in range(self.num_bank_groups)]
         for bg in bg_order:
             bg_lo = bg * self.bg_lines
             bg_hi = bg_lo + self.bg_lines
             occupied = self._occupied_intervals_in_bg(bg)
-            cand = _align_up(bg_lo, align)
+            cand = _align_up(bg_lo, eff_align)
             for occ_lo, occ_hi in occupied:
                 if cand + span <= occ_lo:
                     break
                 if cand < occ_hi:
-                    cand = _align_up(occ_hi, align)
+                    cand = _align_up(occ_hi, eff_align)
             if cand + span <= bg_hi:
                 sl = L1Slice(base_line=cand, line_count=line_count, pp_xor=pp_xor, bank_group=bg)
-                if pp_xor > 0:
-                    if (sl.base_line & pp_xor) != 0 or ((sl.base_line + line_count - 1) & pp_xor) != 0:
-                        raise CompilerError("E_SCH_PP_XOR_ALIGN", "scheduler", f"Internal pp_xor alignment failure: {sl}")
+                if pp_xor > 0 and not is_valid_pp_xor(sl.base_line, sl.line_count, sl.pp_xor, require_canonical=True):
+                    raise CompilerError("E_SCH_PP_XOR_ALIGN", "scheduler", f"Internal pp_xor alignment failure: {sl}")
                 self._ephemeral.append(sl)
                 return sl
 
@@ -125,6 +192,7 @@ class L1ArenaAllocator:
         *,
         pinned_roles: Optional[Dict[str, L1Slice]] = None,
         double_slot_roles: Sequence[str] = (),
+        double_slot_pong_bgs: Optional[Dict[str, int]] = None,
         pair_allocator: Optional[Callable[["L1ArenaAllocator", int, int, bool], List[L1Slice]]] = None,
         budget: Optional[TacticBudget] = None,
     ) -> Dict[str, List[L1Slice]]:
@@ -156,6 +224,8 @@ class L1ArenaAllocator:
                         srf_regs=demand.srf_regs,
                         event_slots=demand.event_slots,
                         hw_loop_levels=demand.hw_loop_levels,
+                        intra_event_count=demand.intra_event_count,
+                        used_events=demand.used_events,
                     )
                     if adj_demand.fits_budget(eff_budget, pinned_roles=pinned_role_names):
                         non_bg_swap_only = False
@@ -167,6 +237,7 @@ class L1ArenaAllocator:
                 )
 
         ds_set = set(double_slot_roles)
+        ds_pong_map = double_slot_pong_bgs or {}
         alloc_pair_fn = pair_allocator or _default_pair_allocator
         slots: Dict[str, List[L1Slice]] = {}
 
@@ -182,10 +253,19 @@ class L1ArenaAllocator:
                 pref_bg = 0 if pref_bg == 2 else 2
 
             if bd.double_buffered:
-                s = self.alloc_slice(bd.lines, preferred_bg=pref_bg, is_ping_pong=True)
+                s = self.alloc_slice(bd.lines, preferred_bg=pref_bg, is_ping_pong=True, pong_bg=bd.pong_bank_group)
                 slots[role] = [s, s]
             elif role in ds_set:
-                slots[role] = alloc_pair_fn(self, bd.lines, pref_bg, True)
+                slot1_bg = ds_pong_map.get(role)
+                if slot1_bg is not None and slot1_bg != pref_bg:
+                    s0 = self.alloc_slice(bd.lines, preferred_bg=pref_bg, is_ping_pong=False, align=4)
+                    if self.can_fit_in_bg(bd.lines, slot1_bg, align=4):
+                        s1 = self.alloc_slice(bd.lines, preferred_bg=slot1_bg, is_ping_pong=False, align=4)
+                    else:
+                        s1 = self.alloc_slice(bd.lines, preferred_bg=pref_bg, is_ping_pong=False)
+                    slots[role] = [s0, s1]
+                else:
+                    slots[role] = alloc_pair_fn(self, bd.lines, pref_bg, True)
             else:
                 s = self.alloc_slice(bd.lines, preferred_bg=pref_bg, is_ping_pong=False)
                 slots[role] = [s, s]

@@ -1,7 +1,7 @@
 """3.2c SSOT 64-bit Assembler/Disassembler & End-to-End `.onnx -> .npub` Compilation Driver.
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
-Sections: §1.2, §1.3, §1.4, §5.3, §5.4
+Sections: §2.2, §2.3, §6.2, §6.3
 Contracts: arch/configs/npu_isa_v1.jsonc, sw/compiler/ir/op_contract.py, sw/compiler/ir/machine_ir.py, sw/compiler/ir/npub_format.py
 """
 from __future__ import annotations
@@ -25,7 +25,8 @@ from sw.kernels.registry import emit_kernel, emit_kernel_segment
 
 from .csr_optimizer import optimize_csrs
 from .loop_agu_lower import lower_to_schedule_ir
-from .pipe_scheduler import GateReport, schedule_tiles, verify_static_gates
+from .pipe_scheduler import schedule_tiles
+from .static_gate import GateReport, verify_static_gates
 from .weight_packer import PackedWeightLayout
 
 
@@ -174,6 +175,7 @@ def compile_onnx_to_npub(
         req_cap_mask=req_cap_mask,
         arena_size=arena_size,
         kv_size=0,
+        ext_io_min_bytes=gate_report.ext_io_min_bytes,
     )
     # Self-verify CRC32 + 64B alignment via frozen unpack_npub
     hdr, _, _, _ = unpack_npub(npub_blob)

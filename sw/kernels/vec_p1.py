@@ -1,7 +1,7 @@
 """Standalone P1 Vector Micro-Kernels: BiasAddInt8Kernel, ReluInt8Kernel, ResidualAddInt8Kernel.
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §4.1, §4.3
+Sections: §2.1, §3.1, §3.2, §4.1, §4.3
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
@@ -57,6 +57,7 @@ from .base import (
     set_event,
     tma_load_2d_lit,
     tma_store_2d_lit,
+    validate_segment_events,
     vec_add,
     vec_max,
     wait_event,
@@ -129,6 +130,7 @@ class BiasAddInt8Kernel(MicroKernelTemplate):
         double_buf: bool = False,
         m_valid: Optional[int] = None,
         n_valid: Optional[int] = None,
+        act_zp: int = 0,
         relu_zp: int = 0,
     ) -> ResourceDemand:
         mv = m_valid if m_valid is not None else m_tile
@@ -148,6 +150,7 @@ class BiasAddInt8Kernel(MicroKernelTemplate):
             agu_slots=2 if mv > 1 else 0,
             srf_regs=0,
             event_slots=(5, 13),
+            intra_event_count=2,
             hw_loop_levels=1 if mv > 1 else 0,
         )
 
@@ -194,7 +197,13 @@ class BiasAddInt8Kernel(MicroKernelTemplate):
         if not cfg.a_in_l1:
             ext_stride_a = cfg.ext_strides_b.get("a", cfg.n_valid)
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT8), "LD X INT8"))
-            ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, 0), "LD X shape"))
+            ops.append(
+                cfg_seti(
+                    CsrId.CSR_TMA_LD_SHAPE,
+                    pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, cfg.act_zp & 0xFF),
+                    "LD X shape",
+                )
+            )
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(ext_stride_a, row_stride), "LD X stride"))
             ld_a_idx = len(ops)
             ops.append(
@@ -292,7 +301,13 @@ class BiasAddInt8Kernel(MicroKernelTemplate):
             anchors.append(SyncAnchor("l1_read_start", "TMA_ST", "out", tma_st_idx, loop_depth=0))
             anchors.append(SyncAnchor("l1_read_end", "TMA_ST", "out", tma_st_idx, loop_depth=0))
 
-        seg = KernelSegment(ops=tuple(ops), anchors=tuple(anchors), used_events=collect_used_events(ops))
+        used_evts = validate_segment_events(ops)
+        seg = KernelSegment(
+            ops=tuple(ops),
+            anchors=tuple(anchors),
+            used_events=used_evts,
+            intra_event_count=len(used_evts),
+        )
         seg.validate()
         return seg
 
@@ -342,6 +357,7 @@ class ReluInt8Kernel(MicroKernelTemplate):
         double_buf: bool = False,
         m_valid: Optional[int] = None,
         n_valid: Optional[int] = None,
+        act_zp: int = 0,
         relu_zp: int = 0,
     ) -> ResourceDemand:
         mv = m_valid if m_valid is not None else m_tile
@@ -360,6 +376,7 @@ class ReluInt8Kernel(MicroKernelTemplate):
             agu_slots=0,
             srf_regs=0 if relu_zp == 0 else 1,
             event_slots=(5, 13),
+            intra_event_count=2,
             hw_loop_levels=0,
         )
 
@@ -392,7 +409,13 @@ class ReluInt8Kernel(MicroKernelTemplate):
             e_t2v = cfg.events["tma_to_vec"]
             ext_stride_a = cfg.ext_strides_b.get("a", cfg.n_valid)
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT8), "LD X INT8"))
-            ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, 0), "LD X shape"))
+            ops.append(
+                cfg_seti(
+                    CsrId.CSR_TMA_LD_SHAPE,
+                    pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, cfg.act_zp & 0xFF),
+                    "LD X shape",
+                )
+            )
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(ext_stride_a, row_stride), "LD X stride"))
             ld_a_idx = len(ops)
             ops.append(
@@ -451,7 +474,13 @@ class ReluInt8Kernel(MicroKernelTemplate):
             anchors.append(SyncAnchor("l1_read_start", "TMA_ST", "out", tma_st_idx, loop_depth=0))
             anchors.append(SyncAnchor("l1_read_end", "TMA_ST", "out", tma_st_idx, loop_depth=0))
 
-        seg = KernelSegment(ops=tuple(ops), anchors=tuple(anchors), used_events=collect_used_events(ops))
+        used_evts = validate_segment_events(ops)
+        seg = KernelSegment(
+            ops=tuple(ops),
+            anchors=tuple(anchors),
+            used_events=used_evts,
+            intra_event_count=len(used_evts),
+        )
         seg.validate()
         return seg
 
@@ -502,6 +531,7 @@ class ResidualAddInt8Kernel(MicroKernelTemplate):
         double_buf: bool = False,
         m_valid: Optional[int] = None,
         n_valid: Optional[int] = None,
+        act_zp: int = 0,
         relu_zp: int = 0,
     ) -> ResourceDemand:
         mv = m_valid if m_valid is not None else m_tile
@@ -521,6 +551,7 @@ class ResidualAddInt8Kernel(MicroKernelTemplate):
             agu_slots=0,
             srf_regs=0,
             event_slots=(5, 13),
+            intra_event_count=2,
             hw_loop_levels=0,
         )
 
@@ -561,7 +592,13 @@ class ResidualAddInt8Kernel(MicroKernelTemplate):
         if not cfg.a_in_l1:
             ext_stride_a = cfg.ext_strides_b.get("a", cfg.n_valid)
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(DType.INT8), "LD A INT8"))
-            ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, 0), "LD A shape"))
+            ops.append(
+                cfg_seti(
+                    CsrId.CSR_TMA_LD_SHAPE,
+                    pack_csr_tma_shape(cfg.m_valid, cfg.n_valid, cfg.act_zp & 0xFF),
+                    "LD A shape",
+                )
+            )
             ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(ext_stride_a, row_stride), "LD A stride"))
             ld_a_idx = len(ops)
             ops.append(
@@ -635,7 +672,13 @@ class ResidualAddInt8Kernel(MicroKernelTemplate):
             anchors.append(SyncAnchor("l1_read_start", "TMA_ST", "out", tma_st_idx, loop_depth=0))
             anchors.append(SyncAnchor("l1_read_end", "TMA_ST", "out", tma_st_idx, loop_depth=0))
 
-        seg = KernelSegment(ops=tuple(ops), anchors=tuple(anchors), used_events=collect_used_events(ops))
+        used_evts = validate_segment_events(ops)
+        seg = KernelSegment(
+            ops=tuple(ops),
+            anchors=tuple(anchors),
+            used_events=used_evts,
+            intra_event_count=len(used_evts),
+        )
         seg.validate()
         return seg
 
@@ -690,7 +733,7 @@ def _build_vec_proposal(
         return None
 
     kernel = _VEC_KERNELS_FOR_TACTICS[op_kind]
-    demand = kernel.resources(m_t, 1, n_t, relu_zp=env.relu_zp)
+    demand = kernel.resources(m_t, 1, n_t, act_zp=env.act_zp, relu_zp=env.relu_zp)
     if any(bg > bg_lines for bg in demand.l1_bg_lines) or demand.l1_total_lines > l1_max_lines:
         return None
 

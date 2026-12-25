@@ -1,7 +1,7 @@
 """3.2c Two-Pass Shadow CSR Optimizer (LICM + Kill-Set Redundant Elimination + G0 Write Guard).
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
-Sections: §3.1, §3.3, §3.4
+Sections: §4.2.1, §4.2.2, §4.3
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/specs/npu_isa_v1.md
 """
 from __future__ import annotations
@@ -145,6 +145,8 @@ def optimize_csrs(ops: List[KernelOp], isa: IsaSpec) -> List[KernelOp]:
             if cur[j].mnemonic == "CFG_SETI":
                 cid = cur[j].csr_id if cur[j].csr_id is not None else int(cur[j].flags["csr_id"])
                 ks.add(cid)
+            elif cur[j].mnemonic == "CFG_SET":
+                ks.add(cur[j].dst & 0x3F)
         loop_kills[b_idx] = ks
 
     shadow: Dict[int, Optional[int]] = {}
@@ -164,6 +166,9 @@ def optimize_csrs(ops: List[KernelOp], isa: IsaSpec) -> List[KernelOp]:
             if may_skip:
                 for cid in loop_kills.get(b_idx, ()):
                     shadow[cid] = None
+            out.append(op)
+        elif op.mnemonic == "CFG_SET":
+            shadow[op.dst & 0x3F] = None
             out.append(op)
         elif op.mnemonic == "CFG_SETI":
             cid = op.csr_id if op.csr_id is not None else int(op.flags["csr_id"])

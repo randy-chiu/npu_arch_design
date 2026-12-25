@@ -1,5 +1,5 @@
 # Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
-# Sections: §2.3, §3.3, §4.3, §5.3, §5.4, §7.3, §7.4
+# Sections: §3.3, §4.3, §5.4, §6.2.2, §6.2.5, §6.3, §8.3, §8.4, 附录 B
 # Contracts: sw/compiler/ir/graph_ir.py
 """White-box unit tests for 3.2a Frontend & Quantization (onnx_proto, onnx_importer, partitioner, graph_fusion, quantizer)."""
 from __future__ import annotations
@@ -884,6 +884,9 @@ class Test32aQuantizerWhitebox(unittest.TestCase):
 
         ln = qg.subgraphs[0].nodes[0]
         self.assertTrue(ln.attrs["bias_en"])
+        self.assertEqual(ln.attrs["act_zp"], z_x)
+        self.assertEqual(ln.attrs["relu_zp"], z_y)
+        self.assertNotEqual(ln.attrs["act_zp"], ln.attrs["relu_zp"])
         self.assertEqual(len(ln.inputs), 3)
         fold_b_name = ln.inputs[2]
         self.assertTrue(fold_b_name.endswith("__zp_fold_bias"))
@@ -910,7 +913,34 @@ class Test32aQuantizerWhitebox(unittest.TestCase):
         x_neg = [-1.0 - (i % 40) * 0.1 for i in range(m * k)]
         qg_neg, _ = quantize_graph(fg, ds, [{"X": x_neg}], QuantConfig(weight_granularity="per_tensor", act_symmetric=False))
         self.assertEqual(qg_neg.tensors["X"].quant.zero_point[0], 127)
+        self.assertEqual(qg_neg.subgraphs[0].nodes[0].attrs["act_zp"], 127)
         self.assertGreaterEqual(qg_neg.tensors["X"].quant.scale[0], abs(min(x_neg)) / 255.0 - 1e-12)
+
+        # Symmetric mode MUST set act_zp == 0 and relu_zp == 0 across Linear and standalone ops
+        qg_sym, _ = quantize_graph(fg, ds, [{"X": x_pos}], QuantConfig(weight_granularity="per_tensor", act_symmetric=True))
+        self.assertEqual(qg_sym.subgraphs[0].nodes[0].attrs["act_zp"], 0)
+        self.assertEqual(qg_sym.subgraphs[0].nodes[0].attrs["relu_zp"], 0)
+
+        # SW-ECO-03: 2-layer asymmetric residual MLP (fc1+relu1 -> fc2+res_add) strictly separates act_zp vs relu_zp
+        mlp_res = build_mlp_2layer_onnx(
+            m, k, n, k,
+            _det_vals(k * n, seed=82, scale=0.4),
+            _det_vals(n, seed=83, scale=0.1),
+            _det_vals(n * k, seed=84, scale=0.4),
+            _det_vals(k, seed=85, scale=0.1),
+            residual=True,
+        )
+        fg_r, ds_r = fuse_graph(*import_onnx(mlp_res))
+        qg_r, _ = quantize_graph(
+            fg_r, ds_r, [{"X": _det_vals(m * k, seed=86, scale=1.0)}], QuantConfig(act_symmetric=False)
+        )
+        n0, n1 = qg_r.subgraphs[0].nodes[0], qg_r.subgraphs[0].nodes[1]
+        self.assertEqual(n0.attrs["act_zp"], 0)
+        self.assertEqual(n0.attrs["relu_zp"], -128)
+        self.assertNotEqual(n0.attrs["act_zp"], n0.attrs["relu_zp"])
+        self.assertEqual(n1.attrs["act_zp"], -128)
+        self.assertEqual(n1.attrs["relu_zp"], 0)
+        self.assertNotEqual(n1.attrs["act_zp"], n1.attrs["relu_zp"])
 
         # Verify exact RNE vs RTZ tie-breaking in shift_round_signed
         rne = ENUMS["round_mode"]["RNE"]
@@ -1153,6 +1183,10 @@ class Test32aQdqAndCliWhitebox(unittest.TestCase):
             self.assertEqual(qg.tensors["relu1_out"].quant.zero_point[0], -128)
             self.assertAlmostEqual(qg.tensors["Y"].quant.scale[0], 0.04, places=6)
             self.assertEqual(qg.tensors["Y"].quant.zero_point[0], 6)
+            self.assertEqual(qg.subgraphs[0].nodes[0].attrs["act_zp"], -12)
+            self.assertEqual(qg.subgraphs[0].nodes[0].attrs["relu_zp"], -128)
+            self.assertEqual(qg.subgraphs[0].nodes[1].attrs["act_zp"], -128)
+            self.assertEqual(qg.subgraphs[0].nodes[1].attrs["relu_zp"], 6)
 
         npub_blob, art = compile_onnx_to_npub(qdq_blob, [{"X": _det_vals(256, seed=11, scale=0.5)}])
         self.assertTrue(art.gate_report.passed)

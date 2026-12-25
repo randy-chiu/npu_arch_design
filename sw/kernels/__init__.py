@@ -1,7 +1,7 @@
 """3.1 NPU Micro-Kernel Templates & 5-Item White-Box OpFamily Contracts v2 (Iter-1 P1).
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §2.1, §4.1
+Sections: §2.1, §4.1, §5.1
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py
 """
 from .base import (
@@ -38,6 +38,7 @@ from .base import (
     pack_csr_tma_stride,
     pack_csr_vec_shape,
     register_tactic,
+    validate_segment_events,
 )
 from .gemm_int8 import GemmInt8Kernel, pack_fractal_weight_int8
 from .registry import (
@@ -102,4 +103,5 @@ __all__ = [
     "pack_csr_mxu_shape",
     "pack_csr_ppu_attr",
     "pack_csr_vec_shape",
+    "validate_segment_events",
 ]

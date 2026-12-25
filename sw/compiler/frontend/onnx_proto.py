@@ -1,5 +1,5 @@
 # Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
-# Sections: §1.3, §2.1, §2.3, §2.4, §7.3
+# Sections: §3.1, §3.2.2, §3.3, §3.4, §8.3, 附录 A.3
 # Contracts: sw/compiler/isa_spec.py
 """Zero-dependency pure-Python Protobuf wire-format decoder & encoder for real `.onnx` files.
 

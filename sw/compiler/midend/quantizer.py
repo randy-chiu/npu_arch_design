@@ -1,5 +1,5 @@
 # Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
-# Sections: §1.2, §1.3, §5.1, §5.3, §5.4, §5.5, §7.2, §7.3
+# Sections: §1.2, §6.1, §6.2.2, §6.2.4, §6.2.5, §6.3, §6.4, §8.3, 附录 A.3
 # Contracts: sw/compiler/ir/graph_ir.py, arch/configs/npu_isa_v1.jsonc
 """3.2a Static INT8 PTQ/QAT Quantizer (Configurable Granularity/Symmetry/Calib, Residual z_C=0, Fixed-Point Solver)."""
 from __future__ import annotations
@@ -323,6 +323,12 @@ def quantize_graph(
         else:
             q_tensors[name] = td
 
+    def _tensor_zp(t_name: str) -> int:
+        td_q = q_tensors.get(t_name)
+        if td_q is not None and td_q.quant is not None and td_q.quant.zero_point:
+            return int(td_q.quant.zero_point[0])
+        return 0
+
     round_id = ENUMS["round_mode"][cfg.round_mode]
     q_subgraphs: List[Subgraph] = []
 
@@ -337,9 +343,9 @@ def quantize_graph(
                 w_td = graph.tensors[w_name]
                 k_dim, n_dim = w_td.shape
                 s_x = act_scale[x_name]
-                z_x = act_zp[x_name]
+                z_x = _tensor_zp(x_name)
                 s_y = act_scale[out_name]
-                z_y = act_zp[out_name]
+                z_y = _tensor_zp(out_name)
 
                 # Symmetric INT8 weight quantization (preserve QAT QDQ pre-quantized weights if present)
                 w_qp: Optional[QuantParam] = w_td.quant
@@ -427,10 +433,12 @@ def quantize_graph(
                     if not orig_bias_en:
                         extra_sg_inputs.append(b_q_name)
 
-                # Derive fixed-point (scale_u16, shift_u8)
+                # Derive fixed-point (scale_u16, shift_u8) & SW-ECO-03 orthogonal act_zp / relu_zp
                 attrs = dict(node.attrs)
                 attrs["bias_en"] = eff_bias_en
                 attrs["round_mode"] = round_id
+                attrs["act_zp"] = z_x
+                attrs["relu_zp"] = z_y
                 if attrs.get("act_type") in ("CLAMP", "RELU6"):
                     cmin_f = float(attrs.get("clamp_min", -128.0))
                     cmax_f = float(attrs.get("clamp_max", 127.0))
@@ -492,7 +500,34 @@ def quantize_graph(
                 q_tensors[b_name] = TensorDesc(
                     name=b_name, shape=graph.tensors[b_name].shape, dtype="INT8", layout="ND", is_const=True
                 )
-                new_nodes.append(node)
+                attrs = dict(node.attrs)
+                attrs["act_zp"] = _tensor_zp(x_name)
+                attrs["relu_zp"] = _tensor_zp(node.outputs[0]) if node.outputs else 0
+                new_nodes.append(
+                    OpNode(
+                        name=node.name,
+                        op_type=node.op_type,
+                        inputs=node.inputs,
+                        outputs=node.outputs,
+                        attrs=attrs,
+                        target=node.target,
+                    )
+                )
+
+            elif node.inputs and node.inputs[0] in q_tensors and not q_tensors[node.inputs[0]].is_const:
+                attrs = dict(node.attrs)
+                attrs["act_zp"] = _tensor_zp(node.inputs[0])
+                attrs["relu_zp"] = _tensor_zp(node.outputs[0]) if node.outputs else 0
+                new_nodes.append(
+                    OpNode(
+                        name=node.name,
+                        op_type=node.op_type,
+                        inputs=node.inputs,
+                        outputs=node.outputs,
+                        attrs=attrs,
+                        target=node.target,
+                    )
+                )
 
             else:
                 new_nodes.append(node)
