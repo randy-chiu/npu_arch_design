@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""Unit tests for Frozen G1 Software Contracts (GraphIR, TileSpec, EventBudget, .npub).
+"""Unit tests for Frozen G1/SW-ECO-01..03 Software Contracts (GraphIR, TileSpec, EventBudget, .npub).
 
-Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2c_codegen_npub_lld.md
-Sections: §5.1, §6.1, §6.2
+Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md, sw/compiler/docs/3.2c_codegen_npub_lld.md
+Sections: §4.2, §4.3, §4.4, §5.1, §6.1, §6.2.2
 Contracts: sw/compiler/ir/graph_ir.py, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/op_contract.py, sw/compiler/ir/machine_ir.py, sw/compiler/ir/npub_format.py
+
+Maps to 3.2 Appendix B Table B-1 (TC-IR-01..10) plus SW-ECO-01..03 white-box assertions.
 """
 import pathlib
+import struct
 import sys
 import unittest
+import zlib
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT))
 
 from sw.compiler.ir import (
+    ALL_EVENT_SLOTS,
     INSTRUCTIONS,
+    NPUB_HEADER_SIZE,
     SKUS,
     TACTIC_POOL,
     BufferDemand,
@@ -26,6 +32,7 @@ from sw.compiler.ir import (
     LayoutDtypeSpec,
     MachineInsn,
     MachineProgram,
+    NpubHeader,
     OpFamily,
     OpNode,
     OpTrait,
@@ -42,6 +49,7 @@ from sw.compiler.ir import (
     TensorRoleSpec,
     TensorShapeSpec,
     TileSpec,
+    is_valid_pp_xor,
     make_resource_demand,
     pack_npub,
     unpack_npub,
@@ -529,6 +537,300 @@ class TestOpContractV2(unittest.TestCase):
         finally:
             TACTIC_POOL.unregister(fam.op_kind, "__test_too_big")
             TACTIC_POOL.unregister(fam.op_kind, "__test_fits")
+
+
+class TestSwEcoContracts(unittest.TestCase):
+    def test_sw_eco01_intra_event_count_16_slots_and_legacy_compat(self):
+        # Default TacticBudget unlocks all 16 hardware event slots
+        default_budget = TacticBudget()
+        self.assertEqual(default_budget.max_intra_events, 16)
+        self.assertEqual(default_budget.avail_event_slots, ALL_EVENT_SLOTS)
+        self.assertEqual(default_budget.avail_event_slots, tuple(range(16)))
+        sku_budget = TacticBudget.from_sku_params(SKUS["GEN1_4T"])
+        self.assertEqual(sku_budget.max_intra_events, 16)
+        self.assertEqual(sku_budget.avail_event_slots, tuple(range(16)))
+
+        base_bufs = {"a": BufferDemand(16, 0), "out": BufferDemand(16, 2)}
+
+        # Virtual local_evt(0..15): intra_event_count=16 fits full 16-slot budget
+        d16 = make_resource_demand(
+            base_bufs, uses_acc=False, acc_banks=0, acc_bytes=0, intra_event_count=16,
+        )
+        self.assertEqual(d16.intra_event_count, 16)
+        self.assertTrue(d16.fits_budget(default_budget))
+
+        # intra_event_count=17 overflows 16-slot limit
+        d17 = make_resource_demand(
+            base_bufs, uses_acc=False, acc_banks=0, acc_bytes=0, intra_event_count=17,
+        )
+        self.assertFalse(d17.fits_budget(default_budget))
+        self.assertTrue(any("intra_event_count" in v for v in d17.budget_violations(default_budget)))
+
+        # Narrowed max_intra_events budget also rejects excess concurrent count
+        tight_evt_budget = TacticBudget(max_intra_events=8)
+        d9 = make_resource_demand(
+            base_bufs, uses_acc=False, acc_banks=0, acc_bytes=0, intra_event_count=9,
+        )
+        self.assertFalse(d9.fits_budget(tight_evt_budget))
+        self.assertTrue(any("intra_event_count" in v for v in d9.budget_violations(tight_evt_budget)))
+
+        # Backward compat: omitting intra_event_count auto-derives len(used_events) / len(event_slots)
+        d_legacy_used = make_resource_demand(
+            base_bufs, uses_acc=False, acc_banks=0, acc_bytes=0, used_events=(0, 1, 2, 15),
+        )
+        self.assertEqual(d_legacy_used.intra_event_count, 4)
+        self.assertEqual(d_legacy_used.used_events, (0, 1, 2, 15))
+        self.assertEqual(d_legacy_used.event_slots, (0, 1, 2, 15))
+        self.assertTrue(d_legacy_used.fits_budget(default_budget))
+
+        # Explicit legacy restricted avail_event_slots still rejects slot 15 (TC-32B-26 compat)
+        legacy_budget = TacticBudget(avail_event_slots=(0, 1, 2, 3, 4, 5, 13))
+        self.assertFalse(d_legacy_used.fits_budget(legacy_budget))
+        self.assertTrue(any("event_slots" in v for v in d_legacy_used.budget_violations(legacy_budget)))
+
+        # KernelSegment: supports virtual intra_event_count <= 16 and legacy used_events derivation
+        seg_virt = KernelSegment(ops=("OP0",), intra_event_count=16)
+        seg_virt.validate()
+        self.assertEqual(seg_virt.intra_event_count, 16)
+        with self.assertRaises(ValueError):
+            KernelSegment(ops=("OP0",), intra_event_count=17).validate()
+        seg_legacy = KernelSegment(ops=("OP0",), used_events=(5, 13))
+        seg_legacy.validate()
+        self.assertEqual(seg_legacy.intra_event_count, 2)
+
+    def test_sw_eco02_pp_xor_necessary_sufficient_and_cross_bg_budget(self):
+        # 1. Counterexample (a=0, L=5, b=4, pp_xor=2): old endpoint check missed internal aliasing
+        self.assertFalse(is_valid_pp_xor(0, 5, 2))
+        bad_internal = L1Slice(base_line=0, line_count=5, pp_xor=2, bank_group=0)
+        with self.assertRaises(ValueError):
+            bad_internal.ranges()
+        bad_tile = TileSpec(
+            op_kind="gemm_int8", m_tile=16, n_tile=16, k_tile=16, k_chunks=2,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs={"a": bad_internal}, acc_bank_id=0, ext_base_ids={"a": 4},
+        )
+        with self.assertRaises(ValueError):
+            bad_tile.validate()
+
+        # Counterexample (a=2, L=3, b=4, pp_xor=4): carry wraparound aliases 0
+        self.assertFalse(is_valid_pp_xor(2, 3, 4))
+        with self.assertRaises(ValueError):
+            L1Slice(base_line=2, line_count=3, pp_xor=4, bank_group=0).ranges()
+
+        # 2. Allocation-layer canonical order rejects reversed ping/pong, while AGU consumer allows 180-deg phase
+        self.assertFalse(is_valid_pp_xor(0x1000, 32, 0x1000, require_canonical=True))
+        self.assertTrue(is_valid_pp_xor(0x1000, 32, 0x1000, require_canonical=False))
+        self.assertFalse(is_valid_pp_xor(0x1000, 16, 0x1800, require_canonical=True))
+        self.assertTrue(is_valid_pp_xor(0x1000, 16, 0x1800, require_canonical=False))
+        with self.assertRaises(ValueError):
+            L1Slice(base_line=0x1000, line_count=16, pp_xor=0x1800, bank_group=2, pong_bank_group=1).ranges()
+
+        # 3. All 6 cross-BG pairs on 256 KB L1 (including non-zero offset & full 64 KB) pass cleanly
+        cross_bg_256k = [
+            (0x0000, 2048, 0x0800, 0, 1, (0x0000, 0x0800), (0x0800, 0x1000)),  # BG0 <-> BG1
+            (0x0000, 2048, 0x1000, 0, 2, (0x0000, 0x0800), (0x1000, 0x1800)),  # BG0 <-> BG2
+            (0x0000, 2048, 0x1800, 0, 3, (0x0000, 0x0800), (0x1800, 0x2000)),  # BG0 <-> BG3
+            (0x0800, 2048, 0x1800, 1, 2, (0x0800, 0x1000), (0x1000, 0x1800)),  # BG1 <-> BG2 (full 64KB)
+            (0x0810, 16,   0x1800, 1, 2, (0x0810, 0x0820), (0x1010, 0x1020)),  # BG1 <-> BG2 (non-zero off)
+            (0x0800, 2048, 0x1000, 1, 3, (0x0800, 0x1000), (0x1800, 0x2000)),  # BG1 <-> BG3 (OPT-I2-L1-XBG)
+            (0x1000, 2048, 0x0800, 2, 3, (0x1000, 0x1800), (0x1800, 0x2000)),  # BG2 <-> BG3
+        ]
+        for base, cnt, xor_mask, bg0, bg1, exp_ping, exp_pong in cross_bg_256k:
+            sl = L1Slice(base_line=base, line_count=cnt, pp_xor=xor_mask, bank_group=bg0, pong_bank_group=bg1)
+            self.assertEqual(sl.ranges(), [exp_ping, exp_pong])
+            spec = TileSpec(
+                op_kind="gemm_int8", m_tile=16, n_tile=16, k_tile=64, k_chunks=2,
+                act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+                l1_bufs={"b": sl}, acc_bank_id=0, ext_base_ids={"b": 0},
+            )
+            spec.validate(l1_max_lines=8192)
+
+        # 512 KB GEN2 cross-BG full 128 KB BG1 <-> BG2 pair
+        sl_512k = L1Slice(base_line=0x1000, line_count=4096, pp_xor=0x3000, bank_group=1, pong_bank_group=2)
+        self.assertEqual(sl_512k.ranges(), [(0x1000, 0x2000), (0x2000, 0x3000)])
+        TileSpec(
+            op_kind="gemm_int8", m_tile=16, n_tile=16, k_tile=64, k_chunks=2,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs={"b": sl_512k}, acc_bank_id=0, ext_base_ids={"b": 0},
+        ).validate(l1_max_lines=16384)
+
+        # Out-of-bounds Pong slot (> l1_max_lines) must be rejected
+        oob_pong = L1Slice(base_line=0x0800, line_count=2048, pp_xor=0x2000, bank_group=1)
+        with self.assertRaises(ValueError):
+            TileSpec(
+                op_kind="gemm_int8", m_tile=16, n_tile=16, k_tile=64, k_chunks=2,
+                act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+                l1_bufs={"b": oob_pong}, acc_bank_id=0, ext_base_ids={"b": 0},
+            ).validate(l1_max_lines=8192)
+
+        # 4. BufferDemand.pong_bank_group eliminates false OOM by splitting Ping/Pong across two BGs
+        budget_256k = TacticBudget.from_sku_params(SKUS["GEN1_4T"])
+        same_bg_big = make_resource_demand(
+            {"b": BufferDemand(lines=1536, bank_group=1, double_buffered=True)},
+            uses_acc=True, acc_banks=1, acc_bytes=16384,
+        )
+        self.assertEqual(same_bg_big.l1_bg_lines, (0, 4096, 0, 0))
+        self.assertFalse(same_bg_big.fits_budget(budget_256k))
+
+        cross_bg_big = make_resource_demand(
+            {"b": BufferDemand(lines=1536, bank_group=1, double_buffered=True, pong_bank_group=3)},
+            uses_acc=True, acc_banks=1, acc_bytes=16384,
+        )
+        self.assertEqual(cross_bg_big.l1_bg_lines, (0, 1536, 0, 1536))
+        self.assertEqual(cross_bg_big.l1_total_lines, 3072)
+        self.assertTrue(cross_bg_big.fits_budget(budget_256k))
+
+        # Tightening BG3 below 1536 triggers l1_bg3 violation; pinning 'b' deducts both BG1 and BG3
+        tight_bg3 = TacticBudget(avail_l1_bg_lines=(2048, 2048, 2048, 1024))
+        self.assertFalse(cross_bg_big.fits_budget(tight_bg3))
+        self.assertTrue(any("l1_bg3" in v for v in cross_bg_big.budget_violations(tight_bg3)))
+        self.assertTrue(cross_bg_big.fits_budget(tight_bg3, pinned_roles=("b",)))
+
+        # 5. BufferDemand rejects negative/out-of-range pong_bank_group & single-slot accounting when double_buffered=False
+        with self.assertRaises(ValueError):
+            BufferDemand(lines=64, bank_group=1, double_buffered=True, pong_bank_group=-1)
+        with self.assertRaises(ValueError):
+            BufferDemand(lines=64, bank_group=1, double_buffered=True, pong_bank_group=4)
+
+        single_slot_with_pong = make_resource_demand(
+            {"b": BufferDemand(lines=256, bank_group=1, double_buffered=False, pong_bank_group=3)},
+            uses_acc=False, acc_banks=0, acc_bytes=0,
+        )
+        self.assertEqual(single_slot_with_pong.l1_bg_lines, (0, 256, 0, 0))
+        self.assertEqual(single_slot_with_pong.l1_total_lines, 256)
+
+        # 6. TileSpec.validate checks pong_bank_group consistency when pong_bank_group != -1
+        for bad_sl in (
+            L1Slice(base_line=0x0800, line_count=64, pp_xor=0, bank_group=1, pong_bank_group=3),
+            L1Slice(base_line=0x0800, line_count=64, pp_xor=0x1000, bank_group=1, pong_bank_group=-2),
+            L1Slice(base_line=0x0800, line_count=64, pp_xor=0x1000, bank_group=1, pong_bank_group=4),
+            L1Slice(base_line=0x0800, line_count=64, pp_xor=0x1000, bank_group=1, pong_bank_group=2),
+        ):
+            with self.assertRaises(ValueError):
+                TileSpec(
+                    op_kind="gemm_int8", m_tile=16, n_tile=16, k_tile=64, k_chunks=2,
+                    act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+                    l1_bufs={"b": bad_sl}, acc_bank_id=0, ext_base_ids={"b": 0},
+                ).validate(l1_max_lines=8192)
+
+        # 7. ResourceDemand.budget_violations uses max(intra_event_count, len(set(event_slots)))
+        under_declared = make_resource_demand(
+            {"a": BufferDemand(16, 0)},
+            uses_acc=False, acc_banks=0, acc_bytes=0,
+            intra_event_count=2, event_slots=(0, 1, 2, 3),
+        )
+        self.assertFalse(under_declared.fits_budget(TacticBudget(max_intra_events=3)))
+        self.assertTrue(
+            any("intra_event_count: 4 > 3" in v for v in under_declared.budget_violations(TacticBudget(max_intra_events=3)))
+        )
+
+    def test_sw_eco03_act_zp_separation_and_npub_ext_io_fence(self):
+        # 1. TacticEnv & TileSpec top-level act_zp default=0 and separation from relu_zp
+        env_default = TacticEnv(sku_name="GEN1_4T", sku_params=SKUS["GEN1_4T"], m_total=16, k_total=64, n_total=64)
+        self.assertEqual((env_default.act_zp, env_default.relu_zp), (0, 0))
+
+        env_sep = TacticEnv(
+            sku_name="GEN1_4T", sku_params=SKUS["GEN1_4T"],
+            m_total=13, k_total=75, n_total=25, act_zp=-12, relu_zp=5,
+        )
+        self.assertEqual(env_sep.act_zp, -12)
+        self.assertEqual(env_sep.relu_zp, 5)
+
+        spec_default = TileSpec(
+            op_kind="gemm_int8", m_tile=16, n_tile=16, k_tile=64, k_chunks=1,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0, 32)}, acc_bank_id=0, ext_base_ids={"a": 4},
+        )
+        self.assertEqual(spec_default.act_zp, 0)
+        spec_default.validate()
+
+        spec_top = TileSpec(
+            op_kind="gemm_int8", m_tile=16, n_tile=16, k_tile=64, k_chunks=1,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0, 32)}, acc_bank_id=0, ext_base_ids={"a": 4},
+            act_zp=-12,
+        )
+        self.assertEqual(spec_top.act_zp, -12)
+        spec_top.validate()
+
+        # Backward compat: extra["act_zp"] populates top-level act_zp when omitted
+        spec_extra = TileSpec(
+            op_kind="gemm_int8", m_tile=16, n_tile=16, k_tile=64, k_chunks=1,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0, 32)}, acc_bank_id=0, ext_base_ids={"a": 4},
+            extra={"act_zp": -7},
+        )
+        self.assertEqual(spec_extra.act_zp, -7)
+        spec_extra.validate()
+
+        # Out-of-range act_zp (>255 or <-128) rejected by TacticEnv.__post_init__ & TileSpec.validate()
+        TacticEnv(sku_name="GEN1_4T", sku_params=SKUS["GEN1_4T"], m_total=16, k_total=64, n_total=64, act_zp=-128)
+        TacticEnv(sku_name="GEN1_4T", sku_params=SKUS["GEN1_4T"], m_total=16, k_total=64, n_total=64, act_zp=255)
+        for bad_zp in (-129, 256):
+            with self.assertRaises(ValueError):
+                TacticEnv(
+                    sku_name="GEN1_4T", sku_params=SKUS["GEN1_4T"],
+                    m_total=16, k_total=64, n_total=64, act_zp=bad_zp,
+                )
+        with self.assertRaises(ValueError):
+            TileSpec(
+                op_kind="gemm_int8", m_tile=16, n_tile=16, k_tile=64, k_chunks=1,
+                act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+                l1_bufs={"a": L1Slice(0, 32)}, acc_bank_id=0, ext_base_ids={"a": 4},
+                act_zp=256,
+            ).validate()
+
+        # 2. NpubHeader 128B <4sHHQQQQQQQQQII3Q16s: 3.2c §6.3 Step 5 exact golden CRC32 verification
+        cmd_4 = b"".join(
+            w.to_bytes(8, "little")
+            for w in (
+                0x6020_C800_0200_0100,
+                0x2028_0000_1000_4001,
+                0x014A_1000_0000_0000,
+                0x0FC1_0000_0000_0000,
+            )
+        )
+        wgt_140 = bytes(range(140))
+
+        # Target SW-ECO-03 blob with ext_io_min_bytes=(384, 256, 0)
+        blob_eco = pack_npub(
+            cmd_4, wgt_bytes=wgt_140, const_bytes=b"",
+            arena_size=1024, ext_io_min_bytes=(384, 256, 0),
+        )
+        self.assertEqual(len(blob_eco), 384)
+        self.assertEqual(struct.unpack_from("<3Q", blob_eco, 0x58), (384, 256, 0))
+        self.assertEqual(blob_eco[0x70:0x80], b"\x00" * 16)
+
+        hdr_eco, u_cmd, u_wgt, u_const = unpack_npub(blob_eco)
+        self.assertEqual((u_cmd, u_wgt, u_const), (cmd_4, wgt_140, b""))
+        self.assertEqual(hdr_eco.ext_io_min_bytes, (384, 256, 0))
+        self.assertEqual(hdr_eco.payload_crc32, 0x3DFEFBDC)
+        self.assertEqual(hdr_eco.header_crc32, 0x63D2F3DE)
+
+        # Legacy compatible blob (default ext_io_min_bytes=(0,0,0)) matches legacy CRC32 bit-for-bit
+        blob_legacy = pack_npub(cmd_4, wgt_bytes=wgt_140, const_bytes=b"", arena_size=1024)
+        self.assertEqual(blob_legacy[0x58:0x80], b"\x00" * 40)
+        hdr_leg, _, _, _ = unpack_npub(blob_legacy)
+        self.assertEqual(hdr_leg.ext_io_min_bytes, (0, 0, 0))
+        self.assertEqual(hdr_leg.payload_crc32, 0x3DFEFBDC)
+        self.assertEqual(hdr_leg.header_crc32, 0xE9401652)
+
+        # Tampering with ext_io_min_bytes (0x58-0x6F) or reserved (0x70-0x7F) fails header CRC32
+        tampered_fence = bytearray(blob_eco)
+        tampered_fence[0x58] ^= 0x01
+        with self.assertRaisesRegex(ValueError, "header CRC32 mismatch"):
+            unpack_npub(bytes(tampered_fence))
+
+        tampered_rsvd = bytearray(blob_eco)
+        tampered_rsvd[0x7F] ^= 0x01
+        with self.assertRaisesRegex(ValueError, "header CRC32 mismatch"):
+            unpack_npub(bytes(tampered_rsvd))
+
+        # Invalid ext_io_min_bytes shapes/values rejected
+        with self.assertRaises(ValueError):
+            pack_npub(cmd_4, ext_io_min_bytes=(384, 256))  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            pack_npub(cmd_4, ext_io_min_bytes=(-1, 0, 0))
 
 
 if __name__ == "__main__":

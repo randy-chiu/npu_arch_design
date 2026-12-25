@@ -1,22 +1,27 @@
 """Frozen 5-Item White-Box Operator Contract v2 (Owned by 1.3; Shared by 3.1 / 3.2b / 3.2c).
 
-Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md
-Sections: §2.3, §4.2, §4.3, §5.1
+Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md, sw/kernels/docs/p1_kernels_lld.md
+Sections: §2.1, §2.3, §3.1, §3.2, §4.2, §4.3, §5.1
 Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_sku_params.jsonc
 
 Centralizes the cross-module operator contract types, generalized N-D dimension model,
 bidirectional resource budget (`TacticBudget`), declarative tensor role specs (`TensorRoleSpec`),
 explicit cross-segment sync anchors (`SyncAnchor` / `KernelSegment`), `TacticPool`, and `OpFamily`
 abstract base class under `sw/compiler/ir/` (zero circular dependency on `sw/kernels/`).
+Aligned with SW-ECO-01 (16-slot intra_event_count), SW-ECO-02 (cross-BG pong_bank_group),
+and SW-ECO-03 (act_zp / relu_zp separation); see 3.2 Appendix A / C.
 """
 from __future__ import annotations
 
+import inspect
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
 from .npu_sku_params import COMMON_PARAMS
 from .schedule_ir import L1Slice, TensorBinding, TileSpec
+
+ALL_EVENT_SLOTS: Tuple[int, ...] = tuple(range(int(COMMON_PARAMS.get("EVENT_SLOTS", 16))))
 
 
 def _next_pow2(n: int) -> int:
@@ -84,7 +89,14 @@ class TacticBudget:
     avail_lut_bytes: int = 4096
     avail_agu_slots: int = 8
     avail_hw_loop_levels: int = 4
-    avail_event_slots: Tuple[int, ...] = (0, 1, 2, 3, 4, 5, 13)
+    avail_event_slots: Tuple[int, ...] = ALL_EVENT_SLOTS
+    max_intra_events: int = int(COMMON_PARAMS.get("EVENT_SLOTS", 16))
+
+    def __post_init__(self) -> None:
+        if self.max_intra_events < 0:
+            raise ValueError(
+                f"TacticBudget.max_intra_events must be >= 0, got {self.max_intra_events}"
+            )
 
     @property
     def avail_l1_total_lines(self) -> int:
@@ -99,13 +111,19 @@ class TacticBudget:
         avail_lut_bytes: int = 4096,
         avail_agu_slots: int = 8,
         avail_hw_loop_levels: int = 4,
-        avail_event_slots: Tuple[int, ...] = (0, 1, 2, 3, 4, 5, 13),
+        avail_event_slots: Tuple[int, ...] = ALL_EVENT_SLOTS,
+        max_intra_events: Optional[int] = None,
     ) -> "TacticBudget":
         l1_kb = int(sku_params.get("l1_kb", sku_params.get("L1_KB", 256)))
         line_bytes = int(COMMON_PARAMS.get("L1_LINE_BYTES", 32))
         num_bgs = int(COMMON_PARAMS["L1_BANK_GROUPS"])
         total_lines = (l1_kb * 1024) // line_bytes
         per_bg = total_lines // num_bgs
+        eff_max_evts = (
+            int(COMMON_PARAMS.get("EVENT_SLOTS", 16))
+            if max_intra_events is None
+            else int(max_intra_events)
+        )
         return cls(
             avail_l1_bg_lines=(per_bg,) * num_bgs,
             avail_acc_banks=avail_acc_banks,
@@ -113,6 +131,7 @@ class TacticBudget:
             avail_agu_slots=avail_agu_slots,
             avail_hw_loop_levels=avail_hw_loop_levels,
             avail_event_slots=avail_event_slots,
+            max_intra_events=eff_max_evts,
         )
 
 
@@ -171,12 +190,32 @@ class LayoutDtypeSpec:
 
 @dataclass(frozen=True)
 class BufferDemand:
-    """Per-tensor L1 line demand and recommended Bank Group."""
+    """Per-tensor L1 line demand and recommended Bank Group (supports SW-ECO-02 cross-BG ping-pong)."""
 
     lines: int
     bank_group: int
     double_buffered: bool = False
     effective_lines: int = 0
+    pong_bank_group: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        if self.pong_bank_group is not None and not (0 <= self.pong_bank_group < 4):
+            raise ValueError(
+                f"BufferDemand.pong_bank_group must be None or in [0, 4), got {self.pong_bank_group}"
+            )
+
+    def bg_line_demands(self, num_bgs: int = 4) -> Tuple[Tuple[int, int], ...]:
+        """Return per-BG (bg_idx, lines) contributions; splits Ping/Pong across two BGs when cross-BG."""
+        ping_bg = self.bank_group % num_bgs
+        if self.double_buffered and self.pong_bank_group is not None and (self.pong_bank_group % num_bgs) != ping_bg:
+            pong_bg = self.pong_bank_group % num_bgs
+            return ((ping_bg, self.lines), (pong_bg, self.lines))
+        eff = (
+            self.effective_lines
+            if self.effective_lines > 0
+            else (_pp_span(self.lines) if self.double_buffered else self.lines)
+        )
+        return ((ping_bg, eff),)
 
 
 @dataclass(frozen=True)
@@ -192,8 +231,23 @@ class ResourceDemand:
     lut_bytes: int
     agu_slots: int
     srf_regs: int
-    event_slots: Tuple[int, ...]
-    hw_loop_levels: int
+    event_slots: Tuple[int, ...] = ()
+    hw_loop_levels: int = 0
+    intra_event_count: int = 0
+    used_events: Tuple[int, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.intra_event_count < 0:
+            raise ValueError(
+                f"ResourceDemand.intra_event_count must be >= 0, got {self.intra_event_count}"
+            )
+        if not self.event_slots and self.used_events:
+            object.__setattr__(self, "event_slots", tuple(self.used_events))
+        elif not self.used_events and self.event_slots:
+            object.__setattr__(self, "used_events", tuple(self.event_slots))
+        if self.intra_event_count == 0 and (self.event_slots or self.used_events):
+            inferred = max(len(set(self.event_slots)), len(set(self.used_events)))
+            object.__setattr__(self, "intra_event_count", inferred)
 
     def budget_violations(
         self,
@@ -214,14 +268,9 @@ class ResourceDemand:
             num_bgs = len(eff_bg_lines)
             for role, bd in self.l1_buffers.items():
                 if role in pinned_set:
-                    eff = (
-                        bd.effective_lines
-                        if bd.effective_lines > 0
-                        else (_pp_span(bd.lines) if bd.double_buffered else bd.lines)
-                    )
-                    bg_idx = bd.bank_group % num_bgs
-                    eff_bg_lines[bg_idx] = max(0, eff_bg_lines[bg_idx] - eff)
-                    eff_total_lines = max(0, eff_total_lines - eff)
+                    for bg_idx, used_lines in bd.bg_line_demands(num_bgs):
+                        eff_bg_lines[bg_idx] = max(0, eff_bg_lines[bg_idx] - used_lines)
+                        eff_total_lines = max(0, eff_total_lines - used_lines)
 
         for bg_idx, (used, avail) in enumerate(zip(eff_bg_lines, budget.avail_l1_bg_lines)):
             if used > avail:
@@ -245,12 +294,20 @@ class ResourceDemand:
             violations.append(
                 f"hw_loop_levels: {self.hw_loop_levels} > {budget.avail_hw_loop_levels}"
             )
-        avail_evts = set(budget.avail_event_slots)
-        disallowed_evts = [slot for slot in self.event_slots if slot not in avail_evts]
-        if disallowed_evts:
+        # SW-ECO-01: check concurrent intra-kernel event count against full 16-slot capacity
+        eff_intra = max(self.intra_event_count, len(set(self.event_slots)))
+        if eff_intra > budget.max_intra_events:
             violations.append(
-                f"event_slots: {disallowed_evts} not in available {budget.avail_event_slots}"
+                f"intra_event_count: {eff_intra} > {budget.max_intra_events}"
             )
+        # Backward-compat: preserve explicit restricted avail_event_slots checks for legacy callers
+        if self.event_slots:
+            avail_evts = set(budget.avail_event_slots)
+            disallowed_evts = [slot for slot in self.event_slots if slot not in avail_evts]
+            if disallowed_evts:
+                violations.append(
+                    f"event_slots: {disallowed_evts} not in available {budget.avail_event_slots}"
+                )
         return tuple(violations)
 
     def fits_budget(
@@ -286,8 +343,13 @@ class TacticEnv:
     external_tile_constraints: Dict[str, int] = field(default_factory=dict)
     pinned_inputs: Dict[str, L1Slice] = field(default_factory=dict)
     consumer_count_out: int = 1
+    act_zp: int = 0
 
     def __post_init__(self) -> None:
+        if not (-128 <= self.act_zp <= 255):
+            raise ValueError(
+                f"TacticEnv.act_zp must be in [-128, 255] for 8-bit pad_val, got {self.act_zp}"
+            )
         if self.budget is None:
             object.__setattr__(self, "budget", TacticBudget.from_sku_params(self.sku_params))
         if self.tensor_shapes:
@@ -437,11 +499,20 @@ class SyncAnchor:
 
 @dataclass(frozen=True)
 class KernelSegment:
-    """Symbolic instruction segment with explicit sync anchors and intra-kernel used event slots."""
+    """Symbolic instruction segment with explicit sync anchors and intra-kernel event demand."""
 
     ops: Tuple[Any, ...]
     anchors: Tuple[SyncAnchor, ...] = ()
     used_events: Tuple[int, ...] = ()
+    intra_event_count: int = 0
+
+    def __post_init__(self) -> None:
+        if self.intra_event_count < 0:
+            raise ValueError(
+                f"KernelSegment.intra_event_count must be >= 0, got {self.intra_event_count}"
+            )
+        if self.intra_event_count == 0 and self.used_events:
+            object.__setattr__(self, "intra_event_count", len(set(self.used_events)))
 
     def validate(self) -> None:
         n_ops = len(self.ops)
@@ -455,6 +526,10 @@ class KernelSegment:
                     f"out of valid instruction index range [0, {n_ops})"
                 )
         max_evt = int(COMMON_PARAMS.get("EVENT_SLOTS", 16))
+        if self.intra_event_count > max_evt:
+            raise ValueError(
+                f"KernelSegment intra_event_count={self.intra_event_count} exceeds hardware limit {max_evt}"
+            )
         for ev in self.used_events:
             if not (0 <= ev < max_evt):
                 raise ValueError(f"KernelSegment used event slot {ev} out of [0, {max_evt})")
@@ -484,23 +559,31 @@ def make_resource_demand(
     srf_regs: int = 0,
     event_slots: Tuple[int, ...] = (),
     hw_loop_levels: int = 0,
+    intra_event_count: int = 0,
+    used_events: Tuple[int, ...] = (),
 ) -> ResourceDemand:
-    """Build a normalized ResourceDemand with per-BG totals and effective ping-pong line counts."""
+    """Build a normalized ResourceDemand with per-BG totals, cross-BG ping-pong split, and event budget."""
     norm_bufs: Dict[str, BufferDemand] = {}
     bg_totals = [0, 0, 0, 0]
     for name, bd in l1_buffers.items():
-        eff = (
-            bd.effective_lines
-            if bd.effective_lines > 0
-            else (_pp_span(bd.lines) if bd.double_buffered else bd.lines)
-        )
+        bg_contribs = bd.bg_line_demands(num_bgs=4)
+        eff = sum(lines for _, lines in bg_contribs)
         norm_bufs[name] = BufferDemand(
             lines=bd.lines,
             bank_group=bd.bank_group,
             double_buffered=bd.double_buffered,
             effective_lines=eff,
+            pong_bank_group=bd.pong_bank_group,
         )
-        bg_totals[bd.bank_group % 4] += eff
+        for bg_idx, lines in bg_contribs:
+            bg_totals[bg_idx] += lines
+    eff_event_slots = tuple(event_slots) if event_slots else tuple(used_events)
+    eff_used_events = tuple(used_events) if used_events else eff_event_slots
+    eff_intra = (
+        intra_event_count
+        if intra_event_count > 0
+        else max(len(set(eff_event_slots)), len(set(eff_used_events)))
+    )
     return ResourceDemand(
         l1_buffers=norm_bufs,
         l1_total_lines=sum(bg_totals),
@@ -511,8 +594,10 @@ def make_resource_demand(
         lut_bytes=lut_bytes,
         agu_slots=agu_slots,
         srf_regs=srf_regs,
-        event_slots=event_slots,
+        event_slots=eff_event_slots,
         hw_loop_levels=hw_loop_levels,
+        intra_event_count=eff_intra,
+        used_events=eff_used_events,
     )
 
 
@@ -643,6 +728,7 @@ class OpFamily(ABC):
         double_buf: bool = False,
         m_valid: Optional[int] = None,
         n_valid: Optional[int] = None,
+        act_zp: int = 0,
         relu_zp: int = 0,
     ) -> ResourceDemand:
         ...
@@ -658,17 +744,20 @@ class OpFamily(ABC):
         k_tile = int(tile_axes.get("K", env.k_total or 1))
         n_tile = int(tile_axes.get("N", env.n_total))
         k_chunks = int(chunk_axes.get("K", 1))
-        return self.resources(
-            m_tile,
-            k_tile,
-            n_tile,
-            k_chunks=k_chunks,
-            bias_en=env.bias_en,
-            res_add_en=env.res_add_en,
-            per_channel=env.per_channel,
-            double_buf=(k_chunks >= 2),
-            relu_zp=env.relu_zp,
-        )
+        kwargs: Dict[str, Any] = {
+            "k_chunks": k_chunks,
+            "bias_en": env.bias_en,
+            "res_add_en": env.res_add_en,
+            "per_channel": env.per_channel,
+            "double_buf": (k_chunks >= 2),
+            "relu_zp": env.relu_zp,
+        }
+        sig_params = inspect.signature(self.resources).parameters
+        if "act_zp" in sig_params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values()
+        ):
+            kwargs["act_zp"] = env.act_zp
+        return self.resources(m_tile, k_tile, n_tile, **kwargs)
 
     def bind_roles(
         self,

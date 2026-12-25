@@ -1,7 +1,7 @@
 """MachineIR & Event Conservation Contract (Pass 5-6 Output, Owned by 1.3 / Consumed by 3.2c).
 
-Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md, docs/software_design_master.md
-Sections: §3.1, §5.1, §6.1
+Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md, docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md
+Sections: §4.4, §5.1, §5.2.3, §6.2.1, §6.3
 Contracts: arch/configs/npu_isa_v1.jsonc
 """
 from __future__ import annotations

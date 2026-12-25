@@ -1,8 +1,12 @@
 """ScheduleIR & TileSpec Contract (Pass 3-4 Output, Owned by 1.3 / Unidirectional 3.2b -> 3.1).
 
-Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md
-Sections: §2.3, §3.1, §4.2, §5.1
+Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md, sw/compiler/docs/3.2b_scheduler_l1_lld.md
+Sections: §2.3, §3.1, §4.2, §5.1, §6.2, §7.2
 Contracts: arch/configs/npu_sku_params.jsonc
+
+Aligned with SW-ECO-02 (necessary & sufficient pp_xor invariant `(a ^ b) < (pp_xor & -pp_xor)`,
+allocation-layer canonical order `base_line < (base_line ^ pp_xor)`, cross-BG `pong_bank_group`)
+and SW-ECO-03 (top-level `TileSpec.act_zp` separated from `relu_zp`); see 3.2 / 3.2b Appendix A & C.
 """
 from __future__ import annotations
 
@@ -14,14 +18,67 @@ L1_GEN1_MAX_LINES = 8192  # 256 KB / 32B per line
 ACC_BANK_BYTES = 16384    # 16 KB per ACC bank
 
 
+def is_valid_pp_xor(
+    base_line: int,
+    line_count: int,
+    pp_xor: int,
+    *,
+    require_canonical: bool = True,
+) -> bool:
+    """Check SW-ECO-02 necessary & sufficient carry-free non-aliasing pp_xor invariant.
+
+    With a = base_line, b = base_line + line_count - 1 (line_count >= 1, pp_xor > 0):
+      - Carry-free & disjoint iff: (a ^ b) < (pp_xor & -pp_xor).
+      - Allocation-layer canonical order (require_canonical=True): a < (a ^ pp_xor).
+      - Instruction-layer 180-deg out-of-phase consumer AGU_INIT passes require_canonical=False.
+    """
+    if base_line < 0 or line_count <= 0 or pp_xor < 0:
+        return False
+    if pp_xor == 0:
+        return True
+    a = base_line
+    b = base_line + line_count - 1
+    if (a ^ b) >= (pp_xor & -pp_xor):
+        return False
+    if require_canonical and not (a < (a ^ pp_xor)):
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class L1Slice:
     base_line: int
     line_count: int
     pp_xor: int = 0
     bank_group: int = 0
+    pong_bank_group: int = -1
+
+    def validate_pp_xor(self, name: str = "", *, require_canonical: bool = True) -> None:
+        prefix = f"L1Slice {name!r} " if name else "L1Slice "
+        if self.base_line < 0:
+            raise ValueError(f"{prefix}has negative base_line={self.base_line}")
+        if self.line_count <= 0:
+            raise ValueError(f"{prefix}has non-positive line_count={self.line_count}")
+        if self.pp_xor < 0:
+            raise ValueError(f"{prefix}has negative pp_xor={self.pp_xor}")
+        if self.pp_xor > 0:
+            a = self.base_line
+            b = self.base_line + self.line_count - 1
+            lsb = self.pp_xor & -self.pp_xor
+            if (a ^ b) >= lsb:
+                raise ValueError(
+                    f"{prefix}violates SW-ECO-02 pp_xor invariant (a^b) < (pp_xor & -pp_xor): "
+                    f"a={a:#x}, b={b:#x}, a^b={a ^ b:#x}, lsb={lsb:#x}, pp_xor={self.pp_xor:#x}"
+                )
+            pong_base = a ^ self.pp_xor
+            if require_canonical and not (a < pong_base):
+                raise ValueError(
+                    f"{prefix}violates canonical ping/pong order base_line < (base_line ^ pp_xor): "
+                    f"base_line={a:#x}, pong_base={pong_base:#x}, pp_xor={self.pp_xor:#x}"
+                )
 
     def ranges(self) -> List[Tuple[int, int]]:
+        self.validate_pp_xor(require_canonical=True)
         r = [(self.base_line, self.base_line + self.line_count)]
         if self.pp_xor > 0:
             pong_base = self.base_line ^ self.pp_xor
@@ -69,6 +126,11 @@ class TileSpec:
     agu_slots: Tuple[int, ...] = ()
     extra: Dict[str, Any] = field(default_factory=dict)
     tensor_bindings: Tuple[TensorBinding, ...] = ()
+    act_zp: int = 0
+
+    def __post_init__(self) -> None:
+        if self.act_zp == 0 and "act_zp" in self.extra:
+            object.__setattr__(self, "act_zp", int(self.extra["act_zp"]))
 
     def uses_acc(self) -> bool:
         """Return True iff this op consumes the 16 KB/bank MXU accumulator."""
@@ -80,6 +142,8 @@ class TileSpec:
     def validate(self, l1_max_lines: int = L1_GEN1_MAX_LINES) -> None:
         if self.acc_bank_id not in (0, 1):
             raise ValueError(f"acc_bank_id must be 0 or 1, got {self.acc_bank_id}")
+        if not (-128 <= self.act_zp <= 255):
+            raise ValueError(f"act_zp must be in [-128, 255] for 8-bit pad_val, got {self.act_zp}")
         if self.uses_acc():
             acc_bytes = math.ceil(self.m_tile / 16) * math.ceil(self.n_tile / 16) * 16 * 16 * 4
             if acc_bytes > ACC_BANK_BYTES:
@@ -92,18 +156,25 @@ class TileSpec:
             raise ValueError("linear_w4a8_gemv_decode with m_tile==1 requires gemv_fold_en=True")
 
         intervals: List[Tuple[int, int, str]] = []
+        bg_lines = l1_max_lines // 4
         for name, sl in self.l1_bufs.items():
-            if sl.line_count <= 0:
-                raise ValueError(f"L1Slice {name!r} has non-positive line_count={sl.line_count}")
-            if sl.pp_xor > 0:
-                # Guard against XOR carry-bit aliasing & Ping/Pong self-overlap
-                if (sl.base_line & sl.pp_xor) != 0:
-                    raise ValueError(f"L1Slice {name!r} base_line {sl.base_line:#x} collides with pp_xor {sl.pp_xor:#x}")
-                if (sl.base_line + sl.line_count - 1) & sl.pp_xor:
-                    raise ValueError(f"L1Slice {name!r} range crosses pp_xor carry bit {sl.pp_xor:#x}")
-                pong_base = sl.base_line ^ sl.pp_xor
-                if not (sl.base_line + sl.line_count <= pong_base or pong_base + sl.line_count <= sl.base_line):
-                    raise ValueError(f"L1Slice {name!r} Ping and Pong buffers overlap")
+            sl.validate_pp_xor(name=name, require_canonical=True)
+            if sl.pong_bank_group != -1:
+                if sl.pp_xor <= 0:
+                    raise ValueError(
+                        f"L1Slice {name!r} sets pong_bank_group={sl.pong_bank_group} but pp_xor={sl.pp_xor} <= 0"
+                    )
+                if not (0 <= sl.pong_bank_group < 4):
+                    raise ValueError(
+                        f"L1Slice {name!r} pong_bank_group must be -1 or in [0, 4), got {sl.pong_bank_group}"
+                    )
+                expected_pong_bg = (sl.base_line ^ sl.pp_xor) // bg_lines
+                if sl.pong_bank_group != expected_pong_bg:
+                    raise ValueError(
+                        f"L1Slice {name!r} pong_bank_group={sl.pong_bank_group} mismatches "
+                        f"computed pong BG {expected_pong_bg} for base_line={sl.base_line:#x}, "
+                        f"pp_xor={sl.pp_xor:#x}, l1_max_lines={l1_max_lines}"
+                    )
             for lo, hi in sl.ranges():
                 if lo < 0 or hi > l1_max_lines:
                     raise ValueError(f"L1Slice {name!r} [{lo}, {hi}) exceeds L1 capacity {l1_max_lines} lines")

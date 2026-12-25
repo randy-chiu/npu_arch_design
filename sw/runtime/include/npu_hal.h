@@ -1,6 +1,6 @@
-/* Edge-AI NPU Job-Level HAL & Host Runtime C ABI Contract (Frozen G1 SSOT)
- * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md, arch/specs/npu_isa_v1.md
- * Sections: §1.2, §5, §7.1, §7.3
+/* Edge-AI NPU Job-Level HAL & Host Runtime C ABI Contract (Frozen G1/SW-ECO-03 SSOT)
+ * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md, docs/software_design_master.md, arch/specs/npu_isa_v1.md
+ * Sections: §1.2, §2.2, §3.1, §4.1, §5.1, §7.1, §7.3
  * Contracts: sw/runtime/include/npu_isa_v1.h, sw/runtime/include/npu_sku_params.h
  * Authority: docs/software_design_master.md (Ch. 3) & docs/architecture_rationale_4t_20t.md (Ch. 3)
  * Polymorphic Backends: PVBackend (Mac/KV260) | SimBackend (Mac Verilator) | LinuxUioBackend (KV260) | Future DRM
@@ -69,7 +69,10 @@ typedef struct {
     uint32_t  core_mask;         /* Gen-1: 0x1; Gen-2: up to 0xF */
     uint64_t  cmd_paddr;         /* 64B-aligned .npub command buffer */
     uint32_t  cmd_len_bytes;     /* multiple of 8 bytes */
-    uint64_t  ext_base[8];       /* CSU_EXT_BASE_0..7 (48-bit addresses) */
+    /* CSU_EXT_BASE_0..7 (48-bit addresses; SW-ECO-03 O(1) DMA fence enforced pre-doorbell:
+     * 64B-aligned, 48b non-wrapping, size >= min_bytes[slot] from .npub ext_io_min_bytes[3]
+     * for Slot 4/5/7, unused slots zeroed) */
+    uint64_t  ext_base[8];
     uint32_t  timeout_ms;
 } npu_job_desc_t;
 
@@ -88,7 +91,9 @@ typedef struct {
     npu_status_t (*soft_reset)(npu_hal_ctx_t *ctx, uint32_t core_mask);
 } npu_hal_ops_t;
 
-/* Host Runtime C API (consumed by C++ apps, llama.cpp GGML backend, ONNX Runtime EP) */
+/* Host Runtime C API (consumed by C++ apps, llama.cpp GGML backend, ONNX Runtime EP)
+ * SW-ECO-03: npu_model_load verifies 128B .npub dual CRC32 & ext_io_min_bytes[3] (0x58-0x6F,
+ * with legacy 0-value fallback scan); npu_session_run enforces full 8-slot O(1) DMA fence. */
 typedef struct npu_runtime_ctx npu_runtime_ctx_t;
 typedef struct npu_model       npu_model_t;
 

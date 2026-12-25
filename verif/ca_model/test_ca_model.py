@@ -1,7 +1,7 @@
 """Comprehensive Pure-Stdlib Unit Test Suite for CA Model (TC-CA-UT-01 .. TC-CA-UT-17).
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §6.3, §6.5
+Sections: §6.2, §6.4, 附录 B
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
 Runs natively under Python 3.14.6 stdlib unittest (zero numpy/pytest dependency):
@@ -201,7 +201,7 @@ def _build_2layer_mlp_insns() -> List[int]:
 
 
 class TestCaModelP1(unittest.TestCase):
-    """Implements TC-CA-UT-01 through TC-CA-UT-16 + Decoupling & Speed Gates."""
+    """Implements TC-CA-UT-01 through TC-CA-UT-17 + Decoupling & Speed Gates."""
 
     def test_00_strict_decoupling_from_pv_model(self) -> None:
         """Verify ZERO imports of verif.pv_model across every file in verif/ca_model/."""
@@ -791,15 +791,22 @@ class TestCaModelP1(unittest.TestCase):
     def test_tc_ca_ut_17_roofline_and_hw_cost_primitives_parity(self) -> None:
         """TC-CA-UT-17: Verify roofline.py multi-SKU ceilings & hw_cost_primitives.py SSOT parity."""
         from sw.common.hw_cost_primitives import (
+            MXU_DRAIN_LAT_CYC,
+            MXU_FILL_LAT_CYC,
             MXU_PIPE_DRAIN_CYC,
             PPU_PIPE_DRAIN_CYC,
             VEC_LANE_WIDTH,
+            estimate_ii_aux,
+            estimate_t_aux_fix,
             estimate_t_mxu,
+            estimate_t_ppu,
         )
         from verif.ca_model.roofline import compute_roofline
 
         # 1. Single-source constant parity between hw_cost_primitives.py and MicroarchTimingProfile
         prof = MicroarchTimingProfile()
+        self.assertEqual(MXU_FILL_LAT_CYC, 4)
+        self.assertEqual(MXU_DRAIN_LAT_CYC, 2)
         self.assertEqual(prof.mxu_pipe_drain_cycles, MXU_PIPE_DRAIN_CYC)
         self.assertEqual(prof.ppu_pipe_stages, PPU_PIPE_DRAIN_CYC)
         self.assertEqual(SkuHardwareConfig.from_sku("GEN1_4T").vec_lanes, VEC_LANE_WIDTH)
@@ -820,6 +827,48 @@ class TestCaModelP1(unittest.TestCase):
                     estimate_t_mxu(m_t, n_t, k_t, phys_k0, acc_en),
                     f"T_mxu mismatch for {sku_name} ({m_t},{k_t},{n_t}) acc_en={acc_en}",
                 )
+
+        # 2b. Closed-form T_PPU,tgt exact parity with CaModel (incl. per_channel +2*n_t preload)
+        ppu_model = CaModel.from_sku("GEN1_4T", profile=replace(PRESET_ITER1_VERILATOR, model_ifetch_axi=False))
+        for m_t, n_t, bias_en, per_ch, exp_cyc in (
+            (4, 4, False, False, 259),
+            (4, 4, True, False, 267),
+            (4, 4, False, True, 267),
+            (4, 4, True, True, 275),
+            (4, 3, True, False, 201),   # Linear(64,192,192) GEN1_4T baseline
+            (4, 3, True, True, 207),    # Linear(64,192,192) GEN1_4T target (+6 cyc)
+            (4, 2, True, False, 135),   # Linear(64,192,192) KV260_K2 baseline
+            (4, 2, True, True, 139),    # Linear(64,192,192) KV260_K2 target (+4 cyc)
+        ):
+            self.assertEqual(estimate_t_ppu(m_t, n_t, bias_en=bias_en, per_channel=per_ch), exp_cyc)
+            ppu_insns = [
+                _cfg(CsrId.CSR_MXU_SHAPE, _mxu_shape(m_t, n_t, 8)),
+                _cfg(CsrId.CSR_QUANT_0, _quant_csr(scale_or_addr=0x1820, zp_or_addr=0x1840, shift=8, gran=int(per_ch))),
+                _enc("PPU_STORE", flags=(1 << 4) if bias_en else 0, dst=0x1000, src0=acc0, src1=0x1800 if bias_en else 0),
+                _enc("HALT", flags=1, dst=0),
+            ]
+            self.assertEqual(ppu_model.simulate_insns(ppu_insns).pipe_busy[int(PipeId.PPU)], exp_cyc)
+
+        # 2c. Closed-form T_aux_fix & II_aux anchors (p1_ca_model_lld.md Appendix C.2 & 3.2b §3.3)
+        self.assertEqual(estimate_t_aux_fix(3, 32, bias_en=False, per_channel=False), 0)
+        self.assertEqual(estimate_t_aux_fix(3, 32, bias_en=True, per_channel=False), 22)
+        self.assertEqual(estimate_t_aux_fix(3, 32, bias_en=False, per_channel=True), 38)
+        self.assertEqual(estimate_t_aux_fix(3, 32, bias_en=True, per_channel=True), 60)   # GEN1_4T: 22 + 19 + 19
+        self.assertEqual(estimate_t_aux_fix(2, 16, bias_en=True, per_channel=True), 64)   # KV260_K2: 24 + 20 + 20
+        self.assertEqual(estimate_ii_aux(4, 3, 1, 32, bias_en=True, per_channel=True, loop_order="MN"), 60)
+        self.assertEqual(estimate_ii_aux(4, 3, 1, 32, bias_en=True, per_channel=True, loop_order="NM"), 0)
+        self.assertEqual(
+            estimate_ii_aux(4, 3, 1, 32, bias_en=True, per_channel=True, res_add_en=True, loop_order="NM"),
+            112,
+        )
+        self.assertEqual(
+            estimate_ii_aux(4, 3, 2, 32, bias_en=True, per_channel=True, res_add_en=True, loop_order="NM"),
+            172,
+        )
+        with self.assertRaises(ValueError):
+            estimate_ii_aux(4, 3, 1, 32, loop_order="INVALID")
+        with self.assertRaises(ValueError):
+            estimate_ii_aux(4, 3, 0, 32)
 
         # 3. Theoretical Roofline multi-SKU ceilings (GEN1_4T 128 Ops/B, GEN2_20T ~205 Ops/B, W4A8, FP16)
         rf_4t_mem = compute_roofline("GEN1_4T", "gemm_int8", (64, 192, 192), dtype="INT8")
