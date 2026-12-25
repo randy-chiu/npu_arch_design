@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 650" width="1240" height="650">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .sec-badge { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #ffffff; }
+      .card-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .card-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; fill: #334155; }
+      .card-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 600; fill: #991b1b; }
+      .owner-tag { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 10.5px; font-weight: 700; fill: #1e3a8a; }
+      .def-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .def-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; fill: #334155; }
+    </style>
+    <marker id="arr-def" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e3a8a"/>
+    </marker>
+  </defs>
+
+  <!-- White Background -->
+  <rect x="0" y="0" width="1240" height="650" fill="#ffffff"/>
+
+  <!-- Header -->
+  <text x="620" y="34" text-anchor="middle" class="title">全栈验证八大总体架构风险维度与三道质量防线版图</text>
+  <text x="620" y="54" text-anchor="middle" class="subtitle">L1 顶层先确立系统必守的 8 大架构风险面与失效红线，再向研发白盒自测、独立盲测 QA（4.1–4.4）与 5.1 独立红队逐层落盘</text>
+
+  <!-- ==================== ROW 1: D1..D4 ==================== -->
+  <!-- D1 -->
+  <rect x="24" y="74" width="286" height="172" rx="9" fill="#f8fafc" stroke="#2563eb" stroke-width="1.6"/>
+  <rect x="38" y="86" width="52" height="22" rx="4" fill="#1d4ed8"/>
+  <text x="64" y="101" text-anchor="middle" class="sec-badge">维度 1</text>
+  <text x="100" y="102" class="card-title">ISA 译码、特权与精确异常</text>
+  <text x="38" y="128" class="card-red">防失效：rsvd 非零放过 / 核写 G0 / L1 脏写</text>
+  <text x="38" y="148" class="card-sub">• 39 指令单源编码与非法 Opcode 硬阻断</text>
+  <text x="38" y="166" class="card-sub">• S0..S3 只读保护与 L1/ACC 越界零脏写</text>
+  <text x="38" y="184" class="card-sub">• 6 类硬件异常 PV == RTL 双端 PC 一致</text>
+  <rect x="38" y="204" width="258" height="28" rx="5" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+  <text x="167" y="222" text-anchor="middle" class="owner-tag">白盒: 2.1a / 3.2c  |  盲测: 4.1 / 4.3</text>
+
+  <!-- D2 -->
+  <rect x="326" y="74" width="286" height="172" rx="9" fill="#f8fafc" stroke="#2563eb" stroke-width="1.6"/>
+  <rect x="340" y="86" width="52" height="22" rx="4" fill="#1d4ed8"/>
+  <text x="366" y="101" text-anchor="middle" class="sec-badge">维度 2</text>
+  <text x="402" y="102" class="card-title">16 槽并发与 pp_xor 零混叠</text>
+  <text x="340" y="128" class="card-red">防失效：异构串扰误唤醒 / 永久死锁 / 踩踏</text>
+  <text x="340" y="148" class="card-sub">• SW-ECO-01：全 16 槽干涉着色与 ≤15 守恒</text>
+  <text x="340" y="166" class="card-sub">• SW-ECO-02：(a^b) &lt; (pp_xor &amp; -pp_xor)</text>
+  <text x="340" y="184" class="card-sub">• 5 管道满 FIFO 反压 + 4 级循环 0 气泡</text>
+  <rect x="340" y="204" width="258" height="28" rx="5" fill="#eff6ff" stroke="#93c5fd" stroke-width="1"/>
+  <text x="469" y="222" text-anchor="middle" class="owner-tag">白盒: 2.1a / 3.2b-c  |  盲测: 4.1 / 4.3</text>
+
+  <!-- D3 -->
+  <rect x="628" y="74" width="286" height="172" rx="9" fill="#f8fafc" stroke="#0f766e" stroke-width="1.6"/>
+  <rect x="642" y="86" width="52" height="22" rx="4" fill="#0f766e"/>
+  <text x="668" y="101" text-anchor="middle" class="sec-badge">维度 3</text>
+  <text x="704" y="102" class="card-title">算术微语义与跨 K0 等价</text>
+  <text x="642" y="128" class="card-red">防失效：RNE 1-ULP 漂移 / act_zp 尾块偏置</text>
+  <text x="642" y="148" class="card-sub">• FP64/Fraction 破同源共错 + INT64 极值</text>
+  <text x="642" y="166" class="card-sub">• SW-ECO-03：act_zp 尾块填充 + 0xDE 哨兵</text>
+  <text x="642" y="184" class="card-sub">• 同包跨 K0=8/4/2 0-ULP · mAP&lt;1%/PPL&lt;0.3</text>
+  <rect x="642" y="204" width="258" height="28" rx="5" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1"/>
+  <text x="771" y="222" text-anchor="middle" class="owner-tag">白盒: 2.1c / 3.1 / 3.2a  |  盲测: 4.1 / 4.2</text>
+
+  <!-- D4 -->
+  <rect x="930" y="74" width="286" height="172" rx="9" fill="#f8fafc" stroke="#0f766e" stroke-width="1.6"/>
+  <rect x="944" y="86" width="52" height="22" rx="4" fill="#0f766e"/>
+  <text x="970" y="101" text-anchor="middle" class="sec-badge">维度 4</text>
+  <text x="1006" y="102" class="card-title">AXI4 排空与零信任 DMA 围栏</text>
+  <text x="944" y="128" class="card-red">防失效：跨 4KB 挂死 / CMA UAF / 脏 Cache</text>
+  <text x="944" y="148" class="card-sub">• 8 规则 Axi4ProtocolChecker 0 违例</text>
+  <text x="944" y="166" class="card-sub">• 两阶段排空恒报 RUN + SLVERR 丢弃抽干</text>
+  <text x="944" y="184" class="card-sub">• 8 槽 ext_io_min_bytes + 双向脏 Cache 毒化</text>
+  <rect x="944" y="204" width="258" height="28" rx="5" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1"/>
+  <text x="1073" y="222" text-anchor="middle" class="owner-tag">白盒: 2.1b / 3.3  |  盲测: 4.1 / 4.4</text>
+
+  <!-- ==================== ROW 2: D5..D8 ==================== -->
+  <!-- D5 -->
+  <rect x="24" y="264" width="286" height="172" rx="9" fill="#f8fafc" stroke="#d97706" stroke-width="1.6"/>
+  <rect x="38" y="276" width="52" height="22" rx="4" fill="#b45309"/>
+  <text x="64" y="291" text-anchor="middle" class="sec-badge">维度 5</text>
+  <text x="100" y="292" class="card-title">全异常面负面故障注入拦截</text>
+  <text x="38" y="318" class="card-red">防失效：静默产出带病 .npub / 崩溃无现场</text>
+  <text x="38" y="338" class="card-sub">• 编译器 23/23 CompilerError 100% 确定拒载</text>
+  <text x="38" y="356" class="card-sub">• Runtime 篡改 CRC / 越界缓冲 / 未对齐拒载</text>
+  <text x="38" y="374" class="card-sub">• 硬件 6/6 异常先采 Crash Dump 再干净恢复</text>
+  <rect x="38" y="394" width="258" height="28" rx="5" fill="#fef3c7" stroke="#fcd34d" stroke-width="1"/>
+  <text x="167" y="412" text-anchor="middle" class="owner-tag">白盒: 3.2 / 3.3  |  盲测: 4.1 / 4.3 / 4.4</text>
+
+  <!-- D6 -->
+  <rect x="326" y="264" width="286" height="172" rx="9" fill="#f8fafc" stroke="#d97706" stroke-width="1.6"/>
+  <rect x="340" y="276" width="52" height="22" rx="4" fill="#b45309"/>
+  <text x="366" y="291" text-anchor="middle" class="sec-badge">维度 6</text>
+  <text x="402" y="292" class="card-title">覆盖率、X-Prop 与互质 CDC</text>
+  <text x="340" y="318" class="card-red">防失效：仿真过、上板/流片爆与存储退化</text>
+  <text x="340" y="338" class="card-sub">• Line≥95% / Branch·Toggle≥90% / FSM 100%</text>
+  <text x="340" y="356" class="card-sub">• 多 Seed X-Prop 0 穿透 + 互质双时钟 CDC</text>
+  <text x="340" y="374" class="card-sub">• Yosys 0 Latch / 20 宏 + KV260 WNS ≥ 0</text>
+  <rect x="340" y="394" width="258" height="28" rx="5" fill="#fef3c7" stroke="#fcd34d" stroke-width="1"/>
+  <text x="469" y="412" text-anchor="middle" class="owner-tag">白盒: 2.2 / 2.3  |  盲测: 4.1</text>
+
+  <!-- D7 -->
+  <rect x="628" y="264" width="286" height="172" rx="9" fill="#f8fafc" stroke="#7c3aed" stroke-width="1.6"/>
+  <rect x="642" y="276" width="52" height="22" rx="4" fill="#7c3aed"/>
+  <text x="668" y="291" text-anchor="middle" class="sec-badge">维度 7</text>
+  <text x="704" y="292" class="card-title">CA 校准、最优性与 MFU 红线</text>
+  <text x="642" y="318" class="card-red">防失效：代价漂移次优调度 / 有效算力退化</text>
+  <text x="642" y="338" class="card-sub">• CA vs. RTL 单例 ≤10% / 均值 ≤5%（3.08%）</text>
+  <text x="642" y="356" class="card-sub">• Joint DP 驻留与 Arena 着色 6 类最优性盲测</text>
+  <text x="642" y="374" class="card-sub">• eval_kernel.py 单命令 MFU 与 Roofline 防退化</text>
+  <rect x="642" y="394" width="258" height="28" rx="5" fill="#ede9fe" stroke="#c4b5fd" stroke-width="1"/>
+  <text x="771" y="412" text-anchor="middle" class="owner-tag">真源: 1.4 / 3.2b  |  盲测: 4.2 / 4.3</text>
+
+  <!-- D8 -->
+  <rect x="930" y="264" width="286" height="172" rx="9" fill="#f8fafc" stroke="#7c3aed" stroke-width="1.6"/>
+  <rect x="944" y="276" width="52" height="22" rx="4" fill="#7c3aed"/>
+  <text x="970" y="291" text-anchor="middle" class="sec-badge">维度 8</text>
+  <text x="1006" y="292" class="card-title">真磁盘全栈 E2E 与实板核销</text>
+  <text x="944" y="318" class="card-red">防失效：绕过 C 加载器协议断层 / 实板失配</text>
+  <text x="944" y="338" class="card-sub">• 磁盘 .onnx → npuc → libnpu_runtime(C)</text>
+  <text x="944" y="356" class="card-sub">• ASan + UBSan 0 内存错 · 三端后端 0-ULP</text>
+  <text x="944" y="374" class="card-sub">• KV260 /dev/uio0 + udmabuf0 真板终验</text>
+  <rect x="944" y="394" width="258" height="28" rx="5" fill="#ede9fe" stroke="#c4b5fd" stroke-width="1"/>
+  <text x="1073" y="412" text-anchor="middle" class="owner-tag">白盒: 3.3 / 2.3  |  盲测: 4.4</text>
+
+  <!-- ==================== BOTTOM: THREE LINES OF DEFENSE ==================== -->
+  <rect x="24" y="458" width="1192" height="172" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-width="1.6"/>
+  <text x="620" y="484" text-anchor="middle" class="card-title">三道独立质量防线闭环（物理隔离 · 无自审盲区 · [CONTRACT-ECO] 双向赋能）</text>
+
+  <!-- Line 1 -->
+  <rect x="44" y="500" width="356" height="112" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="1.6"/>
+  <rect x="58" y="512" width="96" height="22" rx="4" fill="#2563eb"/>
+  <text x="106" y="527" text-anchor="middle" class="sec-badge">第一道防线</text>
+  <text x="164" y="528" class="def-title">研发白盒自测 + 同域交叉检视</text>
+  <text x="58" y="554" class="def-sub">• RTL 内嵌 SVA、编译器 IR 契约与 Runtime 单测秒级拦截</text>
+  <text x="58" y="574" class="def-sub">• 全席位（含 4.1 自身）强制独立 --reviewer 只读把关</text>
+  <text x="58" y="594" class="def-sub">• 仅证内部自洽与快速迭代，绝不替代最终质量签核</text>
+
+  <!-- Line 2 -->
+  <rect x="442" y="500" width="356" height="112" rx="8" fill="#ffffff" stroke="#0f766e" stroke-width="1.6"/>
+  <rect x="456" y="512" width="96" height="22" rx="4" fill="#0f766e"/>
+  <text x="504" y="527" text-anchor="middle" class="sec-badge">第二道防线</text>
+  <text x="562" y="528" class="def-title">零同源独立盲测（4.1–4.4）+ 门禁</text>
+  <text x="456" y="554" class="def-sub">• 仅凭冻结 ISA/Pinlist/契约构建盲测，物理隔离零共享码</text>
+  <text x="456" y="574" class="def-sub">• 覆盖 12 份详设双向锁表 + run_all_tests.py 自动化门禁</text>
+  <text x="456" y="594" class="def-sub">• 发现上游规格歧义或不可测死角即发起 [CONTRACT-ECO]</text>
+
+  <!-- Line 3 -->
+  <rect x="840" y="500" width="356" height="112" rx="8" fill="#ffffff" stroke="#dc2626" stroke-width="1.6"/>
+  <rect x="854" y="512" width="96" height="22" rx="4" fill="#dc2626"/>
+  <text x="902" y="527" text-anchor="middle" class="sec-badge">第三道防线</text>
+  <text x="960" y="528" class="def-title">5.1 独立红队对抗审计</text>
+  <text x="854" y="554" class="def-sub">• Step 0 零源码盲读检验跨层空间/时序因果链与图文一致</text>
+  <text x="854" y="574" class="def-sub">• 触发 [DIAGRAM-CODE-GAP] 裁决并构造跨栈并发异常反例</text>
+  <text x="854" y="594" class="def-sub">• 输出 PASS / REVISE / BLOCK 终审裁决与规则反思信标</text>
+
+  <!-- Arrows between Lines -->
+  <line x1="400" y1="556" x2="440" y2="556" stroke="#1e3a8a" stroke-width="2" marker-end="url(#arr-def)"/>
+  <line x1="798" y1="556" x2="838" y2="556" stroke="#1e3a8a" stroke-width="2" marker-end="url(#arr-def)"/>
+</svg>

@@ -1,0 +1,205 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1260 680" width="1260" height="680">
+  <defs>
+    <style>
+      .title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 20px; font-weight: 700; fill: #0f172a; }
+      .subtitle { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; fill: #475569; }
+      .col-badge { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 12px; font-weight: 700; fill: #ffffff; }
+      .col-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 14px; font-weight: 700; fill: #0f172a; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0f172a; }
+      .box-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; fill: #334155; }
+      .warn-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #991b1b; }
+      .warn-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; fill: #7f1d1d; }
+      .amber-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #92400e; }
+      .amber-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; fill: #78350f; }
+      .pill-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #065f46; }
+      .pill-blue { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #1e40af; }
+      .pill-purple { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", Arial, sans-serif; font-size: 11px; font-weight: 700; fill: #5b21b6; }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-green-rev" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 10 1 L 0 5 L 10 9 z" fill="#0f766e"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-purple-rev" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 10 1 L 0 5 L 10 9 z" fill="#7c3aed"/>
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <!-- White Canvas -->
+  <rect x="0" y="0" width="1260" height="680" fill="#ffffff"/>
+
+  <!-- Main Header -->
+  <text x="630" y="34" text-anchor="middle" class="title">防同源共错防线与 PV（功能）/ CA（周期）双轨正交闭环机理</text>
+  <text x="630" y="54" text-anchor="middle" class="subtitle">① 剖析两类验证盲区（Pain） → ② 四方独立真值防线打破同源共错（功能轨） → ③ 周期模型校准 PMU 并反哺寻优（周期轨）</text>
+
+  <!-- ==================== ZONE 1: PAIN POINTS (LEFT) ==================== -->
+  <rect x="20" y="72" width="280" height="588" rx="10" fill="#fffafa" stroke="#fca5a5" stroke-width="1.6"/>
+  <rect x="34" y="86" width="84" height="24" rx="5" fill="#dc2626"/>
+  <text x="76" y="102" text-anchor="middle" class="col-badge">① 原始痛点</text>
+  <text x="128" y="103" class="col-title">为何常规对拍会失守？</text>
+
+  <!-- Pain Card A -->
+  <rect x="36" y="126" width="248" height="240" rx="8" fill="#fef2f2" stroke="#ef4444" stroke-width="1.5"/>
+  <text x="160" y="150" text-anchor="middle" class="warn-title">盲区 A：同源共错（假绿灯）</text>
+  <rect x="52" y="164" width="216" height="44" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.2"/>
+  <text x="160" y="183" text-anchor="middle" class="warn-sub">RTL 与自研模拟器复用同一假设</text>
+  <text x="160" y="199" text-anchor="middle" class="warn-sub">例：漏填 act_zp 或 RNE 错写半入</text>
+  <line x1="160" y1="208" x2="160" y2="232" stroke="#dc2626" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <rect x="52" y="234" width="216" height="50" rx="6" fill="#ffffff" stroke="#fca5a5" stroke-width="1.2"/>
+  <text x="160" y="255" text-anchor="middle" class="warn-sub">双方对拍恒得 0-ULP 全绿</text>
+  <text x="160" y="273" text-anchor="middle" class="warn-sub">实则静默引入 -act_zp·ΣW 偏置</text>
+  <rect x="52" y="298" width="216" height="54" rx="6" fill="#fee2e2" stroke="#dc2626" stroke-width="1.2"/>
+  <text x="160" y="319" text-anchor="middle" class="warn-title">破局：不碰 ISA 的第三方真值</text>
+  <text x="160" y="338" text-anchor="middle" class="warn-sub">FP64 / Fraction 精确有理数向上锁死</text>
+
+  <!-- Pain Card B -->
+  <rect x="36" y="384" width="248" height="258" rx="8" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="160" y="408" text-anchor="middle" class="amber-title">盲区 B：单轨功能漏检性能悬崖</text>
+  <rect x="52" y="422" width="216" height="48" rx="6" fill="#ffffff" stroke="#fcd34d" stroke-width="1.2"/>
+  <text x="160" y="443" text-anchor="middle" class="amber-sub">纯功能仿真（PV）完全忽略拍数</text>
+  <text x="160" y="460" text-anchor="middle" class="amber-sub">串行 FSM / Bank 冲突功能仍全绿</text>
+  <line x1="160" y1="470" x2="160" y2="494" stroke="#b45309" stroke-width="1.8" marker-end="url(#arr-slate)"/>
+  <rect x="52" y="496" width="216" height="54" rx="6" fill="#ffffff" stroke="#fcd34d" stroke-width="1.2"/>
+  <text x="160" y="517" text-anchor="middle" class="amber-sub">Iter-1 实测暴露 2.91×–3.85× 缺口</text>
+  <text x="160" y="535" text-anchor="middle" class="amber-sub">无周期标尺则流片后 MFU 崩塌</text>
+  <rect x="52" y="564" width="216" height="62" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+  <text x="160" y="585" text-anchor="middle" class="amber-title">破局：独立 CA 周期轨校准 PMU</text>
+  <text x="160" y="604" text-anchor="middle" class="amber-sub">量化差距驱动 OPT-I2 并反哺寻优</text>
+
+  <!-- ==================== ZONE 2: FUNCTIONAL TRACK (CENTER) ==================== -->
+  <rect x="316" y="72" width="548" height="588" rx="10" fill="#f8fafc" stroke="#0f766e" stroke-width="1.8"/>
+  <rect x="330" y="86" width="128" height="24" rx="5" fill="#0f766e"/>
+  <text x="394" y="102" text-anchor="middle" class="col-badge">② 功能轨 · 四方夹击</text>
+  <text x="470" y="103" class="col-title">四方独立真值双向锁定（零同源物理隔离）</text>
+
+  <!-- Source Spec -->
+  <rect x="340" y="124" width="220" height="64" rx="8" fill="#fefce8" stroke="#ca8a04" stroke-width="1.6"/>
+  <text x="450" y="148" text-anchor="middle" class="box-title">统一输入真源</text>
+  <text x="450" y="168" text-anchor="middle" class="box-sub">.onnx 模型 / 算子规格 + 校准集</text>
+
+  <!-- Independent Math Reference (Top Right of Zone 2) -->
+  <rect x="614" y="124" width="230" height="84" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+  <text x="729" y="147" text-anchor="middle" class="box-title">第 1 方：独立数学真值（4.2）</text>
+  <text x="729" y="167" text-anchor="middle" class="box-sub">FP64 高精度 / Fraction 精确有理数</text>
+  <text x="729" y="185" text-anchor="middle" class="box-sub">零 ISA 耦合 · 按未填充逻辑维直算</text>
+
+  <!-- Arrow Spec -> Math Ref -->
+  <line x1="560" y1="156" x2="612" y2="156" stroke="#0f766e" stroke-width="2" marker-end="url(#arr-green)"/>
+
+  <!-- Compiler Box (Middle Left of Zone 2) -->
+  <rect x="340" y="230" width="220" height="84" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+  <text x="450" y="253" text-anchor="middle" class="box-title">第 2 方：3.2 离线编译器</text>
+  <text x="450" y="273" text-anchor="middle" class="box-sub">融合 / PTQ / L1 规划 / 16 槽着色</text>
+  <text x="450" y="291" text-anchor="middle" class="box-sub">输出唯一冻结二进制 .npub</text>
+
+  <!-- Arrow Spec -> Compiler -->
+  <line x1="450" y1="188" x2="450" y2="228" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+
+  <!-- PV Model Box (Middle Right of Zone 2) -->
+  <rect x="614" y="286" width="230" height="96" rx="8" fill="#f0fdf4" stroke="#0f766e" stroke-width="1.8"/>
+  <text x="729" y="309" text-anchor="middle" class="box-title">第 3 方：PV Model（4.0a · 4.1）</text>
+  <text x="729" y="329" text-anchor="middle" class="box-sub">纯功能 ISA 位精确模型（不计周期）</text>
+  <text x="729" y="347" text-anchor="middle" class="box-sub">Shadow CSR 快照 / RNE / 6 类故障</text>
+  <text x="729" y="365" text-anchor="middle" class="box-sub">仅凭规范编写 · 严禁翻抄 RTL 源码</text>
+
+  <!-- Math Ref <-> PV Comparison Pill -->
+  <line x1="729" y1="210" x2="729" y2="284" stroke="#0f766e" stroke-width="2" marker-start="url(#arr-green-rev)" marker-end="url(#arr-green)"/>
+  <rect x="618" y="226" width="222" height="42" rx="6" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+  <text x="729" y="244" text-anchor="middle" class="pill-green">防线 ①（破同源）：定点 0-ULP</text>
+  <text x="729" y="260" text-anchor="middle" class="pill-green">浮点 Cosine &gt; 0.9999 / mAP &lt; 1%</text>
+
+  <!-- Verilator RTL + KV260 Box (Bottom of Zone 2) -->
+  <rect x="340" y="476" width="504" height="164" rx="8" fill="#ecfeff" stroke="#0284c7" stroke-width="2"/>
+  <text x="592" y="501" text-anchor="middle" class="box-title">第 4 方：Verilator 真实 RTL 网表矩阵 &amp; KV260 实板（物理电路真源）</text>
+
+  <rect x="356" y="516" width="150" height="106" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1.2"/>
+  <text x="431" y="538" text-anchor="middle" class="box-title">GEN1_4T</text>
+  <text x="431" y="558" text-anchor="middle" class="box-sub">PHYS_K0 = 8</text>
+  <text x="431" y="576" text-anchor="middle" class="box-sub">256b AXI · 2048 MAC</text>
+  <text x="431" y="594" text-anchor="middle" class="box-sub">同步 / 互质 CDC=1</text>
+  <text x="431" y="612" text-anchor="middle" class="pill-blue">同一 .npub 零重编</text>
+
+  <rect x="518" y="516" width="152" height="106" rx="6" fill="#ffffff" stroke="#0284c7" stroke-width="1.2"/>
+  <text x="594" y="538" text-anchor="middle" class="box-title">KV260 折叠态</text>
+  <text x="594" y="558" text-anchor="middle" class="box-sub">PHYS_K0 = 2 / 4</text>
+  <text x="594" y="576" text-anchor="middle" class="box-sub">128b AXI · 时分折叠</text>
+  <text x="594" y="594" text-anchor="middle" class="box-sub">X-Prop + 8 规则断言</text>
+  <text x="594" y="612" text-anchor="middle" class="pill-blue">逐字节 0-ULP 一致</text>
+
+  <rect x="682" y="516" width="146" height="106" rx="6" fill="#ffffff" stroke="#0d9488" stroke-width="1.4"/>
+  <text x="755" y="538" text-anchor="middle" class="box-title">KV260 实板核销</text>
+  <text x="755" y="558" text-anchor="middle" class="box-sub">LinuxUioBackend</text>
+  <text x="755" y="576" text-anchor="middle" class="box-sub">/dev/uio0 + CMA 48b</text>
+  <text x="755" y="594" text-anchor="middle" class="box-sub">ARM64 D-Cache 刷洗</text>
+  <text x="755" y="612" text-anchor="middle" class="pill-green">G2-Board / G4 终验</text>
+
+  <!-- Compiler -> PV & RTL Arrows -->
+  <path d="M 560 272 L 586 272 L 586 334 L 612 334" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <path d="M 450 314 L 450 474" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+  <rect x="356" y="388" width="188" height="36" rx="6" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="450" y="403" text-anchor="middle" class="pill-blue">唯一 .npub 二进制直投</text>
+  <text x="450" y="418" text-anchor="middle" class="pill-blue">经 libnpu_runtime C 加载器</text>
+
+  <!-- PV <-> RTL Comparison Pill -->
+  <line x1="729" y1="384" x2="729" y2="474" stroke="#0f766e" stroke-width="2" marker-start="url(#arr-green-rev)" marker-end="url(#arr-green)"/>
+  <rect x="608" y="406" width="242" height="48" rx="6" fill="#d1fae5" stroke="#059669" stroke-width="1.2"/>
+  <text x="729" y="425" text-anchor="middle" class="pill-green">防线 ②（锁电路）：全网表 0-ULP</text>
+  <text x="729" y="443" text-anchor="middle" class="pill-green">6/6 故障双端一致 + 64B 0xDE 哨兵</text>
+
+  <!-- ==================== ZONE 3: CYCLE TRACK (RIGHT) ==================== -->
+  <rect x="880" y="72" width="360" height="588" rx="10" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.8"/>
+  <rect x="894" y="86" width="128" height="24" rx="5" fill="#7c3aed"/>
+  <text x="958" y="102" text-anchor="middle" class="col-badge">③ 周期轨 · 性能闭环</text>
+  <text x="1034" y="103" class="col-title">CA 校准与寻优反哺</text>
+
+  <!-- CA Model Box -->
+  <rect x="900" y="132" width="320" height="128" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.8"/>
+  <text x="1060" y="156" text-anchor="middle" class="box-title">CA Model（4.0b · 1.4 独立维护）</text>
+  <text x="1060" y="178" text-anchor="middle" class="box-sub">• 解码同一份 .npub（不计算张量数值）</text>
+  <text x="1060" y="198" text-anchor="middle" class="box-sub">• 建模 5 管道并发 + 16-Bank L1 仲裁冲突</text>
+  <text x="1060" y="218" text-anchor="middle" class="box-sub">• 建模 AXI4 4KB 拆包 + 3 级 mac_pe (D_pipe=3)</text>
+  <text x="1060" y="238" text-anchor="middle" class="box-sub">• 输出总拍数、PIPE_BUSY[0..4] 与瓶颈拆解</text>
+
+  <!-- Cross-zone arrow: Compiler .npub -> CA Model (routed cleanly at y=114? No, route from y=272? Better: route via dedicated bus at y=250? Let's keep clean non-overlapping!) -->
+  <!-- Route .npub from Compiler right edge via top-right gutter of Zone 2 (x=586 -> y=116? Wait x=586 crosses nothing at y=116? No, x=614..844 is occupied at y=124..208. We have open corridor y=214 between Math Ref (bottom=208) and PV Pill (top=226)! Wait no, 18px is narrow. Better: put a small clean ".npub" tag on CA top-left input from Zone 2!) -->
+  <path d="M 586 277 L 868 277 L 868 196 L 898 196" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#arr-blue)"/>
+
+  <!-- Calibration Gate Box -->
+  <rect x="900" y="294" width="320" height="106" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.6"/>
+  <text x="1060" y="318" text-anchor="middle" class="pill-purple">防线 ③（锁性能）：PMU 拍数实测校准</text>
+  <text x="1060" y="340" text-anchor="middle" class="box-sub">对拍 RTL 硬件 CSU_PERF_CYCLE / PIPE_BUSY[0..4]</text>
+  <text x="1060" y="360" text-anchor="middle" class="box-sub">校准门禁：单用例 ≤ 10% · 均值 ≤ 5%（上限 &lt;15%）</text>
+  <text x="1060" y="382" text-anchor="middle" class="pill-purple">Iter-1 24 点实测：MAE 3.08% · Max 9.08%</text>
+
+  <!-- Arrow CA <-> Calibration -->
+  <line x1="1060" y1="262" x2="1060" y2="292" stroke="#7c3aed" stroke-width="2" marker-start="url(#arr-purple-rev)" marker-end="url(#arr-purple)"/>
+
+  <!-- Arrow RTL PMU -> Calibration (clean corridor between Zone 2 right=844 and Zone 3 left=900) -->
+  <path d="M 844 556 L 872 556 L 872 347 L 898 347" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr-purple)"/>
+
+  <!-- Roofline & eval_kernel Box -->
+  <rect x="900" y="434" width="320" height="92" rx="8" fill="#ffffff" stroke="#7c3aed" stroke-width="1.5"/>
+  <text x="1060" y="458" text-anchor="middle" class="box-title">Roofline 物理标尺 &amp; eval_kernel.py</text>
+  <text x="1060" y="478" text-anchor="middle" class="box-sub">单命令串联：PV 0-ULP + CA 拍数 + Roofline MFU</text>
+  <text x="1060" y="498" text-anchor="middle" class="box-sub">量化距理论物理极限差距（驱动 OPT-I2-01..05）</text>
+
+  <line x1="1060" y1="400" x2="1060" y2="432" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr-purple)"/>
+
+  <!-- Feedback to Compiler Box -->
+  <rect x="900" y="556" width="320" height="84" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="1.6"/>
+  <text x="1060" y="580" text-anchor="middle" class="box-title">TacticCostCache（只读反哺寻优）</text>
+  <text x="1060" y="600" text-anchor="middle" class="box-sub">回填 3.1/3.2b Level-2 实测周期缓存</text>
+  <text x="1060" y="620" text-anchor="middle" class="box-sub">命中即覆盖解析估算 · 零源码耦合防漂移</text>
+
+  <line x1="1060" y1="526" x2="1060" y2="554" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-blue)"/>
+</svg>

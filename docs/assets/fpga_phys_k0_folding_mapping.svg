@@ -1,0 +1,215 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 760" width="1320" height="760">
+  <defs>
+    <style>
+      .banner-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 18px; font-weight: 700; fill: #FFFFFF; }
+      .banner-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; fill: #CBD5E1; }
+      .col-hdr { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 13px; font-weight: 700; fill: #FFFFFF; }
+      .card-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 700; fill: #0F172A; }
+      .card-title-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 700; fill: #991B1B; }
+      .card-title-blue { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 700; fill: #1E40AF; }
+      .card-title-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12px; font-weight: 700; fill: #065F46; }
+      .body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.8px; fill: #334155; }
+      .body-bold { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.8px; font-weight: 700; fill: #0F172A; }
+      .body-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.8px; font-weight: 700; fill: #B91C1C; }
+      .body-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.8px; font-weight: 700; fill: #047857; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10.5px; font-weight: 600; fill: #1D4ED8; }
+      .pill { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10px; font-weight: 700; fill: #FFFFFF; }
+      .footer { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; fill: #E2E8F0; }
+    </style>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#059669"/>
+    </marker>
+  </defs>
+
+  <!-- White canvas -->
+  <rect x="0" y="0" width="1320" height="760" fill="#FFFFFF"/>
+
+  <!-- Top Title Banner -->
+  <rect x="20" y="16" width="1280" height="58" rx="10" fill="#0F172A"/>
+  <text x="38" y="40" class="banner-title">同源 RTL 的 PHYS_K0 时分折叠与 XCK26 物理原语映射闭环（Pain → Mechanism → Closure）</text>
+  <text x="38" y="60" class="banner-sub">固定逻辑微块 M0×K0×N0 = 16×8×16 与 256 KB 16-Bank L1 不变，仅折叠内积归约轴 PHYS_K0 ∈ {8, 4, 2}，实现 4T ASIC 与 KV260 零重编 0-ULP 通用</text>
+
+  <!-- ==================== COLUMN 1: PAIN ==================== -->
+  <rect x="20" y="88" width="388" height="596" rx="10" fill="#FFF7F7" stroke="#DC2626" stroke-width="1.6"/>
+  <rect x="20" y="88" width="388" height="32" rx="8" fill="#DC2626"/>
+  <rect x="20" y="108" width="388" height="12" fill="#DC2626"/>
+  <text x="214" y="109" text-anchor="middle" class="col-hdr">① 原始痛点：4T ASIC 直接搬上 XCK26 的三堵墙</text>
+
+  <!-- Pain Card 1: DSP Overflow -->
+  <rect x="36" y="136" width="356" height="156" rx="8" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.4"/>
+  <text x="50" y="158" class="card-title-red">墙 1：2,048 MAC 直接撑爆 XCK26 DSP 上限</text>
+  <text x="50" y="180" class="body">• 4T 满宽阵列 16×8×16 需 2,048 颗乘加器</text>
+  <text x="50" y="199" class="body">• XCK26 全片仅有 1,248 颗硬核 DSP48E2</text>
+  <rect x="50" y="212" width="328" height="30" rx="5" fill="#FEE2E2" stroke="#F87171" stroke-width="1"/>
+  <text x="214" y="231" text-anchor="middle" class="body-red">2,048 / 1,248 = 164% 溢出 → 800+ MAC 退化为软 LUT</text>
+  <text x="50" y="262" class="body">• 软乘法器引爆全片 LUT 拥塞 (&gt;95%)，布线死锁</text>
+  <text x="50" y="280" class="body">• 若硬用 1-DSP 双打包又会破坏 ASIC 纯净 RTL</text>
+
+  <!-- Pain Card 2: Binary Fork -->
+  <rect x="36" y="308" width="356" height="162" rx="8" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.4"/>
+  <text x="50" y="330" class="card-title-red">墙 2：若粗暴砍 M0×N0 或 L1 → 二进制彻底分叉</text>
+  <text x="50" y="352" class="body">• 若为省资源将阵列改为 8×8×8 或砍 L1 至 64 KB：</text>
+  <text x="50" y="372" class="body">  – 6D 分形权重排布 (K0=8, N0=16) 全部失效</text>
+  <text x="50" y="391" class="body">  – ACC 每微块 32 行步长与 4-BG 译码位宽失效</text>
+  <text x="50" y="410" class="body">  – 编译器 3.2b 调度表与 .npub 必须双套维护</text>
+  <rect x="50" y="424" width="328" height="32" rx="5" fill="#FEE2E2" stroke="#F87171" stroke-width="1"/>
+  <text x="214" y="444" text-anchor="middle" class="body-red">后果：FPGA 上验的是“另一颗芯片”，失去流片保真度</text>
+
+  <!-- Pain Card 3: URAM288 Trap -->
+  <rect x="36" y="486" width="356" height="182" rx="8" fill="#FFFFFF" stroke="#FCA5A5" stroke-width="1.4"/>
+  <text x="50" y="508" class="card-title-red">墙 3：16-Bank L1 误用 URAM288 导致 100% 耗尽</text>
+  <text x="50" y="530" class="body">• 256 KB L1 = 16 个独立单口 Bank (512 × 256-bit)</text>
+  <text x="50" y="549" class="body">• UltraScale+ URAM288 固定 4096 × 72-bit，不可拆深</text>
+  <text x="50" y="568" class="body">• 拼 1 个 256-bit 宽 Bank 需 ⌈256/72⌉ = 4 块 URAM</text>
+  <rect x="50" y="582" width="328" height="34" rx="5" fill="#FEE2E2" stroke="#F87171" stroke-width="1"/>
+  <text x="214" y="603" text-anchor="middle" class="body-red">16 Bank × 4 = 64 / 64 URAM (100% 吃光 · 7/8 深度浪费)</text>
+  <text x="50" y="636" class="body">• 跨列长走线拖垮 L1 Crossbar 时序，零扩展余量</text>
+  <text x="50" y="655" class="body">• 若 SRAM 模板违规退化为 FF，单 L1 即需 200 万+ 触发器</text>
+
+  <!-- Connector 1 -> 2 -->
+  <line x1="408" y1="386" x2="438" y2="386" stroke="#2563EB" stroke-width="2.4" marker-end="url(#arr-blue)"/>
+
+  <!-- ==================== COLUMN 2: MECHANISM ==================== -->
+  <rect x="444" y="88" width="432" height="596" rx="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="444" y="88" width="432" height="32" rx="8" fill="#2563EB"/>
+  <rect x="444" y="108" width="432" height="12" fill="#2563EB"/>
+  <text x="660" y="109" text-anchor="middle" class="col-hdr">② 核心破局：仅折内积维 PHYS_K0 + 3 级 DSP 吸收</text>
+
+  <!-- Invariant Contract Strip -->
+  <rect x="460" y="136" width="400" height="62" rx="8" fill="#FFFFFF" stroke="#60A5FA" stroke-width="1.4"/>
+  <text x="660" y="156" text-anchor="middle" class="card-title-blue">软件可见架构契约 100% 冻结不变（同一 .npub 零重编）</text>
+  <text x="660" y="176" text-anchor="middle" class="mono">CSU_SKU_GEOM = 0x1040_0448  (逻辑 16×8×16 · 256 KB L1)</text>
+  <text x="660" y="191" text-anchor="middle" class="body">M0=16, N0=16, 4-BG L1, 6D 分形权重与 32 KB 双体 ACC 一字不改</text>
+
+  <!-- Down arrow -->
+  <line x1="660" y1="198" x2="660" y2="218" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>
+
+  <!-- Time-Multiplexing Folding Diagram -->
+  <rect x="460" y="222" width="400" height="202" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.5"/>
+  <text x="660" y="242" text-anchor="middle" class="card-title-blue">K 维时分折叠：F_K = K0(8) / PHYS_K0（整数加法严格结合律）</text>
+
+  <!-- Row 1: GEN1_4T -->
+  <rect x="474" y="256" width="126" height="42" rx="5" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1"/>
+  <text x="537" y="274" text-anchor="middle" class="body-bold">GEN1_4T (ASIC)</text>
+  <text x="537" y="290" text-anchor="middle" class="mono">PHYS_K0=8 · F_K=1</text>
+  <rect x="610" y="256" width="236" height="42" rx="5" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+  <text x="728" y="274" text-anchor="middle" class="body-bold">1 拍完成 k=0..7 并行乘加</text>
+  <text x="728" y="290" text-anchor="middle" class="body">2,048 MAC · 1.0 GHz · 4.10 TOPS</text>
+
+  <!-- Row 2: KV260 K4 -->
+  <rect x="474" y="308" width="126" height="42" rx="5" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1"/>
+  <text x="537" y="326" text-anchor="middle" class="body-bold">KV260 Iter-3A</text>
+  <text x="537" y="342" text-anchor="middle" class="mono">PHYS_K0=4 · F_K=2</text>
+  <rect x="610" y="308" width="114" height="42" rx="5" fill="#BFDBFE" stroke="#2563EB" stroke-width="1.2"/>
+  <text x="667" y="326" text-anchor="middle" class="body-bold">拍 0: k=0..3</text>
+  <text x="667" y="342" text-anchor="middle" class="body">1,024 MAC</text>
+  <rect x="732" y="308" width="114" height="42" rx="5" fill="#93C5FD" stroke="#2563EB" stroke-width="1.2"/>
+  <text x="789" y="326" text-anchor="middle" class="body-bold">拍 1: k=4..7</text>
+  <text x="789" y="342" text-anchor="middle" class="body">累加同热寄存器</text>
+
+  <!-- Row 3: KV260 K2 -->
+  <rect x="474" y="360" width="126" height="48" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.2"/>
+  <text x="537" y="380" text-anchor="middle" class="body-bold">KV260 Iter-1</text>
+  <text x="537" y="398" text-anchor="middle" class="mono">PHYS_K0=2 · F_K=4</text>
+  <rect x="610" y="360" width="54" height="48" rx="5" fill="#FDE68A" stroke="#D97706" stroke-width="1.1"/>
+  <text x="637" y="380" text-anchor="middle" class="body-bold">拍0</text>
+  <text x="637" y="397" text-anchor="middle" class="body">k0..1</text>
+  <rect x="670" y="360" width="54" height="48" rx="5" fill="#FDE68A" stroke="#D97706" stroke-width="1.1"/>
+  <text x="697" y="380" text-anchor="middle" class="body-bold">拍1</text>
+  <text x="697" y="397" text-anchor="middle" class="body">k2..3</text>
+  <rect x="730" y="360" width="54" height="48" rx="5" fill="#FDE68A" stroke="#D97706" stroke-width="1.1"/>
+  <text x="757" y="380" text-anchor="middle" class="body-bold">拍2</text>
+  <text x="757" y="397" text-anchor="middle" class="body">k4..5</text>
+  <rect x="790" y="360" width="56" height="48" rx="5" fill="#FCD34D" stroke="#D97706" stroke-width="1.2"/>
+  <text x="818" y="380" text-anchor="middle" class="body-bold">拍3</text>
+  <text x="818" y="397" text-anchor="middle" class="body">k6..7</text>
+
+  <!-- Down arrow -->
+  <line x1="660" y1="424" x2="660" y2="444" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>
+
+  <!-- 3-Stage mac_pe DSP48E2 Absorption Box -->
+  <rect x="460" y="448" width="400" height="122" rx="8" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.4"/>
+  <text x="660" y="468" text-anchor="middle" class="card-title-blue">独立 3 级无异步复位 mac_pe 叶子核 → 100% 吸收进 DSP48E2</text>
+
+  <rect x="476" y="480" width="108" height="44" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.2"/>
+  <text x="530" y="498" text-anchor="middle" class="body-bold">S1: AREG/BREG</text>
+  <text x="530" y="514" text-anchor="middle" class="body">输入寄存 · 无异步复位</text>
+  <line x1="584" y1="502" x2="602" y2="502" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <rect x="606" y="480" width="108" height="44" rx="6" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1.2"/>
+  <text x="660" y="498" text-anchor="middle" class="body-bold">S2: MREG</text>
+  <text x="660" y="514" text-anchor="middle" class="body">乘法寄存 · D_pipe=3</text>
+  <line x1="714" y1="502" x2="732" y2="502" stroke="#2563EB" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <rect x="736" y="480" width="108" height="44" rx="6" fill="#DBEAFE" stroke="#1D4ED8" stroke-width="1.3"/>
+  <text x="790" y="498" text-anchor="middle" class="body-bold">S3: CSA+PREG</text>
+  <text x="790" y="514" text-anchor="middle" class="body">原地累加 → 双体 ACC</text>
+
+  <text x="660" y="544" text-anchor="middle" class="body">valid 控制链门控写使能阻断 X 态 · Yosys ltp 从 73 压至 37</text>
+  <text x="660" y="560" text-anchor="middle" class="body-green">Vivado 零 "DSP48E2 register not absorbed" 告警</text>
+
+  <!-- Equivalence Proof Box -->
+  <rect x="460" y="584" width="400" height="84" rx="8" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.4"/>
+  <text x="660" y="604" text-anchor="middle" class="card-title-green">数学等价与跨 SKU 数值核账（0-ULP Bit-Exact）</text>
+  <text x="472" y="624" class="body">• GEMM(64,64,64)：K0=8(273) · K0=4(281,+2.9%) · K0=2(537拍)</text>
+  <text x="472" y="643" class="body">• mlp2_16x64x64_res.npub (9,920 B 同一镜像零重编)：</text>
+  <text x="472" y="660" class="body-green">  4T(1,799拍) == KV260_K2(2,296拍 @100MHz=22.96 μs) 0-ULP</text>
+
+  <!-- Connector 2 -> 3 -->
+  <line x1="876" y1="386" x2="906" y2="386" stroke="#059669" stroke-width="2.4" marker-end="url(#arr-green)"/>
+
+  <!-- ==================== COLUMN 3: CLOSURE ==================== -->
+  <rect x="912" y="88" width="388" height="596" rx="10" fill="#F0FDF4" stroke="#059669" stroke-width="1.6"/>
+  <rect x="912" y="88" width="388" height="32" rx="8" fill="#059669"/>
+  <rect x="912" y="108" width="388" height="12" fill="#059669"/>
+  <text x="1106" y="109" text-anchor="middle" class="col-hdr">③ 物理闭环：XCK26 原语精确落位与分级门禁</text>
+
+  <!-- Closure Card 1: BRAM36 Exact Mapping -->
+  <rect x="928" y="136" width="356" height="184" rx="8" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.4"/>
+  <text x="942" y="158" class="card-title-green">片上存储：BRAM36 (512×72b SDP) 零浪费映射</text>
+  <text x="942" y="179" class="body">• 256 KB L1 (16 Bank × 512×256b) → 16×4 = 64 BRAM36</text>
+  <text x="942" y="198" class="body">• 32 KB 双体 ACC (2 Bank × 256×512b) → 16 BRAM36</text>
+  <text x="942" y="217" class="body">• InstFIFO/IBUF/RF/PPU-LUT/AXI FIFO → 10 BRAM36</text>
+  <rect x="942" y="232" width="328" height="32" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.1"/>
+  <text x="1106" y="252" text-anchor="middle" class="body-green">总计 90/144 (Iter-3A 双口 92, 63.9%) · 0/64 URAM</text>
+  <text x="942" y="284" class="body">• 64 块 URAM288 (2.0 MB 纯数据) 100% 留空给 L2 扩展</text>
+  <text x="942" y="303" class="body">• 无复位同步读模板保障 L1/ACC 退化 FF ≤ 4,096</text>
+
+  <!-- Closure Card 2: DSP Graded Budget -->
+  <rect x="928" y="336" width="356" height="174" rx="8" fill="#FFFFFF" stroke="#6EE7B7" stroke-width="1.4"/>
+  <text x="942" y="358" class="card-title-green">算力资源：DSP48E2 与 LUT 分级安全水位</text>
+
+  <!-- Iter-1 K2 bar -->
+  <text x="942" y="382" class="body-bold">KV260_ITER1_K2 (PHYS_K0=2 @ 100 MHz, 门禁 ≤60%)</text>
+  <rect x="942" y="390" width="328" height="20" rx="4" fill="#E2E8F0"/>
+  <rect x="942" y="390" width="143" height="20" rx="4" fill="#10B981"/>
+  <text x="1106" y="404" text-anchor="middle" class="body-bold">544 / 1,248 DSP (43.6%) · LUT 30.3%</text>
+
+  <!-- Iter-3A K4 bar -->
+  <text x="942" y="432" class="body-bold">KV260_ITER3A_K4 (PHYS_K0=4 @ 200 MHz, 门禁 ≤90%)</text>
+  <rect x="942" y="440" width="328" height="20" rx="4" fill="#E2E8F0"/>
+  <rect x="942" y="440" width="282" height="20" rx="4" fill="#F59E0B"/>
+  <text x="1106" y="454" text-anchor="middle" class="body-bold">1,072 / 1,248 DSP (85.9%, PCOUT 级联) · LUT 47.1%</text>
+
+  <text x="942" y="482" class="body">• 含 MXU (512/1,024) + PPU/VEC 16-Lane 完整配置 (32/48)</text>
+  <text x="942" y="499" class="body">• 全片 LUT 稳定在 30%–47%（远低于 70% 拥塞红线）</text>
+
+  <!-- Closure Card 3: Signoff Gate -->
+  <rect x="928" y="526" width="356" height="142" rx="8" fill="#FFFFFF" stroke="#059669" stroke-width="1.5"/>
+  <text x="942" y="548" class="card-title-green">Vivado 物理实现四项硬断言（GATE-FPGA-04）</text>
+  <text x="942" y="570" class="body">① XDC 零静默漏匹配（禁裸 -quiet，ASYNC_REG 实检）</text>
+  <text x="942" y="590" class="body">② DSP 数量 ≥ 512(K2) / ≥ 1,024(K4) 且水位合规</text>
+  <text x="942" y="610" class="body">③ 0 条 DSP 未吸收寄存器 · L1/ACC 零 FF 退化</text>
+  <text x="942" y="630" class="body">④ WNS ≥ 0, TNS = 0 · CDC/Methodology 0 严重告警</text>
+  <text x="942" y="650" class="body-green">   片上总功耗 ≤ 15.0 W · 结温 Tj ≤ 85.0 °C (12V/3A 轨)</text>
+
+  <!-- Footer Banner -->
+  <rect x="20" y="698" width="1280" height="46" rx="8" fill="#0F172A"/>
+  <text x="38" y="726" class="footer">设计结论：仅折内积维 PHYS_K0 使 FPGA 原型既保住 100% 架构几何与 .npub 二进制保真度，又将 XCK26 资源压入可一次时序收敛的安全区间。</text>
+</svg>

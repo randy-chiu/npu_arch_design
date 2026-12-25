@@ -1,0 +1,215 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 820" width="1320" height="820">
+  <defs>
+    <style>
+      .banner-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 18px; font-weight: 700; fill: #FFFFFF; }
+      .banner-sub { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; fill: #CBD5E1; }
+      .sec-hdr { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 12.5px; font-weight: 700; fill: #FFFFFF; }
+      .box-title { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; font-weight: 700; fill: #0F172A; }
+      .box-title-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; font-weight: 700; fill: #991B1B; }
+      .box-title-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; font-weight: 700; fill: #065F46; }
+      .box-title-blue { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; font-weight: 700; fill: #1E40AF; }
+      .body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.6px; fill: #334155; }
+      .body-bold { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.6px; font-weight: 700; fill: #0F172A; }
+      .body-red { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.6px; font-weight: 700; fill: #B91C1C; }
+      .body-green { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 10.6px; font-weight: 700; fill: #047857; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 10.2px; font-weight: 600; fill: #1D4ED8; }
+      .footer { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; font-size: 11.5px; fill: #E2E8F0; }
+    </style>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#DC2626"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#059669"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#7C3AED"/>
+    </marker>
+  </defs>
+
+  <!-- White background -->
+  <rect x="0" y="0" width="1320" height="820" fill="#FFFFFF"/>
+
+  <!-- Header Banner -->
+  <rect x="20" y="16" width="1280" height="58" rx="10" fill="#0F172A"/>
+  <text x="38" y="40" class="banner-title">KV260 实板四大硅片级物理痛点与 PS–PL 控制面 / 数据面 / Cache / CDC 破局闭环</text>
+  <text x="38" y="60" class="banner-sub">覆盖仿真无法触及的四类真实硬件陷阱：异步 CDC 亚稳态与在途排空、48-bit DDR4 地址断层、ARM64 非一致性 D-Cache 污染与 GIC 电平中断风暴</text>
+
+  <!-- ==================== QUADRANT 1 (TOP-LEFT): CDC & TWO-PHASE DRAIN ==================== -->
+  <rect x="20" y="88" width="628" height="320" rx="10" fill="#F8FAFC" stroke="#2563EB" stroke-width="1.6"/>
+  <rect x="20" y="88" width="628" height="30" rx="8" fill="#1D4ED8"/>
+  <rect x="20" y="106" width="628" height="12" fill="#1D4ED8"/>
+  <text x="334" y="108" text-anchor="middle" class="sec-hdr">闭环 1：跨时钟域 CDC 隔离与两阶段在途排空（防亚稳态 &amp; HP0 总线锁死）</text>
+
+  <!-- Pain Box Q1 -->
+  <rect x="36" y="130" width="596" height="54" rx="6" fill="#FEF2F2" stroke="#EF4444" stroke-width="1.2"/>
+  <text x="48" y="150" class="box-title-red">痛点：直接打拍跨时钟必发亚稳态丢包；异常或超时后粗暴复位 PL 会遗留孤儿 AXI 突发</text>
+  <text x="48" y="170" class="body">PS HP0 永久卡死等待 WLAST/RLAST（须拔电冷重启），且提前释放 CMA 物理页将引发宿主机 UAF</text>
+
+  <!-- Mechanism Q1: Two-stage CDC + Drain -->
+  <rect x="36" y="196" width="290" height="196" rx="7" fill="#FFFFFF" stroke="#3B82F6" stroke-width="1.3"/>
+  <text x="181" y="216" text-anchor="middle" class="box-title-blue">双模式时钟域演进（ASYNC_AXI_CDC）</text>
+  <rect x="48" y="226" width="266" height="46" rx="5" fill="#EFF6FF" stroke="#93C5FD" stroke-width="1"/>
+  <text x="58" y="244" class="body-bold">Iter-1 (CDC=0)：pl_clk0 = 100 MHz 同源直通</text>
+  <text x="58" y="262" class="body">0 跨时钟路径，专注打通驱动/DMA/中断闭环</text>
+  <rect x="48" y="280" width="266" height="62" rx="5" fill="#DBEAFE" stroke="#3B82F6" stroke-width="1.1"/>
+  <text x="58" y="298" class="body-bold">Iter-3A (CDC=1)：双时钟独立冲频</text>
+  <text x="58" y="315" class="body">clk_axi 100/150 MHz ↔ clk_core 150–200 MHz</text>
+  <text x="58" y="332" class="body">10 通道格雷码 async_fifo_gray + 2-FF 复位/IRQ</text>
+  <text x="58" y="362" class="body-green">约束铁律：set_max_delay -datapath_only</text>
+  <text x="58" y="379" class="body-red">严禁 set_false_path 与静默吞错的裸 -quiet</text>
+
+  <rect x="342" y="196" width="290" height="196" rx="7" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.3"/>
+  <text x="487" y="213" text-anchor="middle" class="box-title-blue">两阶段安全排空与双终态隔离</text>
+  <rect x="354" y="221" width="266" height="38" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.1"/>
+  <text x="364" y="237" class="body-bold">阶段 1：置 core_stop_fetch=1 封锁新 AR/AW</text>
+  <text x="364" y="252" class="body">关断 L1 写使能，吞干在途 RLAST/WLAST/BRESP</text>
+  <line x1="487" y1="259" x2="487" y2="271" stroke="#2563EB" stroke-width="1.7" marker-end="url(#arr-blue)"/>
+  <rect x="354" y="274" width="266" height="36" rx="5" fill="#FEE2E2" stroke="#DC2626" stroke-width="1.1"/>
+  <text x="487" y="290" text-anchor="middle" class="body-red">红线：!axi_inflight_any 前恒报 RUN (2'b01)</text>
+  <text x="487" y="304" text-anchor="middle" class="body">物理阻断 Runtime 提前释放 CMA；超时入 POISONED</text>
+  <line x1="487" y1="310" x2="487" y2="322" stroke="#059669" stroke-width="1.7" marker-end="url(#arr-green)"/>
+  <rect x="354" y="325" width="266" height="60" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.1"/>
+  <text x="362" y="342" class="body-bold" font-size="9.8">阶段 2 双终态（排空归零后按触发源分流）：</text>
+  <text x="362" y="359" class="body" font-size="9.6">• FAULT_DRAIN → ST_FAULT(11)+锁PC (不回IDLE)</text>
+  <text x="362" y="376" class="body-green" font-size="9.6">• RESET_DRAIN → 核复位 → ST_IDLE(00)</text>
+
+  <!-- ==================== QUADRANT 2 (TOP-RIGHT): 48-BIT DDR4 & 4KB SPLITTER ==================== -->
+  <rect x="672" y="88" width="628" height="320" rx="10" fill="#F8FAFC" stroke="#059669" stroke-width="1.6"/>
+  <rect x="672" y="88" width="628" height="30" rx="8" fill="#047857"/>
+  <rect x="672" y="106" width="628" height="12" fill="#047857"/>
+  <text x="986" y="108" text-anchor="middle" class="sec-hdr">闭环 2：ZynqMP 4 GB DDR4 物理地址断层与 AXI4 4 KB 边界硬拆包</text>
+
+  <!-- Pain Box Q2 -->
+  <rect x="688" y="130" width="596" height="54" rx="6" fill="#FEF2F2" stroke="#EF4444" stroke-width="1.2"/>
+  <text x="700" y="150" class="box-title-red">痛点：4 GB 板载 DDR4 在 ZynqMP 地址窗中并不连续，高 2 GB 跨越 32-bit 上限</text>
+  <text x="700" y="170" class="body">地址高位被截断会踩空 DDR；单笔 AXI INCR 突发跨越 0x1000 页界会触发 HP0 SLVERR 甚至卡死</text>
+
+  <!-- Address Map Bar -->
+  <rect x="688" y="196" width="320" height="196" rx="7" fill="#FFFFFF" stroke="#10B981" stroke-width="1.3"/>
+  <text x="848" y="216" text-anchor="middle" class="box-title-green">ZynqMP UG1085 物理地址空间双段全映射</text>
+
+  <rect x="702" y="228" width="292" height="40" rx="5" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
+  <text x="712" y="245" class="body-bold">HP0_DDR_LOW (低 2 GB 物理内存)</text>
+  <text x="712" y="261" class="mono">0x0000_0000_0000 .. 0x0000_7FFF_FFFF</text>
+
+  <rect x="702" y="276" width="292" height="34" rx="5" fill="#F1F5F9" stroke="#94A3B8" stroke-width="1" stroke-dasharray="4,3"/>
+  <text x="848" y="297" text-anchor="middle" class="body">空洞：0x8000_0000..FFFF_FFFF (含 HPM0)</text>
+
+  <rect x="702" y="318" width="292" height="44" rx="5" fill="#FEF3C7" stroke="#D97706" stroke-width="1.3"/>
+  <text x="712" y="336" class="body-bold">HP0_DDR_HIGH (高 2 GB · bit[35]=1 突破 4 GB)</text>
+  <text x="712" y="353" class="mono">0x0008_0000_0000 .. 0x0008_7FFF_FFFF</text>
+
+  <text x="848" y="380" text-anchor="middle" class="body-green">全链路 48-bit EXT_BASE[0..7] 零截断 · CMA 任意落段</text>
+
+  <!-- 4KB Splitter Box -->
+  <rect x="1022" y="196" width="262" height="196" rx="7" fill="#FFFFFF" stroke="#059669" stroke-width="1.3"/>
+  <text x="1153" y="216" text-anchor="middle" class="box-title-green">TMA 硬件 4 KB 页拆包与非对齐</text>
+  <text x="1034" y="240" class="body">• 纯组合 axi4_4kb_splitter：</text>
+  <text x="1034" y="259" class="body">  紧贴 0x0FC0 长突发自动切分</text>
+  <text x="1034" y="278" class="body">  保证 awlen/arlen ≤ 15 (≤256 B)</text>
+  <text x="1034" y="297" class="body">  绝不跨越 0x1000 页界</text>
+  <line x1="1034" y1="308" x2="1272" y2="308" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="1034" y="328" class="body">• 64 B 双行移位桶 + 精确 WSTRB</text>
+  <text x="1034" y="347" class="body">  1 B 偏移零越界踩脏邻接字节</text>
+  <rect x="1034" y="358" width="238" height="26" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1"/>
+  <text x="1153" y="375" text-anchor="middle" class="body-green">SLVERR 进 discard 模式抽干至 RLAST</text>
+
+  <!-- ==================== QUADRANT 3 (BOTTOM-LEFT): ARM64 D-CACHE COHERENCE ==================== -->
+  <rect x="20" y="424" width="628" height="316" rx="10" fill="#F8FAFC" stroke="#7C3AED" stroke-width="1.6"/>
+  <rect x="20" y="424" width="628" height="30" rx="8" fill="#6D28D9"/>
+  <rect x="20" y="442" width="628" height="12" fill="#6D28D9"/>
+  <text x="334" y="444" text-anchor="middle" class="sec-hdr">闭环 3：非一致性 HP0 端口下的 ARM64 EL0 D-Cache 显式同步</text>
+
+  <!-- Pain Box Q3 -->
+  <rect x="36" y="466" width="596" height="54" rx="6" fill="#FEF2F2" stroke="#EF4444" stroke-width="1.2"/>
+  <text x="48" y="486" class="box-title-red">痛点：HP0 绕过 CCI-400 硬件侦听；漏刷缓存导致 PL 读旧输入或 CPU 读回旧输出脏行</text>
+  <text x="48" y="506" class="body">用户态 EL0 误调特权指令 DC IVAC 会直接触发 SIGILL，且未按 64 B 对齐会冲丢相邻宿主机变量</text>
+
+  <!-- Step Sequence Flow -->
+  <rect x="36" y="534" width="136" height="114" rx="7" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1.3"/>
+  <text x="104" y="554" text-anchor="middle" class="body-bold">① H2D 写前清洗</text>
+  <text x="104" y="574" text-anchor="middle" class="body">CPU 拷入 Cmd/Wgt/In</text>
+  <rect x="46" y="586" width="116" height="28" rx="4" fill="#EDE9FE" stroke="#7C3AED" stroke-width="1"/>
+  <text x="104" y="604" text-anchor="middle" class="mono">DC CVAC + dsb sy</text>
+  <text x="104" y="634" text-anchor="middle" class="body-green">脏行落盘 DDR4</text>
+
+  <line x1="172" y1="591" x2="188" y2="591" stroke="#7C3AED" stroke-width="2" marker-end="url(#arr-purple)"/>
+
+  <rect x="192" y="534" width="134" height="114" rx="7" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1.3"/>
+  <text x="259" y="554" text-anchor="middle" class="body-bold">② 写门铃启动 PL</text>
+  <text x="259" y="574" text-anchor="middle" class="body">全 8 槽 64 B 对齐</text>
+  <rect x="202" y="586" width="114" height="28" rx="4" fill="#EFF6FF" stroke="#2563EB" stroke-width="1"/>
+  <text x="259" y="604" text-anchor="middle" class="mono">DOORBELL = 1</text>
+  <text x="259" y="634" text-anchor="middle" class="body">HP0 128b 直访 DDR</text>
+
+  <line x1="326" y1="591" x2="342" y2="591" stroke="#7C3AED" stroke-width="2" marker-end="url(#arr-purple)"/>
+
+  <rect x="346" y="534" width="134" height="114" rx="7" fill="#FFFFFF" stroke="#8B5CF6" stroke-width="1.3"/>
+  <text x="413" y="554" text-anchor="middle" class="body-bold">③ BRESP 后中断</text>
+  <text x="413" y="574" text-anchor="middle" class="body">TMA_ST 写齐落 DDR</text>
+  <rect x="356" y="586" width="114" height="28" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1"/>
+  <text x="413" y="604" text-anchor="middle" class="mono">ALL_DONE IRQ</text>
+  <text x="413" y="634" text-anchor="middle" class="body">保证物理页已更新</text>
+
+  <line x1="480" y1="591" x2="496" y2="591" stroke="#7C3AED" stroke-width="2" marker-end="url(#arr-purple)"/>
+
+  <rect x="500" y="534" width="132" height="114" rx="7" fill="#FFFFFF" stroke="#059669" stroke-width="1.4"/>
+  <text x="566" y="554" text-anchor="middle" class="body-bold">④ D2H 读前失效</text>
+  <text x="566" y="574" text-anchor="middle" class="body">作废 CPU 旧缓存行</text>
+  <rect x="508" y="586" width="116" height="28" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.1"/>
+  <text x="566" y="604" text-anchor="middle" class="mono">DC CIVAC+dsb sy</text>
+  <text x="566" y="634" text-anchor="middle" class="body-green">0-ULP 安全回读</text>
+
+  <!-- Rule bar Q3 -->
+  <rect x="36" y="662" width="596" height="62" rx="6" fill="#F5F3FF" stroke="#8B5CF6" stroke-width="1.2"/>
+  <text x="48" y="683" class="body-bold">设备树与内存契约：严禁私加 dma-coherent 伪装一致性；udmabuf0 锁定 sync-mode = 1</text>
+  <text x="48" y="705" class="body">• 全部 DMA 切片首尾按 ARMv8 64 B Cache Line 隔离；验证时注入双向脏缓存毒化强制证伪</text>
+
+  <!-- ==================== QUADRANT 4 (BOTTOM-RIGHT): GIC LEVEL-HIGH IRQ & SYNTHESIS GUARD ==================== -->
+  <rect x="672" y="424" width="628" height="316" rx="10" fill="#F8FAFC" stroke="#D97706" stroke-width="1.6"/>
+  <rect x="672" y="424" width="628" height="30" rx="8" fill="#B45309"/>
+  <rect x="672" y="442" width="628" height="12" fill="#B45309"/>
+  <text x="986" y="444" text-anchor="middle" class="sec-hdr">闭环 4：GIC SPI 89 高电平中断四步清灯序 &amp; 电源/热预算红线</text>
+
+  <!-- Pain Box Q4 -->
+  <rect x="688" y="466" width="596" height="54" rx="6" fill="#FEF2F2" stroke="#EF4444" stroke-width="1.2"/>
+  <text x="700" y="486" class="box-title-red">痛点：高电平中断若先重开 /dev/uio0 再 RW1C 清灯 → 瞬间触发虚假二次中断风暴</text>
+  <text x="700" y="506" class="body">配错 12V/1A 弱电或 5.5×2.1 mm 松动插头 → 加载 .bit.bin 瞬间动态电流突增引发板卡欠压重启</text>
+
+  <!-- 4-step IRQ sequence -->
+  <rect x="688" y="534" width="374" height="190" rx="7" fill="#FFFFFF" stroke="#D97706" stroke-width="1.3"/>
+  <text x="875" y="554" text-anchor="middle" class="box-title">GICv2 SPI 89 (Level-High) 严格四步清灯重武装序</text>
+
+  <rect x="702" y="566" width="346" height="30" rx="4" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1"/>
+  <text x="712" y="585" class="body">Step 1  门铃前 write(/dev/uio0, 1) 解除 GIC 屏蔽武装中断</text>
+
+  <rect x="702" y="602" width="346" height="30" rx="4" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1"/>
+  <text x="712" y="621" class="body">Step 2  写 DOORBELL → 阻塞 read(/dev/uio0) 零 CPU 睡眠</text>
+
+  <rect x="702" y="638" width="346" height="40" rx="4" fill="#DCFCE7" stroke="#16A34A" stroke-width="1.2"/>
+  <text x="712" y="655" class="body-green">Step 3  唤醒后先读 IRQ_STATUS → 立刻写 1 (RW1C) 清零</text>
+  <text x="712" y="671" class="body">        + MMIO 回读屏障确认物理 irq_out 跌回低电平 0</text>
+
+  <rect x="702" y="684" width="346" height="30" rx="4" fill="#EFF6FF" stroke="#3B82F6" stroke-width="1"/>
+  <text x="712" y="703" class="body">Step 4  确认低电平后方可再次 write(/dev/uio0, 1) 开中断</text>
+
+  <!-- Power & Physical Rail Box -->
+  <rect x="1076" y="534" width="208" height="190" rx="7" fill="#FFFFFF" stroke="#EA580C" stroke-width="1.3"/>
+  <text x="1180" y="554" text-anchor="middle" class="box-title">板级供电与热签核边界</text>
+  <line x1="1088" y1="564" x2="1272" y2="564" stroke="#FDBA74" stroke-width="1"/>
+  <text x="1088" y="586" class="body-bold">外部供电轨硬要求：</text>
+  <text x="1088" y="605" class="body">• 12V DC / 3A (36 W+)</text>
+  <text x="1088" y="623" class="body">• 5.5×2.5 mm 内正外负</text>
+  <text x="1088" y="641" class="body">• K26 SOM 风扇排线插紧</text>
+  <line x1="1088" y1="652" x2="1272" y2="652" stroke="#FDBA74" stroke-width="1"/>
+  <text x="1088" y="672" class="body-bold">Vivado 功耗热红线：</text>
+  <text x="1088" y="691" class="body-green">• 片上总功耗 ≤ 15.0 W</text>
+  <text x="1088" y="710" class="body-green">• 结温 Tj ≤ 85.0 °C</text>
+
+  <!-- Footer Banner -->
+  <rect x="20" y="756" width="1280" height="48" rx="8" fill="#0F172A"/>
+  <text x="38" y="785" class="footer">实板协同准则：硬件用 4KB 拆包、两阶段排空与格雷码 CDC 守住总线与时序安全；驱动用 64 B 对齐、EL0 Cache 屏障与四步清灯序守住系统一致性。</text>
+</svg>
