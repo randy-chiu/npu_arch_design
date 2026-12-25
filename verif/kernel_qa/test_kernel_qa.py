@@ -2,7 +2,7 @@
 """4.2 Kernel QA: Dual-track cross-check (PV == Independent FP64/Fraction == SimBackend K0=8/K0=2).
 
 Design-Doc: verif/docs/4.2_kernel_qa_lld.md
-Sections: §1.1, §1.3, §2.4, §3.3, §4.3, §4.5
+Sections: §2.2, §3.2, §4.2, §4.3, §4.4, §5.2, §5.3
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc
 """
 from __future__ import annotations
@@ -323,6 +323,7 @@ def _execute_gemm_kernel_case(
         bias_en=c.has_bias,
         res_add_en=c.has_res,
         agu_slots=(0, 1, 2, 3, 4, 5) if c.k_chunks >= 3 else (),
+        act_zp=c.act_zp,
         extra={
             "sku_l1_kb": 256,
             "m_valid": c.m,
@@ -1273,8 +1274,8 @@ class TestKernelQa(unittest.TestCase):
                 self.assertEqual(ddr.read_bytes(bout + out_len, 64), bytes([0xDE] * 64))
 
     def test_negative_boundaries_invalid_shape_l1_oob_and_acc_oob(self) -> None:
-        """4.2 Mechanism QA: Negative boundary guards reject illegal shapes, L1 OOB/overlap, ACC OOB & bad bindings."""
-        from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec
+        """4.2 Mechanism QA (TC-KRN-12): Negative guards + SW-ECO-02 necessary & sufficient pp_xor (a^b) < (p&-p)."""
+        from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec, is_valid_pp_xor
         from sw.kernels.base import KernelValidationError
         from sw.kernels.registry import emit_kernel
 
@@ -1323,7 +1324,56 @@ class TestKernelQa(unittest.TestCase):
                     emit_kernel(bad_spec)
                 self.assertEqual(ctx.exception.code, "E_KRN_SHAPE_INVALID")
 
-        # 2. L1 capacity OOB, buffer overlap, and non-power-of-two pp_xor
+        # 2a. SW-ECO-02 Positive: all C(4,2) = 6 cross-BG dual-slot ping-pong pairings & 180-deg out-of-phase start
+        # (including multi-bit cross-BG masks pp_xor=0x1800 and 48 KB = 1536-line macro-tile slots)
+        cross_bg_pairs = (
+            (0, 1, 0x0000, 0x0800),
+            (0, 2, 0x0000, 0x1000),
+            (0, 3, 0x0000, 0x1800),
+            (1, 2, 0x0800, 0x1800),
+            (1, 3, 0x0800, 0x1000),
+            (2, 3, 0x1000, 0x0800),
+        )
+        for bg_ping, bg_pong, ping_base, px in cross_bg_pairs:
+            pong_base = ping_base ^ px
+            with self.subTest(cross_bg_pair=f"BG{bg_ping}<->BG{bg_pong}_px{px:#x}"):
+                self.assertEqual(pong_base // 2048, bg_pong)
+                # Large 48 KB (1536 lines) single-slot cross-BG satisfies (a^b) < (p&-p)
+                self.assertTrue(is_valid_pp_xor(ping_base, 1536, px, require_canonical=True))
+                # Instruction-layer 180-deg out-of-phase consumer starts at pong_base (require_canonical=False)
+                self.assertTrue(is_valid_pp_xor(pong_base, 1536, px, require_canonical=False))
+                # Allocation-layer canonical order strictly requires base_line < (base_line ^ pp_xor)
+                self.assertFalse(is_valid_pp_xor(pong_base, 1536, px, require_canonical=True))
+
+                # Pick the two remaining BGs for 'a' and 'out' so all 6 pairings emit valid k_chunks=3 kernels
+                free_bgs = [bg for bg in range(4) if bg not in (bg_ping, bg_pong)]
+                a_bg, out_bg = free_bgs[0], free_bgs[1]
+                xbg_spec = _base_gemm(
+                    k_chunks=3,
+                    agu_slots=(0, 1, 2, 3, 4, 5),
+                    l1_bufs={
+                        "a": L1Slice(a_bg * 2048, 16, pp_xor=0x10, bank_group=a_bg),
+                        "b": L1Slice(ping_base, 8, pp_xor=px, bank_group=bg_ping, pong_bank_group=bg_pong),
+                        "out": L1Slice(out_bg * 2048, 16, bank_group=out_bg),
+                    },
+                )
+                xbg_spec.validate()
+                ops = emit_kernel(xbg_spec)
+                # Verify 180-deg out-of-phase consumer AGU_INIT starts at pong_base while producer starts at ping_base
+                l1_agus = [op for op in ops if op.mnemonic == "AGU_INIT" and op.flags.get("mode") == 1]
+                b_agus = [op for op in l1_agus if op.dst == px]
+                self.assertEqual(len(b_agus), 2)
+                self.assertEqual({op.src0 for op in b_agus}, {ping_base, pong_base})
+
+        # 2b. SW-ECO-02 Negative: L1 capacity OOB, overlap, internal-flip (a=0,L=5,p=2),
+        # carry-wraparound (a=2,L=3,p=4), multi-bit internal-flip (a=0,L=5,p=0x12) & inverted canonical order
+        for a_bad, l_bad, p_bad in ((0, 5, 2), (2, 3, 4), (0, 5, 0x12)):
+            self.assertFalse(
+                is_valid_pp_xor(a_bad, l_bad, p_bad, require_canonical=False),
+                msg=f"Expected pp_xor counterexample (a={a_bad}, L={l_bad}, p={p_bad:#x}) to be rejected",
+            )
+            self.assertGreaterEqual((a_bad ^ (a_bad + l_bad - 1)), (p_bad & -p_bad))
+
         for label, bad_l1 in (
             (
                 "l1_capacity_oob",
@@ -1346,17 +1396,49 @@ class TestKernelQa(unittest.TestCase):
                 ),
             ),
             (
-                "bad_pp_xor_non_pow2",
+                "pp_xor_internal_flip_a0_l5_p2",
                 _base_gemm(
                     l1_bufs={
-                        "a": L1Slice(0x0000, 16, pp_xor=3, bank_group=0),
+                        "a": L1Slice(0, 5, pp_xor=2, bank_group=0),
                         "b": L1Slice(0x0800, 8, bank_group=1),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    }
+                ),
+            ),
+            (
+                "pp_xor_carry_wrap_a2_l3_p4",
+                _base_gemm(
+                    l1_bufs={
+                        "a": L1Slice(2, 3, pp_xor=4, bank_group=0),
+                        "b": L1Slice(0x0800, 8, bank_group=1),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    }
+                ),
+            ),
+            (
+                "pp_xor_multibit_internal_flip_a0_l5_p0x12",
+                _base_gemm(
+                    l1_bufs={
+                        "a": L1Slice(0, 5, pp_xor=0x12, bank_group=0),
+                        "b": L1Slice(0x0800, 8, bank_group=1),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    }
+                ),
+            ),
+            (
+                "pp_xor_inverted_canonical_order",
+                _base_gemm(
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, bank_group=0),
+                        "b": L1Slice(0x1800, 8, pp_xor=0x1000, bank_group=3),
                         "out": L1Slice(0x1000, 16, bank_group=2),
                     }
                 ),
             ),
         ):
             with self.subTest(neg_l1=label):
+                with self.assertRaises(ValueError):
+                    bad_l1.validate()
                 with self.assertRaises(KernelValidationError) as ctx:
                     emit_kernel(bad_l1)
                 self.assertEqual(ctx.exception.code, "E_KRN_L1_OOB_OR_OVERLAP")
@@ -1767,6 +1849,601 @@ class TestKernelQa(unittest.TestCase):
             self.assertNotIn(lut_probe_id, tight_ids)
         finally:
             TACTIC_POOL.unregister("relu_int8", lut_probe_id)
+
+    def test_plan_w4_eco01_virtual_local_events_and_16_slot_bounds(self) -> None:
+        """PLAN-W4-ECO01 (SW-ECO-01): Virtual local_evt(0..k-1), legal slot 15 consumption & >16 / unbalanced rejection."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.backend.weight_packer import pack_fractal_weight_int8
+        from sw.compiler.ir.npu_sku_params import SKUS
+        from sw.compiler.ir.op_contract import BufferDemand, KernelSegment, TacticBudget, make_resource_demand
+        from sw.compiler.ir.schedule_ir import L1Slice, TileSpec
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import (
+            KernelValidationError,
+            halt_op,
+            set_event,
+            validate_segment_events,
+            wait_event,
+        )
+        from sw.kernels.registry import emit_kernel, emit_kernel_segment
+
+        isa = IsaSpec.load_default()
+        pv = PVModel()
+        budget = TacticBudget.from_sku_params(SKUS["GEN1_4T"])
+        self.assertEqual(budget.avail_event_slots, tuple(range(16)))
+        self.assertEqual(budget.max_intra_events, 16)
+
+        # 1. All 4 P1 ops emit contiguous virtual local_evt(0..k-1) with intra_event_count <= 16 & #SET == #WAIT
+        virtual_specs = (
+            (
+                "gemm_kc1_virtual",
+                TileSpec(
+                    op_kind="gemm_int8",
+                    m_tile=16,
+                    n_tile=16,
+                    k_tile=16,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, bank_group=0),
+                        "b": L1Slice(0x0800, 8, bank_group=1),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"a": 4, "b": 0, "out": 5},
+                    extra={"m_valid": 16, "n_valid": 16, "k_last_valid": 16, "virtual_events": True},
+                ),
+            ),
+            (
+                "gemm_kc3_aux_virtual",
+                TileSpec(
+                    op_kind="gemm_int8",
+                    m_tile=16,
+                    n_tile=16,
+                    k_tile=16,
+                    k_chunks=3,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, pp_xor=0x10, bank_group=0),
+                        "b": L1Slice(0x0800, 8, pp_xor=0x08, bank_group=1),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                        "bias": L1Slice(0x1800, 2, bank_group=3),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"a": 4, "b": 0, "bias": 0, "out": 5},
+                    bias_en=True,
+                    agu_slots=(0, 1, 2, 3, 4, 5),
+                    extra={
+                        "m_valid": 16,
+                        "n_valid": 16,
+                        "k_last_valid": 16,
+                        "ext_offsets": {"a": 0, "b": 0, "bias": 4096, "out": 0},
+                        "virtual_events": True,
+                    },
+                ),
+            ),
+            (
+                "bias_add_virtual",
+                TileSpec(
+                    op_kind="bias_add_int8",
+                    m_tile=16,
+                    n_tile=32,
+                    k_tile=8,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, bank_group=0),
+                        "bias": L1Slice(0x1800, 1, bank_group=3),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"a": 4, "bias": 0, "out": 5},
+                    agu_slots=(0, 1),
+                    extra={"m_valid": 16, "n_valid": 32, "virtual_events": True},
+                ),
+            ),
+            (
+                "relu_virtual",
+                TileSpec(
+                    op_kind="relu_int8",
+                    m_tile=16,
+                    n_tile=32,
+                    k_tile=8,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, bank_group=0),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"a": 4, "out": 5},
+                    extra={"m_valid": 16, "n_valid": 32, "relu_zp": 0, "virtual_events": True},
+                ),
+            ),
+            (
+                "residual_add_virtual",
+                TileSpec(
+                    op_kind="residual_add_int8",
+                    m_tile=16,
+                    n_tile=32,
+                    k_tile=8,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, 16, bank_group=0),
+                        "res": L1Slice(0x1800, 16, bank_group=3),
+                        "out": L1Slice(0x1000, 16, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"a": 4, "res": 0, "out": 5},
+                    extra={"m_valid": 16, "n_valid": 32, "virtual_events": True},
+                ),
+            ),
+        )
+        for label, spec in virtual_specs:
+            with self.subTest(virtual_op=label):
+                seg = emit_kernel_segment(spec)
+                seg.validate()
+                self.assertGreater(seg.intra_event_count, 0)
+                self.assertLessEqual(seg.intra_event_count, 16)
+                self.assertEqual(seg.used_events, tuple(range(seg.intra_event_count)))
+                validate_segment_events(seg.ops, intra_event_count=seg.intra_event_count)
+
+        # 2. Event slot 15 is legally consumable (no longer reserved) on both VEC and GEMM + PVModel 0-ULP
+        rng = random.Random(20260415)
+        m, k, n = 7, 16, 13
+        x_mat = [[rng.randint(-64, 64) for _ in range(k)] for _ in range(m)]
+        b_mat = [[rng.randint(-32, 32) for _ in range(n)] for _ in range(k)]
+        w_packed = pack_fractal_weight_int8(
+            [b_mat[ki][nj] for ki in range(k) for nj in range(n)],
+            k,
+            n,
+            k_tile=16,
+            n_tile=16,
+            k_chunks=1,
+            n_chunks=1,
+        )
+        gemm_evt15_spec = TileSpec(
+            op_kind="gemm_int8",
+            m_tile=16,
+            n_tile=16,
+            k_tile=16,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={
+                "a": L1Slice(0x0000, 16, bank_group=0),
+                "b": L1Slice(0x0800, 8, bank_group=1),
+                "out": L1Slice(0x1000, 16, bank_group=2),
+            },
+            acc_bank_id=0,
+            ext_base_ids={"a": 4, "b": 0, "out": 5},
+            extra={
+                "m_valid": m,
+                "n_valid": n,
+                "k_last_valid": k,
+                "ext_offsets": {"a": 0, "b": 0, "out": 0},
+                "ext_strides_b": {"a": k, "out": n},
+                "quant_cfg": {"scale_is_fp16": 0, "gran": 0, "shift_amt": 8, "scale_or_l1": 32, "zp_or_l1": 0},
+                "postop_cfg": {"res_add_en": 0, "round_mode": 0, "act_type": 0, "clamp_max": 127, "clamp_min": -128},
+                "events": {"tma_to_mxu": 13, "mxu_to_ppu": 14, "ppu_to_st": 15},
+            },
+        )
+        seg15 = emit_kernel_segment(gemm_evt15_spec)
+        self.assertIn(15, seg15.used_events)
+        cmd15 = assemble_ops(list(seg15.ops) + [halt_op()], isa, iter1_p1_only=True).to_bytes()
+        base = 0x0001_0000_0000
+        cmd_p, bw, binp, bout = base, base + 0x10_0000, base + 0x20_0000, base + 0x30_0000
+        ddr = PvMemoryModel()
+        ddr.write_bytes(cmd_p, cmd15)
+        ddr.write_bytes(bw, w_packed)
+        ddr.write_bytes(binp, bytes(v & 0xFF for row in x_mat for v in row))
+        ddr.write_bytes(bout, bytes([0xDE] * (m * n + 64)))
+        pv_res = pv.run_job(ddr, cmd_p, len(cmd15), [bw, 0, 0, 0, binp, bout, 0, 0])
+        self.assertEqual(pv_res.status, NPU_OK)
+        ref15 = ref_gemm_int8_fp64(x_mat, b_mat, None, [32], 8, [0], "RNE", "NONE")
+        self.assertEqual(ddr.read_bytes(bout, m * n), bytes(v & 0xFF for row in ref15 for v in row))
+        self.assertEqual(ddr.read_bytes(bout + m * n, 64), bytes([0xDE] * 64))
+
+        # 3. Full 16-slot budget passes, while intra_event_count > 16, slot >= 16, and unbalanced #SET != #WAIT fail
+        res_16 = make_resource_demand(
+            {"a": BufferDemand(16, 0), "out": BufferDemand(16, 2)},
+            uses_acc=False,
+            acc_banks=0,
+            acc_bytes=0,
+            event_slots=tuple(range(16)),
+            intra_event_count=16,
+        )
+        self.assertTrue(res_16.fits_budget(budget))
+
+        res_17 = make_resource_demand(
+            {"a": BufferDemand(16, 0), "out": BufferDemand(16, 2)},
+            uses_acc=False,
+            acc_banks=0,
+            acc_bytes=0,
+            intra_event_count=17,
+        )
+        self.assertFalse(res_17.fits_budget(budget))
+
+        with self.assertRaises(ValueError):
+            KernelSegment(ops=seg15.ops, anchors=seg15.anchors, used_events=seg15.used_events, intra_event_count=17).validate()
+
+        with self.assertRaises(KernelValidationError) as ctx_over16:
+            validate_segment_events(seg15.ops, intra_event_count=17)
+        self.assertEqual(ctx_over16.exception.code, "E_KRN_EVENT_INVALID")
+
+        with self.assertRaises(KernelValidationError) as ctx_unbal:
+            validate_segment_events([set_event(PipeId.TMA_LD, 1 << 0), wait_event(PipeId.MXU, 1 << 1, consume=1)])
+        self.assertEqual(ctx_unbal.exception.code, "E_KRN_EVENT_INVALID")
+
+        for label, bad_extra in (
+            ("intra_event_count_17", {"m_valid": 16, "n_valid": 32, "relu_zp": 0, "intra_event_count": 17}),
+            ("event_slot_16_oob", {"m_valid": 16, "n_valid": 32, "relu_zp": 0, "events": {"tma_to_vec": 0, "vec_to_st": 16}}),
+            (
+                "events_dict_17_entries",
+                {"m_valid": 16, "n_valid": 32, "relu_zp": 0, "events": {f"e{i}": i % 16 for i in range(17)}},
+            ),
+        ):
+            with self.subTest(neg_evt=label):
+                bad_spec = TileSpec(
+                    op_kind="relu_int8",
+                    m_tile=16,
+                    n_tile=32,
+                    k_tile=8,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={"a": L1Slice(0x0000, 16, bank_group=0), "out": L1Slice(0x1000, 16, bank_group=2)},
+                    acc_bank_id=0,
+                    ext_base_ids={"a": 4, "out": 5},
+                    extra=bad_extra,
+                )
+                with self.assertRaises(KernelValidationError) as ctx:
+                    emit_kernel(bad_spec)
+                self.assertEqual(ctx.exception.code, "E_KRN_EVENT_INVALID")
+
+    def test_plan_w4_eco02_cross_bg_pong_bank_group_and_pv_0ulp(self) -> None:
+        """PLAN-W4-ECO02 (SW-ECO-02): GemmInt8Kernel.resources() cross-BG pong_bank_group (BG3 / BG1 fallback) & PV 0-ULP."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.backend.weight_packer import pack_fractal_weight_int8
+        from sw.compiler.ir.npu_sku_params import SKUS
+        from sw.compiler.ir.op_contract import TacticBudget
+        from sw.compiler.ir.schedule_ir import L1Slice, TileSpec
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import halt_op
+        from sw.kernels.registry import emit_kernel, get_op_family
+
+        isa = IsaSpec.load_default()
+        pv = PVModel()
+        gemm = get_op_family("gemm_int8")
+        gen1_budget = TacticBudget.from_sku_params(SKUS["GEN1_4T"])
+
+        # 1. GemmInt8Kernel.resources() cross-BG pong_bank_group contract:
+        #    res_add_en=False -> B ping in BG1, pong in BG3 (splits 2x demand across BG1 & BG3)
+        #    res_add_en=True  -> B falls back to same-BG BG1 (pong_bank_group=None) since BG3 hosts residual
+        r_no_res = gemm.resources(32, 64, 32, k_chunks=2, double_buf=True, res_add_en=False)
+        b_no_res = r_no_res.l1_buffers["b"]
+        self.assertEqual(b_no_res.bank_group, 1)
+        self.assertEqual(b_no_res.pong_bank_group, 3)
+        self.assertEqual(r_no_res.l1_bg_lines[1], b_no_res.lines)
+        self.assertEqual(r_no_res.l1_bg_lines[3], b_no_res.lines)
+
+        r_with_res = gemm.resources(32, 64, 32, k_chunks=2, double_buf=True, res_add_en=True)
+        b_with_res = r_with_res.l1_buffers["b"]
+        self.assertEqual(b_with_res.bank_group, 1)
+        self.assertIsNone(b_with_res.pong_bank_group)
+        self.assertEqual(r_with_res.l1_bg_lines[1], 2 * _next_pow2(b_with_res.lines))
+
+        # Large 48 KB (1536 lines/slot) weight macro-tile fits GEN1 2048-line/BG ONLY via cross-BG split
+        r_large_xbg = gemm.resources(32, 384, 128, k_chunks=2, double_buf=True, res_add_en=False)
+        self.assertEqual(r_large_xbg.l1_buffers["b"].lines, 1536)
+        self.assertEqual(r_large_xbg.l1_buffers["b"].pong_bank_group, 3)
+        self.assertEqual(r_large_xbg.l1_bg_lines[1], 1536)
+        self.assertEqual(r_large_xbg.l1_bg_lines[3], 1536)
+        self.assertTrue(r_large_xbg.fits_budget(gen1_budget))
+
+        r_large_same = gemm.resources(32, 384, 128, k_chunks=2, double_buf=True, res_add_en=True)
+        self.assertIsNone(r_large_same.l1_buffers["b"].pong_bank_group)
+        self.assertGreater(r_large_same.l1_bg_lines[1], 2048)
+        self.assertFalse(r_large_same.fits_budget(gen1_budget))
+
+        # 2. End-to-end PVModel 0-ULP equivalence across:
+        #    (a) no-residual cross-BG BG1<->BG3 (pp_xor=0x1000, k_chunks=3 peeled tail)
+        #    (b) multi-bit cross-BG BG1<->BG2 (pp_xor=0x1800, k_chunks=5 HW loop)
+        #    (c) with-residual same-BG BG1 fallback (pp_xor=next_pow2(b_lines), res in BG3, k_chunks=3)
+        rng = random.Random(2026040202)
+        run_configs = (
+            ("xbg_bg1_bg3_kc3_peeled", 13, 32, 3, 11, 25, False, 1, 3, 0x0800, 0x1000, 2, 0x1000),
+            ("xbg_bg1_bg2_multibit_kc5", 7, 16, 5, 9, 25, False, 1, 2, 0x0800, 0x1800, 3, 0x1800),
+            ("res_fallback_same_bg1_kc3", 13, 32, 3, 11, 25, True, 1, -1, 0x0800, 0x0020, 2, 0x1000),
+        )
+        base = 0x0001_0000_0000
+        cmd_p, bw, binp, bout = base, base + 0x10_0000, base + 0x20_0000, base + 0x30_0000
+        bases = [bw, 0, 0, 0, binp, bout, 0, 0]
+
+        for label, m, k_tile, k_chunks, k_last, n, has_res, b_bg, b_pong_bg, b_base, b_px, out_bg, out_base in run_configs:
+            with self.subTest(xbg_case=label):
+                m_tile = math.ceil(m / 16) * 16
+                n_tile = math.ceil(n / 16) * 16
+                k_tot = k_tile * (k_chunks - 1) + k_last
+                a_mat = [[rng.randint(-90, 90) for _ in range(k_tot)] for _ in range(m)]
+                b_mat = [[rng.randint(-90, 90) for _ in range(n)] for _ in range(k_tot)]
+                res_mat = [[rng.randint(-40, 40) for _ in range(n)] for _ in range(m)] if has_res else None
+                w_packed = pack_fractal_weight_int8(
+                    [b_mat[ki][nj] for ki in range(k_tot) for nj in range(n)],
+                    k_tot,
+                    n,
+                    k_tile=k_tile,
+                    n_tile=n_tile,
+                    k_chunks=k_chunks,
+                    n_chunks=1,
+                )
+                a_bytes = bytes(v & 0xFF for row in a_mat for v in row)
+                off_res = 0
+                if res_mat is not None:
+                    res_bytes = bytes(v & 0xFF for row in res_mat for v in row)
+                    off_res = (len(a_bytes) + 63) & ~63
+                    in_blob = bytearray(off_res + len(res_bytes))
+                    in_blob[0 : len(a_bytes)] = a_bytes
+                    in_blob[off_res : off_res + len(res_bytes)] = res_bytes
+                else:
+                    in_blob = bytearray(max(64, len(a_bytes)))
+                    in_blob[0 : len(a_bytes)] = a_bytes
+
+                a_lines = m_tile * math.ceil(k_tile / 32)
+                b_lines = (k_tile // 8) * (n_tile // 16) * 4
+                out_lines = m_tile * math.ceil(n_tile / 32)
+                l1_bufs = {
+                    "a": L1Slice(0x0000, a_lines, pp_xor=_next_pow2(a_lines), bank_group=0),
+                    "b": L1Slice(b_base, b_lines, pp_xor=b_px, bank_group=b_bg, pong_bank_group=b_pong_bg),
+                    "out": L1Slice(out_base, out_lines, bank_group=out_bg),
+                }
+                ext_base_ids = {"a": 4, "b": 0, "out": 5}
+                ext_offsets = {"a": 0, "b": 0, "out": 0}
+                ext_strides_b = {"a": k_tot, "out": n}
+                if has_res:
+                    l1_bufs["res"] = L1Slice(0x1800, out_lines, bank_group=3)
+                    ext_base_ids["res"] = 4
+                    ext_offsets["res"] = off_res
+                    ext_strides_b["res"] = n
+
+                spec = TileSpec(
+                    op_kind="gemm_int8",
+                    m_tile=m_tile,
+                    n_tile=n_tile,
+                    k_tile=k_tile,
+                    k_chunks=k_chunks,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs=l1_bufs,
+                    acc_bank_id=0,
+                    ext_base_ids=ext_base_ids,
+                    res_add_en=has_res,
+                    agu_slots=(0, 1, 2, 3, 4, 5),
+                    extra={
+                        "m_valid": m,
+                        "n_valid": n,
+                        "k_last_valid": k_last,
+                        "ext_offsets": ext_offsets,
+                        "ext_strides_b": ext_strides_b,
+                        "quant_cfg": {"scale_is_fp16": 0, "gran": 0, "shift_amt": 13, "scale_or_l1": 256, "zp_or_l1": 0},
+                        "postop_cfg": {
+                            "res_add_en": 1 if has_res else 0,
+                            "round_mode": 0,
+                            "act_type": 0,
+                            "clamp_max": 127,
+                            "clamp_min": -128,
+                        },
+                        "virtual_events": True,
+                    },
+                )
+                ops = emit_kernel(spec) + [halt_op()]
+                cmd = assemble_ops(ops, isa, iter1_p1_only=True).to_bytes()
+                out_len = m * n
+                ddr = PvMemoryModel()
+                ddr.write_bytes(cmd_p, cmd)
+                ddr.write_bytes(bw, w_packed)
+                ddr.write_bytes(binp, bytes(in_blob))
+                ddr.write_bytes(bout, bytes([0xDE] * (out_len + 64)))
+                pv_res = pv.run_job(ddr, cmd_p, len(cmd), bases)
+                self.assertEqual(pv_res.status, NPU_OK)
+                ref_mat = ref_gemm_int8_fp64(a_mat, b_mat, None, [256], 13, [0], "RNE", "NONE", res_i8=res_mat)
+                self.assertEqual(ddr.read_bytes(bout, out_len), bytes(v & 0xFF for row in ref_mat for v in row))
+                self.assertEqual(ddr.read_bytes(bout + out_len, 64), bytes([0xDE] * 64))
+
+    def test_plan_w4_eco03_asymmetric_act_zp_tail_padding_vs_fp64(self) -> None:
+        """PLAN-W4-ECO03 (SW-ECO-03): Asymmetric act_zp != 0 & act_zp != relu_zp TMA_LOAD_2D tail padding == FP64 0-ULP."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.backend.weight_packer import pack_fractal_weight_int8
+        from sw.compiler.ir.schedule_ir import L1Slice, TileSpec
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import cfg_seti, halt_op, pack_csr_tma_shape, pack_csr_tma_stride, tma_store_2d_lit
+        from sw.kernels.registry import emit_kernel
+
+        isa = IsaSpec.load_default()
+        pv = PVModel()
+        rng = random.Random(2026040303)
+        base = 0x0001_0000_0000
+        cmd_p, bw, binp, bout = base, base + 0x10_0000, base + 0x20_0000, base + 0x30_0000
+        bases = [bw, 0, 0, 0, binp, bout, 0, 0]
+
+        # Asymmetric cases where act_zp != 0 AND act_zp != relu_zp across k_chunks in {1, 2, 3}
+        eco03_cases = (
+            ("kc1_neg_actzp_pos_reluzp", 13, 16, 1, 11, 25, -12, 5),
+            ("kc2_neg_actzp_pos_reluzp", 7, 16, 2, 11, 19, -20, 7),
+            ("kc3_peeled_pos_actzp_neg_reluzp", 13, 32, 3, 11, 25, 23, -9),
+        )
+        for label, m, k_tile, k_chunks, k_last, n, act_zp, relu_zp in eco03_cases:
+            with self.subTest(eco03_case=label):
+                self.assertNotEqual(act_zp, 0)
+                self.assertNotEqual(act_zp, relu_zp)
+                m_tile = math.ceil(m / 16) * 16
+                n_tile = math.ceil(n / 16) * 16
+                k_tot = k_tile * (k_chunks - 1) + k_last
+                a_mat = [[rng.randint(-40, 40) for _ in range(k_tot)] for _ in range(m)]
+                b_mat = [[rng.randint(-40, 40) for _ in range(n)] for _ in range(k_tot)]
+                w_packed = pack_fractal_weight_int8(
+                    [b_mat[ki][nj] for ki in range(k_tot) for nj in range(n)],
+                    k_tot,
+                    n,
+                    k_tile=k_tile,
+                    n_tile=n_tile,
+                    k_chunks=k_chunks,
+                    n_chunks=1,
+                )
+
+                a_row_stride_l = math.ceil(k_tile / 32)
+                a_lines = m_tile * a_row_stride_l
+                b_lines = (k_tile // 8) * (n_tile // 16) * 4
+                out_lines = m_tile * math.ceil(n_tile / 32)
+                a_pp_xor = _next_pow2(a_lines) if k_chunks >= 2 else 0
+                b_pp_xor = 0x1000 if k_chunks >= 2 else 0
+
+                spec = TileSpec(
+                    op_kind="gemm_int8",
+                    m_tile=m_tile,
+                    n_tile=n_tile,
+                    k_tile=k_tile,
+                    k_chunks=k_chunks,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, a_lines, pp_xor=a_pp_xor, bank_group=0),
+                        "b": L1Slice(0x0800, b_lines, pp_xor=b_pp_xor, bank_group=1, pong_bank_group=(3 if k_chunks >= 2 else -1)),
+                        "out": L1Slice(0x1000, out_lines, bank_group=2),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"a": 4, "b": 0, "out": 5},
+                    agu_slots=(0, 1, 2, 3, 4, 5) if k_chunks >= 3 else (),
+                    act_zp=act_zp,
+                    extra={
+                        "m_valid": m,
+                        "n_valid": n,
+                        "k_last_valid": k_last,
+                        "ext_offsets": {"a": 0, "b": 0, "out": 0},
+                        "ext_strides_b": {"a": k_tot, "out": n},
+                        "quant_cfg": {
+                            "scale_is_fp16": 0,
+                            "gran": 0,
+                            "shift_amt": 10,
+                            "scale_or_l1": 64,
+                            "zp_or_l1": relu_zp & 0xFFFF,
+                        },
+                        "postop_cfg": {
+                            "res_add_en": 0,
+                            "round_mode": 0,
+                            "act_type": 1,  # RELU clamps at relu_zp, NEVER act_zp
+                            "clamp_max": 127,
+                            "clamp_min": -128,
+                        },
+                        "virtual_events": True,
+                    },
+                )
+                k_ops = emit_kernel(spec)
+
+                # 1. Verify emitted CSR_TMA_LD_SHAPE for A carries pad_val[7:0] == act_zp & 0xFF (not 0 or relu_zp)
+                a_shape_ops = [
+                    op
+                    for op in k_ops
+                    if op.mnemonic == "CFG_SETI"
+                    and op.flags.get("csr_id") == int(CsrId.CSR_TMA_LD_SHAPE)
+                    and "LD_A" in op.comment
+                ]
+                self.assertGreater(len(a_shape_ops), 0)
+                exp_pad_byte = act_zp & 0xFF
+                for shp_op in a_shape_ops:
+                    pad_field = shp_op.imm48 & 0xFF
+                    self.assertEqual(pad_field, exp_pad_byte)
+                    self.assertNotEqual(pad_field, relu_zp & 0xFF)
+
+                # 2. Append a diagnostic TMA_STORE_2D dumping the final tail A L1 slot to bout+0x1000
+                #    so we physically confirm TMA_LOAD_2D wrote act_zp into L1 columns [k_last .. stride*32)
+                tail_a_l1 = 0x0000 if (k_chunks % 2 == 1) else (0x0000 ^ a_pp_xor)
+                dump_row_b = a_row_stride_l * 32
+                diag_ops = k_ops + [
+                    cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(m, dump_row_b, 0), "Dump tail A L1"),
+                    cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(dump_row_b, a_row_stride_l), "Dump tail A stride"),
+                    tma_store_2d_lit(5, 0x1000, tail_a_l1, comment="Dump padded A slot"),
+                    halt_op(),
+                ]
+                cmd = assemble_ops(diag_ops, isa, iter1_p1_only=True).to_bytes()
+                out_len = m * n
+                ddr = PvMemoryModel()
+                ddr.write_bytes(cmd_p, cmd)
+                ddr.write_bytes(bw, w_packed)
+                ddr.write_bytes(binp, bytes(v & 0xFF for row in a_mat for v in row))
+                ddr.write_bytes(bout, bytes([0xDE] * (out_len + 64)))
+                ddr.write_bytes(bout + 0x1000, bytes([0x00] * (m * dump_row_b)))
+
+                pv_res = pv.run_job(ddr, cmd_p, len(cmd), bases)
+                self.assertEqual(pv_res.status, NPU_OK)
+
+                # 3. Verify 0-ULP equivalence against independent fp64_golden (clamped at relu_zp, NOT act_zp)
+                ref_mat = ref_gemm_int8_fp64(a_mat, b_mat, None, [64], 10, [relu_zp], "RNE", "RELU")
+                self.assertTrue(
+                    any(v == relu_zp for row in ref_mat for v in row),
+                    msg=f"{label}: expected RELU clamp at relu_zp={relu_zp} to be exercised",
+                )
+                ref_bytes = bytes(v & 0xFF for row in ref_mat for v in row)
+                self.assertEqual(ddr.read_bytes(bout, out_len), ref_bytes)
+                self.assertEqual(ddr.read_bytes(bout + out_len, 64), bytes([0xDE] * 64))
+
+                # 4. Physically verify L1 padded tail columns hold act_zp & 0xFF (not 0x00 and not relu_zp)
+                l1_dump = ddr.read_bytes(bout + 0x1000, m * dump_row_b)
+                for row_idx in range(m):
+                    tail_slice = l1_dump[row_idx * dump_row_b + k_last : (row_idx + 1) * dump_row_b]
+                    self.assertEqual(
+                        tail_slice,
+                        bytes([exp_pad_byte] * (dump_row_b - k_last)),
+                        msg=f"{label}: row {row_idx} L1 padded tail must equal act_zp={exp_pad_byte:#x}",
+                    )
+
+        # 5. Also cross-check asymmetric act_zp on Verilator RTL (K0=8 & K0=2) via GemmKernelRtlCase
+        if (REPO_ROOT / "rtl" / "soc_top" / "npu_top.sv").exists():
+            from verif.core_isg.test_l2_core_isg import build_l2_runner
+
+            exe_k8 = build_l2_runner(phys_k0=8, axi_data_w=256)
+            exe_k2 = build_l2_runner(phys_k0=2, axi_data_w=128)
+            a_rtl = [[rng.randint(-40, 40) for _ in range(75)] for _ in range(13)]
+            b_rtl = [[rng.randint(-40, 40) for _ in range(25)] for _ in range(75)]
+            rtl_case = GemmKernelRtlCase(
+                case_id="eco03_rtl_asym_actzp_neg12_reluzp_pos5_kc3",
+                m=13,
+                n=25,
+                k_tile=32,
+                k_chunks=3,
+                k_last_valid=11,
+                a_i8=a_rtl,
+                b_i8=b_rtl,
+                bias_i32=None,
+                scale_u16=[64],
+                shift_u8=10,
+                zp_i16=[5],
+                round_mode="RNE",
+                act_type="RELU",
+                clamp_min=-128,
+                clamp_max=127,
+                res_i8=None,
+                acc_bank_id=0,
+                act_zp=-12,
+            )
+            rec = _execute_gemm_kernel_case(rtl_case, isa, pv, exe_k8, exe_k2)
+            self.assertTrue(rec["bit_exact_fp64_pv_k8_k2"])
+            self.assertGreater(rec["cycles_k2"], rec["cycles_k8"])
 
 
 if __name__ == "__main__":

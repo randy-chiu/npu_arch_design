@@ -1,7 +1,7 @@
 """Bit-exact integer arithmetic, signed RNE/RTZ rounding, and PPU_STORE Option A pipeline.
 
-Design-Doc: verif/docs/4.1_hw_dv_lld.md, arch/specs/npu_isa_v1.md
-Sections: §2.4, §5.23
+Design-Doc: verif/pv_model/p1_pv_model_lld.md, arch/specs/npu_isa_v1.md
+Sections: §4.2.3, §4.2.4, §4.3
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations

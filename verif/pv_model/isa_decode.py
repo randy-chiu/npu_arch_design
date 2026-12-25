@@ -1,7 +1,7 @@
 """Strict 64-bit ISA v1.0 decoder, rsvd(0) checker, and Iter-1 P1 feature gate (#23 P0-4).
 
-Design-Doc: verif/docs/4.1_hw_dv_lld.md, arch/specs/npu_isa_v1.md
-Sections: §2.1, §2.4, §3.1, §3.2, §3.3
+Design-Doc: verif/pv_model/p1_pv_model_lld.md, arch/specs/npu_isa_v1.md
+Sections: §3.1, §3.2.4, 附录 A.3
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations

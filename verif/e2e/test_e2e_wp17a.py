@@ -2,7 +2,7 @@
 """WP-17a Full-Stack E2E Acceptance Gate (True Customer Physical Deployment Path).
 
 Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
-Sections: §1.2, §2.1, §3.3, §3.4, §6.3, §6.4
+Sections: §1.2, §2.1, §3.2, §3.3, §3.4, §4.2, §6.2, §6.3, §6.4
 Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
 
 Closes the 4-step physical customer deployment loop without bypassing Host CPU C/C++ Runtime:
@@ -23,11 +23,13 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -117,6 +119,9 @@ def _run_four_step_cli_to_host_c_runtime_chain(
     percentile: float = 0.9999,
     round_mode: str = "RNE",
     min_fp64_cosine: float = 0.99,
+    max_stall: Optional[int] = None,
+    input_scale: float = 0.95,
+    input_offset: float = 0.0,
 ) -> Dict[str, Any]:
     """Execute the complete 4-step customer physical deployment & 4-way 0-ULP verification chain."""
     tc.assertTrue(onnx_path.is_file(), msg=f"Missing disk .onnx: {onnx_path}")
@@ -175,6 +180,12 @@ def _run_four_step_cli_to_host_c_runtime_chain(
     tc.assertEqual(inspect_meta["header_crc32"], report_meta["crc32"]["header_crc32"])
     tc.assertEqual(inspect_meta["payload_crc32"], report_meta["crc32"]["payload_crc32"])
 
+    # Verify raw 128B `.npub` header SW-ECO-03 fields (0x58-0x6F ext_io_min_bytes[3] & 0x70-0x7F reserved == 0)
+    npub_raw = npub_path.read_bytes()
+    raw_ext_io = struct.unpack_from("<3Q", npub_raw, 0x58)
+    tc.assertEqual(npub_raw[0x70:0x80], b"\x00" * 16, msg=f"[{tag}] 0x70-0x7F reserved bytes must be all zero")
+    tc.assertEqual(list(raw_ext_io), inspect_meta["ext_io_min_bytes"], msg=f"[{tag}] inspect ext_io_min_bytes != raw header")
+
     # Verify CLI-emitted `.npub` is 100% deterministic against compiler API & extract exact INT8 reference
     calib_samples = json.loads(calib_path.read_text(encoding="utf-8"))
     quant_cfg = QuantConfig(
@@ -199,7 +210,7 @@ def _run_four_step_cli_to_host_c_runtime_chain(
     sx, zx = float(x_act["scale"]), int(x_act["zero_point"])
     sy, zy = float(y_act["scale"]), int(y_act["zero_point"])
 
-    x_f = det_floats(m_dim * d_in, test_input_seed, scale=0.95)
+    x_f = [round(v + input_offset, 6) for v in det_floats(m_dim * d_in, test_input_seed, scale=input_scale)]
     x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_f]
     y_int8_ref = eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"]
     y_fp64_indep = _eval_disk_onnx_fp64_independent(onnx_path, x_f)
@@ -208,8 +219,15 @@ def _run_four_step_cli_to_host_c_runtime_chain(
     exp_bin_path = work_dir / f"{tag}_expected.bin"
     in_bytes = bytes(v & 0xFF for v in x_q)
     exp_bytes = bytes(v & 0xFF for v in y_int8_ref)
+    tc.assertGreaterEqual(raw_ext_io[0], len(in_bytes), msg=f"[{tag}] ext_io_min_bytes[0] < input bytes")
+    tc.assertGreaterEqual(raw_ext_io[1], len(exp_bytes), msg=f"[{tag}] ext_io_min_bytes[1] < output bytes")
+    tc.assertEqual(raw_ext_io[2], 0, msg=f"[{tag}] Gen-1 single-input ext_io_min_bytes[2] must be 0")
     in_bin_path.write_bytes(in_bytes)
     exp_bin_path.write_bytes(exp_bytes)
+
+    run_env = _env()
+    if max_stall is not None:
+        run_env["NPU_E2E_MAX_STALL"] = str(max_stall)
 
     # ── Step 3: Run REAL Board-Level Host CPU C/C++ Runtime across PVBackend & SimBackend (K0=8 & K0=2) ──
     out_smoke_pv_path = work_dir / f"{tag}_out_smoke_pv.bin"
@@ -262,7 +280,7 @@ def _run_four_step_cli_to_host_c_runtime_chain(
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
-        env=_env(),
+        env=run_env,
     )
     tc.assertEqual(
         k8_proc.returncode,
@@ -284,13 +302,18 @@ def _run_four_step_cli_to_host_c_runtime_chain(
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
-        env=_env(),
+        env=run_env,
     )
     tc.assertEqual(
         k2_proc.returncode,
         0,
         msg=f"[{tag}] Host C Runtime SimBackend(K0=2) failed:\nSTDOUT:\n{k2_proc.stdout}\nSTDERR:\n{k2_proc.stderr}",
     )
+
+    m_k8 = re.search(r"sim_cycles=(\d+)", k8_proc.stdout)
+    m_k2 = re.search(r"sim_cycles=(\d+)", k2_proc.stdout)
+    tc.assertIsNotNone(m_k8, msg=f"[{tag}] Missing sim_cycles in K0=8 stdout: {k8_proc.stdout}")
+    tc.assertIsNotNone(m_k2, msg=f"[{tag}] Missing sim_cycles in K0=2 stdout: {k2_proc.stdout}")
 
     # ── Step 4: Four-Way 0-ULP Byte-Exact Assertion + Independent FP64 Cosine Audit ──
     out_smoke_pv = out_smoke_pv_path.read_bytes()
@@ -314,6 +337,9 @@ def _run_four_step_cli_to_host_c_runtime_chain(
         "report": report_meta,
         "inspect": inspect_meta,
         "cosine_fp64": cos_fp64,
+        "ext_io_min_bytes": raw_ext_io,
+        "sim_cycles_k8": int(m_k8.group(1)),
+        "sim_cycles_k2": int(m_k2.group(1)),
     }
 
 
@@ -500,6 +526,107 @@ class TestE2EWp17a(unittest.TestCase):
                     )
                     if expect_arena_gt0:
                         self.assertGreater(res["report"]["arena_size"], 0)
+
+    def test_w4_e2e_full_pipeline_mlp_64x192x192_and_ext_io_header(self) -> None:
+        """W4-E2E-FULLPIPE-01: Full-stack disk ONNX -> npuc -> .npub (0x58-0x6F ext_io_min_bytes[3]) ->
+        C/C++ Host Runtime (O(1) 8-slot fence) -> PVModel & Full-Pipeline Verilator RTL (K0=8 & K0=2).
+        Asserts `mlp_64x192x192` achieves `< 6,500` RTL cycles (max_stall=0) with 0 AXI violations & 0-ULP.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            m, di, dh, do = 64, 192, 192, 192
+            w1 = det_floats(di * dh, 811, scale=0.06)
+            b1 = det_floats(dh, 812, scale=0.03)
+            w2 = det_floats(dh * do, 813, scale=0.06)
+            b2 = det_floats(do, 814, scale=0.03)
+            onnx_b = build_mlp_2layer_onnx(
+                m, di, dh, do, w1, b1, w2, b2, residual=True, post_res_relu=False, model_name="mlp_64x192x192_res"
+            )
+            calib_samples = [
+                {"X": det_floats(m * di, 850 + s, scale=0.85 + 0.08 * s)} for s in range(3)
+            ]
+            onnx_p = td_p / "mlp_64x192x192_res.onnx"
+            calib_p = td_p / "mlp_64x192x192_res_calib.json"
+            onnx_p.write_bytes(onnx_b)
+            calib_p.write_text(json.dumps(calib_samples), encoding="utf-8")
+
+            res = _run_four_step_cli_to_host_c_runtime_chain(
+                self,
+                tag="w4_mlp_64x192x192_res",
+                onnx_path=onnx_p,
+                calib_path=calib_p,
+                work_dir=td_p,
+                smoke_bin=self.smoke_bin,
+                exe_k8=self.exe_k8,
+                exe_k2=self.exe_k2,
+                test_input_seed=9101,
+                max_stall=0,
+            )
+            self.assertEqual(res["ext_io_min_bytes"], (m * di, m * do, 0))
+            self.assertLess(
+                res["sim_cycles_k8"],
+                6500,
+                msg=f"Phase 2A-1 full-pipeline RTL cycle gate failed: mlp_64x192x192 got {res['sim_cycles_k8']} >= 6500",
+            )
+            self.assertGreater(res["sim_cycles_k2"], res["sim_cycles_k8"])
+
+    def test_w4_e2e_sw_eco03_asymmetric_act_zp_ne_relu_zp(self) -> None:
+        """W4-E2E-ASYM-01: SW-ECO-03 asymmetric quantization with `act_zp != relu_zp` (including non-zero
+        input `act_zp` on non-aligned M=13, K=37 tail so TMA zero-pad must use `act_zp`, not 0 or `relu_zp`):
+        disk ONNX -> npuc -> .npub -> Host C Runtime -> PV == Sim(K0=8) == Sim(K0=2) == INT8 Ref (0-ULP).
+        """
+        cases = [
+            ("w4_asym_nonres_13x37x45", False, True),
+            ("w4_asym_res_13x37x45", True, False),
+        ]
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            for tag, res_en, expect_nonzero_act_zp in cases:
+                with self.subTest(case=tag):
+                    m, di, dh, do = 13, 37, 45, 37
+                    w1 = det_floats(di * dh, 411, scale=0.12)
+                    b1 = det_floats(dh, 412, scale=0.05)
+                    w2 = det_floats(dh * do, 413, scale=0.12)
+                    b2 = det_floats(do, 414, scale=0.05)
+                    onnx_b = build_mlp_2layer_onnx(
+                        m, di, dh, do, w1, b1, w2, b2, residual=res_en, post_res_relu=False, model_name=tag
+                    )
+                    # Skewed activation distribution forces non-zero act_zp != relu_zp (-128)
+                    calib_samples = [
+                        {"X": [round(v + 0.35, 6) for v in det_floats(m * di, 500 + s, scale=0.60)]}
+                        for s in range(4)
+                    ]
+                    onnx_p = td_p / f"{tag}.onnx"
+                    calib_p = td_p / f"{tag}_calib.json"
+                    onnx_p.write_bytes(onnx_b)
+                    calib_p.write_text(json.dumps(calib_samples), encoding="utf-8")
+
+                    res = _run_four_step_cli_to_host_c_runtime_chain(
+                        self,
+                        tag=tag,
+                        onnx_path=onnx_p,
+                        calib_path=calib_p,
+                        work_dir=td_p,
+                        smoke_bin=self.smoke_bin,
+                        exe_k8=self.exe_k8,
+                        exe_k2=self.exe_k2,
+                        test_input_seed=9201,
+                        wgt_quant="per_channel",
+                        act_quant="asymmetric",
+                        calib_method="minmax",
+                        input_scale=0.60,
+                        input_offset=0.35,
+                    )
+                    acts = res["report"]["activations"]
+                    act_zp = int(acts["X"]["zero_point"])
+                    relu_zp = int(acts["relu1_out"]["zero_point"])
+                    self.assertNotEqual(
+                        act_zp,
+                        relu_zp,
+                        msg=f"[{tag}] Expected act_zp != relu_zp, got act_zp={act_zp}, relu_zp={relu_zp}",
+                    )
+                    if expect_nonzero_act_zp:
+                        self.assertNotEqual(act_zp, 0, msg=f"[{tag}] Expected non-zero act_zp for skewed non-res MLP")
 
 
 if __name__ == "__main__":

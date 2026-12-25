@@ -1,7 +1,7 @@
 """Public entry-point module for Bit-Exact P1 PV Model (verif/pv_model/npu_pv_model.py).
 
-Design-Doc: verif/docs/4.1_hw_dv_lld.md, arch/specs/npu_isa_v1.md
-Sections: §1.1, §2.1, §2.4
+Design-Doc: verif/pv_model/p1_pv_model_lld.md, arch/specs/npu_isa_v1.md
+Sections: §1.1, §1.2, §2.3, 附录 A
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Design-Doc: verif/docs/4.3_compiler_qa_lld.md
-# Sections: §1.3, §2.1, §2.3, §4.1, §4.3, §5.4
+# Sections: §2.3, §3.1, §3.2.2, §3.2.3, §3.3, §6.2.1, §6.3
 # Contracts: sw/compiler/ir/graph_ir.py, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/npub_format.py
 """4.3 Compiler QA: Graph Fusion, INT8 Quant, Non-Aligned Tail, Multi-Tile Arena & Partitioner Anti-Cycle."""
 from __future__ import annotations
@@ -422,6 +422,222 @@ class TestFusionAndQuantGates(unittest.TestCase):
         p4 = partition_graph_acyclic(g4, cap)
         _assert_subgraph_dag_acyclic_and_topo(p4)
         self.assertEqual([sg.target for sg in p4.subgraphs], ["NPU", "CPU", "NPU", "CPU", "NPU"])
+
+    @unittest.skipUnless(
+        (REPO_ROOT / "sw" / "compiler" / "backend" / "codegen.py").exists(),
+        "Requires full sw/compiler/ pipeline",
+    )
+    def test_tc_cmp_eco_05_asymmetric_act_zp_vs_relu_zp_tail_pad_and_nonzero_tail_weight(self) -> None:
+        """TC-CMP-ECO-05: SW-ECO-03 asymmetric act_zp != relu_zp 3-layer penetration (OpNode/TileSpec/pad_val/L1 bytes)
+        and non-zero tail-weight masking break (K=10->16, act_zp=-20 (0xEC), sum(W_tail)=+18, +360 bias exposure)."""
+        from fractions import Fraction
+        import struct
+        from sw.compiler.backend.codegen import assemble_ops, compile_onnx_to_npub, disassemble_u64
+        from sw.compiler.frontend.onnx_proto import (
+            ATTR_FLOAT,
+            ATTR_INT,
+            ONNX_DTYPE_FLOAT,
+            OnnxAttribute,
+            OnnxGraph,
+            OnnxModel,
+            OnnxNode,
+            OnnxTensor,
+            OnnxValueInfo,
+            build_mlp_2layer_onnx,
+            encode_onnx_model,
+        )
+        from sw.compiler.ir.npu_isa_v1 import CsrId, DType, PipeId
+        from sw.compiler.ir.npub_format import unpack_npub
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+        from sw.compiler.midend.quantizer import QuantConfig
+        from sw.kernels.base import (
+            cfg_seti,
+            halt_op,
+            mxu_gemm,
+            pack_csr_mxu_shape,
+            pack_csr_tma_shape,
+            pack_csr_tma_stride,
+            set_event,
+            tma_load_2d_lit,
+            wait_event,
+        )
+        from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
+
+        isa = IsaSpec.load_default()
+        qcfg = QuantConfig(act_symmetric=False)
+
+        # Part 1A: Single-layer asymmetric non-aligned tail 13x45x37 (K=45 -> K_pad=48, DDR load a_in_l1=False)
+        # Positive input X in [0.0, 2.0] forces act_zp = -128 (0x80) while output Y has a distinct zp != -128.
+        rng = random.Random(55)
+        m, k, n = 13, 45, 37
+        w_kn = [rng.uniform(-0.15, 0.15) for _ in range(k * n)]
+        b_n = [rng.uniform(-0.05, 0.05) for _ in range(n)]
+        w_nk = [w_kn[ki * n + ni] for ni in range(n) for ki in range(k)]
+        gemm_attrs = {
+            "alpha": OnnxAttribute("alpha", ATTR_FLOAT, f=1.0),
+            "beta": OnnxAttribute("beta", ATTR_FLOAT, f=1.0),
+            "transA": OnnxAttribute("transA", ATTR_INT, i=0),
+            "transB": OnnxAttribute("transB", ATTR_INT, i=1),
+        }
+        onnx_1l = encode_onnx_model(
+            OnnxModel(
+                graph=OnnxGraph(
+                    name="asym_tail_13x45x37",
+                    nodes=[OnnxNode("Gemm", ["X", "W", "B"], ["Y"], name="fc", attributes=gemm_attrs)],
+                    initializers=[
+                        OnnxTensor("W", [n, k], ONNX_DTYPE_FLOAT, w_nk),
+                        OnnxTensor("B", [n], ONNX_DTYPE_FLOAT, b_n),
+                    ],
+                    inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, k])],
+                    outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, n])],
+                )
+            )
+        )
+        x_f = [rng.uniform(0.0, 2.0) for _ in range(m * k)]
+        npub_1l, art_1l = compile_onnx_to_npub(onnx_1l, [{"X": x_f}], quant_cfg=qcfg)
+
+        x_zp = art_1l.graph_ir.tensors["X"].quant.zero_point[0]
+        y_zp = art_1l.graph_ir.tensors["Y"].quant.zero_point[0]
+        self.assertEqual(x_zp, -128)
+        self.assertNotEqual(x_zp, y_zp, msg="Expected distinct act_zp vs output/relu zp")
+
+        # Layer-1 check: OpNode.attrs["act_zp"] and TileSpec.act_zp both equal -128
+        n0 = art_1l.graph_ir.subgraphs[0].nodes[0]
+        t0 = art_1l.schedule_ir.tiles[0]
+        self.assertEqual(n0.attrs.get("act_zp"), -128)
+        self.assertEqual(t0.act_zp, -128)
+        self.assertFalse(bool(t0.extra.get("a_in_l1", False)))
+
+        # Layer-2 check: Disassembled CSR_TMA_LD_SHAPE for activation A carries pad_val == 0x80
+        hdr, cmd, wgt, const = unpack_npub(npub_1l)
+        a_shape_pad_vals = []
+        for off in range(0, len(cmd), 8):
+            w = int.from_bytes(cmd[off : off + 8], "little")
+            kop = disassemble_u64(w, isa)
+            if kop.mnemonic == "CFG_SETI" and kop.flags.get("csr_id") == int(CsrId.CSR_TMA_LD_SHAPE):
+                rows = (kop.imm48 >> 32) & 0xFFFF
+                rbytes = (kop.imm48 >> 16) & 0xFFFF
+                pad_v = kop.imm48 & 0xFF
+                if rows == m and rbytes == k:
+                    a_shape_pad_vals.append(pad_v)
+        self.assertEqual(a_shape_pad_vals, [0x80], msg="CSR_TMA_LD_SHAPE.pad_val must equal act_zp & 0xFF (0x80)")
+
+        # Layer-3 check: Run on PVModel(>4GB), verify 0-ULP + 0xDE guard + L1 tail bytes [45..48) == 0x80
+        sx = art_1l.graph_ir.tensors["X"].quant.scale[0]
+        sy = art_1l.graph_ir.tensors["Y"].quant.scale[0]
+        x_q = [max(-128, min(127, int(round(v / sx)) + x_zp)) for v in x_f]
+        y_ref_i8 = eval_graph_int8(art_1l.graph_ir, art_1l.quant_data, {"X": x_q})["Y"]
+
+        base = 0x0001_0000_0000
+        cmd_p, bw, ba, binp, bout, bconst = (
+            base,
+            base + 0x10_0000,
+            base + 0x20_0000,
+            base + 0x40_0000,
+            base + 0x50_0000,
+            base + 0x60_0000,
+        )
+        mem = PvMemoryModel()
+        mem.write_bytes(cmd_p, cmd)
+        mem.write_bytes(bw, wgt)
+        mem.write_bytes(ba, bytes(max(64, art_1l.arena_size)))
+        mem.write_bytes(binp, bytes(v & 0xFF for v in x_q))
+        mem.write_bytes(bout, bytes([0xDE] * (m * n + 64)))
+        if const:
+            mem.write_bytes(bconst, const)
+        pv = PVModel()
+        res = pv.run_job(mem, cmd_p, len(cmd), [bw, ba, 0, 0, binp, bout, bconst, 0])
+        self.assertEqual(res.status, NPU_OK)
+        got = mem.read_bytes(bout, m * n)
+        self.assertEqual(got, bytes(v & 0xFF for v in y_ref_i8))
+        self.assertEqual(mem.read_bytes(bout + m * n, 64), bytes([0xDE] * 64))
+
+        # Inspect L1 SRAM tail bytes [45..48) directly for all 13 rows
+        a_base_line = t0.l1_bufs["a"].base_line
+        l1_row_stride_bytes = ((k + 31) // 32) * 32  # 64 B (2 lines) per row
+        for r in range(m):
+            row_start = a_base_line * 32 + r * l1_row_stride_bytes
+            tail_bytes = bytes(pv.core.l1[row_start + k : row_start + 48])
+            self.assertEqual(tail_bytes, bytes([0x80] * (48 - k)), msg=f"Row {r} L1 tail pad != 0x80")
+
+        # Part 1B: 2-layer residual + Post-Res ReLU asymmetric 13x37x45x37 (Layer 2 act_zp=-128 vs residual zp=0)
+        rng2 = random.Random(77)
+        w1 = [rng2.uniform(-0.15, 0.15) for _ in range(37 * 45)]
+        b1 = [rng2.uniform(-0.05, 0.05) for _ in range(45)]
+        w2 = [rng2.uniform(-0.15, 0.15) for _ in range(45 * 37)]
+        b2 = [rng2.uniform(-0.05, 0.05) for _ in range(37)]
+        x2_f = [rng2.uniform(-1.0, 1.0) for _ in range(13 * 37)]
+        onnx_2l = build_mlp_2layer_onnx(13, 37, 45, 37, w1, b1, w2, b2, residual=True, post_res_relu=True)
+        _npub2, art2 = compile_onnx_to_npub(onnx_2l, [{"X": x2_f}], quant_cfg=qcfg)
+        self.assertEqual(art2.graph_ir.tensors["X"].quant.zero_point[0], 0)
+        self.assertEqual(art2.graph_ir.tensors["Y"].quant.zero_point[0], 0)
+        self.assertEqual(art2.schedule_ir.tiles[1].act_zp, -128)
+
+        # Part 2: Break Linear tail-column zero-weight masking (4.3 LLD §3.3 exact arithmetic case):
+        # K=10 padded 6 cols to K_pad=16, act_zp=-20 (0xEC), sum(W_tail)=+18 (+3 on each of cols 10..15).
+        # Verify pad_val=0xEC gives 0-ULP vs exact Fraction truth, whereas wrong pad_val=0 exposes +360 bias!
+        k_valid, k_pad = 10, 16
+        act_zp = -20
+        pad_ok = act_zp & 0xFF  # 0xEC
+        x_row_i8 = [act_zp + (i - 4) for i in range(k_valid)]  # [-24, -23, ..., -15]
+        w_col0_i8 = [((i % 5) - 2) for i in range(k_valid)] + [3] * (k_pad - k_valid)  # sum(W_tail) == +18
+        self.assertEqual(sum(w_col0_i8[k_valid:]), 18)
+
+        # Exact Fraction reference for (X - act_zp) . W over valid K=10
+        exact_dot_frac = sum(Fraction(x_row_i8[ki] - act_zp) * Fraction(w_col0_i8[ki]) for ki in range(k_valid))
+        self.assertEqual(exact_dot_frac.denominator, 1)
+        # Raw hardware accumulator with ideal tail padding equals sum(X_pad * W); subtracting act_zp * sum(W_all)
+        # must recover exact_dot_frac with 0 bias!
+        zp_comp = act_zp * sum(w_col0_i8)
+
+        # Pack 16x16 weight tile into hardware fractal layout [kt=2, nt=1, 8, 16] (only col 0 populated)
+        w_fractal = bytearray(2 * 1 * 8 * 16)
+        for ki in range(k_pad):
+            kt = ki // 8
+            kl = ki % 8
+            w_fractal[kt * 128 + kl * 16 + 0] = w_col0_i8[ki] & 0xFF
+
+        def _run_nonzero_tail_wgt_on_pv(pad_val_byte: int) -> Tuple[int, bytes]:
+            ops = [
+                # Load A: 1 row x 10 bytes with pad_val_byte into L1[0x0000] (zero_pad_en=1 activates pad_val!)
+                cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(1, k_valid, pad_val_byte)),
+                cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(k_valid, 1)),
+                tma_load_2d_lit(4, 0x0000, 0, zero_pad_en=1),
+                # Load W: 2 rows x 128 bytes (2 k_tiles) into L1[0x0800]
+                cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(2, 128, 0)),
+                cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(128, 4)),
+                tma_load_2d_lit(0, 0x0800, 0),
+                set_event(PipeId.TMA_LD, 1 << 0),
+                wait_event(PipeId.MXU, 1 << 0, consume=1),
+                cfg_seti(CsrId.CSR_MXU_SHAPE, pack_csr_mxu_shape(1, 1, 2, DType.INT8)),
+                mxu_gemm(0xC000, 0x0000, 0x0800),
+                halt_op(),
+            ]
+            prog = assemble_ops(ops, isa, iter1_p1_only=True)
+            cmd_b = prog.to_bytes()
+            m_pv = PvMemoryModel()
+            m_pv.write_bytes(0x1000, cmd_b)
+            m_pv.write_bytes(0x2000, bytes(w_fractal))
+            m_pv.write_bytes(0x4000, bytes(v & 0xFF for v in x_row_i8))
+            pvm = PVModel()
+            rr = pvm.run_job(m_pv, 0x1000, len(cmd_b), [0x2000, 0, 0, 0, 0x4000, 0, 0, 0])
+            self.assertEqual(rr.status, NPU_OK)
+            acc00 = struct.unpack_from("<i", pvm.core.acc[0], 0)[0]
+            tail_l1 = bytes(pvm.core.l1[k_valid:k_pad])
+            return acc00, tail_l1
+
+        acc_ok, tail_ok = _run_nonzero_tail_wgt_on_pv(pad_ok)
+        self.assertEqual(tail_ok, bytes([0xEC] * (k_pad - k_valid)))
+        self.assertEqual(acc_ok - zp_comp, int(exact_dot_frac), msg="Correct pad_val=0xEC must give 0-ULP vs Fraction")
+
+        acc_bad, tail_bad = _run_nonzero_tail_wgt_on_pv(0x00)
+        self.assertEqual(tail_bad, bytes([0x00] * (k_pad - k_valid)))
+        self.assertEqual(
+            (acc_bad - zp_comp) - int(exact_dot_frac),
+            +360,
+            msg="Wrong pad_val=0x00 must expose exact +360 = (0 - (-20)) * (+18) bias",
+        )
 
 
 if __name__ == "__main__":

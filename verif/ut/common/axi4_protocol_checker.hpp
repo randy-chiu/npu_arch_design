@@ -1,6 +1,6 @@
 /* Inline C++ AMBA AXI4 Protocol Checker (IHI 0022E / ZipCPU faxi core rules)
  * Design-Doc: verif/docs/4.1_hw_dv_lld.md
- * Sections: §1.1, §3.1, §3.3
+ * Sections: §1.1, §2.2, §2.3, §5.4
  * Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/runtime/hal/npu_sim_bridge.h
  *
  * Checks 8 mandatory hardware rules on m_axi_* master interface:

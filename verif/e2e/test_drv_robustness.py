@@ -2,28 +2,37 @@
 """4.4 Sys & E2E QA: Driver & Runtime Robustness (TC-CPUSW-DRV-* & TC-CPUSW-RT-*) on PV & SimBackend.
 
 Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
-Sections: §2.1, §5.1, §5.3, §5.4, §6.3
+Sections: §2.1, §4.2, §4.4, §5.1, §5.2, §5.3, §5.4, §6.2, §6.4
 Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
 """
 from __future__ import annotations
 
 import os
 import pathlib
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
-from typing import Dict, List, Tuple
+import zlib
+from typing import Dict, List, Optional, Tuple
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from sw.compiler.ir.npu_isa_v1 import CsuMmio
-from sw.compiler.ir.npub_format import unpack_npub
+from sw.compiler.ir.npub_format import pack_npub, unpack_npub
 from verif.core_isg.npu_isg import IsgTestCase, NpuIsg
 from verif.core_isg.test_l2_core_isg import RTL_SV_FILES, build_l2_runner, run_case_on_verilator
 from verif.e2e.bundle_schema import build_mlp2_golden_bundle, run_bundle_on_pv
+from verif.e2e.fixtures.gen_e2e_fixtures import FIXTURES_DIR, det_floats
+from verif.e2e.test_wp15b_runtime_integration import (
+    build_npu_mlp_smoke_binary,
+    build_npu_runtime_mac_lib,
+    rtl_and_bridge_max_mtime,
+    runtime_sources_max_mtime,
+)
 from verif.pv_model.npu_pv_model import (
     NPU_ERR_HW_FAULT,
     NPU_OK,
@@ -105,21 +114,26 @@ def _compile_mlp_to_files(
     }
 
 
-def build_robustness_sim_binary(phys_k0: int, axi_data_w: int) -> pathlib.Path:
+def build_robustness_sim_binary(
+    phys_k0: int,
+    axi_data_w: int,
+    *,
+    wdt_timeout_cyc: Optional[int] = None,
+) -> pathlib.Path:
     """Build real libnpu_runtime_mac.a + Verilator Vnpu_top + test_drv_robustness_sim."""
-    rt_build = REPO_ROOT / "build" / "verif_sw_runtime_lib"
-    lib_mac = rt_build / "libnpu_runtime_mac.a"
-    if not lib_mac.exists():
-        subprocess.run(
-            ["make", "-C", str(REPO_ROOT / "sw" / "runtime"), f"BUILD_DIR={rt_build}", "lib_mac"],
-            check=True,
-            env=_env(),
-        )
+    lib_mac = build_npu_runtime_mac_lib()
 
-    sim_build = REPO_ROOT / "build" / f"verif_drv_robust_k{phys_k0}"
+    tag = f"k{phys_k0}" if wdt_timeout_cyc is None else f"k{phys_k0}_wdt{wdt_timeout_cyc}"
+    sim_build = REPO_ROOT / "build" / f"verif_drv_robust_{tag}"
     exe = sim_build / "Vnpu_top"
     src_cpp = REPO_ROOT / "verif" / "e2e" / "test_drv_robustness_sim.cpp"
-    if exe.exists() and exe.stat().st_mtime >= src_cpp.stat().st_mtime:
+    newest_dep = max(
+        src_cpp.stat().st_mtime,
+        lib_mac.stat().st_mtime,
+        runtime_sources_max_mtime(),
+        rtl_and_bridge_max_mtime(),
+    )
+    if exe.exists() and exe.stat().st_mtime >= newest_dep:
         return exe
     sim_build.mkdir(parents=True, exist_ok=True)
     sv_paths = [str(REPO_ROOT / p) for p in RTL_SV_FILES if (REPO_ROOT / p).exists()]
@@ -134,6 +148,10 @@ def build_robustness_sim_binary(phys_k0: int, axi_data_w: int) -> pathlib.Path:
         "npu_top",
         f"-GPHYS_K0={phys_k0}",
         f"-GAXI_DATA_W={axi_data_w}",
+    ]
+    if wdt_timeout_cyc is not None:
+        cmd.append(f"-GWDT_TIMEOUT_CYC={wdt_timeout_cyc}")
+    cmd.extend([
         "--x-initial",
         "unique",
         "--x-assign",
@@ -159,7 +177,7 @@ def build_robustness_sim_binary(phys_k0: int, axi_data_w: int) -> pathlib.Path:
         str(REPO_ROOT / "verif" / "ut" / "common" / "npu_sim_bridge.cpp"),
         str(src_cpp),
         *sv_paths,
-    ]
+    ])
     subprocess.run(cmd, check=True, env=_env())
     return exe
 
@@ -448,13 +466,195 @@ class TestDriverAndRuntimeRobustness(unittest.TestCase):
                         msg=f"strict-cache-neg (K0={k0}) failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
                     )
 
+    @unittest.skipUnless(
+        NPU_TOP_SV.exists() and RUNTIME_C.exists() and COMPILER_CODEGEN.exists(),
+        "Requires merged rtl/, sw/runtime/, and sw/compiler/",
+    )
+    def test_w4_e2e_eco03_zero_trust_fence_and_legacy_fallback(self) -> None:
+        """W4-E2E-ECO03: SW-ECO-03 zero-trust O(1) 8-slot physical fence negative cases (undersized Slot 4/5/2,
+        unbound Slot 7, 64B unaligned, 48b wrap, corrupted 0x70-0x7F reserved with/without recomputed CRC)
+        intercepted pre-doorbell (`submit_count == 0`, `NPU_ERR_INVALID_ARG`), PLUS legacy `(0,0,0)`
+        `ext_io_min_bytes` backward-compatibility fallback scan E2E execution on PV & Sim(K0=8/2) + `npu_mlp_smoke`.
+        """
+        exe_k8 = build_robustness_sim_binary(phys_k0=8, axi_data_w=256)
+        exe_k2 = build_robustness_sim_binary(phys_k0=2, axi_data_w=128)
+        smoke_bin = build_npu_mlp_smoke_binary()
+        worker_py = REPO_ROOT / "verif" / "pv_model" / "pv_worker.py"
+        python_bin = "/opt/homebrew/bin/python3" if pathlib.Path("/opt/homebrew/bin/python3").is_file() else sys.executable
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            mf = _compile_mlp_to_files(td_p, "eco03_base", 13, 48, 32, 48, True, False, seed=61)
+            valid_npub = pathlib.Path(mf["npub"]).read_bytes()
+            hdr, cmd, wgt, const = unpack_npub(valid_npub)
+            self.assertEqual(hdr.ext_io_min_bytes, (624, 624, 0))
+            self.assertEqual(valid_npub[0x70:0x80], b"\x00" * 16)
+
+            # 1) Legacy (0,0,0) ext_io_min_bytes container (40 zero bytes at 0x58-0x7F)
+            legacy_npub = pack_npub(
+                cmd,
+                wgt_bytes=wgt,
+                const_bytes=const,
+                req_cap_mask=hdr.req_cap_mask,
+                arena_size=hdr.arena_size,
+                kv_size=hdr.kv_size,
+                ext_io_min_bytes=(0, 0, 0),
+            )
+            self.assertEqual(legacy_npub[0x58:0x80], b"\x00" * 40)
+
+            # 2) Non-zero Slot 7 ext_io_min_bytes[2] = 64
+            ext7_npub = pack_npub(
+                cmd,
+                wgt_bytes=wgt,
+                const_bytes=const,
+                req_cap_mask=hdr.req_cap_mask,
+                arena_size=hdr.arena_size,
+                kv_size=hdr.kv_size,
+                ext_io_min_bytes=(hdr.ext_io_min_bytes[0], hdr.ext_io_min_bytes[1], 64),
+            )
+
+            # 3) Non-zero KV pool requirement (kv_size = 4096)
+            kv_npub = pack_npub(
+                cmd,
+                wgt_bytes=wgt,
+                const_bytes=const,
+                req_cap_mask=hdr.req_cap_mask,
+                arena_size=hdr.arena_size,
+                kv_size=4096,
+                ext_io_min_bytes=hdr.ext_io_min_bytes,
+            )
+
+            # 4) Corrupted 0x70-0x7F reserved[16] WITH recomputed valid header_crc32
+            bad_rsvd_valid_crc = bytearray(valid_npub)
+            bad_rsvd_valid_crc[0x70] = 0x01
+            struct.pack_into("<I", bad_rsvd_valid_crc, 0x50, 0)
+            re_hcrc = zlib.crc32(bytes(bad_rsvd_valid_crc[:128])) & 0xFFFF_FFFF
+            struct.pack_into("<I", bad_rsvd_valid_crc, 0x50, re_hcrc)
+
+            # 5) Corrupted 0x70-0x7F reserved[16] WITHOUT recomputing CRC
+            bad_rsvd_raw = bytearray(valid_npub)
+            bad_rsvd_raw[0x7F] = 0xFF
+
+            legacy_p = td_p / "legacy_zero.npub"
+            ext7_p = td_p / "ext7_nonzero.npub"
+            kv_p = td_p / "kv4096.npub"
+            bad_rsvd_vc_p = td_p / "bad_rsvd_valid_crc.npub"
+            bad_rsvd_raw_p = td_p / "bad_rsvd_raw.npub"
+            legacy_p.write_bytes(legacy_npub)
+            ext7_p.write_bytes(ext7_npub)
+            kv_p.write_bytes(kv_npub)
+            bad_rsvd_vc_p.write_bytes(bytes(bad_rsvd_valid_crc))
+            bad_rsvd_raw_p.write_bytes(bytes(bad_rsvd_raw))
+
+            # Verify legacy (0,0,0) .npub executes 0-ULP through standalone production CLI `npu_mlp_smoke`
+            legacy_smoke_out = td_p / "legacy_smoke_out.bin"
+            sproc = subprocess.run(
+                [
+                    str(smoke_bin),
+                    "--backend",
+                    "pv",
+                    "--worker",
+                    str(worker_py),
+                    "--python",
+                    python_bin,
+                    "--npub",
+                    str(legacy_p),
+                    "--input",
+                    str(mf["inp"]),
+                    "--output",
+                    str(legacy_smoke_out),
+                    "--expected",
+                    str(mf["exp"]),
+                ],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                env=_env(),
+            )
+            self.assertEqual(
+                sproc.returncode,
+                0,
+                msg=f"npu_mlp_smoke failed on legacy (0,0,0) .npub:\n{sproc.stdout}\n{sproc.stderr}",
+            )
+            self.assertEqual(legacy_smoke_out.read_bytes(), pathlib.Path(mf["exp"]).read_bytes())
+
+            # Verify full SW-ECO-03 negative fence + legacy fallback scan on PV & SimBackend (K0=8 & K0=2)
+            for k0, exe in ((8, exe_k8), (2, exe_k2)):
+                with self.subTest(phys_k0=k0):
+                    proc = subprocess.run(
+                        [
+                            str(exe),
+                            "eco03-fence",
+                            str(mf["npub"]),
+                            str(mf["inp"]),
+                            str(mf["exp"]),
+                            str(legacy_p),
+                            str(ext7_p),
+                            str(kv_p),
+                            str(bad_rsvd_vc_p),
+                            str(bad_rsvd_raw_p),
+                            str(worker_py),
+                            str(k0),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        env=_env(),
+                    )
+                    self.assertEqual(
+                        proc.returncode,
+                        0,
+                        msg=f"eco03-fence (K0={k0}) failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+                    )
+
+    @unittest.skipUnless(
+        NPU_TOP_SV.exists() and RUNTIME_C.exists() and COMPILER_CODEGEN.exists(),
+        "Requires merged rtl/, sw/runtime/, and sw/compiler/",
+    )
+    def test_w4_e2e_wdt6_fault_soft_reset_recovery(self) -> None:
+        """W4-E2E-WDT6: 6th hardware fault source `WDT_TIMEOUT` (IRQ Bit 6, 0x40) on PVBackend &
+        SimBackend (K0=8, WDT_TIMEOUT_CYC=512) -> CSU_SOFT_RESET -> immediate clean .npub 0-ULP recovery.
+        """
+        exe_wdt = build_robustness_sim_binary(phys_k0=8, axi_data_w=256, wdt_timeout_cyc=512)
+        worker_py = REPO_ROOT / "verif" / "pv_model" / "pv_worker.py"
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            mf = _compile_mlp_to_files(td_p, "wdt_rec", 16, 64, 64, 64, True, False, seed=81)
+            ftc = NpuIsg(7).generate_fault_case("WDT_TIMEOUT")
+            fcmd_p = td_p / "fault_WDT_TIMEOUT.bin"
+            fcmd_p.write_bytes(ftc.cmd_bytes)
+            proc = subprocess.run(
+                [
+                    str(exe_wdt),
+                    "fault-recover",
+                    str(mf["npub"]),
+                    str(mf["inp"]),
+                    str(mf["exp"]),
+                    str(fcmd_p),
+                    str(ftc.expected_irq_bit),
+                    str(worker_py),
+                    "8",
+                    "WDT_TIMEOUT",
+                ],
+                capture_output=True,
+                text=True,
+                env=_env(),
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                msg=f"WDT_TIMEOUT fault-recover failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
+            )
+
     def test_44_sys_e2e_sufficiency_scorecard(self) -> None:
-        """4.4 Sufficiency Scorecard: verify all 4 mandatory system-robustness pillars exist in this suite."""
+        """4.4 Sufficiency Scorecard: verify all mandatory system-robustness & Wave 4 pillars exist in this suite."""
         required_methods = {
             "test_tc_cpusw_drv_02b_gt4gb_48bit_dma_pv_and_sim_k8_k2",
             "test_tc_cpusw_drv_03b_fault_soft_reset_recovery_dual_pv_and_sim_k8_k2",
             "test_tc_cpusw_rt_01b_multimodel_alternating_zero_crosstalk_pv_and_sim_k8_k2",
             "test_tc_cpusw_drv_04_strict_cache_dirty_failure_negative_self_check",
+            "test_w4_e2e_eco03_zero_trust_fence_and_legacy_fallback",
+            "test_w4_e2e_wdt6_fault_soft_reset_recovery",
         }
         present = {m for m in dir(self) if m.startswith("test_")}
         self.assertTrue(required_methods.issubset(present), msg=f"Missing 4.4 pillars: {required_methods - present}")

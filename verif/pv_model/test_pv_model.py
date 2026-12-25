@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Comprehensive unit tests for Bit-Exact P1 PV Model & PVBackend IPC worker.
 
-Design-Doc: verif/docs/4.1_hw_dv_lld.md, arch/specs/npu_isa_v1.md
-Sections: §1.2, §2.1, §2.4, §5.3
+Design-Doc: verif/pv_model/p1_pv_model_lld.md, arch/specs/npu_isa_v1.md
+Sections: §3.2, §4.2, §5.2, §6.2, §7.1, 附录 B
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
@@ -298,6 +298,57 @@ class TestPvModel(unittest.TestCase):
         got_first_bytes = [ddr.read_bytes(out_addr + i * 32, 1)[0] for i in range(6)]
         self.assertEqual(got_first_bytes, [0, 1, 2, 4, 5, 6])
 
+        # SW-ECO-02: All 6 cross-BG pp_xor pairs + 180-deg out-of-phase BG1<->BG2 (pp_xor=0x1800) ping-pong
+        bg_bases = (0x0000, 0x0800, 0x1000, 0x1800)
+        for i in range(4):
+            for j in range(i + 1, 4):
+                a_lo, b_lo = bg_bases[i] + 0x0010, bg_bases[j] + 0x0010
+                pp_xor = a_lo ^ b_lo
+                # Non-aliasing invariant: (a ^ (a + L - 1)) < (pp_xor & -pp_xor) for L=16 lines
+                self.assertLess(a_lo ^ (a_lo + 15), pp_xor & -pp_xor)
+                self.assertEqual(a_lo ^ pp_xor, b_lo)
+                self.assertEqual(b_lo ^ pp_xor, a_lo)
+
+        # Live 4-iteration 180-deg out-of-phase producer (AGU0 @ BG1=0x0810) / consumer (AGU1 @ BG2=0x1010)
+        # with pp_xor=0x1800: iter0 loads BG1->stores BG2 (preloaded seed 0xF0), iter1 loads BG2->stores BG1, etc.
+        ddr_pp = PvMemoryModel()
+        ddr_pp.write_bytes(in_addr + 0, bytes([0xF0] * 32))  # initial BG2 seed
+        for it in range(4):
+            ddr_pp.write_bytes(in_addr + 32 * (it + 1), bytes([0x10 + it] * 32))
+        prog_pp = [
+            # Pre-seed BG2 (0x1010) with 0xF0
+            enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (1 << 32) | (32 << 16)),
+            enc_cfg(int(CsrId.CSR_TMA_LD_STRIDE), (32 << 16) | 1),
+            enc("TMA_LOAD_2D", flags=4, dst=0x1010, src0=0, src1=0),
+            enc("SET_EVENT", flags=int(PipeId.TMA_LD), dst=1 << 0),
+            enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.TMA_ST), dst=1 << 0),
+            # AGU0: L1 producer @ BG1 0x0810, pp_xor=0x1800, pp_lvl_mask=0b0001
+            enc("AGU_INIT", flags=(1 << 3) | 0, dst=0x1800, src0=0x0810, src1=0x01),
+            # AGU1: L1 consumer @ BG2 0x1010 (180-deg out-of-phase!), pp_xor=0x1800, pp_lvl_mask=0b0001
+            enc("AGU_INIT", flags=(1 << 3) | 1, dst=0x1800, src0=0x1010, src1=0x01),
+            # AGU2: EXT input cursor (+32B/iter starting at +32B); AGU3: EXT output cursor (+32B/iter)
+            enc("AGU_INIT", flags=2, dst=0, src0=32, src1=0),
+            enc("AGU_STEP", flags=(0 << 3) | 2, dst=0, src0=32),
+            enc("AGU_INIT", flags=3, dst=0, src0=0, src1=0),
+            enc("AGU_STEP", flags=(0 << 3) | 3, dst=0, src0=32),
+            enc_cfg(int(CsrId.CSR_TMA_ST_SHAPE), (1 << 32) | (32 << 16)),
+            enc_cfg(int(CsrId.CSR_TMA_ST_STRIDE), (32 << 16) | 1),
+            enc("LOOP_BEGIN", flags=0, dst=4, src0=5),
+            enc("TMA_LOAD_2D", flags=(1 << 3) | 4, dst=0xEF00, src0=0xEF02, src1=0),
+            enc("TMA_STORE_2D", flags=(1 << 3) | 5, dst=0xEF03, src0=0, src1=0xEF01),
+            enc("SET_EVENT", flags=int(PipeId.TMA_LD), dst=1 << 1),
+            enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.TMA_ST), dst=1 << 1),
+            enc("LOOP_END", flags=0, dst=0b1111),
+            # Epilogue: LOOP_END does not flip/step on exit, so AGU0 holds iter3 (0x13 @ BG2=0x1010)
+            enc("TMA_STORE_2D", flags=5, dst=0, src0=128, src1=0xEF00),
+            enc("HALT", flags=1, dst=0x52),
+        ]
+        cmd_pp = pack_prog(prog_pp)
+        ddr_pp.write_bytes(cmd_addr, cmd_pp)
+        res_pp = pv.run_job(ddr_pp, cmd_addr, len(cmd_pp), [0, 0, 0, 0, in_addr, out_addr, 0, 0])
+        self.assertEqual(res_pp.status, NPU_OK)
+        self.assertEqual([ddr_pp.read_bytes(out_addr + i * 32, 1)[0] for i in range(5)], [0xF0, 0x10, 0x11, 0x12, 0x13])
+
     def test_tma_copy_l1_2d_tail_masking_and_vec_p1_ops(self) -> None:
         """Verify #23 P1-3 (VEC row_stride=0), P1-4 (row_bcast_en=1), P1-5 (TMA_COPY_L1 tail wstrb)."""
         ddr = PvMemoryModel()
@@ -351,6 +402,34 @@ class TestPvModel(unittest.TestCase):
         self.assertEqual(list(out[32:45]), [i + 20 for i in range(33, 46)])
         self.assertEqual(out[45:64], bytes([0xA5] * 19))
 
+        # SW-ECO-03: TMA_LOAD_2D zero_pad_en=1 fills tail with pad_val=act_zp (-20 = 0xEC),
+        # while zero_pad_en=0 preserves existing L1 tail sentinel (0xA5).
+        prog_zp = [
+            enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (2 << 32) | (32 << 16)),
+            enc_cfg(int(CsrId.CSR_TMA_LD_STRIDE), (32 << 16) | 1),
+            enc("TMA_LOAD_2D", flags=4, dst=0x0030, src0=0, src1=64),  # fill 0x0030..0x0031 with 0xA5
+            # Load 13B with zpad=1, pad_val=0xEC (-20) -> 0x0030
+            enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (1 << 32) | (13 << 16) | 0xEC),
+            enc("TMA_LOAD_2D", flags=(1 << 5) | 4, dst=0x0030, src0=0, src1=0),
+            # Load 13B with zpad=0 -> 0x0031 (tail [13..31] must stay 0xA5)
+            enc("TMA_LOAD_2D", flags=4, dst=0x0031, src0=0, src1=0),
+            enc("SET_EVENT", flags=int(PipeId.TMA_LD), dst=1 << 0),
+            enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.TMA_ST), dst=1 << 0),
+            enc_cfg(int(CsrId.CSR_TMA_ST_SHAPE), (2 << 32) | (32 << 16)),
+            enc_cfg(int(CsrId.CSR_TMA_ST_STRIDE), (32 << 16) | 1),
+            enc("TMA_STORE_2D", flags=5, dst=0, src0=0, src1=0x0030),
+            enc("HALT", flags=1, dst=0),
+        ]
+        cmd_zp = pack_prog(prog_zp)
+        ddr.write_bytes(cmd_addr, cmd_zp)
+        res_zp = pv.run_job(ddr, cmd_addr, len(cmd_zp), [0, 0, 0, 0, in_addr, out_addr + 256, 0, 0])
+        self.assertEqual(res_zp.status, NPU_OK)
+        out_zp = ddr.read_bytes(out_addr + 256, 64)
+        self.assertEqual(list(out_zp[0:13]), list(range(1, 14)))
+        self.assertEqual(out_zp[13:32], bytes([0xEC] * 19))
+        self.assertEqual(list(out_zp[32:45]), list(range(1, 14)))
+        self.assertEqual(out_zp[45:64], bytes([0xA5] * 19))
+
     def test_all_fault_irqs_and_doorbell_csr_reset(self) -> None:
         """Verify all 6 error IRQs + #23 P0-4 decode-time faults + P0-5 Doorbell CSR reset."""
         pv = PVModel()
@@ -379,13 +458,61 @@ class TestPvModel(unittest.TestCase):
             self.assertEqual(r.irq_status, 1 << CSU_IRQ_BITS["ILLEGAL_INSN"])
             self.assertEqual(r.fault_pc, 0)
 
-        # 2. L1_OOB
-        r = run_words([
-            enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (1 << 32) | (32 << 16)),
-            enc("TMA_LOAD_2D", flags=0, dst=0x2000, src0=0, src1=0),
-            enc("HALT", flags=1),
-        ])
-        self.assertEqual(r.irq_status, 1 << CSU_IRQ_BITS["L1_OOB"])
+        # 2. L1_OOB (incl. 17-bit non-wraparound 0xFFFF / 0xFFE1 / large vlen / row_stride wrap, zero partial dirty write)
+        for oob_prog in [
+            [
+                enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (1 << 32) | (32 << 16)),
+                enc("TMA_LOAD_2D", flags=0, dst=0x2000, src0=0, src1=0),
+                enc("HALT", flags=1),
+            ],
+            [
+                enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (1 << 32) | (64 << 16)),
+                enc("TMA_LOAD_2D", flags=0, dst=0xFFFF, src0=0, src1=0),
+                enc("HALT", flags=1),
+            ],
+            [
+                enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (1 << 32) | (0xFFE1 << 16)),
+                enc("TMA_LOAD_2D", flags=0, dst=0x1900, src0=0, src1=0),
+                enc("HALT", flags=1),
+            ],
+            [
+                enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (1 << 32) | (0xFFFF << 16)),
+                enc("TMA_LOAD_2D", flags=0, dst=0x1900, src0=0, src1=0),
+                enc("HALT", flags=1),
+            ],
+            [
+                enc_cfg(int(CsrId.CSR_TMA_ST_SHAPE), (1 << 32) | (0xFFFF << 16)),
+                enc("TMA_STORE_2D", flags=0, dst=0, src0=0, src1=0x1900),
+                enc("HALT", flags=1),
+            ],
+            [
+                enc_cfg(int(CsrId.CSR_TMA_ST_SHAPE), (1 << 32) | (0xFFFF << 16)),
+                enc("TMA_COPY_L1", flags=1, dst=0x1900, src0=0x0000, src1=1),
+                enc("HALT", flags=1),
+            ],
+            [
+                enc_cfg(int(CsrId.CSR_MXU_SHAPE), (1 << 28) | (1 << 14) | 1),
+                enc("MXU_GEMM", flags=(1 << 5) | int(DType.INT8), dst=0xC000, src0=0xFFFF, src1=0x0800),
+                enc("HALT", flags=1),
+            ],
+        ]:
+            r = run_words(oob_prog)
+            self.assertEqual(r.irq_status, 1 << CSU_IRQ_BITS["L1_OOB"])
+
+        # Vector 17-bit non-wraparound OOB pre-check (INT8 vlen=65505, INT32 vlen=16384, row_stride wrap) + zero dirty write
+        for vec_shape, vec_flags, v_dst, v_s0, v_s1 in [
+            ((1 << 32) | (0xFFE1 << 16) | 0, (1 << 5) | int(DType.INT8), 0x1900, 0x0000, 0x0000),
+            ((1 << 32) | (16384 << 16) | 0, (1 << 5) | int(DType.INT32), 0x1900, 0x0000, 0x0000),
+            ((2 << 32) | (32 << 16) | 0xF000, (1 << 5) | int(DType.INT8), 0x1000, 0x0000, 0x0000),
+        ]:
+            pv.core.l1[v_dst * 32 : (v_dst + 1) * 32] = bytes([0xEE] * 32)
+            r = run_words([
+                enc_cfg(int(CsrId.CSR_VEC_SHAPE), vec_shape),
+                enc("VEC_ADD", flags=vec_flags, dst=v_dst, src0=v_s0, src1=v_s1),
+                enc("HALT", flags=1),
+            ])
+            self.assertEqual(r.irq_status, 1 << CSU_IRQ_BITS["L1_OOB"])
+            self.assertEqual(bytes(pv.core.l1[v_dst * 32 : (v_dst + 1) * 32]), bytes([0xEE] * 32))
 
         # 3. AXI_BUS_ERR
         fault_ddr = PvMemoryModel(fault_ranges=[(0x5000, 0x5100, AXI_RESP_SLVERR)])
@@ -396,9 +523,17 @@ class TestPvModel(unittest.TestCase):
         ], fault_ddr)
         self.assertEqual(r.irq_status, 1 << CSU_IRQ_BITS["AXI_BUS_ERR"])
 
-        # 4. EVENT_OVF (16 SET_EVENTs on slot 0)
-        r = run_words([enc("SET_EVENT", flags=0, dst=1 << 0)] * 16 + [enc("HALT", flags=1)])
-        self.assertEqual(r.irq_status, 1 << CSU_IRQ_BITS["EVENT_OVF"])
+        # 4. SW-ECO-01: Symmetric EVT[0..15] incl. EVT[15] (15 SET+WAIT succeeds; 16th SET -> EVENT_OVF)
+        r = run_words(
+            [enc("SET_EVENT", flags=0, dst=1 << 15)] * 15
+            + [enc("WAIT_EVENT", flags=(1 << 3) | 1, dst=1 << 15)] * 15
+            + [enc("HALT", flags=1)]
+        )
+        self.assertEqual(r.status, NPU_OK)
+        self.assertEqual(pv.core.evt, [0] * 16)
+        for ev_slot in (0, 15):
+            r = run_words([enc("SET_EVENT", flags=0, dst=1 << ev_slot)] * 16 + [enc("HALT", flags=1)])
+            self.assertEqual(r.irq_status, 1 << CSU_IRQ_BITS["EVENT_OVF"])
 
         # 5. LOOP_STACK_ERR (orphan LOOP_END)
         r = run_words([enc("LOOP_END", flags=0, dst=0), enc("HALT", flags=1)])

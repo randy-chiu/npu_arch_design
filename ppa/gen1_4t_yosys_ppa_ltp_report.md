@@ -2,7 +2,7 @@
 
 > **报告归属与物理基线口径**：芯片团队 `2.2` SoC 集成 & ASIC PPA 综合工程师  
 > **综合工具与环境**：`Yosys 0.71+post`（macOS Apple Silicon 离线门禁）· `Verilator 5.054` 静态 Lint  
-> **自动化复现脚本**：[`ppa/run_yosys_ppa.py`](./run_yosys_ppa.py)（显式按序纳入全部 16 个 RTL 源文件，含 4 KB `IBUF_A` 同步宏 `rtl/mxu/ibuf_a_diag_8x256b.sv`，支持 `--strict` 硬门禁）· [`scripts/audit_rtl_depth.py`](../scripts/audit_rtl_depth.py)  
+> **自动化复现脚本**：[`ppa/run_yosys_ppa.py`](./run_yosys_ppa.py)（显式按序纳入全部 16 个 RTL 源文件，含 4 KB `IBUF_A` 同步宏 `rtl/mxu/ibuf_a_diag_8x256b.sv`，支持 `--strict` 强制门禁）· [`scripts/audit_rtl_depth.py`](../scripts/audit_rtl_depth.py)  
 > **目标物理基线**：Gen-1 4T 单核完整配置（`PHYS_K0 = 8`, `16 × 8 × 16 = 2,048` INT8 MAC, `L1_KB = 256`, `AXI_DATA_W = 256`, `1.0 GHz` 目标频点, `12nm / 28nm` CMOS 标准单元等效 NAND2 `kGE` 折算口径：`1 DFF ≈ 5.5 GE`、工艺库 `FA1D/AOI/OAI` 压缩后组合逻辑按 `0.45×` 通用 `techmap` 原语折算；不含 Foundry SRAM 实体面积、时钟树 CTS 与寄生布线延迟）  
 > **关联详设文档**：[`rtl/docs/2.2_soc_integration_ppa_lld.md`](../rtl/docs/2.2_soc_integration_ppa_lld.md) · [`docs/chip_design_master.md`](../docs/chip_design_master.md)
 

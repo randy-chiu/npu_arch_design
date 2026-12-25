@@ -1,7 +1,7 @@
 /* WP-15b Live Cross-Stack C/C++ Runtime Integration Harness
  *
  * Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
- * Sections: §1.4, §2.1, §3.4, §6.3, §6.4
+ * Sections: §1.4, §2.1, §3.2, §3.4, §6.2, §6.3, §6.4
  * Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
  *
  * Links REAL sw/runtime (npu_runtime.c + csu_mmio_helper.c + pv_backend.c + sim_backend.cpp)
@@ -128,9 +128,12 @@ int main(int argc, char **argv) {
     const std::string worker_path(argv[4]);
     const int phys_k0 = std::atoi(argv[5]);
 
+    const char *stall_env = std::getenv("NPU_E2E_MAX_STALL");
+    const unsigned max_stall = stall_env ? static_cast<unsigned>(std::strtoul(stall_env, nullptr, 10)) : 4u;
     const std::string pv_cfg = "worker=" + worker_path + ",shm_mb=16";
     const std::string sim_cfg =
-        "phys_k0=" + std::to_string(phys_k0) + ",strict_cache=1,seed=17,max_stall=4,axi_check=1";
+        "phys_k0=" + std::to_string(phys_k0) + ",strict_cache=1,seed=17,max_stall=" +
+        std::to_string(max_stall) + ",axi_check=1";
 
     npu_runtime_ctx_t *pv_ctx = nullptr;
     npu_runtime_ctx_t *sim_ctx = nullptr;
@@ -225,8 +228,8 @@ int main(int argc, char **argv) {
     npu_ctx_destroy(sim_ctx);
     npu_ctx_destroy(pv_ctx);
 
-    std::printf("[PASS] WP-15b Live C/C++ Runtime Integration (K0=%d, strict_cache=1): "
-                "PVBackend == SimBackend == Golden (%zu bytes, 2 runs + soft_reset, sim_cycles=%llu)\n",
-                phys_k0, exp_out.size(), (unsigned long long)r_sim.total_cycles);
+    std::printf("[PASS] WP-15b Live C/C++ Runtime Integration (K0=%d, strict_cache=1, max_stall=%u): "
+                "PVBackend == SimBackend == Golden (%zu bytes, 2 runs + soft_reset, sim_cycles=%llu, axi_violations=%u)\n",
+                phys_k0, max_stall, exp_out.size(), (unsigned long long)r_sim.total_cycles, axi_viol);
     return 0;
 }

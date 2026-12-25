@@ -1,7 +1,7 @@
 """Boundary, non-aligned tail, extreme-value, and RNE tie stress vector factory (4.2 Kernel QA).
 
 Design-Doc: verif/docs/4.2_kernel_qa_lld.md
-Sections: §1.3, §3.1, §3.3
+Sections: §4.1, §4.2, §4.3, §4.4
 Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc
 """
 from __future__ import annotations
@@ -52,6 +52,7 @@ class GemmKernelRtlCase:
     clamp_max: int
     res_i8: Optional[List[List[int]]]
     acc_bank_id: int = 0
+    act_zp: int = 0
 
     @property
     def k_total(self) -> int:

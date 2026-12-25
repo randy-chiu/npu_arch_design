@@ -2,7 +2,7 @@
 """WP-17b KV260 Real-Board Smoke & Host C Runtime Acceptance Script (LinuxUioBackend == PVBackend).
 
 Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
-Sections: §2.1, §2.3, §4.4, §6.1, §6.3
+Sections: §2.1, §2.3, §4.4, §6.1, §6.2
 Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
 
 Hardware Contract (PM Ruling #15 / #23 P0-6 / fpga/kv260/dts/npu_kv260.dtsi):
@@ -60,10 +60,20 @@ def _resolve_or_build_smoke_bin(explicit_path: str) -> Optional[pathlib.Path]:
         REPO_ROOT / "build" / "verif_sw_runtime_lib" / "npu_mlp_smoke",
         pathlib.Path("./npu_mlp_smoke"),
     ]
-    smoke_src = REPO_ROOT / "sw" / "runtime" / "tools" / "npu_mlp_smoke.cpp"
+    rt_dir = REPO_ROOT / "sw" / "runtime"
+    rt_src_mtime = max(
+        (
+            p.stat().st_mtime
+            for sub in ("core", "hal", "include", "tools")
+            if (rt_dir / sub).is_dir()
+            for p in (rt_dir / sub).iterdir()
+            if p.is_file() and p.suffix in {".c", ".cpp", ".h", ".hpp"}
+        ),
+        default=0.0,
+    )
     for cand in candidates:
         if cand.is_file() and os.access(cand, os.X_OK):
-            if not smoke_src.is_file() or cand.stat().st_mtime >= smoke_src.stat().st_mtime:
+            if cand.stat().st_mtime >= rt_src_mtime:
                 return cand
 
     rt_makefile = REPO_ROOT / "sw" / "runtime" / "Makefile"

@@ -1,7 +1,7 @@
 /* 4.4 Sys & E2E QA: Live C/C++ Runtime & SimBackend Robustness Harness
  *
  * Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
- * Sections: §2.1, §5.3, §5.4, §6.3
+ * Sections: §2.1, §4.2, §4.4, §5.2, §5.3, §5.4, §6.2, §6.4
  * Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
  *
  * Links REAL sw/runtime (libnpu_runtime_mac.a: npu_runtime.c + csu_mmio_helper.c + pv_backend.c + sim_backend.cpp)
@@ -12,6 +12,7 @@
  *   2) axi-fault-recover <model.npub> <in.bin> <exp.bin> <phys_k0>
  *   3) multi-model <pv_worker.py> <phys_k0> <m0.npub> <in0.bin> <exp0.bin> <m1.npub> <in1.bin> <exp1.bin> <m2.npub> <in2.bin> <exp2.bin>
  *   4) strict-cache-neg <model.npub> <in.bin> <exp.bin> <cmd.bin> <wgt.bin> <arena_size> <const.bin_or_dash> <phys_k0>
+ *   5) eco03-fence <valid.npub> <in.bin> <exp.bin> <legacy_zero.npub> <ext7_nonzero.npub> <kv4096.npub> <bad_rsvd_valid_crc.npub> <bad_rsvd_raw.npub> <pv_worker.py> <phys_k0>
  */
 #include "npu_hal.h"
 #include "npu_hal_internal.h"
@@ -129,10 +130,11 @@ static bool test_fault_and_recover_backend(const char *backend_name,
     ops->free_dma(hctx, &cmd_buf);
 
     const uint32_t exp_mask = 1u << expected_irq_bit;
-    if (fst != NPU_ERR_HW_FAULT || (fres.irq_status & exp_mask) == 0u) {
+    const npu_status_t exp_rc = (expected_irq_bit == 6u) ? NPU_ERR_TIMEOUT : NPU_ERR_HW_FAULT;
+    if (fst != exp_rc || (fres.irq_status & exp_mask) == 0u) {
         std::fprintf(stderr,
-                     "FAIL [%s/%s]: expected HW_FAULT(-4) + irq_bit=%u(mask=0x%x), got rc=%d irq=0x%x comp=0x%x pc=0x%x\n",
-                     backend_name, fault_name, expected_irq_bit, exp_mask,
+                     "FAIL [%s/%s]: expected rc=%d + irq_bit=%u(mask=0x%x), got rc=%d irq=0x%x comp=0x%x pc=0x%x\n",
+                     backend_name, fault_name, static_cast<int>(exp_rc), expected_irq_bit, exp_mask,
                      static_cast<int>(fst), fres.irq_status, fres.comp_code, fres.fault_pc);
         return false;
     }
@@ -523,9 +525,332 @@ static int cmd_axi_fault_recover(int argc, char **argv) {
     return 0;
 }
 
+static const npu_hal_ops_t *g_spy_real_ops = nullptr;
+static uint32_t g_spy_submits = 0u;
+
+static npu_status_t spy_submit_and_wait(npu_hal_ctx_t *ctx,
+                                        const npu_job_desc_t *job,
+                                        npu_job_result_t *out_res) {
+    ++g_spy_submits;
+    return g_spy_real_ops->submit_and_wait(ctx, job, out_res);
+}
+
+static bool run_eco03_fence_suite_on_backend(const char *backend_name,
+                                             const npu_hal_ops_t *real_ops,
+                                             const std::string &cfg,
+                                             const std::vector<uint8_t> &valid_npub,
+                                             const std::vector<uint8_t> &in_b,
+                                             const std::vector<uint8_t> &exp_b,
+                                             const std::vector<uint8_t> &legacy_npub,
+                                             const std::vector<uint8_t> &ext7_npub,
+                                             const std::vector<uint8_t> &kv_npub,
+                                             const std::vector<uint8_t> &bad_rsvd_valid_crc,
+                                             const std::vector<uint8_t> &bad_rsvd_raw,
+                                             bool check_axi_zero) {
+    g_spy_real_ops = real_ops;
+    npu_hal_ops_t spy_ops = *real_ops;
+    spy_ops.submit_and_wait = spy_submit_and_wait;
+
+    npu_runtime_ctx_t *rctx = nullptr;
+    if (npu_ctx_create(&spy_ops, cfg.c_str(), &rctx) != NPU_OK) {
+        std::fprintf(stderr, "FAIL [%s/eco03]: npu_ctx_create failed\n", backend_name);
+        return false;
+    }
+    npu_hal_ctx_t *hctx = npu_runtime_get_hal_ctx(rctx);
+
+    /* (A) Corrupted 0x70-0x7F reserved[16] & CRC32 single-bit flips MUST be rejected at npu_model_load */
+    {
+        npu_model_t *bad_m = nullptr;
+        if (npu_model_load(rctx, bad_rsvd_valid_crc.data(), bad_rsvd_valid_crc.size(), &bad_m) != NPU_ERR_INVALID_ARG) {
+            std::fprintf(stderr, "FAIL [%s/eco03]: non-zero 0x70-0x7F reserved (with recomputed CRC) was NOT rejected!\n",
+                         backend_name);
+            if (bad_m) npu_model_unload(bad_m);
+            npu_ctx_destroy(rctx);
+            return false;
+        }
+        if (npu_model_load(rctx, bad_rsvd_raw.data(), bad_rsvd_raw.size(), &bad_m) != NPU_ERR_INVALID_ARG) {
+            std::fprintf(stderr, "FAIL [%s/eco03]: non-zero 0x70-0x7F reserved (raw corrupt) was NOT rejected!\n",
+                         backend_name);
+            if (bad_m) npu_model_unload(bad_m);
+            npu_ctx_destroy(rctx);
+            return false;
+        }
+        std::vector<uint8_t> bad_hcrc = valid_npub;
+        bad_hcrc[0x50] ^= 0x01u;
+        if (npu_model_load(rctx, bad_hcrc.data(), bad_hcrc.size(), &bad_m) != NPU_ERR_INVALID_ARG) {
+            std::fprintf(stderr, "FAIL [%s/eco03]: flipped header_crc32 was NOT rejected!\n", backend_name);
+            if (bad_m) npu_model_unload(bad_m);
+            npu_ctx_destroy(rctx);
+            return false;
+        }
+        std::vector<uint8_t> bad_pcrc = valid_npub;
+        bad_pcrc[0x54] ^= 0x01u;
+        if (npu_model_load(rctx, bad_pcrc.data(), bad_pcrc.size(), &bad_m) != NPU_ERR_INVALID_ARG) {
+            std::fprintf(stderr, "FAIL [%s/eco03]: flipped payload_crc32 was NOT rejected!\n", backend_name);
+            if (bad_m) npu_model_unload(bad_m);
+            npu_ctx_destroy(rctx);
+            return false;
+        }
+    }
+
+    /* Allocate valid & undersized DMA buffers */
+    npu_dma_buf_t in_buf{}, out_buf{}, small_in{}, small_out{}, small_kv{}, valid_kv{};
+    const size_t small_in_sz = (in_b.size() > 64u) ? 64u : 0u;
+    const size_t small_out_sz = (exp_b.size() > 64u) ? 64u : 0u;
+    if (small_in_sz == 0u || small_out_sz == 0u ||
+        real_ops->alloc_dma(hctx, in_b.size(), 64u, &in_buf) != NPU_OK ||
+        real_ops->alloc_dma(hctx, exp_b.size() + 64u, 64u, &out_buf) != NPU_OK ||
+        real_ops->alloc_dma(hctx, small_in_sz, 64u, &small_in) != NPU_OK ||
+        real_ops->alloc_dma(hctx, small_out_sz, 64u, &small_out) != NPU_OK ||
+        real_ops->alloc_dma(hctx, 2048u, 64u, &small_kv) != NPU_OK ||
+        real_ops->alloc_dma(hctx, 4096u, 64u, &valid_kv) != NPU_OK) {
+        std::fprintf(stderr, "FAIL [%s/eco03]: alloc_dma failed\n", backend_name);
+        npu_ctx_destroy(rctx);
+        return false;
+    }
+    std::memcpy(in_buf.cpu_vaddr, in_b.data(), in_b.size());
+    std::memset(out_buf.cpu_vaddr, 0xDE, exp_b.size() + 64u);
+    real_ops->sync_cache(hctx, &out_buf, NPU_CACHE_CLEAN);
+
+    bool ok = true;
+    npu_job_result_t res{};
+
+    /* (B) SW-ECO-03 O(1) 8-slot fence negative cases (pre-doorbell interception: g_spy_submits == 0) */
+    npu_model_t *m_valid = nullptr;
+    if (npu_model_load(rctx, valid_npub.data(), valid_npub.size(), &m_valid) != NPU_OK) {
+        std::fprintf(stderr, "FAIL [%s/eco03]: npu_model_load(valid) failed\n", backend_name);
+        ok = false;
+    }
+    if (ok) {
+        g_spy_submits = 0u;
+        if (npu_session_run(m_valid, &small_in, &out_buf, 0u, &res) != NPU_ERR_INVALID_ARG || g_spy_submits != 0u) {
+            std::fprintf(stderr, "FAIL [%s/eco03/B1]: undersized Slot 4 input not blocked pre-doorbell (submits=%u)\n",
+                         backend_name, g_spy_submits);
+            ok = false;
+        }
+        if (ok && (npu_session_run(m_valid, &in_buf, &small_out, 0u, &res) != NPU_ERR_INVALID_ARG || g_spy_submits != 0u)) {
+            std::fprintf(stderr, "FAIL [%s/eco03/B2]: undersized Slot 5 output not blocked pre-doorbell (submits=%u)\n",
+                         backend_name, g_spy_submits);
+            ok = false;
+        }
+        npu_dma_buf_t unaligned_in = in_buf;
+        unaligned_in.dma_paddr |= 0x20ULL;
+        if (ok && (npu_session_run(m_valid, &unaligned_in, &out_buf, 0u, &res) != NPU_ERR_INVALID_ARG || g_spy_submits != 0u)) {
+            std::fprintf(stderr, "FAIL [%s/eco03/B3a]: unaligned Slot 4 input not blocked pre-doorbell\n", backend_name);
+            ok = false;
+        }
+        npu_dma_buf_t unaligned_out = out_buf;
+        unaligned_out.dma_paddr |= 0x20ULL;
+        if (ok && (npu_session_run(m_valid, &in_buf, &unaligned_out, 0u, &res) != NPU_ERR_INVALID_ARG || g_spy_submits != 0u)) {
+            std::fprintf(stderr, "FAIL [%s/eco03/B3b]: unaligned Slot 5 output not blocked pre-doorbell\n", backend_name);
+            ok = false;
+        }
+        npu_dma_buf_t wrap_out = out_buf;
+        wrap_out.dma_paddr = 0x0000FFFFFFFFFC00ULL;
+        wrap_out.size_bytes = 2048u;
+        if (ok && (npu_session_run(m_valid, &in_buf, &wrap_out, 0u, &res) != NPU_ERR_INVALID_ARG || g_spy_submits != 0u)) {
+            std::fprintf(stderr, "FAIL [%s/eco03/B4]: 48-bit wrapping Slot 5 output not blocked pre-doorbell\n", backend_name);
+            ok = false;
+        }
+        /* Positive execution on valid SW-ECO-03 model */
+        if (ok) {
+            std::memset(out_buf.cpu_vaddr, 0xDE, exp_b.size() + 64u);
+            real_ops->sync_cache(hctx, &out_buf, NPU_CACHE_CLEAN);
+            npu_status_t st = npu_session_run(m_valid, &in_buf, &out_buf, 0u, &res);
+            if (st != NPU_OK || g_spy_submits != 1u ||
+                std::memcmp(out_buf.cpu_vaddr, exp_b.data(), exp_b.size()) != 0) {
+                std::fprintf(stderr, "FAIL [%s/eco03/B5]: valid SW-ECO-03 run failed (st=%d submits=%u)\n",
+                             backend_name, static_cast<int>(st), g_spy_submits);
+                ok = false;
+            }
+        }
+        npu_model_unload(m_valid);
+    }
+
+    /* (C) Slot 7 (ext_io_min_bytes[2] > 0) without binding MUST be rejected pre-doorbell */
+    if (ok) {
+        npu_model_t *m_ext7 = nullptr;
+        if (npu_model_load(rctx, ext7_npub.data(), ext7_npub.size(), &m_ext7) != NPU_OK) {
+            std::fprintf(stderr, "FAIL [%s/eco03/C]: npu_model_load(ext7) failed\n", backend_name);
+            ok = false;
+        } else {
+            g_spy_submits = 0u;
+            if (npu_session_run(m_ext7, &in_buf, &out_buf, 0u, &res) != NPU_ERR_INVALID_ARG || g_spy_submits != 0u) {
+                std::fprintf(stderr, "FAIL [%s/eco03/C]: unbound Slot 7 (ext_io_min_bytes[2]>0) not blocked pre-doorbell\n",
+                             backend_name);
+                ok = false;
+            }
+            npu_model_unload(m_ext7);
+        }
+    }
+
+    /* (D) Slot 2 KV DMA buffer fence (kv_size=4096): undersized, unaligned, 48b-wrap, seq_pos OOB blocked pre-doorbell; valid passes */
+    if (ok) {
+        npu_model_t *m_kv = nullptr;
+        if (npu_model_load(rctx, kv_npub.data(), kv_npub.size(), &m_kv) != NPU_OK) {
+            std::fprintf(stderr, "FAIL [%s/eco03/D]: npu_model_load(kv4096) failed\n", backend_name);
+            ok = false;
+        } else {
+            g_spy_submits = 0u;
+            /* D1: undersized KV pool (< 4096) MUST be rejected pre-doorbell */
+            {
+                npu_status_t bst = npu_kv_bind_table(m_kv, &small_kv, 16u);
+                if (bst == NPU_OK) {
+                    if (npu_session_run(m_kv, &in_buf, &out_buf, 0u, &res) != NPU_ERR_INVALID_ARG || g_spy_submits != 0u) {
+                        std::fprintf(stderr, "FAIL [%s/eco03/D1]: undersized KV pool not blocked pre-doorbell\n", backend_name);
+                        ok = false;
+                    }
+                } else if (bst != NPU_ERR_INVALID_ARG) {
+                    std::fprintf(stderr, "FAIL [%s/eco03/D1]: undersized KV bind returned unexpected %d\n",
+                                 backend_name, static_cast<int>(bst));
+                    ok = false;
+                }
+            }
+            /* D2: unaligned 64B KV pool MUST be rejected */
+            if (ok) {
+                npu_dma_buf_t unaligned_kv = valid_kv;
+                unaligned_kv.dma_paddr |= 0x20ULL;
+                if (npu_kv_bind_table(m_kv, &unaligned_kv, 16u) != NPU_ERR_INVALID_ARG) {
+                    std::fprintf(stderr, "FAIL [%s/eco03/D2]: unaligned KV pool not rejected\n", backend_name);
+                    ok = false;
+                }
+            }
+            /* D3: 48-bit wrapping KV pool MUST be rejected */
+            if (ok) {
+                npu_dma_buf_t wrap_kv = valid_kv;
+                wrap_kv.dma_paddr = 0x0000FFFFFFFFFC00ULL;
+                wrap_kv.size_bytes = 4096u;
+                if (npu_kv_bind_table(m_kv, &wrap_kv, 16u) != NPU_ERR_INVALID_ARG) {
+                    std::fprintf(stderr, "FAIL [%s/eco03/D3]: 48-bit wrapping KV pool not rejected\n", backend_name);
+                    ok = false;
+                }
+            }
+            if (ok && npu_kv_bind_table(m_kv, &valid_kv, 16u) != NPU_OK) {
+                std::fprintf(stderr, "FAIL [%s/eco03/D4]: valid KV pool bind failed\n", backend_name);
+                ok = false;
+            }
+            if (ok && (npu_session_run(m_kv, &in_buf, &out_buf, 16u, &res) != NPU_ERR_INVALID_ARG || g_spy_submits != 0u)) {
+                std::fprintf(stderr, "FAIL [%s/eco03/D4]: seq_pos >= max_seq_len not blocked pre-doorbell\n", backend_name);
+                ok = false;
+            }
+            if (ok) {
+                std::memset(out_buf.cpu_vaddr, 0xDE, exp_b.size() + 64u);
+                real_ops->sync_cache(hctx, &out_buf, NPU_CACHE_CLEAN);
+                npu_status_t st = npu_session_run(m_kv, &in_buf, &out_buf, 0u, &res);
+                if (st != NPU_OK || g_spy_submits != 1u ||
+                    std::memcmp(out_buf.cpu_vaddr, exp_b.data(), exp_b.size()) != 0) {
+                    std::fprintf(stderr, "FAIL [%s/eco03/D5]: valid KV pool run failed (st=%d submits=%u)\n",
+                                 backend_name, static_cast<int>(st), g_spy_submits);
+                    ok = false;
+                }
+            }
+            npu_model_unload(m_kv);
+        }
+    }
+
+    /* (E) Legacy (0,0,0) ext_io_min_bytes backward compatibility + fallback instruction scan fence */
+    if (ok) {
+        npu_model_t *m_leg = nullptr;
+        if (npu_model_load(rctx, legacy_npub.data(), legacy_npub.size(), &m_leg) != NPU_OK) {
+            std::fprintf(stderr, "FAIL [%s/eco03/E]: npu_model_load(legacy_zero) failed\n", backend_name);
+            ok = false;
+        } else {
+            g_spy_submits = 0u;
+            if (npu_session_run(m_leg, &small_in, &out_buf, 0u, &res) != NPU_ERR_INVALID_ARG || g_spy_submits != 0u) {
+                std::fprintf(stderr, "FAIL [%s/eco03/E1]: legacy fallback scan did not block undersized input pre-doorbell\n",
+                             backend_name);
+                ok = false;
+            }
+            if (ok && (npu_session_run(m_leg, &in_buf, &small_out, 0u, &res) != NPU_ERR_INVALID_ARG || g_spy_submits != 0u)) {
+                std::fprintf(stderr, "FAIL [%s/eco03/E2]: legacy fallback scan did not block undersized output pre-doorbell\n",
+                             backend_name);
+                ok = false;
+            }
+            if (ok) {
+                std::memset(out_buf.cpu_vaddr, 0xDE, exp_b.size() + 64u);
+                real_ops->sync_cache(hctx, &out_buf, NPU_CACHE_CLEAN);
+                npu_status_t st = npu_session_run(m_leg, &in_buf, &out_buf, 0u, &res);
+                const auto *out_ptr = static_cast<const uint8_t *>(out_buf.cpu_vaddr);
+                if (st != NPU_OK || g_spy_submits != 1u ||
+                    std::memcmp(out_ptr, exp_b.data(), exp_b.size()) != 0) {
+                    std::fprintf(stderr, "FAIL [%s/eco03/E3]: legacy (0,0,0) run failed (st=%d submits=%u)\n",
+                                 backend_name, static_cast<int>(st), g_spy_submits);
+                    ok = false;
+                }
+                for (size_t i = 0; i < 64u && ok; ++i) {
+                    if (out_ptr[exp_b.size() + i] != 0xDEu) {
+                        std::fprintf(stderr, "FAIL [%s/eco03/E3]: guard tail overwritten at +%zu\n", backend_name, i);
+                        ok = false;
+                    }
+                }
+            }
+            npu_model_unload(m_leg);
+        }
+    }
+
+    if (check_axi_zero) {
+        uint32_t axi_viol = npu_sim_backend_get_axi_violations(hctx);
+        if (axi_viol != 0u) {
+            std::fprintf(stderr, "FAIL [%s/eco03]: axi_violations=%u\n", backend_name, axi_viol);
+            ok = false;
+        }
+    }
+
+    real_ops->free_dma(hctx, &valid_kv);
+    real_ops->free_dma(hctx, &small_kv);
+    real_ops->free_dma(hctx, &small_out);
+    real_ops->free_dma(hctx, &small_in);
+    real_ops->free_dma(hctx, &out_buf);
+    real_ops->free_dma(hctx, &in_buf);
+    npu_ctx_destroy(rctx);
+    return ok;
+}
+
+static int cmd_eco03_fence(int argc, char **argv) {
+    if (argc < 12) {
+        std::fprintf(stderr,
+                     "Usage: %s eco03-fence <valid.npub> <in.bin> <exp.bin> <legacy_zero.npub> <ext7_nonzero.npub> "
+                     "<kv4096.npub> <bad_rsvd_valid_crc.npub> <bad_rsvd_raw.npub> <pv_worker.py> <phys_k0>\n",
+                     argv[0]);
+        return 2;
+    }
+    const auto valid_npub = read_file_bytes(argv[2]);
+    const auto in_b = read_file_bytes(argv[3]);
+    const auto exp_b = read_file_bytes(argv[4]);
+    const auto legacy_npub = read_file_bytes(argv[5]);
+    const auto ext7_npub = read_file_bytes(argv[6]);
+    const auto kv_npub = read_file_bytes(argv[7]);
+    const auto bad_rsvd_valid_crc = read_file_bytes(argv[8]);
+    const auto bad_rsvd_raw = read_file_bytes(argv[9]);
+    const std::string worker_path(argv[10]);
+    const int phys_k0 = std::atoi(argv[11]);
+
+    const std::string pv_cfg = "worker=" + worker_path + ",shm_mb=16";
+    const std::string sim_cfg =
+        "phys_k0=" + std::to_string(phys_k0) + ",strict_cache=1,seed=31,max_stall=4,axi_check=1";
+
+    bool ok_pv = run_eco03_fence_suite_on_backend(
+        "PVBackend", &npu_hal_pv_ops, pv_cfg,
+        valid_npub, in_b, exp_b, legacy_npub, ext7_npub, kv_npub,
+        bad_rsvd_valid_crc, bad_rsvd_raw, false);
+    bool ok_sim = run_eco03_fence_suite_on_backend(
+        "SimBackend", &npu_hal_sim_ops, sim_cfg,
+        valid_npub, in_b, exp_b, legacy_npub, ext7_npub, kv_npub,
+        bad_rsvd_valid_crc, bad_rsvd_raw, true);
+
+    if (!ok_pv || !ok_sim) {
+        return 1;
+    }
+    std::printf("[PASS] eco03-fence (K0=%d): SW-ECO-03 8-slot fence + 0x70-0x7F reserved + KV + Slot7 + legacy (0,0,0) fallback PASS on PV & SimBackend\n",
+                phys_k0);
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "Usage: %s <fault-recover|axi-fault-recover|multi-model|strict-cache-neg> ...\n", argv[0]);
+        std::fprintf(stderr,
+                     "Usage: %s <fault-recover|axi-fault-recover|multi-model|strict-cache-neg|eco03-fence> ...\n",
+                     argv[0]);
         return 2;
     }
     const std::string mode(argv[1]);
@@ -533,6 +858,7 @@ int main(int argc, char **argv) {
     if (mode == "axi-fault-recover") return cmd_axi_fault_recover(argc, argv);
     if (mode == "multi-model") return cmd_multi_model(argc, argv);
     if (mode == "strict-cache-neg") return cmd_strict_cache_neg(argc, argv);
+    if (mode == "eco03-fence") return cmd_eco03_fence(argc, argv);
     std::fprintf(stderr, "Unknown mode: %s\n", argv[1]);
     return 2;
 }

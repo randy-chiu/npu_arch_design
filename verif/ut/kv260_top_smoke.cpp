@@ -1,6 +1,6 @@
 /* Pure C++ Verilator Top-Level Wrapper Smoke Test for rtl/soc_top/npu_kv260_top.sv.
  * Design-Doc: verif/docs/4.1_hw_dv_lld.md
- * Sections: §1.0, §3.3, §3.4
+ * Sections: §1.0, §3.1, §3.2, §3.3, §6.3
  * Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
  *
  * Verifies KV260_ITER1_K2 wrapper (PHYS_K0=2, L1=256KB, AXI4=128-bit, 48-bit addr):

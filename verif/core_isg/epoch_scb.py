@@ -1,7 +1,7 @@
 """Epoch Byte-Level Shadow Memory Scoreboard for L2 Core ISG verification.
 
 Design-Doc: verif/docs/4.1_hw_dv_lld.md
-Sections: §1.1, §4.1, §4.3, §4.4
+Sections: §1.3, §2.4, §4.2, §4.3
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations

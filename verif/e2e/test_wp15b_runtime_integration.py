@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """WP-15b Live Cross-Stack Runtime Integration Test:
 Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
-Sections: §1.2, §2.1, §3.3, §3.4, §6.3
+Sections: §1.2, §2.1, §3.2, §3.3, §3.4, §6.2
 Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py
 
 Compiles & links REAL sw/runtime (npu_runtime.c + pv_backend.c + sim_backend.cpp + csu_mmio_helper.c)
@@ -45,12 +45,53 @@ def _det_w(n: int, seed: int, scale: float = 0.08) -> List[float]:
     return out
 
 
+def runtime_sources_max_mtime() -> float:
+    """Latest mtime across all sw/runtime C/C++/header/Makefile sources."""
+    rt_dir = REPO_ROOT / "sw" / "runtime"
+    mtimes: List[float] = []
+    mk = rt_dir / "Makefile"
+    if mk.is_file():
+        mtimes.append(mk.stat().st_mtime)
+    for sub in ("core", "hal", "include", "tools"):
+        sd = rt_dir / sub
+        if sd.is_dir():
+            for p in sd.iterdir():
+                if p.is_file() and p.suffix in {".c", ".cpp", ".h", ".hpp"}:
+                    mtimes.append(p.stat().st_mtime)
+    return max(mtimes, default=0.0)
+
+
+def rtl_and_bridge_max_mtime() -> float:
+    """Latest mtime across RTL SV sources and Verilator C++ bridge."""
+    mtimes: List[float] = []
+    bridge_cpp = REPO_ROOT / "verif" / "ut" / "common" / "npu_sim_bridge.cpp"
+    if bridge_cpp.is_file():
+        mtimes.append(bridge_cpp.stat().st_mtime)
+    for rel in RTL_SV_FILES:
+        p = REPO_ROOT / rel
+        if p.is_file():
+            mtimes.append(p.stat().st_mtime)
+    return max(mtimes, default=0.0)
+
+
+def build_npu_runtime_mac_lib() -> pathlib.Path:
+    """Build or incrementally refresh `libnpu_runtime_mac.a` whenever sw/runtime sources change."""
+    rt_build = REPO_ROOT / "build" / "verif_sw_runtime_lib"
+    lib_mac = rt_build / "libnpu_runtime_mac.a"
+    if not lib_mac.exists() or lib_mac.stat().st_mtime < runtime_sources_max_mtime():
+        subprocess.run(
+            ["make", "-C", str(REPO_ROOT / "sw" / "runtime"), f"BUILD_DIR={rt_build}", "lib_mac"],
+            check=True,
+            env=_env(),
+        )
+    return lib_mac
+
+
 def build_npu_mlp_smoke_binary() -> pathlib.Path:
     """Build standalone Host C/C++ Runtime CLI `npu_mlp_smoke` (links libnpu_runtime_kv260.a)."""
     rt_build = REPO_ROOT / "build" / "verif_sw_runtime_lib"
     smoke_bin = rt_build / "npu_mlp_smoke"
-    smoke_src = REPO_ROOT / "sw" / "runtime" / "tools" / "npu_mlp_smoke.cpp"
-    if not smoke_bin.exists() or smoke_bin.stat().st_mtime < smoke_src.stat().st_mtime:
+    if not smoke_bin.exists() or smoke_bin.stat().st_mtime < runtime_sources_max_mtime():
         subprocess.run(
             ["make", "-C", str(REPO_ROOT / "sw" / "runtime"), f"BUILD_DIR={rt_build}", "npu_mlp_smoke"],
             check=True,
@@ -61,19 +102,18 @@ def build_npu_mlp_smoke_binary() -> pathlib.Path:
 
 def build_runtime_e2e_binary(phys_k0: int, axi_data_w: int) -> pathlib.Path:
     """Build real libnpu_runtime_mac.a + Verilator Vnpu_top + test_runtime_hal_e2e."""
-    rt_build = REPO_ROOT / "build" / "verif_sw_runtime_lib"
-    lib_mac = rt_build / "libnpu_runtime_mac.a"
-    if not lib_mac.exists():
-        subprocess.run(
-            ["make", "-C", str(REPO_ROOT / "sw" / "runtime"), f"BUILD_DIR={rt_build}", "lib_mac"],
-            check=True,
-            env=_env(),
-        )
+    lib_mac = build_npu_runtime_mac_lib()
 
     sim_build = REPO_ROOT / "build" / f"verif_wp15b_rt_k{phys_k0}"
     exe = sim_build / "Vnpu_top"
     src_cpp = REPO_ROOT / "verif" / "e2e" / "test_runtime_hal_e2e.cpp"
-    if exe.exists() and exe.stat().st_mtime >= src_cpp.stat().st_mtime:
+    newest_dep = max(
+        src_cpp.stat().st_mtime,
+        lib_mac.stat().st_mtime,
+        runtime_sources_max_mtime(),
+        rtl_and_bridge_max_mtime(),
+    )
+    if exe.exists() and exe.stat().st_mtime >= newest_dep:
         return exe
     sim_build.mkdir(parents=True, exist_ok=True)
     sv_paths = [str(REPO_ROOT / p) for p in RTL_SV_FILES if (REPO_ROOT / p).exists()]

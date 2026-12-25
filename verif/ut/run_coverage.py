@@ -2,7 +2,7 @@
 """Verilator RTL Code Coverage Collector & Verification Sufficiency Scorecard.
 
 Design-Doc: verif/docs/4.1_hw_dv_lld.md
-Sections: §1.2, §5.3
+Sections: §1.2, §5.3, §6.1
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 
 Compiles coverage-instrumented Verilator binaries (--coverage-line --coverage-branch --coverage-toggle),

@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Single-command automated kernel evaluation Harness (Seat 4.2).
 
+Design-Doc: verif/docs/4.2_kernel_qa_lld.md
+Sections: §6.2, §6.3
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+
 Chains three deterministic stages in seconds for any candidate micro-kernel or .npub:
   1. 3.2c static deadlock / event-conservation / L1-range gate (`verify_static_gates`)
   2. pv_model functional & numerical accuracy check (0-ULP vs independent int64/FP64 reference)
@@ -119,15 +123,17 @@ def evaluate_gemm_candidate(
     if wgt_layout.const_bytes:
         ddr.write(paddr_const, wgt_layout.const_bytes)
     ddr.write(paddr_in, x.tobytes())
-    ddr.write(paddr_out, bytes(m * n))
+    ddr.write(paddr_out, bytes([0xDE] * (m * n + 64)))
 
     pv = PVModel(PvConfig(sku_name=sku_name))
     ext_bases = [paddr_wgt, paddr_arena, paddr_const, 0, paddr_in, paddr_out, 0, 0]
     pv_res = pv.run_job(ddr, paddr_cmd, len(cmd_bytes), ext_bases)
-    _, raw_bytes = ddr.read(paddr_out, m * n)
+    _, raw_all = ddr.read(paddr_out, m * n + 64)
+    raw_bytes = raw_all[: m * n]
+    sentinel_ok = raw_all[m * n :] == bytes([0xDE] * 64)
     pv_out = np.frombuffer(raw_bytes, dtype=np.int8).reshape(m, n)
     max_abs_diff = int(np.max(np.abs(pv_out.astype(np.int32) - ref_i8.astype(np.int32))))
-    pv_pass = (pv_res.status == 0) and (max_abs_diff == 0)
+    pv_pass = (pv_res.status == 0) and (max_abs_diff == 0) and sentinel_ok
 
     # Stage 3: CA Model + Theoretical Roofline ceiling
     ca = CaModel.from_sku(sku_name, profile=_PRESETS[preset])
@@ -150,6 +156,7 @@ def evaluate_gemm_candidate(
         "pv_pass": pv_pass,
         "pv_status": pv_res.status,
         "max_abs_diff_ulp": max_abs_diff,
+        "tail_sentinel_0xde_ok": sentinel_ok,
         "ca_cycles": ca_res.total_cycles,
         "ca_mfu": round(ca_res.mfu_effective, 4),
         "ca_bottleneck": getattr(ca_res.bottleneck_class, "value", str(ca_res.bottleneck_class)),
