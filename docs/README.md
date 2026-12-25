@@ -31,6 +31,7 @@
 | **1. 架构设计** | **[1.3 64-bit ISA v1.0 完整规范](../arch/specs/npu_isa_v1.md)** | `1.2` | L2 软硬唯一 ISA 契约 | 39 条正交指令逐 bit 编码、P1 23 条分类 vs Iter-1 19 条激活白名单与 Shadow CSR 规范 |
 | **1. 架构设计** | **[1.4 周期精确性能模型 (CA Model)](../verif/ca_model/p1_ca_model_lld.md)** | `1.4` | **含 `ca_model.cli` 离线剖析指南** | 独立周期模型、3 级 `mac_pe` `D_pipe=3` 闭式方程与 KV260 带宽约束说明 |
 | **1. 架构设计** | └ [Iter-1 RTL 校准实测报告](../verif/ca_model/iter1_ca_calibration_report.md) | `1.4` | 附属实测校准报告 | **24/24 `< 15%`**（均值 `3.08%`、最大 `9.08%`）+ `OPT-I2-01..06` |
+| **1. 架构设计** | **[1.5 架构前瞻寻优与演进档案 (Track B)](arch_evolution/README.md)** | `1.1–1.4` | Track B 纯文档探索与 ADR 因果轨迹 | 前沿模型雷达、五维 PPA What-If 与待签核微架构/编译器演进 ADR（隔离于 Track A 交付基线） |
 | **2. 芯片设计** | **[2.1 核内全局 Pinlist 与跨模块接口](../rtl/docs/p1_mas_pinlist.md)** | **`2.2`** | L2 跨模块硬件信号契约总表 | 7 模块总体接口、统一地址空间、全局握手/排空协议与全 RTL 文件映射（`2.1a-c` 会签） |
 | **2. 芯片设计** | **[2.2 控制与前端详设 (CSU/FE)](../rtl/docs/2.1a_frontend_csu_lld.md)** | `2.1a` | Host 驱动 MMIO 5 步契约 | `Global CSU` MMIO/两阶段排空复位 + `Core Frontend`（无复位 `InstBuf`、4 级 Loop、`@AGU`、`16×4b` Event） |
 | **2. 芯片设计** | **[2.3 访存与片上互联详设 (TMA/Xbar)](../rtl/docs/2.1b_tma_l1xbar_lld.md)** | `2.1b` | AXI4 端口与 L1 四分区契约 | `TMA_LD/ST`（4KB 拆包、64B 对齐、`SLVERR` 抽干）与 16-Bank L1 Crossbar 4-BG 原子组读 |
@@ -55,5 +56,5 @@
 - [硬件 SSOT 配置说明](../arch/configs/README.md)（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc` 单一真源）
 - [附录：专业术语表](glossary.md)（全站 HTML 自动悬停释义与跳转锚点）
 - [仓库级 AI Agent 总规范（AGENTS.md v3.9）](../AGENTS.md)
-- **6 大全生命周期领域 Skill（代码仓唯一真源）**：[PM 治理 v2.3](../.agents/skills/npu-pm-governance/SKILL.md) · [设计文档 v3.8](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.9](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v2.9](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件全栈工程 v3.0](../.agents/skills/npu-sw-stack/SKILL.md) · [独立盲测与红队 v4.3](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
+- **6 大全生命周期领域 Skill（代码仓唯一真源）**：[PM 治理 v2.4](../.agents/skills/npu-pm-governance/SKILL.md) · [设计文档 v3.8](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.9](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v3.0](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件全栈工程 v3.0](../.agents/skills/npu-sw-stack/SKILL.md) · [独立盲测与红队 v4.3](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
 - [团队角色工作手册索引（agents/README.md）](../agents/README.md)（20 个物理执行席位 [Iter-2B 起 21 席] / 18 份岗位级 Playbook）

@@ -16,16 +16,16 @@
 
 | Skill | 唯一细则真源 | 适用席位与方法论职责 |
 | :--- | :--- | :--- |
-| **`npu-pm-governance`（v2.3）** | [.agents/skills/npu-pm-governance/SKILL.md](.agents/skills/npu-pm-governance/SKILL.md) | **仅 `0.1 PM` 加载**：创作主权与结构化宿主落盘边界、全仓四波次正向推进 DAG、分波次信息隔离派工、三道防线（全席位文档+代码双检视）与跨栈 ECO 状态闭环 |
+| **`npu-pm-governance`（v2.4）** | [.agents/skills/npu-pm-governance/SKILL.md](.agents/skills/npu-pm-governance/SKILL.md) | **仅 `0.1 PM` 加载**：创作主权与结构化宿主落盘边界、全仓四波次正向推进 DAG、双轨并行调度（Track A/B）、分波次信息隔离派工、三道防线与模型分级 |
 | **`npu-design-doc`（v3.8）** | [.agents/skills/npu-design-doc/SKILL.md](.agents/skills/npu-design-doc/SKILL.md) | **全员撰写/审查设计文档必载**：第一性原理因果叙事、量化反转条件、分层单责配图（全景图看结构流向 + 独立专图看痛点与空间/时序底层闭环）、算法数值实例、零内部语境用户指南与分层测试维度 |
-| **`npu-arch-ppa-model`（v2.9）** | [.agents/skills/npu-arch-ppa-model/SKILL.md](.agents/skills/npu-arch-ppa-model/SKILL.md) | **`1.1–1.4` 架构席位加载**：L1/L2 总体蓝图统稿与跨栈对齐、`arch/configs/*.jsonc` 单一真源、架构可见契约与微架构折叠解耦、爆炸半径联动、五维同口径 PPA 与白盒周期模型校准 |
+| **`npu-arch-ppa-model`（v3.0）** | [.agents/skills/npu-arch-ppa-model/SKILL.md](.agents/skills/npu-arch-ppa-model/SKILL.md) | **`1.1–1.4` 架构席位加载**：L1/L2 总体蓝图统稿与跨栈对齐、双轨并行前瞻 PPA 寻优（Track B `docs/arch_evolution/` 纯文档设计与 ADR 因果轨迹）、`arch/configs/*.jsonc` 单一真源、五维同口径 PPA 与白盒周期模型校准 |
 | **`npu-hw-rtl-physical`（v2.9）** | [.agents/skills/npu-hw-rtl-physical/SKILL.md](.agents/skills/npu-hw-rtl-physical/SKILL.md) | **`2.1a-c / 2.2 / 2.3`（及 `5.1` 审硬件时）加载**：芯片 L1/L2 先行统稿与 L3 逐拍走查、算术精度与流水复位隔离、大容量存储防退化、无死锁握手、跨时钟/复位域与两阶段在途排空 |
 | **`npu-sw-stack`（v3.0）** | [.agents/skills/npu-sw-stack/SKILL.md](.agents/skills/npu-sw-stack/SKILL.md) | **`3.1 / 3.2a-c / 3.3`（及 `1.3`）加载**：跨栈硬件契约对齐、零包袱有效算力寻优与跨栈 `[CONTRACT-ECO]`、编译器与算子库零侵入解耦、两级代价寻优、离线并发安全证明与零信任异构 Runtime |
 | **`npu-verif-redteam-qa`（v4.3）** | [.agents/skills/npu-verif-redteam-qa/SKILL.md](.agents/skills/npu-verif-redteam-qa/SKILL.md) | **`4.1–4.4` 与 `5.1` 红队加载**：双层验证物理隔离、多维验证充分度闭环、Step 0 零源码盲读与空间/时序因果链推演、分波次单向因果核查（`Design → Code`）与跨栈反例攻击 |
 
 ## 2. 按角色精准路由的极简启动顺序
 
-1. **`0.1 PM`**：必读本文件 → `agents/pm/0.1_project_manager.md` → `npu-pm-governance`（v2.3）→ `docs/project_plan.md` 与 `docs/engineering_ledger.md`；派工前核对 `scripts/check_workflow.py` 与四波次上游定稿状态。
+1. **`0.1 PM`**：必读本文件 → `agents/pm/0.1_project_manager.md` → `npu-pm-governance`（v2.4）→ `docs/project_plan.md` 与 `docs/engineering_ledger.md`；派工前核对 `scripts/check_workflow.py` 与四波次上游定稿状态。
 2. **架构、研发与验证席位（`1.1–1.4 / 2.1a–2.3 / 3.1–3.3 / 4.1–4.4`）**：无需通读 `docs/project_plan.md`；必读 **① 本文件 → ② 本席位手册 `agents/<team>/<seat>.md` → ③ 本域 `SKILL.md`（写/审文档加读 `npu-design-doc` v3.8）→ ④ 当前波次合法输入（Wave 1–3 设计期仅读上游与跨栈设计文档、`.jsonc` 真源及公开契约接口声明文件，禁读存量业务实现体源码；Wave 4 编码期读已冻结详设与公开契约）**；严守会话模式（`--seat <id>` 或 `--reviewer`）。
 3. **`5.1` 独立红队（全仓只读）**：必读本文件 → `agents/red_team/5.1_adversarial_reviewer.md` → `npu-verif-redteam-qa`（v4.3）→ `npu-design-doc`（v3.8，审硬件加读 `npu-hw-rtl-physical` v2.9）。
 

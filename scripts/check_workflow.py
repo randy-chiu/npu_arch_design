@@ -32,13 +32,13 @@ L1_L2_ARCHITECT_OWNERS: dict[str, tuple[str, ...]] = {
 # 0.1 PM is strictly restricted to governance, planning, ledger, index, glossary, shared top-level SVG assets, and scripts.
 SEAT_ALLOWLISTS: dict[str, tuple[str, ...]] = {
     "0.1": ("AGENTS.md", "README.md", "agents/", ".agents/", "docs/project_plan.md", "docs/engineering_ledger.md",
-            "docs/README.md", "docs/glossary.md", "docs/assets/", "scripts/"),
-    "1.1": ("docs/algo_to_arch_optimization.md", "docs/assets/"),
+            "docs/README.md", "docs/glossary.md", "docs/arch_evolution/README.md", "docs/assets/", "scripts/"),
+    "1.1": ("docs/algo_to_arch_optimization.md", "docs/arch_evolution/", "docs/assets/"),
     "1.2": ("arch/", "docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md",
-            "docs/chip_parameterized_spec.md", "rtl/include/", "docs/assets/"),
+            "docs/chip_parameterized_spec.md", "docs/arch_evolution/", "rtl/include/", "docs/assets/"),
     "1.3": ("sw/compiler/ir/", "sw/common/", "sw/runtime/include/",
-            "docs/software_design_master.md", "sw/compiler/docs/3.2_compiler_overview_lld.md", "docs/assets/"),
-    "1.4": ("verif/ca_model/", "sw/common/", "ppa/", "docs/assets/"),
+            "docs/software_design_master.md", "sw/compiler/docs/3.2_compiler_overview_lld.md", "docs/arch_evolution/", "docs/assets/"),
+    "1.4": ("verif/ca_model/", "sw/common/", "ppa/", "docs/arch_evolution/", "docs/assets/"),
     "2.1": ("rtl/global_csu/", "rtl/core_frontend/", "rtl/tma/", "rtl/l1_xbar/", "rtl/mxu/", "rtl/ppu/",
             "rtl/vector/", "rtl/common/", "rtl/docs/2.1a_", "rtl/docs/2.1b_", "rtl/docs/2.1c_", "docs/assets/uarch_"),
     "2.1a": ("rtl/global_csu/", "rtl/core_frontend/", "rtl/common/", "rtl/docs/2.1a_", "docs/assets/uarch_"),

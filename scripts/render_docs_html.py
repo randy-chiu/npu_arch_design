@@ -1063,6 +1063,7 @@ DOC_FRIENDLY_LABELS: dict[str, str] = {
     "arch/specs/npu_isa_v1.md": "1.3 64-bit ISA v1.0 完整规范",
     "verif/ca_model/p1_ca_model_lld.md": "1.4 周期精确性能模型 (CA Model)",
     "verif/ca_model/iter1_ca_calibration_report.md": "└ Iter-1 RTL 校准实测报告",
+    "docs/arch_evolution/README.md": "1.5 架构前瞻寻优与演进档案 (Track B)",
     # 2. 芯片设计（父总览 → 核内接口 → 3 组核内 RTL → SoC/PPA）
     "docs/chip_design_master.md": "总览 · 2. 芯片与硬件总设计",
     "rtl/docs/p1_mas_pinlist.md": "2.1 核内全局 Pinlist 与跨模块接口",
@@ -1094,6 +1095,7 @@ DOC_FRIENDLY_LABELS: dict[str, str] = {
 DOC_GROUP_HEADERS: dict[str, str] = {
     "docs/architecture_rationale_4t_20t.md": "维度一 · 系统与微架构设计",
     "docs/algo_to_arch_optimization.md": "维度二 · 专项规范与性能建模",
+    "docs/arch_evolution/README.md": "维度三 · 前瞻 PPA 寻优与代际因果 (Track B)",
     "verif/pv_model/p1_pv_model_lld.md": "核心参考模型与验证底座 (PV / CA)",
     "verif/docs/4.1_hw_dv_lld.md": "分层独立盲测详设 (4.1 ~ 4.4)",
 }
@@ -1157,8 +1159,9 @@ def build_domain_nav(src_posix: str, prefix: str, all_rel_posix: list[str]) -> t
                     "arch/specs/npu_isa_v1.md",
                     "verif/ca_model/p1_ca_model_lld.md",
                     "verif/ca_model/iter1_ca_calibration_report.md",
+                    "docs/arch_evolution/README.md",
                 ],
-                ("verif/ca_model/",),
+                ("verif/ca_model/", "docs/arch_evolution/"),
             ),
         ),
         (

@@ -4,7 +4,7 @@ description: >-
   Use this skill whenever authoring or reviewing L1/L2 hardware or software architecture documents, frozen cross-module schemas, SSOT hardware configs, PPA budgets, or Cycle-Accurate (CA) performance models.
 ---
 
-# Edge-AI NPU 架构统稿、单一真源与 PPA / 性能建模规范（v2.9）
+# Edge-AI NPU 架构统稿、单一真源与双轨 PPA 寻优规范（v3.0）
 
 ## 一、架构组权责边界与跨栈协同定位
 
@@ -32,6 +32,19 @@ description: >-
 - **五维同口径对齐**：面积、性能/有效算力（MFU / `% of Roofline`，在总设明确峰值算力与有效带宽分母口径）、逻辑拓扑深度（`ltp`）与主频、功耗能效、验证充分度必须在同一 SKU 配置口径下核销，严禁将低折叠度 FPGA 资源冒充全展开 ASIC 面积；
 - **白盒机理建模与双层校准门禁**：`CA Model` 必须由真实硬件队列、存储仲裁与引擎流水方程驱动（严禁针对测试集硬编码拟合系数），严格执行在架构总设与 `CA` 详设中唯一锁定的**单点最大绝对误差与全集/稳态热点平均绝对误差公式及红线**，每次硬件流水变更后强制重跑 RTL 对拍标定。
 
-## 三、双工作模式与完结校验
+## 三、双轨并行架构引擎（Track A 交付护航轨 vs. Track B 前瞻 PPA 寻优轨 · 人类签核 2026-12-25）
+
+架构组（`1.1–1.4`）不再是“Wave 1–2 写完文档就停机等评审”的静态角色，而是按**双轨并行**机制运转的持续 PPA 寻优引擎：
+
+1. **双轨物理隔离红线**：
+   - **Track A（当前代交付护航轨）**：维护当前代已冻结架构、契约、`.jsonc` 真源与 CA 模型，履行第一道文档/代码评审及阻塞性 `[CONTRACT-ECO]` / `[DESIGN-ECO]` 审理；
+   - **Track B（下一代前瞻寻优轨，独立目录 `docs/arch_evolution/`）**：当研发与验证推进 Wave 3 后期与 Wave 4 编码验证时，架构组并行启动 Track B。**Track B 严格只做文档设计与量化分析，严禁修改 Track A 的任何冻结文档、`.jsonc`、契约头文件、RTL 或软件源码**；仅经人类明确签核批准后，方可正式晋升迭代进 Track A（作为下一代 Wave 1 输入），并同步在 `docs/architecture_rationale_4t_20t.md` 记录该代微架构演进的完整因果轨迹与来龙去脉。
+2. **四席量化接力闭环（遵循 `npu-design-doc` v3.8 递归“目标 → 分析 → 结论”）**：
+   - **`1.1` 前沿雷达与负载拆解**：持续搜索整理最新端侧前沿模型（多模态 VLM/VLA、混合 SSM/线性注意力、稀疏 MoE、超低比特量化等），定量拆解算子构成、算术强度、访存与动态控制流特征，输出压力测试模型清单；
+   - **`1.4` 瓶颈摸底与五维 PPA 账本**：基于当前代 CA 模型与 Roofline 量化评估前沿模型在现架构上的 MFU 与硬件瓶颈，为候选演进建立五维 PPA（有效算力、带宽、面积、功耗、编译/验证复杂度）纸面/离线 What-If 账本（不改动 Track A 生产模型）；
+   - **`1.2 + 1.3` 软硬协同破局与反转条件裁决**：第一性原理判定瓶颈能否纯靠编译器调度（`3.2b`）或新增微核（`3.1`）解决——能软件解的绝不堆硬件面积；必须改微架构/ISA 的，沉淀结构化 ADR（含采纳/否决/延后结论与可量化反转条件，留存于 `docs/arch_evolution/`）；
+   - **`5.1` 反过拟合挑战 + 人类拍板**：阶段闸门由 `5.1` 对前瞻提案做对抗挑刺（防为短期论文热点增加过拟合硬件），报人类签核决定是否晋升 Track A。
+
+## 四、双工作模式与完结校验
 - **模式 A（执笔与契约维护 `--seat 1.x`）**：设计期零业务实现体源码反推；修改总体文档、`.jsonc` 或契约代码后，实跑契约/模型单测、`audit_svgs.py`、`audit_doc_substance.py --strict-warnings`、`render_docs_html.py` 与 `check_workflow.py --seat <1.x>`。
 - **模式 B（独立只读把关 `--reviewer`）**：在全新零执笔上下文会话对下游 Wave 3 详设与 Wave 4 源码（及联席伙伴的契约/模型代码）执行只读审查，凡违背跨栈契约、迁就旧原型放弃全局有效算力增益、因果链断裂或代码偏离冻结详设的，一律判 `P1 REVISE` 打回。

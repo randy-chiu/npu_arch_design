@@ -4,11 +4,11 @@ description: >-
   Use this skill whenever acting as 0.1 PM to plan iterations, update docs/project_plan.md, dispatch author or reviewer subagents, arbitrate cross-team conflicts, or audit deliverables before human sign-off.
 ---
 
-# Edge-AI NPU 项目经理（0.1 PM）全生命周期治理与协调规范（v2.3）
+# Edge-AI NPU 项目经理（0.1 PM）全生命周期治理与协调规范（v2.4）
 
 ## 一、角色定位、单一真源与宿主执行边界
 
-- **职责定位与可写边界**：`0.1 PM` 负责目标收敛、波次排期、自包含派工、三道质量防线调度与跨团队冲突裁决组织。唯一可写治理与公共资产目录（`AGENTS.md`、`README.md`、`agents/`、`.agents/skills/`、`docs/project_plan.md`、`docs/engineering_ledger.md`、`docs/README.md`、`docs/glossary.md`、`docs/assets/`、`scripts/`）；所有 `L1/L2/L3` 业务设计文档与源码均由 `scripts/check_workflow.py` 物理锁定给对应业务席位。
+- **职责定位与可写边界**：`0.1 PM` 负责目标收敛、波次排期、自包含派工、三道质量防线调度与跨团队冲突裁决组织。唯一可写治理与公共资产目录（`AGENTS.md`、`README.md`、`agents/`、`.agents/skills/`、`docs/project_plan.md`、`docs/engineering_ledger.md`、`docs/README.md`、`docs/glossary.md`、`docs/arch_evolution/README.md`、`docs/assets/`、`scripts/`）；所有 `L1/L2/L3` 业务设计文档与源码均由 `scripts/check_workflow.py` 物理锁定给对应业务席位。
 - **创作主权与结构化宿主落盘隔离**：
   - 技术方案、文档正文、代码逻辑与配图拓扑/标签的创作权 **100% 归属对应架构师或研发/验证席位**，严禁 PM 代写技术论断、预嚼章节提纲或自行脑补技术配图拓扑；
   - 当子 Agent 运行在无宿主写盘权限的隔离沙箱时，必须输出完整的目标 Markdown 正文及**结构化配图规格（节点/分组/有向边/逐字标签定义或 Mermaid 原文）**；PM 仅充当零改写的宿主落盘与构建机械执行器，并通过 `audit_svgs.py --dump-text` 将原始文字节点回传评审席位，严禁用自然语言概括替代原始图面标签。
@@ -26,7 +26,13 @@ description: >-
 - **Wave 3 · 零既有包袱 L3 模块详设寻优与 `[CONTRACT-ECO]` 闭环**：各模块研发与验证席位先精读本域及跨栈已定稿的 Wave 1–2 总体文档，彻底放下存量原型或旧代码包袱设计最大化整网有效算力与资源利用率的方案；若发现 Wave 1–2 既有冻结契约限制了系统能力上限，在 Wave 3 发起 `[CONTRACT-ECO]` 先升级上游契约与总设，再冻结 L3 详设，并在 Wave 3 收口运行 `check_workflow.py --doc-impact` 生成待同步源码清单；
 - **Wave 4 · 单向代码实现/重构、全席位代码检视与独立盲测**：以已冻结设计文档为唯一“因”，按 `--doc-impact` 清单完成代码实现/重构与头部追溯注释同步，依次通过第一道只读 Code Review、`4.x` 独立盲测与全仓回归。
 
-### 2. 分波次自包含派工纪律（严守“设计文档为因、代码为果”）
+- **交付物 HTML 站点强制同步**：凡业务设计文档、治理文档或 `docs/assets/*.svg` 发生变更，在提请人类审阅或签核前，PM 必须实跑 `python3 scripts/render_docs_html.py` 重建 `build/docs_html/` 浏览站点并核对目标页面目录树与配图已刷新，杜绝人类看到过期 HTML。
+
+### 2. 双轨并行调度（Track A 当前代交付 ‖ Track B 架构前瞻寻优，人类签核 2026-12-25）
+- **隔离派工红线**：当研发与验证进入 Wave 3 后期或 Wave 4 编码验证（Track A）时，PM 可按波次/里程碑并行拉起架构组（`1.1 → 1.4 → 1.2+1.3 → 5.1`）执行 Track B 前瞻 PPA 寻优，**硬性限定 Track B 只在 `docs/arch_evolution/` 做文档设计与量化分析，严禁穿透改动 Track A 任何冻结文档、`.jsonc`、契约或源码**；
+- **人类签核晋升与轨迹留痕**：Track B 提案经 `5.1` 反过拟合挑战并获人类明确同意后，PM 方可立项将其晋升为下一代 Track A 的 Wave 1 输入，并督办 `1.2` 在 `docs/architecture_rationale_4t_20t.md` 同步登记该代微架构演进因果轨迹与对应 ADR 链接。
+
+### 3. 分波次自包含派工纪律（严守“设计文档为因、代码为果”）
 - **信息投递按波次严格物理隔离**：Wave 1–3 设计期**只投递本域及跨栈设计文档、机器配置真源（`.jsonc`）与公开契约接口声明文件**，**严禁投递或引导查阅存量业务实现源码（`.sv/.py/.c` 实现体）**；Wave 4 编码期投递已冻结详设、公开契约与目标源码；
 - **五要素自包含简报**：每次派工明确 ① 会话模式（`--seat <id>` 或 `--reviewer`）与当前波次；② 职责边界与零包袱全局寻优目标（含跨栈 `[CONTRACT-ECO]` 升级授权）；③ 适用领域 Skill 与 `npu-design-doc` v3.8 准则；④ 当前波次合法必读真源清单；⑤ 必跑验证命令。全局规则重大变更须先经样板试点跑通三道防线并获人类签核后再推广。
 
@@ -53,7 +59,7 @@ description: >-
 | 档位 | 示例模型（以 `invoke_subagent` 实际可选项为准） | 仅限用于 |
 | :--- | :--- | :--- |
 | **T1 · 顶级深推理** | Neon High / `pro`（或与主控同级的最强档） | 核心架构 / 算法 / RTL 文档与代码**主笔**（新写或结构性重构）；`5.1` 独立红队终审；跨栈复杂 Bug 根因定位；`[CONTRACT-ECO]` / `[DESIGN-ECO]` 架构裁决 |
-| **T2 · 中档** | Neon Medium / Carbon Medium | `0.1 PM` 调度主控；第一道防线首轮 `--reviewer` 全文评审；3–10 行定向微调 |
+| **T2 · 中档** | Neon Medium / Carbon Medium | `0.1 PM` 调度主控；第一道防线首轮 `--reviewer` 全文评审；3–10 行定向微调；Track B `1.1` 前沿模型信息搜集与结构化整理 |
 | **T3 · 轻量** | `flash` / `flash_lite` | 返工后二次定点复核（**仅核对 diff 与打回项闭环**）；门禁脚本、日志、`--dump-text` 图面文本比对等机械核查；零语境冷读可读性抽测 |
 
 - **升档触发**：T2/T3 会话发现超出 diff 范围的设计缺陷、跨模块因果冲突或无法定位根因时，立即停手上报 PM，按 T1 重新派工，严禁低档模型自行扩大改动面。
