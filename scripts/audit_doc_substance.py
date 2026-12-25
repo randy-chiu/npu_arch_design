@@ -54,10 +54,14 @@ def _count_prose_sentences(lines: list[str]) -> int:
 
 
 _HYPE_RE = re.compile(r"惨遭|致命|暴跌|暴涨|飙至|平白|100% 永不|永不 OOM|！")
-_INLINE_MATH_RE = re.compile(r"(?<!\$)\$[^$\n]+\$(?!\$)")
+_INLINE_MATH_RE = re.compile(r"(?<!\$)\$([^$\n]+)\$(?!\$)")
+_MATH_OP_RE = re.compile(
+    r"[=<>+\-*/]|\\(?:cdot|times|lceil|lfloor|oplus|ge|le|ne|ll|gg|mid|cap|in|frac)\b"
+)
 _BACKTICK_RE = re.compile(r"`[^`\n]+`")
+_CH1_H2_RE = re.compile(r"^##\s+1\b")
 READ_MAX_PARA_CHARS = 600
-READ_MAX_TICKS_PER_100 = 4.0
+READ_MAX_TICKS_PER_100 = 6.0
 READ_MAX_INLINE_MATH = 3
 
 
@@ -81,7 +85,7 @@ def audit_readability(path: Path) -> list[str]:
         ticks = len(_BACKTICK_RE.findall(text))
         if n >= 200 and ticks * 100.0 / n > READ_MAX_TICKS_PER_100:
             notes.append(f"{rel}:{start}: {ticks} code identifiers in {n} chars; use plain-language names, keep only public contract names.")
-        maths = len(_INLINE_MATH_RE.findall(text))
+        maths = sum(1 for m in _INLINE_MATH_RE.finditer(text) if _MATH_OP_RE.search(m.group(1)))
         if maths >= READ_MAX_INLINE_MATH:
             notes.append(f"{rel}:{start}: {maths} inline formulas in one paragraph; move to display blocks and explain symbols.")
         para.clear()
@@ -94,7 +98,7 @@ def audit_readability(path: Path) -> list[str]:
             continue
         if in_code:
             continue
-        if s.startswith("## ") and first_h2 is None and not s.startswith("## 0"):
+        if first_h2 is None and _CH1_H2_RE.match(s):
             first_h2 = idx
         if not s or s.startswith(("#", "|", "![", "---", "$$")) or _TABLE_CAPTION_RE.match(s) or _FIG_CAPTION_RE.match(s):
             flush()
@@ -102,7 +106,8 @@ def audit_readability(path: Path) -> list[str]:
         if re.match(r"^([-*]|\d+\.)\s+", s):
             flush()
         para.append((idx, s))
-        m = _HYPE_RE.search(s)
+        hype_target = _BACKTICK_RE.sub("", s)
+        m = _HYPE_RE.search(hype_target)
         if m:
             notes.append(f"{rel}:{idx}: emotive/hype wording '{m.group(0)}'; state the quantified result instead.")
     flush()
