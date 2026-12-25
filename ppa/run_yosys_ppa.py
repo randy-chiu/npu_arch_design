@@ -131,9 +131,11 @@ def parse_yosys_stats(output: str) -> dict:
 
     # Compute combinational cells & kGE estimate per module
     for mod_name, info in modules.items():
-        # Only primitive cells (starting with $ or $_) count toward primitive totals
+        # Only primitive cells (starting with $ or $_, excluding $paramod submodule summaries)
         prim_total = sum(
-            cnt for ctype, cnt in info["cell_breakdown"].items() if ctype.startswith("$")
+            cnt
+            for ctype, cnt in info["cell_breakdown"].items()
+            if ctype.startswith("$") and not ctype.startswith("$paramod")
         )
         if mod_name == "__DESIGN__":
             info["cells"] = prim_total
@@ -165,7 +167,8 @@ def run_yosys_case(
     read_cmds = " ".join(f"read_verilog -sv -Irtl/include -Irtl/common {s};" for s in RTL_SOURCES)
     # Same-basis mapping: expand async-read / small queue arrays in parameterized mxu_top,
     # tma_top, and ppu_top into FFs/MUXes while strictly preserving the 28 true synchronous
-    # SRAM macros (16x L1 + 2x ACC + 1x InstBuf + 1x ScalarRF + 8x ibuf_a_diag_8x256b).
+    # SRAM macros (16x L1 256KB + 2x ACC 32KB + 1x InstBuf 4KB + 1x ScalarRF 1KB
+    # + 8x ibuf_a_diag_8x256b 32x128b = 4KB => 297 KB total).
     map_cmd = "memory_map *mxu_top* *tma_top* *ppu_top*;" if same_basis_map_mxu else ""
     script = (
         f"{read_cmds} "
@@ -219,6 +222,11 @@ def main() -> int:
         default=None,
         help="Optional path to dump full JSON results.",
     )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Fail with non-zero exit code if latches > 0, replacing_memory > 0, or check_problems != 0.",
+    )
     args = parser.parse_args()
 
     yosys_bin = shutil.which("yosys") or (
@@ -231,24 +239,35 @@ def main() -> int:
     cdc_list = [int(x.strip()) for x in args.cdc.split(",") if x.strip()]
     modes = (False,) if args.mode == "raw" else ((True,) if args.mode == "same-basis" else (False, True))
     results: list[dict] = []
+    strict_failed = False
 
     for cdc in cdc_list:
         for map_mxu in modes:
-            label = "same-basis(28x$mem_v2)" if map_mxu else "raw(memory -nomap)"
+            label = "same-basis(28x$mem_v2, 297KB)" if map_mxu else "raw(memory -nomap)"
             print(f"Running Yosys PPA: PHYS_K0={args.phys_k0}, ASYNC_AXI_CDC={cdc}, {label} ...", flush=True)
             res = run_yosys_case(yosys_bin, args.phys_k0, cdc, map_mxu)
             d = res["design"]
+            latches = d.get("latches", 0)
+            replacing_cnt = len(res["replacing_memory"])
+            check_probs = res["check_problems"]
             print(
                 f"  -> cells={d.get('cells', 0):,}, "
                 f"dff={d.get('dff_total', 0):,} (rst={d.get('dff_rst', 0):,}, norst={d.get('dff_norst', 0):,}), "
                 f"comb={d.get('comb_cells', 0):,}, "
                 f"$mem_v2={d.get('mem_v2', 0)}, "
-                f"latches={d.get('latches', 0)}, "
-                f"check_problems={res['check_problems']}, "
-                f"replacing={len(res['replacing_memory'])}, "
+                f"latches={latches}, "
+                f"check_problems={check_probs}, "
+                f"replacing={replacing_cnt}, "
                 f"est_kGE~={d.get('est_kge', 0):.1f}",
                 flush=True,
             )
+            if args.strict and (latches > 0 or replacing_cnt > 0 or check_probs != 0):
+                print(
+                    f"  FAIL (--strict): latches={latches}, replacing={replacing_cnt}, check_problems={check_probs}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                strict_failed = True
             results.append(res)
 
     if args.json_out:
@@ -257,7 +276,7 @@ def main() -> int:
         out_path.write_text(json.dumps(results, indent=2), encoding="utf-8")
         print(f"Wrote JSON summary to {out_path}")
 
-    return 0
+    return 1 if strict_failed else 0
 
 
 if __name__ == "__main__":
