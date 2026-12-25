@@ -1,7 +1,7 @@
 """Independent 64-bit ISA v1.0 Decoder & Strict Iter-1/P1 Gate Checker for CA Model.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §1.2, §1.3, §4.3, §4.4
+Sections: §1.2, §3.2.2, 附录 A
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
 Derived directly from frozen SSOT sw/compiler/ir/npu_isa_v1.py & npub_format.py.

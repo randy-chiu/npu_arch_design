@@ -1,7 +1,7 @@
 """CLI entrypoint for Edge-AI NPU Cycle-Accurate Model (CA Model).
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §2.1, §2.2, §2.3, §2.4
+Sections: §7.1, §7.2, §7.3, §7.4
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
 Usage:
@@ -23,8 +23,10 @@ from verif.ca_model.npu_ca_model import (
     CaModel,
     PRESET_ASIC_GEN1_4T,
     PRESET_ITER1_RTL_CALIBRATED,
+    PRESET_ITER1_RTL_LEGACY,
     PRESET_ITER1_VERILATOR,
     PRESET_KV260_BOARD,
+    PRESET_PHASE2A_RTL_CALIBRATED,
     RtlPerfSnapshot,
     WorkloadMeta,
 )
@@ -32,6 +34,8 @@ from verif.ca_model.npu_ca_model import (
 _PRESETS = {
     "verilator": PRESET_ITER1_VERILATOR,
     "rtl_cal": PRESET_ITER1_RTL_CALIBRATED,
+    "phase2a_rtl": PRESET_PHASE2A_RTL_CALIBRATED,
+    "iter1_legacy": PRESET_ITER1_RTL_LEGACY,
     "asic": PRESET_ASIC_GEN1_4T,
     "kv260": PRESET_KV260_BOARD,
 }

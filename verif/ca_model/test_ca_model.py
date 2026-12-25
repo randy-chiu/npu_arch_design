@@ -49,6 +49,7 @@ from verif.ca_model.npu_ca_model import (
     PRESET_ITER1_RTL_CALIBRATED,
     PRESET_ITER1_VERILATOR,
     PRESET_KV260_BOARD,
+    PRESET_PHASE2A_RTL_CALIBRATED,
     RtlPerfSnapshot,
     SkuHardwareConfig,
     WorkloadMeta,
@@ -403,12 +404,20 @@ class TestCaModelP1(unittest.TestCase):
             self.assertEqual(r8.pipe_busy[int(PipeId.MXU)], exp_k8, f"K8 mismatch for {(m_t, n_t, k_t, acc_en)}")
             self.assertEqual(r2.pipe_busy[int(PipeId.MXU)], exp_k2, f"K2 mismatch for {(m_t, n_t, k_t, acc_en)}")
 
-        # Also verify Iter-1 RTL serial MXU_PRELOAD_ACC FSM exact anchors (rtl/mxu/mxu_top.sv)
-        prof_rtl = replace(PRESET_ITER1_RTL_CALIBRATED, model_ifetch_axi=False, ifetch_cold_start_cycles=0)
+        # Also verify Phase 2A-1 RTL OPT-I2-04 2KB diagonal IBUF_A & serial MXU_PRELOAD_ACC anchors (rtl/mxu/mxu_top.sv)
+        prof_rtl = replace(
+            PRESET_PHASE2A_RTL_CALIBRATED,
+            model_ifetch_axi=False,
+            ifetch_blocking_window=False,
+            ifetch_cold_start_cycles=0,
+        )
         m_rtl_k8 = CaModel.from_sku("GEN1_4T", profile=prof_rtl)
         m_rtl_k2 = CaModel.from_sku("KV260_ITER1_K2", profile=prof_rtl)
         for m_t, n_t, k_t, acc_en, exp_k8, exp_k2 in [
             (1, 1, 8, 0, 39, 63),
+            (4, 4, 8, 0, 279, 543),
+            (4, 4, 16, 0, 360, 1063),
+            (4, 4, 32, 0, 1055, 2087),
             (1, 4, 8, 1, 188, 284),
             (4, 4, 8, 1, 716, 1100),
         ]:
@@ -503,14 +512,15 @@ class TestCaModelP1(unittest.TestCase):
         self.assertEqual(r_ok.pipe_busy[int(PipeId.TMA_ST)], 66)
         self.assertEqual(r_ok.l1.total_conflict_stall_cycles, 0)
 
-        # Case B: Lockstep same-bank 1D collision: src=0x0000, dst=0x0041 -> read(src+k+1) hits bank of write(dst+k)
+        # Case B: Same-BG self-collision via generic rho_self (p1_ca_model_lld.md §4.2.1 / §4.3 Ex 1):
+        # D_base=66, N_self_overlap=64 -> rho_self=66/130 -> T_actual=130 cyc, T_stall=64 cyc
         prog_bad = [
             _enc("TMA_COPY_L1", flags=0, dst=0x0041, src0=0x0000, src1=64),
             _enc("HALT", flags=1, dst=0),
         ]
         r_bad = model.simulate_insns(prog_bad)
-        self.assertGreater(r_bad.l1.total_conflict_stall_cycles, 50)
-        self.assertGreater(r_bad.pipe_busy[int(PipeId.TMA_ST)], 120)
+        self.assertEqual(r_bad.l1.total_conflict_stall_cycles, 64)
+        self.assertEqual(r_bad.pipe_busy[int(PipeId.TMA_ST)], 130)
 
     def test_tc_ca_ut_09_vec_all_p1_vector_and_scalar(self) -> None:
         """TC-CA-UT-09: All 8 P1 VEC_* ops (vector + 1-lane scalar + P1-3 stride=0 + P1-4 row_bcast)."""
@@ -742,7 +752,7 @@ class TestCaModelP1(unittest.TestCase):
         self.assertGreaterEqual(rep_fail.total_cycle_rel_error, 0.15)
 
     def test_tc_perf_cal_wave2b_real_onnx_rtl_calibration(self) -> None:
-        """TC-PERF-CAL-01..06: Verify <15% cycle error vs Wave 2B Verilator RTL snapshots on K0=8 & K0=2."""
+        """TC-PERF-CAL-01..06: Verify <=10% single-point & <=5% MAE vs Phase 2A-1 full-pipelined Verilator RTL."""
         from sw.compiler.backend.codegen import compile_onnx_to_npub
         from sw.compiler.frontend import build_mlp_2layer_onnx
 
@@ -753,20 +763,22 @@ class TestCaModelP1(unittest.TestCase):
                 out.append((((x % 2001) - 1000) / 1000.0) * scale)
             return out
 
-        m_k8 = CaModel.from_sku("GEN1_4T", profile=PRESET_ITER1_RTL_CALIBRATED)
-        m_k2 = CaModel.from_sku("KV260_ITER1_K2", profile=PRESET_ITER1_RTL_CALIBRATED)
+        m_k8 = CaModel.from_sku("GEN1_4T", profile=PRESET_PHASE2A_RTL_CALIBRATED)
+        m_k2 = CaModel.from_sku("KV260_ITER1_K2", profile=PRESET_PHASE2A_RTL_CALIBRATED)
 
-        # Locked Verilator npu_top RTL measurements (live 3-stage mac_pe Vnpu_top + l2_runner PMU
-        # CSU_PERF_CYCLE/PIPE_BUSY0..4, seed=17, max_stall=0, axi_check=1, 0-ULP bit-exact) taken on
-        # main @ 4c31fb1 AFTER 2.1's 3-stage DSP48E2/ASIC mac_pe pipeline refactor (D_pipe=3).
+        # Locked Phase 2A-1 Verilator npu_top RTL measurements (live Vnpu_top + l2_runner PMU
+        # CSU_PERF_CYCLE/PIPE_BUSY0..4, seed=17, max_stall=0, axi_check=1, 0 AXI violations) after
+        # OPT-I2-01..05 (TMA 16-Outst/16-beat, PPU 3-stage, MXU OPT-I2-04 8-macro IBUF_A, VEC 2-stage)
+        # and W4-2B software stack (OPT-I2-06 / L1-XBG, SW-ECO-01..03).
         mlp_rtl_baselines = [
-            ("mlp_16x64x64_res", 16, 64, 64, 64, False, 1799, (1064, 179, 174, 706, 0), 2296, (1416, 243, 330, 706, 0)),
-            ("mlp_13x48x48_tail", 13, 48, 32, 48, False, 1145, (531, 146, 116, 458, 0), 1337, (673, 172, 160, 458, 0)),
-            ("mlp_13x37x53_postrelu", 13, 37, 45, 53, True, 1239, (643, 162, 153, 506, 0), 1547, (842, 206, 228, 506, 0)),
-            ("mlp_32x128x128_res", 32, 128, 128, 128, False, 6391, (3792, 675, 682, 2690, 0), 9204, (5136, 931, 2218, 2690, 0)),
-            ("mlp_64x192x192_res", 64, 192, 192, 192, False, 21056, (10501, 5656, 13433, 7886, 0), 29223, (13942, 6680, 20232, 7880, 0)),
+            ("mlp_16x64x64_res", 16, 64, 64, 64, False, 744, (422, 55, 174, 176, 0), 1227, (774, 87, 318, 176, 0), True),
+            ("mlp_13x48x48_tail", 13, 48, 32, 48, False, 509, (250, 46, 120, 116, 0), 689, (380, 59, 158, 116, 0), True),
+            ("mlp_13x37x53_postrelu", 13, 37, 45, 53, True, 621, (285, 54, 153, 156, 0), 895, (482, 76, 218, 156, 0), True),
+            ("mlp_32x128x128_res", 32, 128, 128, 128, False, 2396, (1414, 167, 644, 592, 0), 5176, (2758, 295, 2126, 592, 0), True),
+            ("mlp_64x192x192_res", 64, 192, 192, 192, False, 8021, (4343, 1608, 5545, 1718, 0), 13551, (7426, 2248, 9606, 1718, 0), False),
         ]
-        for name, m, di, dh, do, post_relu, rtl8, pb8, rtl2, pb2 in mlp_rtl_baselines:
+        rel_errs: List[float] = []
+        for name, m, di, dh, do, post_relu, rtl8, pb8, rtl2, pb2, expect_zero_l1c in mlp_rtl_baselines:
             w1, b1 = _det_w(di * dh, 11), _det_w(dh, 12)
             w2, b2 = _det_w(dh * do, 13), _det_w(do, 14)
             onnx_blob = build_mlp_2layer_onnx(
@@ -778,15 +790,22 @@ class TestCaModelP1(unittest.TestCase):
             ca8 = m_k8.simulate_npub(npub_blob, meta=meta)
             ca2 = m_k2.simulate_npub(npub_blob, meta=meta)
             rep8 = CaModel.calibrate_against_rtl(
-                ca8, RtlPerfSnapshot("GEN1_4T", 8, rtl8, pb8), workload_name=f"{name}_k8"
+                ca8, RtlPerfSnapshot("GEN1_4T", 8, rtl8, pb8), workload_name=f"{name}_k8", error_gate=0.10
             )
             rep2 = CaModel.calibrate_against_rtl(
-                ca2, RtlPerfSnapshot("KV260_ITER1_K2", 2, rtl2, pb2), workload_name=f"{name}_k2"
+                ca2, RtlPerfSnapshot("KV260_ITER1_K2", 2, rtl2, pb2), workload_name=f"{name}_k2", error_gate=0.10
             )
-            self.assertTrue(rep8.passed_15pct_gate, f"{name} K8 failed <15%: err={rep8.total_cycle_rel_error:.3f}")
-            self.assertTrue(rep2.passed_15pct_gate, f"{name} K2 failed <15%: err={rep2.total_cycle_rel_error:.3f}")
-            self.assertEqual(ca8.l1.total_conflict_stall_cycles, 0)
-            self.assertEqual(ca2.l1.total_conflict_stall_cycles, 0)
+            rel_errs.extend([rep8.total_cycle_rel_error, rep2.total_cycle_rel_error])
+            self.assertTrue(rep8.passed_15pct_gate, f"{name} K8 failed <=10%: err={rep8.total_cycle_rel_error:.3f}")
+            self.assertTrue(rep2.passed_15pct_gate, f"{name} K2 failed <=10%: err={rep2.total_cycle_rel_error:.3f}")
+            if expect_zero_l1c:
+                self.assertEqual(ca8.l1.total_conflict_stall_cycles, 0)
+                self.assertEqual(ca2.l1.total_conflict_stall_cycles, 0)
+            else:
+                # mlp_64x192x192_res exhibits real BG1/BG3 M4-vs-M0/M5 atomic group contention in RTL
+                self.assertGreater(ca8.l1.total_conflict_stall_cycles, 0)
+                self.assertGreater(ca2.l1.total_conflict_stall_cycles, 0)
+        self.assertLessEqual(sum(rel_errs) / len(rel_errs), 0.05)
 
     def test_tc_ca_ut_17_roofline_and_hw_cost_primitives_parity(self) -> None:
         """TC-CA-UT-17: Verify roofline.py multi-SKU ceilings & hw_cost_primitives.py SSOT parity."""

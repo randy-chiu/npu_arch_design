@@ -1,7 +1,7 @@
 """L1 16-Bank / 4-Bank-Group Address Mapping & Piecewise-Constant Contention Arbiter.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §1.3, §5.1, §5.3, §5.4
+Sections: §4.1, §4.2.1, §4.3, 附录 A
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
 Aligned with @sw-compiler (#12), @chip-rtl (#14), PM ruling (#15), and Red-Team P2-3 (#23):
@@ -27,6 +27,8 @@ _LUT_SRAM_BASE = ONCHIP_ADDR_MAP["LUT_SRAM_BASE"]    # 0xE000
 class ActiveCmdView(Protocol):
     rem_work: float
     bank_rate: Optional[Tuple[float, ...]]
+    rho_self: float
+    atomic_group_bgs: int
 
 
 @dataclass(frozen=True)
@@ -35,12 +37,21 @@ class L1AccessProfile:
     write_lines: int
     bank_hits: Tuple[int, ...]   # len == sku.l1_num_banks (16)
     bank_rate: Tuple[float, ...] # average requests/nominal-cycle per bank
+    rho_self: float = 1.0        # p1_ca_model_lld.md §4.2.1: D_base / (D_base + N_self_overlap)
+    atomic_group_bgs: int = 0    # bitmask of BGs accessed via 4-line all-or-nothing group reads (M3/M4)
 
     @classmethod
     def empty(cls, num_banks: int = 16) -> "L1AccessProfile":
         zeros_i = (0,) * num_banks
         zeros_f = (0.0,) * num_banks
-        return cls(read_lines=0, write_lines=0, bank_hits=zeros_i, bank_rate=zeros_f)
+        return cls(
+            read_lines=0,
+            write_lines=0,
+            bank_hits=zeros_i,
+            bank_rate=zeros_f,
+            rho_self=1.0,
+            atomic_group_bgs=0,
+        )
 
 
 def bank_of(line_addr: int, sku: SkuHardwareConfig, map_mode: str = "block_bg") -> int:
@@ -191,15 +202,22 @@ def make_l1_profile(
     read_lines: int,
     write_lines: int,
     nominal_cycles: float,
+    *,
+    self_overlap_lines: int = 0,
+    atomic_group_bgs: int = 0,
 ) -> L1AccessProfile:
     denom = max(1.0, float(nominal_cycles))
     bank_hits = tuple(int(h) for h in hits)
     bank_rate = tuple(h / denom for h in bank_hits)
+    # Generic intra-pipe read/write self-collision factor (p1_ca_model_lld.md §4.2.1)
+    rho_self = (denom / (denom + float(self_overlap_lines))) if self_overlap_lines > 0 else 1.0
     return L1AccessProfile(
         read_lines=read_lines,
         write_lines=write_lines,
         bank_hits=bank_hits,
         bank_rate=bank_rate,
+        rho_self=rho_self,
+        atomic_group_bgs=atomic_group_bgs,
     )
 
 
@@ -210,7 +228,10 @@ def compute_l1_arb_rates(
 ) -> List[float]:
     """Compute effective progress rate rho[p] in (0, 1] for each of the 5 pipes.
 
-    Per Red-Team P2-3: exclude any pipe whose rem_work <= 1e-9 (e.g., waiting purely for AXI BRESP).
+    Implements p1_ca_model_lld.md §4.2.1:
+      rho_p = min(1.0, rho_self_p, min_{b: r_{p,b}>0} (1.0 / R_b), min_{g: R_{p,g}>0} (C_bg / R_g))
+    plus l1_xbar.sv 4-line all-or-nothing atomic group-read contention (M3/M4) when multiple active
+    pipes contend on the same Bank Group, while excluding BRESP-only pipes (rem_work <= 1e-9).
     """
     rho = [1.0, 1.0, 1.0, 1.0, 1.0]
     num_banks = sku.l1_num_banks
@@ -219,23 +240,38 @@ def compute_l1_arb_rates(
 
     bank_total = [0.0] * num_banks
     bg_total = [0.0] * num_bgs
+    bg_contenders = [0] * num_bgs
+    bg_has_atomic = [False] * num_bgs
+    bg_excl_demand = [0.0] * num_bgs
 
     for act in active:
         if act is None or act.bank_rate is None or act.rem_work <= 1e-9:
             continue
         br = act.bank_rate
+        ag_mask = getattr(act, "atomic_group_bgs", 0)
         for b in range(num_banks):
             r = br[b]
             if r > 0.0:
                 bank_total[b] += r
                 bg_total[b // bpg] += r
+        for g in range(num_bgs):
+            bg_req = sum(br[g * bpg : (g + 1) * bpg])
+            if bg_req > 0.0:
+                bg_contenders[g] += 1
+                if (ag_mask >> g) & 1:
+                    bg_has_atomic[g] = True
+                    # 4-line atomic group read consumes 1 full BG cycle slot per 4 bank hits
+                    bg_excl_demand[g] += min(1.0, bg_req / float(bpg))
+                else:
+                    # Single-line master hitting any 1 of the 4 banks blocks atomic 4-line grant
+                    bg_excl_demand[g] += min(1.0, bg_req)
 
     if prof.l1_arb_policy == "round_robin":
         for p, act in enumerate(active):
             if act is None or act.bank_rate is None or act.rem_work <= 1e-9:
                 continue
             br = act.bank_rate
-            rate = 1.0
+            rate = min(1.0, float(getattr(act, "rho_self", 1.0)))
             for b in range(num_banks):
                 if br[b] > 0.0 and bank_total[b] > 1.0:
                     cand = 1.0 / bank_total[b]
@@ -243,10 +279,20 @@ def compute_l1_arb_rates(
                         rate = cand
             for g in range(num_bgs):
                 bg_req_p = sum(br[g * bpg : (g + 1) * bpg])
-                if bg_req_p > 0.0 and bg_total[g] > prof.l1_bg_port_cap:
-                    cand = prof.l1_bg_port_cap / bg_total[g]
-                    if cand < rate:
-                        rate = cand
+                if bg_req_p > 0.0:
+                    if bg_total[g] > prof.l1_bg_port_cap:
+                        cand = prof.l1_bg_port_cap / bg_total[g]
+                        if cand < rate:
+                            rate = cand
+                    if (
+                        prof.l1_model_atomic_group_contention
+                        and bg_has_atomic[g]
+                        and bg_contenders[g] >= 2
+                        and bg_excl_demand[g] > 1.0
+                    ):
+                        cand = 1.0 / bg_excl_demand[g]
+                        if cand < rate:
+                            rate = cand
             rho[p] = rate
     else:
         # Fixed-priority order: MXU(2) > PPU(3) > TMA_LD(0) > TMA_ST(1) > VEC(4)
@@ -256,7 +302,7 @@ def compute_l1_arb_rates(
             if act is None or act.bank_rate is None or act.rem_work <= 1e-9:
                 continue
             br = act.bank_rate
-            rate = 1.0
+            rate = min(1.0, float(getattr(act, "rho_self", 1.0)))
             for b in range(num_banks):
                 req = br[b]
                 if req > 0.0:

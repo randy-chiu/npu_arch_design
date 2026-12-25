@@ -1,7 +1,7 @@
 """Layer-1 SSOT hardware config & Layer-2 microarchitecture timing profiles for CA Model.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §1.2, §1.3, §3.3, §5.4
+Sections: §1.2, §1.3, §2.2, 附录 A, 附录 C
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
 Zero dependency on verif/pv_model/ or third-party libraries (pure Python stdlib).
@@ -246,9 +246,11 @@ class MicroarchTimingProfile:
     pipe_fifo_depth: int = 8
     loop_end_bubbles: int = 0
     wait_wake_latency: int = 0
+    pipe_event_handoff_cycles: int = 0         # Registered SET_EVENT + WAIT_EVENT FIFO-head handoff (core_frontend.sv: 2 cyc)
     halt_drain_overhead: int = 1
     model_ifetch_axi: bool = True
-    ifetch_cold_start_cycles: int = 0          # Additional CSU->IFETCH->InstFIFO->Decode startup latency (Iter-1 RTL: 9 cyc)
+    ifetch_blocking_window: bool = False       # True: core_frontend.sv single-port BRAM FE_FETCH_WAIT fills min(N,512) insns before FE_RUN
+    ifetch_cold_start_cycles: int = 0          # Additional CSU->IFETCH->InstFIFO->Decode startup latency (RTL: 6 w/ blocking window, 9 legacy)
     # MXU (3-stage pipelined mac_pe AREG/MREG/PREG + 2x1KB PREG/aux_reg + 64 B/cyc 512b ACC SRAM)
     mxu_fill_cycles: int = 4
     mxu_drain_cycles: int = 2
@@ -258,49 +260,57 @@ class MicroarchTimingProfile:
     mxu_l1_rd_lines_per_cyc: int = 8
     mxu_overlap_l1_compute: bool = True
     mxu_w4_dequant_fill: int = 2
-    mxu_ibuf_a_fast_max_stride: int = 0        # 0: ideal unlimited IBUF_A; 4: Iter-1 2KB IBUF_A fast/slow mode threshold
-    mxu_slow_a_block_cycles: int = 18          # Iter-1 slow mode: 16 lines @ 1 line/cyc + 2 FSM cycles per 4-k_t block
-    mxu_fast_a_refill_per_mt: bool = False     # True: account for 4-line/cyc IBUF_A reload on each m_t band
-    mxu_serial_acc_preload: bool = False       # False: overlapped target max(T_comp, 32+D_pipe); True: Iter-1 serial MXU_PRELOAD_ACC FSM
+    mxu_ibuf_a_diag_2kb: bool = False          # True: Phase 2A-1 OPT-I2-04 2KB diagonal 8x(16x128b) 1R1W ping-pong IBUF_A (8/16 cyc/slice)
+    mxu_ibuf_a_fast_max_stride: int = 0        # 0: ideal unlimited IBUF_A; 4: Iter-1 legacy 2KB IBUF_A fast/slow mode threshold
+    mxu_slow_a_block_cycles: int = 18          # Iter-1 legacy slow mode: 16 lines @ 1 line/cyc + 2 FSM cycles per 4-k_t block
+    mxu_fast_a_refill_per_mt: bool = False     # True: Iter-1 legacy 4-line/cyc IBUF_A reload on each m_t band
+    mxu_serial_acc_preload: bool = False       # False: overlapped target max(T_comp, 32+D_pipe); True: RTL serial MXU_PRELOAD_ACC FSM
     # PPU (16 elems/cyc, 3-stage pipe, bias preload = 2*N_tiles)
     ppu_elems_per_cyc: int = 16
     ppu_pipe_stages: int = PPU_PIPE_DRAIN_CYC
+    ppu_preload_tail_cycles: int = 0           # Phase 2A-1 ppu_top.sv: +1 cyc sync read tail when preload_lines > 0
     ppu_bias_lines_per_cyc: int = 1
     ppu_wr_lines_per_cyc: int = 1
     ppu_overlap_res_read: bool = True
-    ppu_cycles_per_row: int = 1                # 1: pipelined 16 elems/cyc target; 4: Iter-1 sequential row FSM
-    ppu_res_extra_cycles_per_row: int = 0      # 0: overlapped res read; 2: Iter-1 RES_REQ/RES_RSP states
-    ppu_param_cycles_per_line: int = 1         # 1: pipelined preload; 2: Iter-1 REQ/RSP per param line
+    ppu_cycles_per_row: int = 1                # 1: pipelined 16 elems/cyc target; 4: Iter-1 legacy sequential row FSM
+    ppu_res_extra_cycles_per_row: int = 0      # 0: overlapped res read; 2: Iter-1 legacy RES_REQ/RES_RSP states
+    ppu_param_cycles_per_line: int = 1         # 1: pipelined preload; 2: Iter-1 legacy REQ/RSP per param line
     # VEC (16 elems/cyc INT8/FP16, 8 elems/cyc INT32, 2-stage ALU)
     vec_alu_pipe_stages: int = 2
+    vec_chk_and_fetch_overhead: int = 0        # Phase 2A-1 vector_top.sv: VEC_CHK_BOUNDS + M7 sync fetch fill (4 cyc L1 src1 / 3 cyc scalar)
+    vec_single_m7_i32_ii2: bool = False        # True: single Port M7 II=2 for INT32 L1+L1 binary ops (CONTRACT-ECO-21C-02)
     vec_fma_pipe_stages: int = 3
     vec_reduce_tree_stages: int = 2
     vec_sfu_pipe_stages: int = 3
     vec_sfu_lanes: int = 8
     vec_scalar_latency: int = 2
     vec_pack_int8_to_32b: bool = False
-    vec_cycles_per_beat: int = 1               # 1: pipelined SIMD target; 6: Iter-1 sequential RD0/RD1/EXEC/WR FSM
-    vec_scalar_src1_cycles_per_beat: int = 1   # 1: pipelined; 4: Iter-1 sequential RD0/EXEC/WR when src1 is scalar
+    vec_cycles_per_beat: int = 1               # 1: pipelined SIMD target; 6: Iter-1 legacy sequential RD0/RD1/EXEC/WR FSM
+    vec_scalar_src1_cycles_per_beat: int = 1   # 1: pipelined; 4: Iter-1 legacy sequential RD0/EXEC/WR when src1 is scalar
     # TMA & AXI4
     axi_max_burst_beats: int = 16
     axi_4kb_boundary_bytes: int = 4096
     axi_rd_latency_cycles: int = 8
     axi_wr_bresp_latency_cycles: int = 6
+    axi_wr_inter_burst_bubble_cycles: int = 0  # Verilator npu_sim_bridge.cpp: 1 cyc BRESP-head bubble between W bursts
     axi_ddr_eff_bw_gbps: float = 0.0
     axi_port_count_override: Optional[int] = 1
-    axi_outstanding_override: Optional[int] = None  # None: use sku.axi_outstanding; 1: Iter-1 single-burst-in-flight FSM
+    axi_outstanding_override: Optional[int] = None  # None: use sku.axi_outstanding; 1: Iter-1 legacy single-burst-in-flight FSM
     tma_coalesce_contiguous: bool = True
     tma_l1_tail_cycles: int = 1
-    tma_ld_burst_setup_cycles: int = 0         # Iter-1 LD_AR + turnaround overhead per burst (2 cyc)
-    tma_ld_row_overhead_cycles: int = 0        # Iter-1 LD_ROW_CHK overhead per row (1 cyc)
-    tma_ld_l1_wr_serial: bool = False          # True: Iter-1 LD_WR_L1 runs serially after LD_R_BEAT (+1 cyc/line)
-    tma_st_serial_per_line: bool = False       # True: Iter-1 ST_RD_L1 -> AW -> W -> BRESP serialized per 32B line
-    tma_st_row_overhead_cycles: int = 0        # Iter-1 ST_ROW_CHK overhead per row (1 cyc)
+    tma_st_pipe_latency_cycles: int = 0        # Phase 2A-1 tma_top.sv OPT-I2-03: 7 cyc streaming pipeline startup+drain
+    tma_ld_burst_setup_cycles: int = 0         # Iter-1 legacy LD_AR + turnaround overhead per burst (2 cyc)
+    tma_ld_row_overhead_cycles: int = 0        # Iter-1 legacy LD_ROW_CHK overhead per row (1 cyc)
+    tma_ld_l1_wr_serial: bool = False          # True: Iter-1 legacy LD_WR_L1 runs serially after LD_R_BEAT (+1 cyc/line)
+    tma_st_serial_per_line: bool = False       # True: Iter-1 legacy ST_RD_L1 -> AW -> W -> BRESP serialized per 32B line
+    tma_st_row_overhead_cycles: int = 0        # Iter-1 legacy ST_ROW_CHK overhead per row (1 cyc)
     tma_copy_l1_pipe_stages: int = 2
+    tma_copy_l1_cycles_per_line: int = 1       # 1: pipelined target; 3: RTL STM_CP_RD_REQ->RD_RSP->WR_REQ serial copy
     # L1 Crossbar (block-partitioned BG + Per-Bank RR)
     l1_bank_map_mode: Literal["block_bg", "low_interleave"] = "block_bg"
     l1_arb_policy: Literal["round_robin", "fixed_priority"] = "round_robin"
     l1_bg_port_cap: int = 4
+    l1_model_atomic_group_contention: bool = False  # True in Phase 2A-1 RTL preset: models M3/M4 4-line atomic BG contention in l1_xbar.sv
     # Phase gate & watchdog
     isa_subset_mode: Literal["iter1_19", "p1_full"] = "iter1_19"
     max_dynamic_insns: int = 10_000_000
@@ -316,9 +326,62 @@ PRESET_ITER1_VERILATOR = MicroarchTimingProfile(
     isa_subset_mode="iter1_19",
 )
 
-PRESET_ITER1_RTL_CALIBRATED = MicroarchTimingProfile(
-    profile_name="iter1_rtl_wave2b_calibrated",
-    # Calibrated strictly from first-principles FSM state counts in rtl/{core_frontend,mxu,ppu,tma,vector}/*.sv
+PRESET_PHASE2A_RTL_CALIBRATED = MicroarchTimingProfile(
+    profile_name="phase2a_rtl_full_pipelined_calibrated",
+    # Derived 100% from white-box RTL pipeline stages in Phase 2A-1 OPT-I2-01..05:
+    # - core_frontend.sv: single-port BRAM FE_FETCH_WAIT blocking window + 6 cyc CSU/FE/BRAM startup
+    #   + 2 cyc registered SET_EVENT/WAIT_EVENT FIFO-head handoff
+    # - tma_top.sv (OPT-I2-01/03): 16/8-Outst 3-stage TMA_LD (7 cyc pipe), 16-beat streaming TMA_ST (7 cyc pipe),
+    #   and Verilator npu_sim_bridge.cpp 1-cyc BRESP-head W bubble between bursts
+    # - mxu_top.sv (OPT-I2-04): 2KB diagonal 8x(16x128b) 1R1W ping-pong IBUF_A (8/16 cyc/slice) + serial ACC preload
+    # - ppu_top.sv (OPT-I2-02): true 3-stage pipeline II=1 cyc/half-line (7 cyc pipe + 1 cyc preload tail)
+    # - vector_top.sv (OPT-I2-05): true 2-stage SIMD II=1 (16 INT8/cyc, 4 cyc CHK+M7 fill overhead; INT32 L1+L1 II=2)
+    ifetch_blocking_window=True,
+    ifetch_cold_start_cycles=5,
+    pipe_event_handoff_cycles=2,
+    axi_rd_latency_cycles=0,
+    axi_wr_bresp_latency_cycles=0,
+    axi_wr_inter_burst_bubble_cycles=1,
+    axi_ddr_eff_bw_gbps=0.0,
+    axi_port_count_override=1,
+    axi_outstanding_override=None,
+    tma_coalesce_contiguous=False,
+    tma_l1_tail_cycles=7,
+    tma_st_pipe_latency_cycles=7,
+    tma_ld_burst_setup_cycles=0,
+    tma_ld_row_overhead_cycles=0,
+    tma_ld_l1_wr_serial=False,
+    tma_st_serial_per_line=False,
+    tma_st_row_overhead_cycles=0,
+    tma_copy_l1_pipe_stages=0,
+    tma_copy_l1_cycles_per_line=3,
+    mxu_fill_cycles=4,
+    mxu_drain_cycles=2,
+    mxu_pipe_drain_cycles=3,
+    mxu_ibuf_a_diag_2kb=True,
+    mxu_ibuf_a_fast_max_stride=0,
+    mxu_fast_a_refill_per_mt=False,
+    mxu_serial_acc_preload=True,
+    ppu_pipe_stages=7,
+    ppu_preload_tail_cycles=1,
+    ppu_cycles_per_row=1,
+    ppu_res_extra_cycles_per_row=0,
+    ppu_param_cycles_per_line=1,
+    vec_alu_pipe_stages=2,
+    vec_chk_and_fetch_overhead=4,
+    vec_single_m7_i32_ii2=True,
+    vec_cycles_per_beat=1,
+    vec_scalar_src1_cycles_per_beat=1,
+    l1_model_atomic_group_contention=True,
+    isa_subset_mode="iter1_19",
+)
+
+# Active live RTL calibrated preset tracks current Phase 2A-1 full-pipelined RTL
+PRESET_ITER1_RTL_CALIBRATED = PRESET_PHASE2A_RTL_CALIBRATED
+
+PRESET_ITER1_RTL_LEGACY = MicroarchTimingProfile(
+    profile_name="iter1_rtl_wave2b_legacy",
+    # Historical Iter-1 serial FSM baseline (pre-OPT-I2-01..05) retained for before/after comparison
     ifetch_cold_start_cycles=9,
     axi_rd_latency_cycles=0,
     axi_wr_bresp_latency_cycles=0,

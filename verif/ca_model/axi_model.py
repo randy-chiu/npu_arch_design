@@ -1,7 +1,7 @@
 """AXI4 Burst Splitter (4KB + Max-Beats) & Outstanding Sliding-Window Latency Model.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §1.3, §5.1, §5.3, §5.4
+Sections: §4.1, §4.2.2, §4.3, 附录 A
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
 Implements Red-Team P1-6(c) fix:
@@ -93,6 +93,7 @@ class _AxiChannelState:
         rd_latency: float,
         wr_bresp_latency: float,
         ddr_bytes_per_cyc: float,
+        inter_burst_bubble: float = 0.0,
     ) -> float:
         """Schedule a list of bursts onto this channel; returns final completion cycle."""
         if not bursts:
@@ -122,8 +123,8 @@ class _AxiChannelState:
             else:
                 t_w_start = max(t_req, self.bus_free_cycle)
                 t_w_last = t_w_start + d_beat
-                self.bus_free_cycle = t_w_last
-                t_done = t_w_last + wr_bresp_latency
+                self.bus_free_cycle = t_w_last + inter_burst_bubble
+                t_done = t_w_last + wr_bresp_latency + inter_burst_bubble
 
             heapq.heappush(self.inflight_done, t_done)
             if len(self.inflight_done) > self.peak_outstanding:
@@ -185,6 +186,43 @@ class AxiSubsystemModel:
         """Schedule initial instruction fetch into InstFIFO; returns cycle PC=0 is ready."""
         if cmd_total_bytes <= 0:
             return 0.0
+        if self.prof.ifetch_blocking_window:
+            # core_frontend.sv single-port BRAM FE_FETCH_WAIT fills min(N, 512) insns before FE_RUN:
+            # tma_top.sv IF_AR (2 cyc/burst + rd_lat) -> IF_R (1 cyc/beat) -> IF_EMIT (1 cyc/insn)
+            win_bytes = min(cmd_total_bytes, self.sku.inst_fifo_kb * 1024)
+            win_insns = win_bytes // 8
+            bursts, splits = build_axi_bursts(
+                cmd_base_addr,
+                1,
+                win_bytes,
+                win_bytes,
+                self.sku.axi_beat_bytes,
+                self.prof.axi_max_burst_beats,
+                coalesce=True,
+                boundary_bytes=self.prof.axi_4kb_boundary_bytes,
+            )
+            self.boundary_4kb_splits += splits
+            self.ifetch_ch.schedule_bursts(
+                bursts,
+                0.0,
+                is_write=False,
+                rd_latency=float(self.prof.axi_rd_latency_cycles),
+                wr_bresp_latency=float(self.prof.axi_wr_bresp_latency_cycles),
+                ddr_bytes_per_cyc=self.ddr_bytes_per_cyc,
+            )
+            self.ifetch_bytes += cmd_total_bytes
+            total_beats = sum(b.beats for b in bursts)
+            fill_cyc = float(
+                win_insns
+                + total_beats
+                + len(bursts) * (2 + self.prof.axi_rd_latency_cycles)
+            )
+            if self.ifetch_ch.bus_free_cycle < fill_cyc:
+                self.ifetch_ch.bus_free_cycle = fill_cyc
+            if self.ifetch_ch.last_done_cycle < fill_cyc:
+                self.ifetch_ch.last_done_cycle = fill_cyc
+            return fill_cyc
+
         # First burst (up to 64B or 1 beat) unlocks PC=0; remainder prefetches into 4KB InstFIFO
         first_chunk = min(cmd_total_bytes, max(64, self.sku.axi_beat_bytes))
         first_bursts, s0 = build_axi_bursts(
@@ -300,14 +338,16 @@ class AxiSubsystemModel:
             self.wr_ch.peak_outstanding = max(self.wr_ch.peak_outstanding, 1)
             self.wr_ch.total_latency_sum += float(total_lines * cyc_per_line)
             return done
-        return self.wr_ch.schedule_bursts(
+        done = self.wr_ch.schedule_bursts(
             bursts,
             start_cycle,
             is_write=True,
             rd_latency=float(self.prof.axi_rd_latency_cycles),
             wr_bresp_latency=float(self.prof.axi_wr_bresp_latency_cycles),
             ddr_bytes_per_cyc=self.ddr_bytes_per_cyc,
+            inter_burst_bubble=float(self.prof.axi_wr_inter_burst_bubble_cycles),
         )
+        return done + float(self.prof.tma_st_pipe_latency_cycles)
 
     def build_metrics(self, total_cycles: int) -> AxiMetrics:
         cyc = max(1, total_cycles)

@@ -1,10 +1,10 @@
 """Discrete-Event 5-Pipe Timing Simulation Engine with Piecewise-Constant L1/AXI Arbitration.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §3.3, §3.4, §4.3, §4.4, §5.4
+Sections: §2.2, §2.3, §3.1, §3.2, §3.3, §5.2, 附录 A, 附录 C
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
-Implements verif/ca_model/p1_ca_model_lld.md §3.3–§5.4 verbatim (aligned with #12, #14, #15, #23, #24, #30).
+Implements verif/ca_model/p1_ca_model_lld.md §2–§5 & Appendix C verbatim.
 Zero dependency on verif/pv_model/ or third-party packages.
 """
 from __future__ import annotations
@@ -110,6 +110,8 @@ class ActiveCmd:
     rem_work: float
     axi_min_end_cycle: float
     bank_rate: Optional[Tuple[float, ...]]
+    rho_self: float = 1.0
+    atomic_group_bgs: int = 0
 
     def is_complete(self, now: float) -> bool:
         return self.rem_work <= _EPS and now >= self.axi_min_end_cycle - _EPS
@@ -166,6 +168,7 @@ class CoreTimingState:
         self.fifos: List[Deque[FifoItem]] = [deque() for _ in range(5)]
         self.active: List[Optional[ActiveCmd]] = [None] * 5
         self.blocked_wait_since: List[Optional[float]] = [None] * 5
+        self.pipe_ready_cycle: List[float] = [0.0] * 5
 
         # Frontend tracking
         self.frontend_next_cycle: float = 0.0
@@ -378,46 +381,27 @@ def _build_tma_copy_l1_item(state: CoreTimingState, insn: DecodedInsn) -> FifoIt
             l1_profile=L1AccessProfile.empty(sku.l1_num_banks),
         )
 
-    hits = [0] * sku.l1_num_banks
-    accumulate_2d_bank_hits(hits, l1_src, rows, row_lines, src_stride, sku, prof.l1_bank_map_mode, 1)
-    accumulate_2d_bank_hits(hits, l1_dst, rows, row_lines, dst_stride, sku, prof.l1_bank_map_mode, 1)
+    rd_hits = [0] * sku.l1_num_banks
+    wr_hits = [0] * sku.l1_num_banks
+    accumulate_2d_bank_hits(rd_hits, l1_src, rows, row_lines, src_stride, sku, prof.l1_bank_map_mode, 1)
+    accumulate_2d_bank_hits(wr_hits, l1_dst, rows, row_lines, dst_stride, sku, prof.l1_bank_map_mode, 1)
+    hits = [rd_hits[b] + wr_hits[b] for b in range(sku.l1_num_banks)]
 
-    # Detect exact lockstep pipelined 1D/2D read-write bank self-collision on cycle k+1:
-    # read(src_line[k+1]) collides with write(dst_line[k]) when they map to the same physical bank.
-    self_collision_extra = 0
-    if mode_2d == 0 and total_lines > 1:
-        # Check whether consecutive pipelined read(l1_src+1) & write(l1_dst) hit the same bank
-        if bank_of(l1_src + 1, sku, prof.l1_bank_map_mode) == bank_of(
-            l1_dst, sku, prof.l1_bank_map_mode
-        ):
-            self_collision_extra = total_lines - 1
-    elif mode_2d == 1 and row_lines == 1 and rows > 1:
-        if bank_of(l1_src + src_stride, sku, prof.l1_bank_map_mode) == bank_of(
-            l1_dst, sku, prof.l1_bank_map_mode
-        ):
-            # Also reflected via bank_rate > 1.0 when stride hits same bank; keep exact via bank_rate
-            self_collision_extra = 0
-
-    nominal = float(prof.tma_copy_l1_pipe_stages + total_lines)
-    # Build bank_rate: if self_collision_extra > 0 on a 4-bank sequential span, inflate contending bank rate
-    # so the conflict stall is cleanly accounted in l1_conflict_stall_cycles.
-    if self_collision_extra > 0:
-        # Each cycle has 1 read + 1 write hitting the exact same bank -> effective rate 2.0 on those banks
-        adjusted_hits = [h * 4 for h in hits]  # 2x nominal demand per bank -> rho = 0.5
-        l1_prof = make_l1_profile(
-            adjusted_hits, read_lines=total_lines, write_lines=total_lines, nominal_cycles=nominal
-        )
-        # Keep true bank_hits uninflated while exposing bank_rate reflecting lockstep self-conflict
-        l1_prof = L1AccessProfile(
-            read_lines=total_lines,
-            write_lines=total_lines,
-            bank_hits=tuple(hits),
-            bank_rate=tuple(2.0 if h > 0 else 0.0 for h in hits),
-        )
-    else:
-        l1_prof = make_l1_profile(
-            hits, read_lines=total_lines, write_lines=total_lines, nominal_cycles=nominal
-        )
+    nominal = float(prof.tma_copy_l1_pipe_stages + total_lines * max(1, prof.tma_copy_l1_cycles_per_line))
+    # Generic intra-pipe read/write self-collision (p1_ca_model_lld.md §4.2.1):
+    # Applies when pipelined 1 line/cyc copy drives M1 read and M2 write simultaneously on overlapping banks.
+    self_overlap = (
+        sum(min(rd_hits[b], wr_hits[b]) for b in range(sku.l1_num_banks))
+        if prof.tma_copy_l1_cycles_per_line == 1
+        else 0
+    )
+    l1_prof = make_l1_profile(
+        hits,
+        read_lines=total_lines,
+        write_lines=total_lines,
+        nominal_cycles=nominal,
+        self_overlap_lines=self_overlap,
+    )
 
     return FifoItem(
         kind="EXEC_CMD",
@@ -509,8 +493,95 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
     t_acc_rw = (t_flush + t_preload + d_pipe) if acc_en else t_flush
     w4_extra = prof.mxu_w4_dequant_fill if eff_wgt_dtype in (int(DType.INT4), int(DType.UINT4)) else 0
 
-    # Iter-1 2KB IBUF_A capacity threshold (mxu_top.sv a_fast_mode_q: a_row_lines <= 4)
-    if prof.mxu_ibuf_a_fast_max_stride > 0 and a_row_lines > prof.mxu_ibuf_a_fast_max_stride:
+    # OPT-I2-04: Phase 2A-1 2KB diagonal-interleaved 8x(16x128b) 1R1W ping-pong IBUF_A (rtl/mxu/mxu_top.sv)
+    if prof.mxu_ibuf_a_diag_2kb:
+        num_slices = math.ceil(k_eff / 8)
+        slice_fill = 8 if a_row_lines <= 2 else 16
+        # MXU_CHK_BOUNDS(1) + initial slice fill(8 or 16) + 1-cyc M3 sync rsp / IBUF_A read align(1)
+        t_cold = slice_fill + 2 + w4_extra
+        full_s_comp = 8 * c_step
+        last_s_k = k_eff - 8 * (num_slices - 1)
+        last_s_comp = last_s_k * c_step
+
+        if num_slices == 1:
+            if acc_en and prof.mxu_serial_acc_preload:
+                t_step_acc = (t_flush + d_pipe) + (t_preload + 1) + t_comp
+                nominal = float(
+                    t_cold
+                    + (t_preload + 1)
+                    + t_comp
+                    + (n_out_eff - 1) * t_step_acc
+                    + t_flush
+                    + d_pipe
+                    + prof.mxu_drain_cycles
+                )
+            else:
+                t_start = max(t_cold, t_preload if acc_en else 0)
+                nominal = float(
+                    t_start
+                    + t_comp
+                    + (n_out_eff - 1) * max(t_comp, t_acc_rw)
+                    + t_flush
+                    + d_pipe
+                    + prof.mxu_drain_cycles
+                )
+        elif num_slices == 2:
+            # Both slices 0 & 1 of row-band m stay resident across all n_tiles -> 0 reload for n >= 1!
+            t_m0_n0 = max(full_s_comp, slice_fill) + last_s_comp
+            m_switch_extra = 3 if min(full_s_comp, last_s_comp) < slice_fill else 0
+            t_m_next_n0 = max(
+                t_comp,
+                t_acc_rw,
+                max(last_s_comp, slice_fill) + max(full_s_comp, slice_fill) + m_switch_extra,
+            )
+            if acc_en and prof.mxu_serial_acc_preload:
+                t_step_acc = (t_flush + d_pipe) + (t_preload + 1) + t_comp
+                nominal = float(
+                    t_cold
+                    + (t_preload + 1)
+                    + t_m0_n0
+                    + (n_out_eff - 1) * t_step_acc
+                    + t_flush
+                    + d_pipe
+                    + prof.mxu_drain_cycles
+                )
+            else:
+                if gemv_fold == 1 and m_tiles == 1:
+                    tile_sum = t_m0_n0 + (n_out_eff - 1) * max(t_comp, t_acc_rw)
+                else:
+                    tile_sum = (
+                        t_m0_n0
+                        + (n_tiles - 1) * max(t_comp, t_acc_rw)
+                        + (m_tiles - 1) * (t_m_next_n0 + (n_tiles - 1) * max(t_comp, t_acc_rw))
+                    )
+                nominal = float(t_cold + tile_sum + t_flush + d_pipe + prof.mxu_drain_cycles)
+        else:
+            # num_slices >= 3: 2-bank ping-pong streams all N_out * num_slices slices with 0-bubble chaining
+            full_s_cyc = max(full_s_comp, slice_fill)
+            tile_nonlast = (num_slices - 1) * full_s_cyc + max(last_s_comp, slice_fill)
+            tile_last = (num_slices - 1) * full_s_cyc + last_s_comp
+            if acc_en and prof.mxu_serial_acc_preload:
+                t_step_acc = (t_flush + d_pipe) + (t_preload + 1) + tile_nonlast
+                nominal = float(
+                    t_cold
+                    + (t_preload + 1)
+                    + (n_out_eff - 1) * t_step_acc
+                    + tile_last
+                    + t_flush
+                    + d_pipe
+                    + prof.mxu_drain_cycles
+                )
+            else:
+                nominal = float(
+                    t_cold
+                    + (n_out_eff - 1) * max(tile_nonlast, t_acc_rw)
+                    + tile_last
+                    + t_flush
+                    + d_pipe
+                    + prof.mxu_drain_cycles
+                )
+    # Iter-1 legacy 2KB IBUF_A capacity threshold (a_row_lines <= 4)
+    elif prof.mxu_ibuf_a_fast_max_stride > 0 and a_row_lines > prof.mxu_ibuf_a_fast_max_stride:
         # Slow mode: per output tile fetches 16 lines at 1 line/cyc for each 4-k_t block
         k_blocks = math.ceil(k_eff / 4)
         t_tile_slow = k_blocks * prof.mxu_slow_a_block_cycles + t_comp
@@ -581,8 +652,19 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
     accumulate_2d_bank_hits(
         hits, l1_b, 1, b_total_lines, b_total_lines, sku, prof.l1_bank_map_mode, weight=m_tiles
     )
+    bpg = sku.banks_per_group
+    ag_bgs = 0
+    for g in range(sku.l1_bank_groups):
+        if sum(hits[g * bpg : (g + 1) * bpg]) > 0:
+            ag_bgs |= (1 << g)
     total_rd_lines = (a_rows * a_row_lines * n_tiles) + (b_total_lines * m_tiles)
-    l1_prof = make_l1_profile(hits, read_lines=total_rd_lines, write_lines=0, nominal_cycles=nominal)
+    l1_prof = make_l1_profile(
+        hits,
+        read_lines=total_rd_lines,
+        write_lines=0,
+        nominal_cycles=nominal,
+        atomic_group_bgs=ag_bgs,
+    )
 
     return FifoItem(
         kind="EXEC_CMD",
@@ -642,11 +724,15 @@ def _build_ppu_store_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem
     validate_l1_range(insn.pc, l1_dst, out_rows, out_row_lines, eff_dst_stride, sku, allow_lut=False)
 
     hits = [0] * sku.l1_num_banks
+    wr_hits = [0] * sku.l1_num_banks
+    res_rd_hits = [0] * sku.l1_num_banks
     read_lines = 0
     write_lines = out_rows * out_row_lines
     accumulate_2d_bank_hits(
-        hits, l1_dst, out_rows, out_row_lines, eff_dst_stride, sku, prof.l1_bank_map_mode, 1
+        wr_hits, l1_dst, out_rows, out_row_lines, eff_dst_stride, sku, prof.l1_bank_map_mode, 1
     )
+    for b in range(sku.l1_num_banks):
+        hits[b] += wr_hits[b]
 
     l_bias = 0
     if bias_en:
@@ -674,17 +760,32 @@ def _build_ppu_store_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem
         res_stride = dst_stride_raw if dst_stride_raw != 0 else res_row_lines
         validate_l1_range(insn.pc, res_l1_addr, out_rows, res_row_lines, res_stride, sku, allow_lut=False)
         accumulate_2d_bank_hits(
-            hits, res_l1_addr, out_rows, res_row_lines, res_stride, sku, prof.l1_bank_map_mode, 1
+            res_rd_hits, res_l1_addr, out_rows, res_row_lines, res_stride, sku, prof.l1_bank_map_mode, 1
         )
+        for b in range(sku.l1_num_banks):
+            hits[b] += res_rd_hits[b]
         read_lines += out_rows * res_row_lines
         l_res = 0 if prof.ppu_overlap_res_read else 1
 
     w_ppu = max(1, min(prof.ppu_elems_per_cyc, int((prof.ppu_wr_lines_per_cyc * sku.l1_line_bytes) // eb_out)))
     row_cyc = prof.ppu_cycles_per_row + (prof.ppu_res_extra_cycles_per_row if res_add_en else 0)
     stream_cycles = n_out * math.ceil((sku.m0 * sku.n0) / w_ppu) * row_cyc
-    nominal = float(l_bias + l_qparam + l_res + stream_cycles + prof.ppu_pipe_stages)
+    preload_tail = prof.ppu_preload_tail_cycles if (l_bias + l_qparam) > 0 else 0
+    nominal = float(l_bias + l_qparam + preload_tail + l_res + stream_cycles + prof.ppu_pipe_stages)
 
-    l1_prof = make_l1_profile(hits, read_lines=read_lines, write_lines=write_lines, nominal_cycles=nominal)
+    # Generic intra-pipe read/write self-collision when pipelined M5 residual & M6 output share banks
+    self_overlap = (
+        sum(min(res_rd_hits[b], wr_hits[b]) for b in range(sku.l1_num_banks))
+        if (res_add_en and prof.ppu_cycles_per_row == 1)
+        else 0
+    )
+    l1_prof = make_l1_profile(
+        hits,
+        read_lines=read_lines,
+        write_lines=write_lines,
+        nominal_cycles=nominal,
+        self_overlap_lines=self_overlap,
+    )
     return FifoItem(
         kind="EXEC_CMD",
         pc=insn.pc,
@@ -798,7 +899,20 @@ def _build_vec_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
         if mnem in ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_MAX"):
             src1_is_s = ((insn.flags >> 4) & 0x1) == 1 or is_sreg_addr(src1)
             cyc_per_beat = prof.vec_scalar_src1_cycles_per_beat if src1_is_s else prof.vec_cycles_per_beat
-            nominal = float(prof.vec_alu_pipe_stages + rows * b_row * cyc_per_beat)
+            if (
+                prof.vec_single_m7_i32_ii2
+                and eb >= 4.0
+                and not src1_is_s
+                and not is_sreg_addr(src0)
+                and not row_bcast_en
+            ):
+                cyc_per_beat = max(cyc_per_beat, 2)
+            extra_ovh = (
+                max(0, prof.vec_chk_and_fetch_overhead - (1 if src1_is_s else 0))
+                if prof.vec_chk_and_fetch_overhead > 0
+                else 0
+            )
+            nominal = float(prof.vec_alu_pipe_stages + extra_ovh + rows * b_row * cyc_per_beat)
         elif mnem == "VEC_FMA":
             nominal = float(prof.vec_fma_pipe_stages + rows * b_row)
         elif mnem == "VEC_REDUCE":
@@ -1110,6 +1224,8 @@ def _start_exec_cmd(state: CoreTimingState, p: int, item: FifoItem, t_now: float
         rem_work=item.nominal_work,
         axi_min_end_cycle=axi_end,
         bank_rate=l1p.bank_rate if l1p is not None else None,
+        rho_self=l1p.rho_self if l1p is not None else 1.0,
+        atomic_group_bgs=l1p.atomic_group_bgs if l1p is not None else 0,
     )
 
 
@@ -1187,7 +1303,11 @@ def run_simulation(
             for p in range(5):
                 if state.active[p] is not None:
                     continue
+                if t_now < state.pipe_ready_cycle[p] - _EPS:
+                    continue
                 while state.fifos[p]:
+                    if t_now < state.pipe_ready_cycle[p] - _EPS:
+                        break
                     head = state.fifos[p][0]
                     if head.kind == "SET_EVENT":
                         bits = _iter_mask_bits(head.event_mask)
@@ -1199,6 +1319,8 @@ def run_simulation(
                         if state.fifo_stall_since is not None:
                             state.frontend_fifo_stall += (t_now - state.fifo_stall_since)
                             state.fifo_stall_since = None
+                        if prof.pipe_event_handoff_cycles > 0:
+                            state.pipe_ready_cycle[p] = max(state.pipe_ready_cycle[p], t_now + 1.0)
                         progressed = True
                     elif head.kind == "WAIT_EVENT":
                         bits = _iter_mask_bits(head.event_mask)
@@ -1206,13 +1328,17 @@ def run_simulation(
                             if head.consume_en:
                                 for i in bits:
                                     state.evt_cnt[i] -= 1
-                            if state.blocked_wait_since[p] is not None:
+                            was_blocked = state.blocked_wait_since[p] is not None
+                            if was_blocked:
                                 state.wait_stall[p] += (t_now - state.blocked_wait_since[p])
                                 state.blocked_wait_since[p] = None
                             state.fifos[p].popleft()
                             if state.fifo_stall_since is not None:
                                 state.frontend_fifo_stall += (t_now - state.fifo_stall_since)
                                 state.fifo_stall_since = None
+                            if prof.pipe_event_handoff_cycles > 0:
+                                delay = float(prof.pipe_event_handoff_cycles if was_blocked else 1)
+                                state.pipe_ready_cycle[p] = max(state.pipe_ready_cycle[p], t_now + delay)
                             progressed = True
                         else:
                             if state.blocked_wait_since[p] is None:
@@ -1271,6 +1397,8 @@ def run_simulation(
         for p in range(5):
             act = state.active[p]
             if act is None:
+                if state.fifos[p] and state.pipe_ready_cycle[p] > t_now + _EPS:
+                    candidates.append(state.pipe_ready_cycle[p])
                 continue
             # Include BOTH work-finish time (to drop L1 demand per P2-3 immediately!) AND axi_min_end_cycle
             if act.rem_work > _EPS:

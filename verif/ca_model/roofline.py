@@ -1,7 +1,7 @@
 """Theoretical Roofline ceiling calculator for Edge-AI NPU SKUs.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md, docs/architecture_rationale_4t_20t.md
-Sections: §1.3, §5.4, §6.3, §4.1
+Sections: §5.2.3, §5.3, §4.1
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
 Given a target SKU and an operator/shape, computes ideal Compute-Bound cycles,

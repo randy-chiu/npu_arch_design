@@ -1,7 +1,7 @@
 """Edge-AI NPU Cycle-Accurate Performance Model (CA Model) package.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §1.2, §1.3
+Sections: §1.2, §1.3, 附录 A
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 """
 from .npu_ca_model import (
@@ -28,8 +28,10 @@ from .npu_ca_model import (
     P1_FULL_MNEMONICS,
     PRESET_ASIC_GEN1_4T,
     PRESET_ITER1_RTL_CALIBRATED,
+    PRESET_ITER1_RTL_LEGACY,
     PRESET_ITER1_VERILATOR,
     PRESET_KV260_BOARD,
+    PRESET_PHASE2A_RTL_CALIBRATED,
     PipeMetrics,
     RtlPerfSnapshot,
     SkuHardwareConfig,
@@ -70,8 +72,10 @@ __all__ = [
     "P1_FULL_MNEMONICS",
     "PRESET_ASIC_GEN1_4T",
     "PRESET_ITER1_RTL_CALIBRATED",
+    "PRESET_ITER1_RTL_LEGACY",
     "PRESET_ITER1_VERILATOR",
     "PRESET_KV260_BOARD",
+    "PRESET_PHASE2A_RTL_CALIBRATED",
     "PipeMetrics",
     "RtlPerfSnapshot",
     "SkuHardwareConfig",
