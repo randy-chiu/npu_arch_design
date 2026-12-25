@@ -1,5 +1,5 @@
 /* AUTO-GENERATED FILE — DO NOT EDIT MANUALLY. */
-/* Source: arch/configs/npu_sku_params.jsonc (sha256: 8fd5f61f0c09539e) */
+/* Source: arch/configs/npu_sku_params.jsonc (sha256: f03e9f1ecfda4706) */
 /* Design-Doc: docs/chip_parameterized_spec.md */
 /* Sections: §2.1, §2.2, §2.3, §2.4, §3 */
 /* Contracts: arch/configs/npu_sku_params.jsonc */
@@ -31,6 +31,8 @@
 #define NPU_GEN1_FREQ_MHZ           1000u
 #define NPU_GEN1_MACS_PER_CORE      2048u
 #define NPU_GEN1_L1_KB              256u
+#define NPU_GEN1_IBUF_A_KB          4u
+#define NPU_GEN1_IBUF_B_KB          2u
 #define NPU_GEN1_IBUF_EACH_KB       2u
 #define NPU_GEN1_INST_FIFO_KB       4u
 #define NPU_GEN1_VEC_LANES          16u

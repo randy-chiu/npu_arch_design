@@ -1,5 +1,5 @@
 // AUTO-GENERATED FILE — DO NOT EDIT MANUALLY.
-// Source: arch/configs/npu_sku_params.jsonc (sha256: 8fd5f61f0c09539e)
+// Source: arch/configs/npu_sku_params.jsonc (sha256: f03e9f1ecfda4706)
 // Design-Doc: docs/chip_parameterized_spec.md
 // Sections: §2.1, §2.2, §2.3, §2.4, §3
 // Contracts: arch/configs/npu_sku_params.jsonc
@@ -33,6 +33,8 @@ localparam int unsigned NPU_GEN1_PHYS_K0            = 8;
 localparam int unsigned NPU_GEN1_FREQ_MHZ           = 1000;
 localparam int unsigned NPU_GEN1_MACS_PER_CORE      = 2048;
 localparam int unsigned NPU_GEN1_L1_KB              = 256;
+localparam int unsigned NPU_GEN1_IBUF_A_KB          = 4;
+localparam int unsigned NPU_GEN1_IBUF_B_KB          = 2;
 localparam int unsigned NPU_GEN1_IBUF_EACH_KB       = 2;
 localparam int unsigned NPU_GEN1_INST_FIFO_KB       = 4;
 localparam int unsigned NPU_GEN1_VEC_LANES          = 16;

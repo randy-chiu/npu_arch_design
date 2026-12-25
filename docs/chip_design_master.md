@@ -3,14 +3,14 @@
 [TOC]
 
 Status: **L1 Hardware Implementation Master / 芯片架构师 `2.2` 唯一主笔，`1.2 / 2.1a-c / 2.3` 会签**
-Scope: 同一份纯可综合 SystemVerilog 源码覆盖 **KV260 FPGA（`PHYS_K0=2/4 @ 100–200 MHz`）**、**Gen-1 4T 单核 ASIC（`16×8×16 @ 1.0 GHz`，`≤2,535 kGE`，`301 KB SRAM`）** 与 **Gen-2 20T 四核集群（`@ 1.25 GHz`）**。当前已完成 `Iter-1 G2-Sim`（19 条活性 P1 指令、3 级 `mac_pe`、`~1,821 kGE / 0 $_DLATCH`），`Phase 2A-1` 优先推进四引擎全流水化与存储宏收敛（`OPT-I2-01..05`）。
-Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史台账](engineering_ledger.md) · [1. 架构设计](architecture_rationale_4t_20t.md) · [ISA v1.0 规范](../arch/specs/npu_isa_v1.md) · **2. 芯片设计（本页）** · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
+Scope: 同一份纯可综合 SystemVerilog 源码覆盖 **KV260 FPGA（`PHYS_K0=2/4 @ 100–200 MHz`）**、**Gen-1 4T 单核 ASIC（`16×8×16 @ 1.0 GHz`，`≤2,535 kGE`，`303 KB SRAM`）** 与 **Gen-2 20T 四核集群（`@ 1.25 GHz`）**。当前已完成 `Iter-1 G2-Sim`（19 条活性 P1 指令、3 级 `mac_pe`、`~1,821 kGE / 0 $_DLATCH`），`Phase 2A-1` 优先推进四引擎全流水化与存储宏收敛（`OPT-I2-01..05`）。
+Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史记录](engineering_ledger.md) · [1. 架构设计](architecture_rationale_4t_20t.md) · [ISA v1.0 规范](../arch/specs/npu_isa_v1.md) · **2. 芯片设计（本页）** · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
 ---
 
 ## 1. 芯片顶层物理拓扑、路线权衡与详设导航
 
-同一套纯可综合 SystemVerilog 源码需要同时覆盖三类物理约束截然不同的目标载体：资源受限但需快速上板迭代的 AMD Kria KV260 FPGA（受 DSP48E2 与 BRAM 端口制约）、追求面积与能效比的 `Gen-1 4T` 端侧单核 ASIC（`1.0 GHz`、面积上限 `≤ 2,535 kGE`、片上存储 `301 KB`），以及面向大模型扩展的 `Gen-2 20T` 四核集群（`1.25 GHz`）。若为 FPGA 原型与 ASIC 流片分别维护两套分叉 RTL 分支，硬件算术等价性与软件驱动契约将在多轮迭代后迅速失步；反之，若直接将 `1.0 GHz` 满宽 `16×8×16`（`2,048 MAC`）阵列不加折叠地搬上入门级 FPGA，又会因交叉布线拥塞与存储端口争用导致时序无法收敛。
+同一套纯可综合 SystemVerilog 源码需要同时覆盖三类物理约束截然不同的目标载体：资源受限但需快速上板迭代的 AMD Kria KV260 FPGA（受 DSP48E2 与 BRAM 端口制约）、追求面积与能效比的 `Gen-1 4T` 端侧单核 ASIC（`1.0 GHz`、面积上限 `≤ 2,535 kGE`、片上存储 `303 KB`），以及面向大模型扩展的 `Gen-2 20T` 四核集群（`1.25 GHz`）。若为 FPGA 原型与 ASIC 流片分别维护两套分叉 RTL 分支，硬件算术等价性与软件驱动契约将在多轮迭代后迅速失步；反之，若直接将 `1.0 GHz` 满宽 `16×8×16`（`2,048 MAC`）阵列不加折叠地搬上入门级 FPGA，又会因交叉布线拥塞与存储端口争用导致时序无法收敛。
 
 从第一性原理出发，算力密度、单口 SRAM 面积效率与跨平台二进制兼容三者的矛盾通过三项正交机制解耦：第一，在计算核内固定逻辑微块几何 `M0×K0×N0 = 16×8×16`，仅沿内积归约轴提供编译期折叠参数 `PHYS_K0 ∈ {8, 4, 2}`，使 `4T ASIC`（`PHYS_K0=8`）、`KV260` 终验态（`PHYS_K0=4`）与上板基线态（`PHYS_K0=2`）对同一份 `.npub` 指令包保持 `0-ULP` 逐比特等价；第二，全片共享唯一外置控制面 `Global CSU`，核内采用 `9×16 L1 Crossbar` 对接 `4` 个 Bank Group × `4` 条竖条单口 6T SRAM 子体（`SB0..SB3`），规避双口 8T SRAM 近两倍的面积开销；第三，前端采用无标量 CPU 的单发射非阻塞按值快照派单（Dispatch-by-Value）配合 `16×4b` 对称计数事件记分牌，在 5 条异步执行管道间实现细粒度流水重叠。
 
@@ -67,7 +67,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史台账
 | **L3 控制与前端详设** | [2.2 控制与前端详设 (CSU/FE)](../rtl/docs/2.1a_frontend_csu_lld.md) | `2.1a` / `rtl/global_csu/`, `rtl/core_frontend/` | `Global CSU` MMIO/两阶段排空复位 FSM + `Core Frontend`（`512×64b` 无复位 BRAM `inst_mem`、4 级 Loop、`@AGU0..7`、`5×8` 快照 FIFO、`16×4b` 计分板） |
 | **L3 访存与互联详设** | [2.3 访存与片上互联详设 (TMA/Xbar)](../rtl/docs/2.1b_tma_l1xbar_lld.md) | `2.1b` / `rtl/tma/`, `rtl/l1_xbar/` | `TMA_LD/ST`（4KB 组合拆包、`64 B` 对齐移位、`pad_val=act_zp`、`ld_discard_mode` 错误抽干）与 `9×16 L1 Crossbar` 4-Line 原子组读仲裁 |
 | **L3 张量与向量详设** | [2.4 张量与向量详设 (MXU/PPU/Vec)](../rtl/docs/2.1c_mxu_ppu_vec_lld.md) | `2.1c` / `rtl/mxu/`, `rtl/ppu/`, `rtl/vector/` | 3 级无异步复位 `mac_pe`、`PHYS_K0=8/4/2` 时分折叠、双热寄存器 + 双体 `ACC`、`PPU` 64-bit 三级融合重标定与 `Vector/SFU` 16-Lane 流水 |
-| **L3 SoC 集成与 PPA** | [2.5 SoC 集成、IP 客户指南与 PPA](../rtl/docs/2.2_soc_integration_ppa_lld.md) · [Yosys 实测报告](../ppa/gen1_4t_yosys_ppa_ltp_report.md) | `2.2` / `rtl/soc_top/`, `ppa/` | `npu_top` 10 通道格雷码异步 CDC 桥、面向外部 SoC 集成者的零内部语境 IP 接入指南、4T 完整配置 Yosys 面积/宏推断/`ltp -noff` 台账 |
+| **L3 SoC 集成与 PPA** | [2.5 SoC 集成、IP 客户指南与 PPA](../rtl/docs/2.2_soc_integration_ppa_lld.md) · [Yosys 实测报告](../ppa/gen1_4t_yosys_ppa_ltp_report.md) | `2.2` / `rtl/soc_top/`, `ppa/` | `npu_top` 10 通道格雷码异步 CDC 桥、面向外部 SoC 集成者的零内部语境 IP 接入指南、4T 完整配置 Yosys 面积/宏推断/`ltp -noff` 清单 |
 | **L1/L3 FPGA 原型上板** | [5. FPGA 仿真与上板指南](fpga_bringup.md) · [5.1 KV260 详设](../fpga/kv260/kv260_bringup_lld.md) | `2.3` / `fpga/kv260/` | `PHYS_K0=2/4` Vivado Block Design、XDC 跨时钟路径约束、设备树 `uio_pdrv_genirq / udmabuf` 与实板验机手册 |
 
 ---
@@ -76,7 +76,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史台账
 
 前端功能仿真通过而物理综合崩溃，是端侧加速器开发中最昂贵的返工来源。为确保同一套 RTL 在 Vivado 与 ASIC 综合工具下一次收敛，全核硬件实现严格遵守以下四条物理可实现性准则：
 
-1. **片上 `301 KB` 存储零触发器退化与竖条单口 6T 子体几何准则**：所有大容量片上数组（`≥ 1 KB`：`L1 256 KB`、`双体 ACC 32 KB`、`InstBuf 4 KB`、`Scalar RF 1 KB`、目标态 `IBUF 4 KB` 与 `LUT_SRAM 4 KB`）统一采用**同步写 + 同步 1 拍注册读、无全阵列清零复位**封装模板，显式标注 `(* ram_style = ... *)` 并在独立存储包装层预留 `` `ifdef ASIC_MACRO `` 与低功耗 `SD/DSLP` 引脚；Yosys 综合必须达成 **`0 $_DLATCH`** 与 **`0` 条 `Replacing memory ... with list of registers`**（若 `256 KB` L1 退化为 DFF，面积将暴涨至 `> 16,000 kGE`，超芯片总预算 6 倍以上）。在物理拓扑上，`256 KB L1` 划分为 `4` 个 `64 KB` Bank Group（`BG0..BG3`），每个 BG 由 **4 条横窄竖长的单口 6T SRAM 子体（`SB0..SB3`，每条宽 `32 B = 256b = 1 Line` × 深 `512 rows = 16 KB`）** 并排组成，按 `line_addr[12:0] = {BG[12:11], Row[10:2], SB[1:0]}` 两级译码：既以单口 6T 宏省下真双口 8T/10T 宏 `1.9×–2.2×` 的面积开销，又配合离线 6D 分形 `2×16B` 横向拼行让 `M3/M4` 单拍无冲突并读 `4 条 SB = 128 B/cyc`。
+1. **片上 `303 KB` 存储零触发器退化与竖条单口 6T 子体几何准则**：所有大容量片上数组（`≥ 1 KB`：`L1 256 KB`、`双体 ACC 32 KB`、`InstBuf 4 KB`、`Scalar RF 1 KB`、目标态 `IBUF 6 KB` [`IBUF_A 4 KB + IBUF_B 2 KB`] 与 `LUT_SRAM 4 KB`）统一采用**同步写 + 同步 1 拍注册读、无全阵列清零复位**封装模板，显式标注 `(* ram_style = ... *)` 并在独立存储包装层预留 `` `ifdef ASIC_MACRO `` 与低功耗 `SD/DSLP` 引脚；Yosys 综合必须达成 **`0 $_DLATCH`** 与 **`0` 条 `Replacing memory ... with list of registers`**（若 `256 KB` L1 退化为 DFF，面积将暴涨至 `> 16,000 kGE`，超芯片总预算 6 倍以上）。在物理拓扑上，`256 KB L1` 划分为 `4` 个 `64 KB` Bank Group（`BG0..BG3`），每个 BG 由 **4 条横窄竖长的单口 6T SRAM 子体（`SB0..SB3`，每条宽 `32 B = 256b = 1 Line` × 深 `512 rows = 16 KB`）** 并排组成，按 `line_addr[12:0] = {BG[12:11], Row[10:2], SB[1:0]}` 两级译码：既以单口 6T 宏省下真双口 8T/10T 宏 `1.9×–2.2×` 的面积开销，又配合离线 6D 分形 `2×16B` 横向拼行让 `M3/M4` 单拍无冲突并读 `4 条 SB = 128 B/cyc`。
 2. **算术核 3 级无异步复位流水与 `PHYS_K0` 跨折叠 0-ULP 准则**：高扇出乘加叶子 `mac_pe.sv` 独立封装并标注 `(* use_dsp = "yes" *)`，内部切分为 `S1 (AREG/BREG) → S2 (MREG) → S3 (CSA 归约 + Z-Mux + PREG)` 共 3 级均衡同步流水（排空深度 `D_pipe = 3`，把 `mac_pe` 逻辑拓扑深度从 `73` 压降至 `37`、`mxu_top` 压降至 `57/62`）。大规模算术数据通路寄存器**严禁接入异步复位**（释放 DFF 清零端、压缩单元面积并消除高扇出复位树拥塞），改由带复位的控制 `valid` 链门控写使能阻断四态仿真 `X` 态传播；沿 `K0` 维静态折叠 `PHYS_K0 ∈ {8, 4, 2}` 时整数加法树结合律严格封闭，保障 `.npub` 跨 SKU 逐字节一致（流水时序见**图 2-1**）。
 3. **跨模块按值快照、4-Line 原子组读与总线错误抽干准则**：前端在 `Issue` 拍将解引用后的 `@AGU` 地址与当条指令依赖的 48-bit Shadow CSR 复印为不可变快照压入 `5×8` 管道命令 FIFO，后端引擎执行期绝不回读前端全局 CSR，彻底根绝跨管道写后读（WAR）停顿；`L1 Crossbar` 对 `MXU M3/M4` 执行 **4 子体原子全赢（All-or-Nothing）** 组读授权（未凑齐 4 颗子体绝不半拍放行，防止激活与权重错位），并对 `addr >= 0x2000` 在入口组合封锁写使能零脏写上报 `IRQ_L1_OOB`；`TMA` 经 `axi4_4kb_splitter` 保证任意非对齐突发绝不跨越 AXI4 `4 KB` 页界，遇到多拍 `RRESP = SLVERR/DECERR` 立即转入 `ld_discard_mode` 恒拉 `rready = 1` 抽干至 `RLAST`，严防卡死系统总线。
 4. **集中式格雷码 CDC 与 `G3-RTL / G3-Tapeout` 双阶实事求是签核准则**：所有跨 `clk_core ↔ clk_axi` 信号强制收敛于 `soc_top` 的 `cdc_sync_2ff` 或 `async_fifo_gray`（带 `(* ASYNC_REG = "TRUE" *)` 属性），XDC/SDC 施加精确 `set_max_delay -datapath_only` 且**严禁使用 `-quiet` 静默掩盖未匹配路径**。物理签核严格区分两阶：在开源与 FPGA 闭环内实测签核 **`G3-RTL`**（Verilator 结构覆盖率、多 Seed 四态 X-prop、互质频比 CDC、`Axi4ProtocolChecker` 零违例、Yosys 0 Latch / 20 块宏推断 + `ltp -noff` 达标、KV260 Vivado `WNS ≥ 0` 4 项物理断言）；待接入代工厂商业 PDK 后方才签核 **`G3-Tapeout`**（商业 SRAM 宏替换、MMMC STA、UPF 低功耗、DFT 扫描链、SDF 后仿与 100% LEC），绝不在未接入 PDK 前虚报流片级时序与功耗签核。
@@ -97,7 +97,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史台账
 
 | 硬件子模块 | Gen-1 4T 锁定目标形态 | Iter-1 当前已实现基线（v1.6–v2.4） | 性能/物理影响与收敛优化单 |
 | :--- | :--- | :--- | :--- |
-| **`MXU · IBUF_A / B`** | `IBUF_A` `8` 块 `16×128b (256 B)` `1R1W` 斜向交错同步宏 + `64 B` 缓冲；`IBUF_B` `2×1 KB` 乒乓同步宏（共 `4 KB`，`Iter-2B` 增配入口随路 W4A8 解包） | `IBUF_A` 暂用 `2 KB` 寄存器阵列（`K_t > 128` 回退逐块慢路径，跨 `M` 条带冷填 `+8 拍`）；`IBUF_B` 用 `2×128 B` 乒乓寄存器 | **`Phase 2A-1` (`OPT-I2-04`)**：`IBUF_A` 换 **`8` 块 `16×128b (256 B)` `1R1W` 斜向交错同步宏 + `64 B` 缓冲**，消除大 `K_t` 悬崖并净省 **`~55–65 kGE`** |
+| **`MXU · IBUF_A / B`** | `IBUF_A` `8` 块 `32×128b (512 B) = 4 KB` `1R1W` 斜向交错同步宏 + `64 B` 配对缓冲（4 个 K-切片覆盖 `K_t <= 256` 零驱逐）；`IBUF_B` `2×1 KB` 乒乓同步宏（共 `6 KB`，`Iter-2B` 增配入口随路 W4A8 解包） | `IBUF_A` 暂用 `2 KB` 寄存器阵列（`K_t > 128` 回退逐块慢路径，跨 `M` 条带冷填 `+8 拍`）；`IBUF_B` 用 `2×128 B` 乒乓寄存器 | **`Phase 2A-1` (`OPT-I2-04` / `[CONTRACT-ECO-21C-04]`)**：`IBUF_A` 升级为 **`8` 块 `32×128b (512 B) = 4 KB` `1R1W` 斜向交错同步宏 + `64 B` 配对缓冲**，以 `+~15–22 kGE` 宏面积（KV260 原生 `RAM32M` `0 BRAM36`、`ltp` 零恶化）消除 `K = 192–256` 算力腰斩悬崖并击穿 `mlp_64x192x192 < 6,500` 拍门禁，相对 Iter-1 触发器阵列仍净省 **`~95–105 kGE`**（全片仍净省 `~180 kGE`） |
 | **`TMA_LD / TMA_ST`** | 双工 `256b` AXI4，`16-Outstanding` 深流水（逼近 `1.05 cyc/beat` 线速），`ltp ≤ 120` | 单在途突发串行 FSM（实测 `TMA_LD ~2.13 cyc/beat`、`TMA_ST ~5 cyc/32B`；`tma_top ltp = 248`） | **`Phase 2A-1` (`OPT-I2-01 / 03`)**：拆拍对齐移位桶与 4KB 拆包链，压降 `ltp ≤ 120` 并开满 16 在途突发 |
 | **`PPU` 融合流水线** | 3 级真流水（`II = 1 cyc/半行`，256 拍排空 `16 KB ACC`）+ `FP16/BF16` 出站与 `ACC_RESCALE` | 多拍串行 FSM（无残差 `4 cyc/半行`、带残差 `6 cyc/半行`，`ltp = 174`），仅激活 `INT32→INT8` 通路 | **`Phase 2A-1` (`OPT-I2-02`)**：展开 S1/S2/S3 三级流水寄存器达 `1 cyc/半行`；`Iter-2A/2B` 增开浮点与原地缩放 |
 | **`Vector & LUT_SRAM`** | 16-Lane 2 级全流水（`16 elems/cyc`）+ `FP16/BF16/FP32` 双子单元 + `4 KB LUT_SRAM` | 多拍串行 FSM（`4–6 cyc`，`ltp = 168`），仅激活 `INT8/INT32` 与标量模式，暂未例化 `4 KB LUT_SRAM` | **`Phase 2A-1` (`OPT-I2-05`)**：升级 2 级全流水并压降 `ltp ≤ 120`；`Iter-2B` 例化 `4 KB` PWL `LUT_SRAM` |
@@ -112,10 +112,10 @@ Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史台账
 | :--- | :---: | :---: | :---: | :--- |
 | `Global CSU` + `Core Frontend` | `160` | **`~46 kGE`** | `2` 块 (`5 KB`) → `2` 块 (`5 KB`) | `CSU = 30 / FE = 120`；`inst_mem` 同步 BRAM 化节省 `-73.1%` 面积 |
 | `TMA_LD/ST`（含 4KB 拆包器） | `275` | **`~195 kGE`** | `0` 块 → `Line FIFO` | `TMA = 248`（64B 桶移位与拆包组合链偏长，`OPT-I2-01` 拆拍至 `≤ 120`） |
-| `MXU`（3 级 `mac_pe` + `ACC`） | `1,400` | **`~1,250 kGE`** | `2` 块 (`32 KB`) → `12` 块 (`36 KB`) | **`mac_pe = 37/62 · mxu_top = 57/62`**（3 级流水拆拍降 `-52.1%`，满足算术内控 `≤ 90`；`OPT-I2-04` 净省 `~55–65 kGE`） |
+| `MXU`（3 级 `mac_pe` + `ACC`） | `1,400` | **`~1,250 kGE`** | `2` 块 (`32 KB`) → `12` 块 (`38 KB`：`IBUF_A 4 KB + IBUF_B 2 KB + ACC 32 KB`) | **`mac_pe = 37/62 · mxu_top = 57/62`**（3 级流水拆拍降 `-52.1%`，满足算术内控 `≤ 90`；`OPT-I2-04` 相对 Iter-1 净省 `~95–105 kGE`） |
 | `PPU` + `Vector ALU` | `450` | **`~225 kGE`** | `0` 块 → `8` 块 (`4 KB` `LUT_SRAM`，含 `V_MASK` `9` 块 / `4.5 KB`) | `PPU = 174 / VEC = 168`（`OPT-I2-02 / 05` 三级/二级流水化压降至门禁上限 `≤ 120` / 算术内控 `≤ 90`） |
 | `L1 Crossbar` + `soc_top` | `250` | **`~105 kGE`** | `16` 块 (`256 KB`) → `16` 块 (`256 KB`) | `Xbar = 128`；10 通道格雷码 CDC 100% 标记 `ASYNC_REG`（`CDC=1` 附加 `~123 kGE`） |
-| **4T 单核总计** | **`2,535 kGE`** | **`~1,821 kGE` (71.8%)** | **`20` 块 (`293 KB`) → `38` 块（`301 KB`，含 `Iter-2B V_MASK` 计 `39` 块 / `301.5 KB`）** | **`0 $_DLATCH / 0 Memory-to-FF 退化 / 净面积余量 ~714 kGE`；全片门禁上限 `ltp ≤ 120`（算术数据通路内控 `≤ 90`）** |
+| **4T 单核总计** | **`2,535 kGE`** | **`~1,821 kGE` (71.8%)** | **`20` 块 (`293 KB`) → `38` 块（`303 KB`，仅 `IBUF_A` 8 宏深度 `16 → 32`；含 `Iter-2B V_MASK` 计 `39` 块 / `303.5 KB`）** | **`0 $_DLATCH / 0 Memory-to-FF 退化 / 净面积余量 ~714 kGE`；全片门禁上限 `ltp ≤ 120`（算术数据通路内控 `≤ 90`）** |
 
 ---
 
@@ -136,8 +136,8 @@ Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史台账
 
 | 硬件 RTL 调整类型 | 爆炸半径分级 | 受影响跨栈组件与文档真源 | 准入协同要求 |
 | :--- | :---: | :--- | :--- |
-| **`IBUF_A` 换 SRAM 宏、`PHYS_K0` 切换、内部寄存器重定时（不改外部周期公式）** | **`L0`（零软件改动）** | 仅 `rtl/` 内部与 [`npu_sku_params.jsonc`](../arch/configs/npu_sku_params.jsonc) | 模块白盒自检 + `4.1` 跨折叠 `0-ULP` 盲测回归通过即可合入 |
-| **四引擎流水化拆拍改写单拍吞吐或启动/排空常数（如 `OPT-I2-01..05`）** | **`L1`（仅代价同步）** | `sw/common/hw_cost_primitives.py`、`1.4 CA Model`、`4.1` 周期断言、`4.3` 最优性门限 | `2.1 + 1.4` 先行锁定新闭式耗时方程，与 RTL 改造同批次重标定 `CA vs. RTL < 15%` |
+| **`IBUF_A` 同容量换 SRAM 宏、`PHYS_K0` 切换、内部寄存器重定时（不改外部周期公式）** | **`L0`（零软件改动）** | 仅 `rtl/` 内部与 [`npu_sku_params.jsonc`](../arch/configs/npu_sku_params.jsonc) | 模块白盒自检 + `4.1` 跨折叠 `0-ULP` 盲测回归通过即可合入 |
+| **四引擎流水化拆拍或微缓冲容量升级改写单拍吞吐、驻留阈值或启动/排空常数（如 `OPT-I2-01..05`，含 `IBUF_A 4 KB` `K_t <= 256` 零驱逐阈值同步）** | **`L1`（仅代价同步）** | `sw/common/hw_cost_primitives.py`、`1.4 CA Model`、`4.1` 周期断言、`4.3` 最优性门限 | `2.1 + 1.4` 先行锁定新闭式耗时方程与驻留阈值，与 RTL 改造同批次重标定 `CA vs. RTL < 15%` |
 | **改动 `16×8×16` 分形几何、`4-BG` 地址译码、`16×4b` 事件语义、`PPU` 级序或 `CSU` MMIO** | **`L2`（全栈高危红线）** | [ISA 规范](../arch/specs/npu_isa_v1.md)、[L2 Pinlist](../rtl/docs/p1_mas_pinlist.md)、`3.1 / 3.2a-c / 3.3`、`4.1–4.4` 全栈 | 非重大架构收益严禁改动；确需变更须经 `1.1–1.4 + 2.2` 联席 ECO 与独立红队复核后先行重冻文档 |
 
 ---

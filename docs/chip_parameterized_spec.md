@@ -50,8 +50,8 @@ $$\text{In-Flight Bytes} = \text{AXI\_OUTSTANDING} \times \text{BURST\_LEN} \tim
 > **维度一微架构互指**：[微架构详设 §3.1 MXU 与 IBUF](microarchitecture_core_detail.md#31-mxu-矩阵引擎与-ibuf) · [§3.2 双体 32 KB ACC](microarchitecture_core_detail.md#32-双体-32-kb-acc-累加器) · [§3.3 PPU](microarchitecture_core_detail.md#33-ppu-融合后处理流水线) · [§3.4 Vector ALU 与 SFU](microarchitecture_core_detail.md#34-vector-alu-与-sfu)
 
 - **双体 `ACC` 锁定 `32 KB` *(256 Kb)* = `2 × 16 KB`（`ACC_NUM_BANKS=2, ACC_BANK_KB=16`）**：物理地址槽 `0xC000 / 0xC800`，单 Bank 容纳最大 `64×64` INT32 输出块（`16 KB`），双 Bank 支持 `MXU` 累加与 `PPU` 排空完全乒乓重叠。
-- **`IBUF_A / IBUF_B`**：每口 **`2 KB`**（`GEN2_20T` 为 `4 KB`），吸收 16 拍脉动错拍与 W4A8 随路解包。
-- **其它核内存储常量**：`LUT_SRAM = 4 KB`（`8 Banks × 512 B`）、`Scalar RF = 1 KB`（`256 × 32b`）、`InstFIFO = 4 KB`（`GEN2_20T` 为 `8 KB`）。
+- **`IBUF_A / IBUF_B` 非对称定容（`[CONTRACT-ECO-21C-04]`）**：`GEN1_4T` 与两档 KV260 SKU 锁定 **`ibuf_a_kb = 4 KB`**（`8 × 32×128b` `1R1W` 斜向交错同步宏，覆盖 `K_t <= 256` 共 4 个 `64 B` 切片零驱逐跨列复用，KV260 原生映射 `RAM32M` 耗 `0 BRAM36`）与 **`ibuf_b_kb = 2 KB`**（6D 分形连续权重直读双槽乒乓，Iter-2B 含随路 W4A8 解包）；`GEN2_20T` 配置为 **`4 KB / 4 KB`**（完整因果复盘见 [微架构详设 §5.3](microarchitecture_core_detail.md#53-专题复盘ibuf_a-从-2-kb-扩容至-4-kb-的因果分析与工程留痕)）。
+- **其它核内存储常量与片上主 SRAM 汇总**：`LUT_SRAM = 4 KB`（`8 Banks × 512 B`）、`Scalar RF = 1 KB`（`256 × 32b`）、`InstFIFO = 4 KB`（`GEN2_20T` 为 `8 KB`）。综上，`GEN1_4T` 单核片上主 SRAM 精确合计为 **`303 KB`**（`L1 256 + ACC 32 + IBUF_A 4 + IBUF_B 2 + InstFIFO 4 + LUT 4 + RF 1 KB`；含 `Iter-2B V_MASK` 为 **`303.5 KB`**）。
 - **核心流水级数（锚定 ASIC `1.0–1.25 GHz` 与 KV260 DSP48E2 `AREG/MREG/PREG`）**：
   - **`MXU` (`mac_pe`)**：**3 级标准流水**（`D_pipe = 3`：`AREG/BREG → MREG → PREG`；权威闭式周期公式见 [核内全局 Pinlist §3.4](../rtl/docs/p1_mas_pinlist.md#34-mxu-与双体-acc-接口摘要)）；
   - **`PPU`**：**3 级流水**（Bias Add → 64b Scale Mul/Shift/Round → Clamp/Act/Residual，`PPU_PIPE_DRAIN_CYC = 3`）；
@@ -60,6 +60,8 @@ $$\text{In-Flight Bytes} = \text{AXI\_OUTSTANDING} \times \text{BURST\_LEN} \tim
 ---
 
 ## 3. 跨 SKU 参数化规格总表
+
+本章汇总全家族冻结的不可变架构常量（表 3-1）与 4 款标准 SKU 的可配置参数矩阵（表 3-2），所有键名与取值均与 `arch/configs/npu_sku_params.jsonc` 保持 1:1 单源同步。经 `[CONTRACT-ECO-21C-04]` 升级后，`IBUF` 规格拆分为独立的 `ibuf_a_kb` 与 `ibuf_b_kb` 键（`GEN1_4T` 与两档 KV260 为 `4 KB / 2 KB`，使单核片上主 SRAM 汇总更新为 `303 KB`；`GEN2_20T` 为 `4 KB / 4 KB`），真源文件中暂留旧键 `ibuf_each_kb` 作为向后兼容别名，待性能模型与既有单测迁移完成后统一清理。
 
 **表 3-1：全家族冻结架构常量（`common` · 唯一真源 `arch/configs/npu_sku_params.jsonc`）**
 
@@ -82,7 +84,9 @@ $$\text{In-Flight Bytes} = \text{AXI\_OUTSTANDING} \times \text{BURST\_LEN} \tim
 | `macs_per_core` | `2,048` | `2,048` | `512` | `1,024` | 单核 INT8 MAC 数量 |
 | 理论峰值算力（INT8） | `4.10 TOPS` | `20.48 TOPS` | `0.10 TOPS` | `0.41 TOPS` | `cores × macs × 2 × freq` |
 | `l1_kb` | `256 KB` *(2 Mb)* | `512 KB/核` *(4 Mb)* | `256 KB` *(2 Mb)* | `256 KB` *(2 Mb)* | 核内统一多 Bank Scratchpad |
-| `ibuf_each_kb` / `inst_fifo_kb` | `2 KB` / `4 KB` | `4 KB` / `8 KB` | `2 KB` / `4 KB` | `2 KB` / `4 KB` | 单口 IBUF 与核内指令预取缓存 |
+| `ibuf_a_kb` / `ibuf_b_kb` | **`4 KB` / `2 KB`** | **`4 KB` / `4 KB`** | **`4 KB` / `2 KB`** | **`4 KB` / `2 KB`** | 非对称激活/权重 L0 缓冲（JSONC 暂留 `ibuf_each_kb` 兼容别名） |
+| `inst_fifo_kb` | `4 KB` | `8 KB` | `4 KB` | `4 KB` | 核内指令预取缓存 |
+| 单核片上主 SRAM 汇总 | **`303 KB`** *(含 `V_MASK` 303.5)* | **`565 KB/核`** *(不含共享 L2)* | **`303 KB`** | **`303 KB`** | `L1 + ACC + IBUF_A + IBUF_B + InstFIFO + LUT + RF` |
 | `vec_lanes` | `16` | `32` | `16` | `16` | Vector SIMD 并行通道数 |
 | `shared_l2_kb` | `0` | `2,048 KB` *(16 Mb)* | `0` | `0` | 核外共享 L2 + 广播 NoC |
 | `axi_data_bits` × `axi_num_ports` | `256b × 2` | `256b × 4` | `128b × 1` | `128b × 2` | 数据面 AXI4 位宽与端口数 |

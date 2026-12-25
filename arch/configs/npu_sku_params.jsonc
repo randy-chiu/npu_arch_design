@@ -1,5 +1,6 @@
 // Edge-AI NPU SKU & Microarchitecture Parameters SSOT
-// Frozen Gate: G1 (Iter-0) | Authority: docs/architecture_rationale_4t_20t.md (Table 2-5)
+// Frozen Gate: G1 (Iter-0) + [CONTRACT-ECO-21C-04] (IBUF_A 2 KB -> 4 KB)
+// Authority: docs/architecture_rationale_4t_20t.md (Table 3-1), docs/microarchitecture_core_detail.md (§3.1, §5.3)
 {
   "default_sku": "GEN1_4T",
   "common": {
@@ -30,7 +31,9 @@
       "freq_mhz": 1000,
       "macs_per_core": 2048,
       "l1_kb": 256,
-      "ibuf_each_kb": 2,
+      "ibuf_a_kb": 4,
+      "ibuf_b_kb": 2,
+      "ibuf_each_kb": 2, // backward-compatible alias for ibuf_b_kb; pending 1.4 migration to ibuf_a_kb / ibuf_b_kb
       "inst_fifo_kb": 4,
       "vec_lanes": 16,
       "shared_l2_kb": 0,
@@ -44,7 +47,9 @@
       "freq_mhz": 1250,
       "macs_per_core": 2048,
       "l1_kb": 512,
-      "ibuf_each_kb": 4,
+      "ibuf_a_kb": 4,
+      "ibuf_b_kb": 4,
+      "ibuf_each_kb": 4, // backward-compatible alias for ibuf_b_kb; pending 1.4 migration to ibuf_a_kb / ibuf_b_kb
       "inst_fifo_kb": 8,
       "vec_lanes": 32,
       "shared_l2_kb": 2048,
@@ -58,7 +63,9 @@
       "freq_mhz": 100,
       "macs_per_core": 512,
       "l1_kb": 256,
-      "ibuf_each_kb": 2,
+      "ibuf_a_kb": 4,
+      "ibuf_b_kb": 2,
+      "ibuf_each_kb": 2, // backward-compatible alias for ibuf_b_kb; pending 1.4 migration to ibuf_a_kb / ibuf_b_kb
       "inst_fifo_kb": 4,
       "vec_lanes": 16,
       "shared_l2_kb": 0,
@@ -72,7 +79,9 @@
       "freq_mhz": 200,
       "macs_per_core": 1024,
       "l1_kb": 256,
-      "ibuf_each_kb": 2,
+      "ibuf_a_kb": 4,
+      "ibuf_b_kb": 2,
+      "ibuf_each_kb": 2, // backward-compatible alias for ibuf_b_kb; pending 1.4 migration to ibuf_a_kb / ibuf_b_kb
       "inst_fifo_kb": 4,
       "vec_lanes": 16,
       "shared_l2_kb": 0,

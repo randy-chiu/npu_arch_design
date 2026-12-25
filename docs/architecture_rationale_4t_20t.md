@@ -15,7 +15,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · **1. 架构设计（本
 
 端侧 AI 芯片（1–8W 功耗包络）正在同时撞上两类物理特征截然相反的负载墙：
 - **视觉 CNN / ViT 与大模型 Prefill 撞“算力与片上复用墙”**：YOLOv8s、多路检测与 3B–10B LLM Prefill（上下文 512+ Token）属于计算密集型负载，瓶颈在于高 MAC 利用率（MFU）、Conv2D/DWConv 兼容以及中间特征图片上驻留（避免反复往返 DDR 耗电）。
-- **大模型 Decode 撞“DDR 带宽与寻址墙”**：自回归逐 Token 生成（Batch=1, `M=1`）的算术强度跌破 `4 Ops/Byte`；3B/10B W4A8 权重体积分别达 `~1.5–1.7 GB` 与 `~5.2–5.5 GB`，后者叠加 KV-Cache 与操作系统必然突破 32-bit `4 GB` 物理寻址墙，且常规 `16×16` 矩阵阵列在 `M=1` 时利用率会暴跌至 `1/16`。
+- **大模型 Decode 撞“DDR 带宽与寻址墙”**：自回归逐 Token 生成（Batch=1, `M=1`）的算术强度跌破 `4 Ops/Byte`；3B/10B W4A8 权重体积分别达 `~1.5–1.7 GB` 与 `~5.2–5.5 GB`，后者叠加 KV-Cache 与操作系统必然突破 32-bit `4 GB` 物理寻址墙，且常规 `16×16` 矩阵阵列在 `M=1` 时利用率会降至 `1/16`。
 
 若用传统方式为 4T（低成本端侧）和 20T（旗舰多模态端侧）分别立项设计两套架构，RTL、验证、编译器与驱动成本全部翻倍；若强行把云端大核（带标量 CPU + 5 独立专池 SRAM）直接等比缩小到 4T，控制面死硅面积税与容量碎片会拖垮整颗芯片。
 
@@ -100,6 +100,8 @@ Master Navigation: [0. 项目管理](project_plan.md) · **1. 架构设计（本
 
 ### 3.1 芯片架构规格总表
 
+下表将本架构在算力分形、混合精度数据类型、片上存储层次、控制原语与外部总线上的冻结决定，统一收口为覆盖 `Gen-1 4T`、`Gen-2 20T` 与 `KV260` 折叠验证态的三列规格基线。表中每一项关键参数均直接对应 `arch/configs/npu_sku_params.jsonc` 单一真源，其中 `Gen-1 4T` 经 `[CONTRACT-ECO-21C-04]` 扩容 `IBUF_A` 至 `4 KB` 后，全核片上主 SRAM 总容量锁定为 **`303 KB`**（含 `Iter-2B V_MASK` 为 `303.5 KB`）。
+
 **表 3-1：Edge-AI NPU 芯片架构规格输出总表（芯片团队 `2.1 ~ 2.3` 唯一锁定输入）**
 
 | 规格域 | 核心参数项 | Gen-1（4T 单核 ASIC） | Gen-2（20T 四核 ASIC） | KV260 FPGA 折叠验证态 |
@@ -110,12 +112,12 @@ Master Navigation: [0. 项目管理](project_plan.md) · **1. 架构设计（本
 | **矩阵引擎（MXU）** | 随路反量化与 Decode 折叠 | 入口随路 **W4A8 分组反量化**（`g=32/64/128`）+ **`gemv_fold_en=1`** 折叠 `M=1` | 每核同左（3 级流水适配 1.25 GHz） | 同左（全功能使能） |
 | **数据类型** | 全通路 Dtype | 权重：`INT4/UINT4/INT8/FP16/BF16`；激活：`INT8/INT16/FP16/BF16`；累加：`INT32/FP32`；VEC/SFU：`FP16/BF16/FP32/INT32/INT8` | 全家族二进制兼容（预留 `dtype[3:0]` 槽位供 MXFP8/Q19 评估） | 同左 |
 | **向量与后处理** | Vector / SFU 与 PPU | **Vector `16 Lanes` FP16/INT16**（`32 B/cyc`，可配 32 Lanes）；`V_MASK` + 2 级 Reduction + PWL SFU + `4 KB LUT_SRAM`；**PPU 3 级融合流水** + `ACC_RESCALE` | `16 Lanes`/核（可配 32 Lanes） | 同左（`16 Lanes`） |
-| **片上存储（`301 KB`）** | 统一 `L1` / `L0` / 控制缓冲 | `L1`: **`256 KB`**（16 Banks = 4×4 BG, `32B/Line`，可配 `512 KB`）；`IBUF_A/B`: **各 `2 KB`**；双体 `ACC`: **`32 KB`**（`2×16 KB`）；`InstBuf`: **`4 KB`**；`Scalar RF`: **`1 KB`**；`LUT_SRAM`: **`4 KB`** | 每核 `L1 512 KB` + 核外 **`2 MB Shared L2`**（可配 `4 MB`）+ 广播 NoC | **`L1 256 KB` 与 `ACC 32 KB` 100% 完整映射 URAM/BRAM** |
+| **片上存储（`303 KB`）** | 统一 `L1` / `L0` / 控制缓冲 | `L1`: **`256 KB`**（16 Banks = 4×4 BG, `32B/Line`，可配 `512 KB`）；`IBUF_A`: **`4 KB`**（`8×32×128b` 斜向宏）+ `IBUF_B`: **`2 KB`**；双体 `ACC`: **`32 KB`**（`2×16 KB`）；`InstBuf`: **`4 KB`**；`Scalar RF`: **`1 KB`**；`LUT_SRAM`: **`4 KB`**（含 `V_MASK` 共 `303.5 KB`） | 每核 `L1 512 KB`、`IBUF_A/B` 各 `4 KB` + 核外 **`2 MB Shared L2`**（可配 `4 MB`）+ 广播 NoC | **`L1 256 KB` 与 `ACC 32 KB` 完整映射 URAM/BRAM；`4 KB IBUF_A` 映 `RAM32M`（`0 BRAM36`）** |
 | **控制与 ISA** | 指令集与同步原语 | **64-bit `ISA v1.0`（39 条正交原语，无核内 SU）**；4 级 HW Loop + `@AGU0..7` + Shadow CSR + 5 管道快照 FIFO + `16×4b` Scoreboard | 每核独立 1 套 + `Global CSU` 4 核 `BARRIER` 硬件汇聚 | 同左（39 条完整指令流） |
 | **外部总线与时钟** | AXI4 / DDR / 寻址 / 时钟 | 双 256b AXI4（`Outstanding=16`）；64b LPDDR5-5500（有效 `32–35 GB/s`）；32b AXI4-Lite + IRQ；**48-bit 寻址**；核内单同步域 `clk_core` + AXI 异步 FIFO | 256b/核 AXI4（总 Outstanding=64）；128b LPDDR5X-8000（有效 `~100 GB/s`）；同一 AXI4-Lite + 48-bit 寻址 | ZynqMP PS HP0/HP1 128b AXI4 + HPM0 AXI-Lite + Linux UIO/CMA |
 | **PPA 预算锚点** | 面积、MFU 与误差门禁 | 总逻辑 **2,535 kGE**（允许 `2.20–2.85 MGE`）；视觉/Prefill **MFU ≥ 55%**；3B Decode **≥ 15 tok/s**；`CA vs. RTL` **`< 15%`** | `4×` 核 + Shared L2/NoC；MFU ≥ 55%；10B Decode **≥ 15 tok/s** | XCK26 资源安全余量，WNS ≥ 0 |
 
-*(完整参数化推导公式见 [芯片参数化规格指南](chip_parameterized_spec.md)。)*
+*(完整参数化推导公式见 [芯片参数化规格指南](chip_parameterized_spec.md)，微架构跨迭代演进见 [微架构详设 §5](microarchitecture_core_detail.md#5-微架构跨迭代演进与优化轨迹)。)*
 
 ### 3.2 64-bit ISA v1.0 概览
 
@@ -190,9 +192,9 @@ $$P_{\text{eff}} = \min\Big(P_{\text{peak}} \times \eta_{\mu\text{arch}},\;\; I_
 
 - **Roofline 决策反转边界（Flip Condition）**：若 Gen-1 因极低 BOM 被迫退回 **32-bit LPDDR4X（有效带宽仅 `~13–15 GB/s`，拐点右移至 `~280 Ops/B`）**，W4 稠密权重无损压缩率仅 `1.05×–1.15×` 无法弥补 `2×` 带宽缺口，应直接下调至 2T SKU 或转向 1.5B/2B 模型。
 
-> 门数口径为标准 2-input NAND 等效门（纯组合/时序逻辑，不含 SRAM 宏单元；按 12nm/28nm 标准单元库估算），作为芯片团队 Yosys 综合的硬天花板（与 [芯片总设计表 3-2](chip_design_master.md#3-gen-1-架构目标-vs-iter-1-实现偏差与-4t-ppa-摘要) 100% 一致）：
-
 ### 4.2 模块级 kGE 与 SRAM 预算
+
+本节将单核 `2,535 kGE` 纯逻辑面积天花板与 `303 KB` 片上主 SRAM 预算按五大物理子系统拆解，作为芯片团队 Yosys 综合审计的量化护栏（与 [芯片总设计表 3-2](chip_design_master.md#3-gen-1-架构目标-vs-iter-1-实现偏差与-4t-ppa-摘要) 保持同口径一致）。门数统计口径为标准 2-input NAND 等效门（纯组合与时序逻辑，不含 SRAM 宏单元，按 12nm/28nm 标准单元库估算）；经 `[CONTRACT-ECO-21C-04]` 将 `IBUF_A` 扩至 `4 KB` 仅在 MXU 预算带内增加 `~15–22 kGE`（占比 `< 1%`），全核仍稳居 `2.22–2.85 MGE` 预算带内。
 
 **表 4-2：Gen-1 4T 模块级逻辑门数（kGE）与片上 SRAM 预算拆解表**
 
@@ -200,19 +202,22 @@ $$P_{\text{eff}} = \min\Big(P_{\text{peak}} \times \eta_{\mu\text{arch}},\;\; I_
 | :--- | :---: | :---: | :---: | :--- |
 | **`Global CSU` + `Core Frontend`** | **160** | `140–180` | `InstBuf 4 + RF 1` | AXI4-Lite MMIO、48b Shadow CSR 快照、4 级 HW Loop、`@AGU0..7`、5 管道 FIFO、16×4b Scoreboard |
 | **`TMA_LD & TMA_ST`** | **275** | `240–310` | `AXI/Im2Col FIFO` | 双 256b AXI4 Master（`Outstanding=16`）、4KB 拆包对齐、随路 Im2Col 无除法坐标机、Resize 与 L1 转置 |
-| **`MXU`（`16×8×16` + W4A8）** | **1,400** | `1,250–1,550` | `IBUF 2×2 + ACC 32` | 2,048 INT8 MAC 阵列（~1,050 kGE）+ W4A8 反量化与 `gemv_fold`（~220 kGE）+ 双体 `ACC` 512b 仲裁（~130 kGE） |
+| **`MXU`（`16×8×16` + W4A8）** | **1,400** | `1,250–1,550` | `IBUF_A 4 + IBUF_B 2 + ACC 32` | 2,048 INT8 MAC 阵列（~1,050 kGE）+ W4A8 反量化与 `gemv_fold`（~220 kGE）+ 双体 `ACC` 512b 仲裁与斜向转置（~130 kGE） |
 | **`PPU` + `Vector/SFU`（16-lane）** | **450** | `380–520` | `LUT_SRAM 4` | `PPU` 3 级融合流水（~130 kGE）+ 16-lane `Vector ALU`（~170 kGE）+ FP32 Reduce 与 SFU 引擎（~150 kGE） |
 | **`L1 Crossbar` + `soc_top`** | **250** | `210–290` | `L1 256` | 16-Bank × 5 管道 Crossbar 仲裁与反压、时钟门控、复位同步及 AXI 异步 FIFO |
-| **Gen-1 4T 单核总计** | **2,535 kGE** | **2.22–2.85 MGE** | **301 KB（精确）** | 纯逻辑预算严格落在 `2.20–2.85 MGE` 目标带内，目标主频 **1.0 GHz** |
+| **Gen-1 4T 单核总计** | **2,535 kGE** | **2.22–2.85 MGE** | **303 KB（含 `V_MASK` 303.5 KB）** | 纯逻辑预算严格落在 `2.20–2.85 MGE` 目标带内，目标主频 **1.0 GHz** |
 
-### 4.3 跨迭代 PPA 实测台账
+### 4.3 跨迭代 PPA 实测对比表
 
-**表 4-3：Iter-1 ~ Iter-3 跨迭代 PPA 实测差距复盘与优化派单台账**
+本节按迭代节点汇总从 `Iter-1` 基线到 `Iter-3B` 的五维 PPA 实测结果、与目标天花板的差距以及对应派发的微架构优化单。其中 `Phase 2A-1` 在推进全引擎流水化（`OPT-I2-01..05`）过程中识别出大内积维（`K_t > 128`）在 `2 KB IBUF_A` 下的 3-切片驱逐瓶颈，已通过 `[CONTRACT-ECO-21C-04]` 将 `IBUF_A` 扩容至 `4 KB`，完整演进脉络与复盘因果见 [微架构详设 §5 微架构跨迭代演进与优化轨迹](microarchitecture_core_detail.md#5-微架构跨迭代演进与优化轨迹) 与 [§5.3 专题复盘](microarchitecture_core_detail.md#53-专题复盘ibuf_a-从-2-kb-扩容至-4-kb-的因果分析与工程留痕)。
+
+**表 4-3：Iter-1 ~ Iter-3 跨迭代 PPA 实测差距复盘与优化派单清单**
 
 | 迭代节点 | 评测负载 | CA 预测 vs. RTL 误差 | 实测 PPA（面积 / MFU / 带宽 / 主频功耗） | 与目标差距（Delta） | 根因定位与下轮优化单 |
 | :--- | :--- | :---: | :--- | :--- | :--- |
-| **`Iter-1`（P1 `G2-Sim` v1.6 实测）** | 7 微基准 + 5 `.onnx → .npub` MLP × `K0=8/2`（24 点） | **24/24 `<15%`**（均值 **`3.08%`**，最大 **`9.08%`**） | • **面积（Yosys 4T `K0=8`）**：`2,712,194` 原语 ≈ **`~1,821 kGE`**（`71.8%`，`0 $_DLATCH`）；**`20×$mem_v2 = 293 KB`**（差 `+8 KB` P2 宏）<br>• **深度（`ltp -noff`）**：`mac_pe = 37/62`、`mxu_top = 57/62`（较旧 `119` 降 `-52.1%`）；`tma_top = 248`<br>• **性能（Verilator `K0=8`）**：`mlp_64x192x192` **`21,056` 拍**，AXI 有效带宽 `5.9–7.6 GB/s`，L1 冲突 **`0.00%`** | 面积余量充裕（留 `~714 kGE`），MXU 深度已清零；性能距 完整 4T 配置目标（`5,473` 拍 / MFU `42.10%`）仍有 **`2.93×–3.85×`** 缺口 | 根因：Iter-1 四引擎为功能优先串行 FSM 且 `K_t>128` 触发 `IBUF_A` 慢模式；已派发 **`OPT-I2-01..06`** + **`OPT-I2-L1-XBG`**（见 [Iter-1 校准报告](../verif/ca_model/iter1_ca_calibration_report.md)） |
-| **`Iter-2A`（底座流水化 + YOLOv8s）** | Phase 2A-1 + YOLOv8s / ResNet-18 | `目标 ≤10%（热点 ≤5%）` | `待 Phase 2A-1/2A-2 实测回填` | `目标 MFU ≥55% / 冲突 <5%` | 先落地 `OPT-I2-01..05`、理论 Roofline 计算器（`verif/ca_model/roofline.py`）、共享原语耗时库（`sw/common/hw_cost_primitives.py`）与单命令评测 `scripts/eval_kernel.py`，再叠视觉通路 |
+| **`Iter-1`（P1 `G2-Sim` v1.6 实测）** | 7 微基准 + 5 `.onnx → .npub` MLP × `K0=8/2`（24 点） | **24/24 `<15%`**（均值 **`3.08%`**，最大 **`9.08%`**） | • **面积（Yosys 4T `K0=8`）**：`2,712,194` 原语 ≈ **`~1,821 kGE`**（`71.8%`，`0 $_DLATCH`）；**`20×$mem_v2 = 293 KB`**（差 `+10 KB` P2/ECO 宏）<br>• **深度（`ltp -noff`）**：`mac_pe = 37/62`、`mxu_top = 57/62`（较旧 `119` 降 `-52.1%`）；`tma_top = 248`<br>• **性能（Verilator `K0=8`）**：`mlp_64x192x192` **`21,056` 拍**，AXI 有效带宽 `5.9–7.6 GB/s`，L1 冲突 **`0.00%`** | 面积余量充裕（留 `~714 kGE`），MXU 深度已清零；性能距完整 4T 目标仍有 **`2.93×–3.85×`** 缺口 | 根因：Iter-1 四引擎为功能优先串行 FSM 且 `K_t > 128` 触发 `IBUF_A` 慢模式；已派发 **`OPT-I2-01..05`** + **`[CONTRACT-ECO-21C-04]`** + **`OPT-I2-L1-XBG`**（见 [微架构详设 §5](microarchitecture_core_detail.md#5-微架构跨迭代演进与优化轨迹) 与 [Iter-1 校准报告](../verif/ca_model/iter1_ca_calibration_report.md)） |
+| **`Phase 2A-1`（全流水化 + `[CONTRACT-ECO-21C-04]`）** | `mlp_64x192x192` + `64×256×64` + 24 点回归 | `目标 ≤10%（热点 ≤5%）` | • **`2 KB` 初版剖析**：`mlp_64x192x192` 因 `K_t=192` 3-切片驱逐多出 `+1,775` 拍达 `8,021` 拍（超 `< 6,500` 门禁）；`64×256×64` 卡在 `~1,055` 拍<br>• **`4 KB` ECO 收敛目标**：`IBUF_A` 扩至 `8×32×128b`（`+15–22 kGE`、`0 ltp`、`0 BRAM36`），预期压至 **`~6,020` 拍** / **`~580–620` 拍** | 待 Wave 4 RTL 落地后回填实测全量面积、深度（`ltp ≤ 120`）与周期 | 落地 `OPT-I2-01..05` 与 `[CONTRACT-ECO-21C-04]`（[复盘详见 §5.3](microarchitecture_core_detail.md#53-专题复盘ibuf_a-从-2-kb-扩容至-4-kb-的因果分析与工程留痕)），同步 `hw_cost_primitives.py` 与 `eval_kernel.py` |
+| **`Phase 2A-2`（视觉通路 + YOLOv8s）** | YOLOv8s / ResNet-18 INT8 | `目标 ≤10%（热点 ≤5%）` | `待 Phase 2A-2 实测回填` | `目标 MFU ≥55% / 冲突 <5% / mAP 掉点 <1%` | 叠加 `Im2Col / Resize / DWConv` 通路与 `OPT-I2-L1-XBG` 跨 BG 调度 |
 | **`Iter-2B`（LLM + 4T PPA 闭环）** | Qwen2.5-3B（Prefill/Decode） | `目标 ≤10%（热点 ≤5%）` | `待实测回填（补齐 OpenSTA 主频与功耗）` | `目标 3B Decode ≥15 tok/s` | `含 OPT-01 PPU→VEC 旁路实测裁决与 Tier-2 TacticPool 自动寻优底座` |
 | **`Iter-3A/3B`（KV260 终验 + 20T）** | 3B 实板 + 10B 4 核 TP4 | `目标 ≤10%（热点 ≤5%）` | `待实测回填（KV260 150–200 MHz WNS≥0）` | `目标 4 核线性扩展` | `Gen-2 演进输入` |
 
@@ -229,15 +234,19 @@ $$P_{\text{eff}} = \min\Big(P_{\text{peak}} \times \eta_{\mu\text{arch}},\;\; I_
 
 ### 5.2 硬件变更软件影响速查
 
+为避免硬件微架构优化误伤软件栈与验证回归，本节按对编译产物与接口契约的穿透范围，将所有硬件变更划分为 `L0 / L1 / L2` 三个爆炸半径等级。以本次 `[CONTRACT-ECO-21C-04]` 将 `IBUF_A` 扩至 `4 KB` 为例，因不改变 ISA 编码与 `.npub` 容器语义，对编译器和 Runtime 代码属于 `L0` 零侵入改动，仅需同步真源参数与周期模型代价曲线（`L1` 级协同）。
+
 **表 5-1：架构级硬件变更对全栈软件与验证的爆炸半径等级速查**
 
 | 爆炸半径等级 | 典型架构 / 微架构变更 | 软件与验证受影响范围 | 门禁要求 |
 | :--- | :--- | :--- | :--- |
-| **`L0`（纯 SSOT 零代码改动）** | `PHYS_K0=2/4/8` 折叠、AXI 位宽 `256b/128b`、内部不改语义的缓冲扩缩 | **0 行编译器/Runtime/Kernel 代码改动**，`.npub` 二进制 100% 通用 | 同步更新 `npu_sku_params.jsonc` + `1.4 CA` |
+| **`L0`（纯 SSOT 零代码改动）** | `PHYS_K0=2/4/8` 折叠、AXI 位宽 `256b/128b`、内部不改语义的缓冲扩缩（如 `IBUF_A 2 → 4 KB`） | **0 行编译器/Runtime/Kernel 功能代码改动**，`.npub` 二进制 100% 通用 | 同步更新 `npu_sku_params.jsonc` + `1.4 CA` |
 | **`L1`（局部代价模型 / 单算子）** | 引擎流水深变化（如 `mac_pe D_pipe=3`）、`PPU/TMA` 拍数提升、L1 容量切换 `256→512 KB` | `1.4 CA` + `3.2b cost_model` + `4.1 DV` 周期基线同步；指令编码不变 | 四方联动同步（`2.1 → 1.4 → 3.2b → 4.1`） |
 | **`L2`（跨全栈高爆炸半径）** | 新增/修改 ISA Opcode、改变 `PPU` 融合语义、改变 `dtype[3:0]` 数值微规范或 `.npub` ABI | `arch/configs/` + `2.1 RTL` + `3.1/3.2/3.3` + `4.1–4.4` 全栈联动 | 必须走 `G1.5 ECO` 正式评审与三轴版本校验 |
 
 ### 5.3 团队职责与演进雷达
+
+架构团队按算法、微架构/ISA、软件契约与量化 PPA 四个正交席位划分唯一签核边界，既防止跨栈规格多头漂移，也保证后续双轨演进时每项提案都有明确的技术责任人。具体各席位的主笔范围与专项雷达入口见下表。
 
 **表 5-2：架构团队 4 个专职席位权责归属与持续演进雷达入口**
 
@@ -246,9 +255,11 @@ $$P_{\text{eff}} = \min\Big(P_{\text{peak}} \times \eta_{\mu\text{arch}},\;\; I_
 | **`1.1 AI 算法分析师`** | 目标负载画像、量化精度红线（视觉 `<1.0%`、W4A8 PPL `<0.3`）、前沿模型（MoE/VLM/语音/MXFP8）瓶颈预研 | [algo_to_arch_optimization.md](algo_to_arch_optimization.md)（`ALGO-01..04`） |
 | **`1.2 芯片微架构 & ISA 架构师`** | 顶层与 4 子系统微架构、表 3-1 规格总表、39 条 `ISA v1.0` 与 `arch/configs/` 硬件 `SSOT` 唯一签核；友商芯片竞分 | [npu_isa_v1.md](../arch/specs/npu_isa_v1.md)（`COMP-HW-01..03`） |
 | **`1.3 软件与编译器架构师`** | `.npub` / `GraphIR` / `ScheduleIR` / `TileSpec` / `NpuHal` / Runtime C API 唯一签核；编译与驱动生态竞分 | [3. 软件与编译器设计](software_design_master.md)（`COMP-SW-01..03`） |
-| **`1.4 PPA 量化守护者`** | Roofline、模块级 `2,535 kGE / 301 KB` 预算、周期精确 **`CA Model`**（`<15%` 门禁）与跨迭代 PPA 闭环 | [CA Model LLD](../verif/ca_model/p1_ca_model_lld.md) · [Iter-1 校准报告](../verif/ca_model/iter1_ca_calibration_report.md) |
+| **`1.4 PPA 量化守护者`** | Roofline、模块级 `2,535 kGE / 303 KB` 预算、周期精确 **`CA Model`**（`<15%` 门禁）与跨迭代 PPA 闭环 | [CA Model LLD](../verif/ca_model/p1_ca_model_lld.md) · [Iter-1 校准报告](../verif/ca_model/iter1_ca_calibration_report.md) |
 
 ### 5.4 行业参考原始资料
+
+本文第 1.2 节的 7 类主流 NPU 竞品剖析、第 4.1 节的 Roofline 带宽口径与量化基准均锚定厂商公开一手资料与标准协议规范，严禁凭二手转述或估算凑数。读者可按表 5-3 逐项核验各项公开微架构参数、总线协议标准与学术出处。
 
 **表 5-3：厂商官方硬件文档、总线协议与学术参考原始来源**
 
