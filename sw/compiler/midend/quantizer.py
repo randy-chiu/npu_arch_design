@@ -193,14 +193,29 @@ def _scale_zp_from_range(lo: float, hi: float, force_sym: bool, dtype: str = "IN
     return s, z
 
 
+def _quantile_sorted_np(sv: Any, q: float) -> float:
+    n = int(sv.size)
+    if n == 0:
+        return 0.0
+    if n == 1:
+        return float(sv[0])
+    pos = max(0.0, min(float(n - 1), q * (n - 1)))
+    lo_idx = int(math.floor(pos))
+    hi_idx = min(n - 1, lo_idx + 1)
+    frac = pos - lo_idx
+    return float(sv[lo_idx]) * (1.0 - frac) + float(sv[hi_idx]) * frac
+
+
 def _calibrate_percentile(vals: Any, percentile: float, force_sym: bool, dtype: str = "INT8") -> Tuple[float, int]:
     if _np is not None and isinstance(vals, _np.ndarray):
         if vals.size == 0:
             return _scale_zp_from_range(0.0, 0.0, force_sym, dtype=dtype)
         if percentile >= 1.0 or vals.size == 1:
             return _scale_zp_from_range(float(vals.min()), float(vals.max()), force_sym, dtype=dtype)
-        q_lo, q_hi = _np.quantile(vals, [1.0 - percentile, percentile])
-        return _scale_zp_from_range(min(float(q_lo), 0.0), max(float(q_hi), 0.0), force_sym, dtype=dtype)
+        sv = _np.sort(vals)
+        q_lo = _quantile_sorted_np(sv, 1.0 - percentile)
+        q_hi = _quantile_sorted_np(sv, percentile)
+        return _scale_zp_from_range(min(q_lo, 0.0), max(q_hi, 0.0), force_sym, dtype=dtype)
 
     if not vals:
         return _scale_zp_from_range(0.0, 0.0, force_sym, dtype=dtype)
@@ -227,11 +242,11 @@ def _calibrate_mse(
         if vals.size == 0:
             return _scale_zp_from_range(0.0, 0.0, force_sym, dtype=dtype)
         abs_v = _np.abs(vals)
-        nz = abs_v[abs_v > 1e-12]
+        nz = _np.sort(abs_v[abs_v > 1e-12])
         work = vals
         if nz.size >= 16:
-            p90 = float(_np.quantile(nz, 0.90))
-            if p90 > 1e-12 and float(nz.max()) > 6.0 * p90:
+            p90 = _quantile_sorted_np(nz, 0.90)
+            if p90 > 1e-12 and float(nz[-1]) > 6.0 * p90:
                 fence = 6.0 * p90
                 filtered = vals[abs_v <= fence]
                 if filtered.size > 0:
@@ -646,7 +661,7 @@ def quantize_graph(
                     sw0 = max(w_max, 1e-8) / 127.0
                     s_w_list = [sw0] * n_dim
                     w_quant_param = QuantParam("per_tensor", (sw0,), (0,))
-                    w_q_mat = _np.clip(_np.rint(w_mat * (1.0 / sw0)), -127, 127).astype(_np.int64)
+                    w_q_mat = _np.clip(_np.rint(w_mat / sw0), -127, 127).astype(_np.int64)
                 else:
                     cmax = _np.max(_np.abs(w_mat), axis=0) if k_eff > 0 else _np.full(n_dim, 1e-8, dtype=_np.float64)
                     sw_arr = _np.maximum(cmax, 1e-8) / 127.0
