@@ -515,6 +515,8 @@ $$D_{\text{MXU\_GEMM}} = T_{\text{start}} + T_{\text{comp}} + (N_{\text{out}} - 
 
 #### 5.2.2 后处理引擎（`PPU`）与向量/超越函数引擎（`VEC / 8-Lane SFU`）周期方程
 
+**本节目标与建模取舍**：本节承接 `PPU` 与 `VEC / SFU` 的指令快照与存储配置，输出无冲突标称执行拍数与片上读写访问率。在视觉扩展下，若沿用无状态常量延迟近似，会在两处物理瓶颈上产生显著失真：一是向量引擎仅配单路 `32 B/cyc` 读口 `Port M7`，三源融合乘加 `VEC_FMA` 无法按满通道宽度持续推进；二是 `VEC_SFU(LUT)` 依赖 `256 B` 活跃缓存，跨体切换或同体写监听失效会引入 `8` 拍冷加载罚时。因此本节以真实流水级数、`Port M7` 读行地板及 `(active_lut_valid, active_lut_bank)` 状态机建立白盒方程（仅当硬件增配双向量读口或取消活跃缓存时才需撤销对应项）。
+
 1. **融合后处理引擎 `PPU_STORE`（`INT8=0x0 / UINT8=0x1 / FP16=0x8`）**：单遍完成累加器读取、偏置、缩放与舍入、激活、残差加及饱和写回片上存储（对齐 [ISA §5.23](../../arch/specs/npu_isa_v1.md#523-ppu_store) 与 [2.1c §4.2.4](../../rtl/docs/2.1c_mxu_ppu_vec_lld.md#424-uint8-0x1-零点偏置饱和与-fp16-0x8-五级出站反量化流水线)）。模型强制执行合法零地址防呆——**绝不把位于 `0x0000` 的零点表首地址误判为空指针而跳过预载**，并严格拦截 `scale_is_fp16` 与 `out_dtype = FP16 (0x8)` / `shift_amt = 0` 的双向失配（注意 `0x4` 为 `Q15` 而非 `FP16`）。
    - **`INT8 (0x0)` 与 `UINT8 (0x1)` 定点路径（`scale_is_fp16 = 0`）**：完全共用 3 级定点真流水（$L_{\text{ppu\_pipe}} = 3$、`II = 1`、`16 B` 半行掩码写回），`UINT8` 仅切换 `[0, 255]` 饱和区间并按 `res_dtype` 对 `UINT8` 残差零扩展；
    - **`FP16 (0x8)` 出站反量化路径（`scale_is_fp16 = 1`）**：为守住 `ppu_top ltp <= 120` 组合红线，硬件拆为 **4–5 级均衡非融合 `FP32` 反量化流水**（`2.1c` 定型 5 级 `FP-S1..FP-S5`，`MicroarchTimingProfile.ppu_fp16_pipe_stages` 默认 `5`、参数化覆盖 `4..5` 级），稳态维持 **`II = 1`（`16 FP16 elems/cyc`）**，写回 `Port M6` 按 `32 B` 整行输出（`WSTRB = 32'hFFFF_FFFF`，写行数与 `FP16` 残差读行数均较 `INT8` 翻倍；逐通道 `FP16 Scale/ZP` 各占 `n_t` 行背靠背预载）。统一闭式周期方程为：
@@ -550,6 +552,8 @@ $$L_{\text{lut\_miss}} = \begin{cases} 0, & \text{active\_lut\_valid} \land (\te
 $$D_{\text{VEC\_SFU,LUT}} = \begin{cases} L_{\text{lut\_miss}} + 3, & \text{纯标量模式（零 L1 访存）} \\ L_{\text{lut\_miss}} + 3 + \text{rows} \cdot \left\lceil \dfrac{\text{vec\_len}}{8} \right\rceil, & \text{L1 向量模式（稳态 } 8\text{ elems/cyc）} \end{cases}$$
 
    内置 8 种浮点超越函数走 8-Lane 硬化 ROM 恒 `8 elems/cyc` 零冲突，自定义浮点二次多项式同体异段串行仲裁归属后续扩展（附录 C.1）。
+
+**本小节结论**：`PPU_STORE` 明确区分 `INT8 / UINT8` 3 级半行与 `FP16 (0x8)` 4–5 级整行反量化；`VEC_FMA / VEC_CAST` 以 3 级流水叠加单读口 `Port M7` 地板如实导出 `INT32` 三源 `II = 3`；`VEC_SFU(LUT)` 凭活跃缓存状态机精确刻画 `0` 拍命中与 `8` 拍冷载/写监听重载。
 
 #### 5.2.3 理论 Roofline 物理上限标尺与 Vision CNN 算子公式扩展
 
@@ -590,6 +594,8 @@ $$\text{\% of Roofline} = \min\!\left(100\%,\;\; \frac{T_{\text{roofline}}}{T_{\
 
 #### 5.2.4 `YOLOv8s INT8`（`GEN1_4T`）整网 Roofline 解析投影（`MFU 58%–68%`）
 
+**本节目标与边界假设**：本节在硅前阶段对完整视觉主干建立解析投影，用于校验 `GEN1_4T` 架构与调度路线能否为 `>= 55%` MFU 目标留足余量，并定位整网折损来源。因网络各层在算术强度、权重驻留度与通道对齐度上差异悬殊，采用单一全网平均算术强度会掩盖局部瓶颈，故按 Stem 入口、P3/P4 热点卷积、P5 大权重与非矩阵尾延迟四段分别核算。本投影仅覆盖单一无回退 NPU 子图主干，不包含图末由 Host CPU 承接的 DFL 解框、置信度筛选与 NMS（算力占比 `< 0.5%`）。
+
 基于表 5-1b 公式与 [算法与架构优化决策 §4](../../docs/algo_to_arch_optimization.md#4-phase-2a-2-视觉-cnn-映射int8-lut-量化与-roofline-冻结规格) 冻结算子映射，我们对 `YOLOv8s INT8`（`640×640×3`，全 NPU 主干总算力 `28.6 GOps`，4T 理想计算下界 $T_{\text{comp,ideal}} = 28.6 \times 10^9 / 4{,}096 \approx \mathbf{6.98\text{ M cyc}}$）建立分阶段整网 Roofline 解析投影（表 5-1c）。
 
 **表 5-1c：`YOLOv8s INT8`（`640×640×3`，`28.6 GOps`）在 `GEN1_4T` 上的整网 Roofline 与实效 `MFU` 投影表**
@@ -602,7 +608,7 @@ $$\text{\% of Roofline} = \min\!\left(100\%,\;\; \frac{T_{\text{roofline}}}{T_{\
 | **4. 非矩阵尾延迟暴露** | `< 0.1%` | 1. `VEC_SFU(SiLU)` ~12M 元素约 `1.5M` 拍，绝大部分藏于下块 `MXU` 内<br>2. 叠加 `SPPF MaxPool2d 5×5 ×3`、`PAN-FPN Resize 2×` 与 `Concat` 未隐藏尾拍（占整网 `8%–12%`） | — | `1.00–1.30` |
 | **整网合计（NPU 主干零回退）** | **`100%`（`28.6`）** | 全流水 4T + 跨 BG 调度 + `TacticPool` Tier-2 寻优闭环 | **`58%–68%`（稳过 `>= 55%`）** | **`10.25–12.02`（`~83–97 fps`）** |
 
-由表 5-1c 可见，`YOLOv8s INT8` 有效算力稳定落在 **`2.38–2.79 TOPS`（`MFU = 58%–68%`）**，相对 `>= 55%` 验收门禁留出 `+3..+13 pp` 工程余量；若缺乏跨 BG 权重常驻导致 `3×3` `Im2Col` 多遍展开与高冲突，热点层将跌回 `~45%` 进而击穿整网门禁。
+**本小节结论**：`YOLOv8s INT8` 在 `GEN1_4T` 上投影为 **`10.25–12.02 M cyc`（`2.38–2.79 TOPS`、`MFU = 58%–68%`、纯 NPU 约 `83–97 fps`）**，相对 `>= 55%` 验收目标留出 `+3..+13 pp` 余量；反之，若缺跨 BG 权重常驻导致 `3×3` `Im2Col` 多遍展开与高冲突，热点层将跌回 `~45%` 并击穿整网目标。
 
 ### 5.3 逐步数值算例：跨折叠度引擎锚点与 Roofline 达成率核对
 
@@ -708,6 +714,8 @@ $$\varepsilon_{\text{total}} = \frac{|C_{\text{CA}} - C_{\text{RTL}}|}{C_{\text{
 
 **本节目标**：冻结本模型向单命令评测工具（`scripts/eval_kernel.py`）、白盒诊断规则（`actionable_hints`）与持久化代价缓存（`TacticCostCache v1.0`）交付的唯一遥测数据结构、瓶颈判定树与共享几何键规范，与 [3.2 编译器总设 §4.6.3](../../sw/compiler/docs/3.2_compiler_overview_lld.md#463-闭环数据流全景与四大核心子契约冻结) 及表 A-3 / A-4 保持 100% 字段与量纲一致。
 
+**判别树取舍逻辑**：若仅输出纯标量总周期，寻优器无法判断该调分块、改布局还是开双缓冲；若简单取 `argmax(pipe_busy)`，片上冲突同步拉长多条管道时会误归因到算力或搬运，且搬运主导时无法区分“总线带宽打满”与“往返延迟未掩盖”。因此判别树按因果优先级分层：首先将 `l1_conflict_pct > 10.0%` 置顶拦截全局存储体争用；其次以单管道忙碌占比 `>= 45%` 作为执行管道主导拐点（全管道均 `< 45%` 表明超半数周期耗在同步气泡或前端队列反压）；最后在搬运主导下以总线带宽利用率 `50%` 切分带宽墙与延迟墙。
+
 1. **全 7 枚举 `bottleneck_class` 唯一优先级判别树**：为消除不同调用方对主瓶颈归类的口径分歧，仿真引擎按确定性优先级从 `CaSimResult` 唯一导出 7 枚举 `bottleneck_class`（记总周期 $C = \max(\text{total\_cycles}, 1)$，片上冲突占比 `l1_conflict_pct = l1.conflict_rate * 100.0`，总线带宽利用率 $U_{\text{bw}} = \text{achieved\_total\_bw\_gbps} / \text{eff\_bw\_gbps}$）：
    - **规则 1（片上冲突优先）**：若 `l1_conflict_pct > 10.0`，判为 **`"L1_CONFLICT_BOUND"`**；
    - **规则 2（执行管道主导，最大忙碌占比 $\ge 45\%$）**：取五管道最高忙碌占比 $r_{\max} = \max_p(\text{pipe\_busy}[p]) / C$，当 $r_{\max} \ge 0.45$ 时按主导管道归类：① 主导为 `TMA_LD / TMA_ST` 且 $U_{\text{bw}} \ge 0.50$ → **`"AXI_BW_BOUND"`**，否则 → **`"AXI_LATENCY_BOUND"`**；② 主导为 `MXU` → **`"COMPUTE_BOUND"`**；③ 主导为 `PPU / VEC` → **`"PPU_VEC_BOUND"`**；
@@ -772,9 +780,11 @@ $$\varepsilon_{\text{total}} = \frac{|C_{\text{CA}} - C_{\text{RTL}}|}{C_{\text{
 
    - **结论**：白盒遥测契约精确还原了从 `44.7%`（`AXI_BW_BOUND`）到 `73.9%`（`COMPUTE_BOUND`）的优化轨迹，并为下游 `actionable_hints` 规则与 `TacticCostCache` 提供了零歧义输入。
 
+**本小节结论**：本节冻结了以冲突优先、`45%` 管道主导与 `50%` 带宽利用率为物理拐点的 7 枚举判别树、`CaTelemetrySnapshot` 1:1 字段映射与 `sw/common/shape_key.py` 唯一共享键，并以 `YOLOv8s` 典型层闭合了白盒诊断数值验证。
+
 #### 6.2.4 视觉 CNN 扩展 Verilator RTL 校准计划与验收门禁
 
-面向新增视觉访存与计算通路，本模块严格沿用第 6.2.1 节两阶段反过拟合盲测纪律，杜绝针对特定视觉形状硬凑修正系数：
+**本节目标与新增物理校准风险面**：视觉访存与计算通路引入了原有矩阵基线未曾覆盖的四类物理时序盲区——① `TMA_LOAD_IM2COL` 越界本地填充与有效突发混排保序及双布局写压；② `TMA_RESIZE ‖ TMA_ST` 在 `Port M1` 上的 2:1 `RR` 端口共享折减；③ `LUT_SRAM` 活跃缓存 `8` 拍冷载与同体写监听重载；④ 3 级 `VEC_FMA / VEC_CAST`（含 `Port M7` 三源读地板）与 5 级 `PPU FP16` 排空。为确保新增子模型不与硬件状态机产生静默漂移，本节将 6 组新增孤立微基准与上述物理盲区一一挂钩，并严格沿用第 6.2.1 节两阶段反过拟合盲测纪律：
 
 1. **阶段 A（新增 6 组视觉孤立微基准物理标定 × 双配置 `K0 = 8 / 2` = 12 点）**：
    - **锚点 1（`TMA_LOAD_IM2COL`）**：覆盖 `out_layout = 0 / 1` 写口差异、无除法跨行与边界 `pad_val` 零 AXI 读；
@@ -785,6 +795,8 @@ $$\varepsilon_{\text{total}} = \frac{|C_{\text{CA}} - C_{\text{RTL}}|}{C_{\text{
    - **锚点 6（`PPU_STORE UINT8 / FP16=0x8`）**：覆盖 `UINT8` 3 级半行与 `FP16 (0x8)` 5 级整行写回及逐通道预载。
 2. **阶段 B（零改参视觉子图与整网端到端盲测）**：冻结全部参数一字不改，在 `GEN1_4T (K0 = 8)` 与 `KV260_ITER1_K2 (K0 = 2)` 上盲跑真实编译的 `ResNet-18` 残差块、`YOLOv8s` C2f / SPPF / PAN-FPN 切片及代表卷积层。
 3. **强制验收红线**：全部新增视觉算子微基准与端到端视觉盲测均须满足 **`MAE <= 5%`、`Max <= 10%`**，且 8 项跨 SKU 二进制守恒不变量 `100%` 通过；若出现单点超 `10%` 偏差，必须回溯 RTL 状态机或 `Port M1 / M7` 仲裁拍数定位物理成因，严禁经验系数修补。
+
+**本小节结论**：6 组视觉微基准锚点与零改参 `ResNet-18 / YOLOv8s` 双配置盲测完整覆盖了全部新增物理时序盲区，并将校准误差严格锁定在 **`MAE <= 5%`、`Max <= 10%`** 验收红线内。
 
 ### 6.3 权威端到端数值算例：`mlp2_16x64x64_res.npub` 全链路对账
 

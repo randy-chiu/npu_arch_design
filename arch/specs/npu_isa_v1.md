@@ -342,6 +342,7 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 ### 5.14 `TMA_LOAD_IM2COL`
 - **编码与归属**：`CLASS=0x4 (TMA_LD)` | `OPCODE=0x01` | **阶段**：`P2`（`Phase 2A-2` 激活，`CAP_IM2COL`） | **管道**：`TMA_LD` (`0`) | **依赖 CSR**：`CSR_EXT_BASE_0..7`、`CSR_TMA_LD_STRIDE`（`[47:16] fmap_ext_off32`、`[15:0] l1_stride_lines`）、`CSR_TMA_LD_SHAPE(pad_val)`、`CSR_TMA_LD_AUX0..2`（`CSR_IM2COL_FMAP / KERNEL / TILE`）
 - **位域定义**：`FLAGS[2:0] = base_id`，`FLAGS[3] = pad_en`，`FLAGS[4] = out_layout`（`0: MXU 行主序 32 B 对齐矩阵块, 1: Flat 逐核位置平铺`），`FLAGS[5] = rsvd(0)`；`DST[15:0] = l1_dst`（支持 `@AGU`）；`SRC0[15:0] = oh_off`（输出起始行附加偏移，支持 `@AGU` 用于外层行带硬件循环步进）；`SRC1[15:0] = ic_tile_off`（输入通道字节偏移，支持 `@AGU`）。
+- **作用与设计思路**：面向视觉 CNN 的二维卷积、深度可分离卷积与池化滑窗需求，若另建专用卷积阵列会引入 15%–25% 面积开销，若离线软件展开则会使外部激活流量放大 $k_h \cdot k_w$ 倍。本指令将滑窗坐标展开与边界填充下沉至 `TMA_LD (Pipe 0)` 读通路随路执行，使特征图展开可与 `MXU` 计算及 `TMA_ST` 写回并发重叠。指令在发射拍按值快照 `CSR_IM2COL_FMAP / KERNEL / TILE` 与 `fmap_ext_off32`，先完成零脏写合法性与越界预检，再按无除法 `(oh, ow)` 滚动坐标从 DDR 读数或自动填补边界值，并按 `out_layout` 直落 L1 供 `MXU_GEMM`、`VEC_FMA` 或 `VEC_MAX` 零转置消费。
 
 #### 5.14.1 `CSR_TMA_LD_AUX0..2` 精确位宽与取值范围
 1. **`CSR_TMA_LD_AUX0` / `CSR_IM2COL_FMAP`（`0x1B`）**：`[47] rsvd(0)`；`[46] layout`（`0 = NHWC`，`Phase 2A-2` 唯一支持；`1 = NCHW` 保留）；`[45:42] dtype`（`Phase 2A-2` 支持 `INT8 (0)`、`UINT8 (1)`，每元素字节数 $B_{\text{elem}} = 1$；`Iter-2B` 增开 `FP16 (8)` / `BF16 (9)`，$B_{\text{elem}} = 2$）；`[41:28] in_h`（`1..16383`）；`[27:14] in_w`（`1..16383`）；`[13:0] in_c`（`1..16383`）。
@@ -387,6 +388,7 @@ $$\text{ext\_addr}(ih, iw) = \text{EXT\_BASE}[\text{base\_id}] + \text{fmap\_ext
 ### 5.15 `TMA_RESIZE`
 - **编码与归属**：`CLASS=0x4 (TMA_LD)` | `OPCODE=0x02` | **阶段**：`P2`（`Phase 2A-2` 激活，`CAP_IM2COL`） | **管道**：`TMA_LD` (`0`) | **依赖 CSR**：`CSR_TMA_LD_AUX0..1`（`CSR_RESIZE_SHAPE / CTRL`）
 - **位域定义**：`FLAGS[3:0] = dtype`，`FLAGS[4] = mode`（`0: Nearest, 1: Bilinear`），`FLAGS[5] = align_corners`；`DST[15:0] = l1_dst`（支持 `@AGU`）；`SRC0[15:0] = l1_src`（支持 `@AGU`）；`SRC1[15:0] = scale_sreg_addr`（仅允许 `S0..S255`，编码为 `{scale_h(FP16)[31:16], scale_w(FP16)[15:0]}`，语义同 ONNX `scales = out / in`，如 `2×` 上采样为 `2.0 = 0x4000`）。
+- **作用与设计思路**：面向目标检测（如 `YOLOv8s` FPN 2× 上采样）与分割解码器的片上 2D 空间缩放需求，避免因缺少缩放原语将特征图切回 Host CPU 引发额外 DDR 往返。本指令特意挂接于 `TMA_LD (Pipe 0)` 执行片上 `L1 → L1` 插值，可在不占用 `MXU / VEC` 算力的同时与 `TMA_ST` DDR 写回并行推进。指令发射拍按值快照 `CSR_RESIZE_SHAPE / CTRL` 与 `SRC1` 缩放因子，入口先通过零脏写合法性、L1 越界与源目的非重叠检查，随后一次性迭代求得 `Q16.16` 倒数步长，按 `Q31.16` 滚动坐标完成 `Nearest` 整行搬运或 `Bilinear` 定点插值落盘。
 
 #### 5.15.1 `CSR_RESIZE_SHAPE / CTRL` 精确位宽与 `scale` 倒数定点解码
 1. **`CSR_TMA_LD_AUX0` / `CSR_RESIZE_SHAPE`（`0x1B`）**：`[47:36] in_h`（`1..4095`）；`[35:24] in_w`（`1..4095`）；`[23:12] out_h`（本块输出高 `1..4095`）；`[11:0] out_w`（本块输出宽 `1..4095`）。

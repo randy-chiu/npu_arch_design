@@ -1,6 +1,6 @@
 # Edge-AI NPU 设计文档总索引（全仓唯一总入口 · v3.9）
 
-本目录是人类工程师与全部 AI Agent 浏览项目文档的**唯一总入口**（早期 Phase-0 / v0 原型文档已只读归档至 [`../archive/v0_legacy/docs/`](../archive/v0_legacy/docs/)）。按 `AGENTS.md`（v3.9）与仓库级 Skill [`.agents/skills/npu-design-doc/SKILL.md`](../.agents/skills/npu-design-doc/SKILL.md)（v3.8 · 全仓四波次正向推进 + L1/L2 领域架构师唯一主笔 + L3 零包袱寻优细化与六项第一性原理质量准则），全站 5 大技术域采用 **“L1/L2 总体设计（领域架构师唯一主笔统稿 + 子席反向会签）→ L3 模块详设（研发先读本域及跨栈总设后零包袱细化 + 架构师文档与代码双检视）”** 树形结构，每份文档唯一归属，并与 `scripts/render_docs_html.py` 左侧目录树 100% 一致。
+本目录是人类工程师与全部 AI Agent 浏览项目文档的**唯一总入口**（早期 Phase-0 / v0 原型文档已只读归档至 [`../archive/v0_legacy/docs/`](../archive/v0_legacy/docs/)）。按 `AGENTS.md`（v3.10）与仓库级 Skill [`.agents/skills/npu-design-doc/SKILL.md`](../.agents/skills/npu-design-doc/SKILL.md)（v3.9 · 全仓四波次正向推进 + L1/L2 领域架构师唯一主笔 + L3 零包袱寻优细化与递归第一性原理质量准则），全站 5 大技术域采用 **“L1/L2 总体设计（领域架构师唯一主笔统稿 + 子席反向会签）→ L3 模块详设（研发先读本域及跨栈总设后零包袱细化 + 架构师文档与代码双检视）”** 树形结构，每份文档唯一归属，并与 `scripts/render_docs_html.py` 左侧目录树 100% 一致。
 
 ## 一、 顶层主干总览文档（L1 父文档 · 领域架构师唯一主笔统稿）
 
@@ -56,5 +56,5 @@
 - [硬件 SSOT 配置说明](../arch/configs/README.md)（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc` 单一真源）
 - [附录：专业术语表](glossary.md)（全站 HTML 自动悬停释义与跳转锚点）
 - [仓库级 AI Agent 总规范（AGENTS.md v3.9）](../AGENTS.md)
-- **6 大全生命周期领域 Skill（代码仓唯一真源）**：[PM 治理 v2.4](../.agents/skills/npu-pm-governance/SKILL.md) · [设计文档 v3.8](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.9](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v3.0](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件全栈工程 v3.0](../.agents/skills/npu-sw-stack/SKILL.md) · [独立盲测与红队 v4.3](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
+- **6 大全生命周期领域 Skill（代码仓唯一真源）**：[PM 治理 v2.5](../.agents/skills/npu-pm-governance/SKILL.md) · [设计文档 v3.9](../.agents/skills/npu-design-doc/SKILL.md) · [硬件物理可实现性 v2.9](../.agents/skills/npu-hw-rtl-physical/SKILL.md) · [架构与 PPA v3.0](../.agents/skills/npu-arch-ppa-model/SKILL.md) · [软件全栈工程 v3.0](../.agents/skills/npu-sw-stack/SKILL.md) · [独立盲测与红队 v4.3](../.agents/skills/npu-verif-redteam-qa/SKILL.md)
 - [团队角色工作手册索引（agents/README.md）](../agents/README.md)（20 个物理执行席位 [Iter-2B 起 21 席] / 18 份岗位级 Playbook）

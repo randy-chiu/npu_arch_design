@@ -342,7 +342,7 @@ flowchart TB
 
 #### 3.3.2 `tma_top → vector_top` 专用 `256-bit` `LUT_SRAM` 直写口
 
-当 `TMA_LOAD_2D` 目的行地址落于 `0xE000..0xE07F`（即 `addr[15:7] == 9'b1110_0000_0`）时，`tma_top` 自动旁路 `l1_xbar`（保持 `m0_wr_valid = 0`），经专用 `256-bit` 零等待直写口写入 `vector_top` 内部的 `4 KB LUT_SRAM`。
+虽然 `LUT_SRAM`（`0xE000..0xE07F`）编入统一 16-bit 片上地址空间以便软件复用 `TMA_LOAD_2D` 装载，但硬件主动不将其挂接为 `l1_xbar` 第 17 个从设备，而是单独拉出一条 `tma_top → vector_top` 专用 `256-bit` 直写口。原因在于 `LUT_SRAM` 严格遵循 `TMA_LOAD_2D` 单写、`VEC_SFU` 本地单读的固定访问模式（其余主端口永不访问）；旁路直写既免去了为 `l1_xbar` 扩增 17-从端地址译码与宽口读返回多路器的面积及组合级数开销（守住 `l1_xbar ltp = 79`），又使查找表装填零占用 `Port M0` 片上 L1 写带宽。当 `TMA_LOAD_2D` 目的行地址落于 `0xE000..0xE07F`（即 `addr[15:7] == 9'b1110_0000_0`）时，`tma_top` 自动保持 `m0_wr_valid = 0` 并经下表端口零等待直写 `vector_top` 内部的 `4 KB LUT_SRAM`。
 
 **表 3-2b：`tma_top → vector_top` 专用 `256-bit` `LUT_SRAM` 直写端口 Pinlist**
 

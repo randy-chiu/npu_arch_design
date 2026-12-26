@@ -438,7 +438,9 @@ $$S = w_{00} p_{00} + w_{01} p_{01} + w_{10} p_{10} + w_{11} p_{11}, \qquad y_{\
 
 **本节要解决的问题**：如何在 `PVModel` 中建模 `TMA_LOAD_2D` 直写 `4 KB LUT_SRAM` 与 `VEC_SFU` 256-entry 零加法直查表，并校验动态重载 Bank 后新表即刻生效（输入：`TMA_LOAD_2D` 目标窗 `0xE000..0xE07F` 写流与 `VEC_SFU` 快照；输出：逐比特精确的 `INT8 / UINT8` 非线性输出或零脏写异常）？
 
-对齐 [ISA v1.0 §5.39](../../arch/specs/npu_isa_v1.md#539-vec_sfu) 与 [算法与架构优化 §4.3](../../docs/algo_to_arch_optimization.md#43-int8-uint8-256-entry-lut-精确量化语义与路线权衡)，模型锁定三项不可偏离的存储与索引语义：
+对齐 [ISA v1.0 §5.39](../../arch/specs/npu_isa_v1.md#539-vec_sfu) 与 [算法与架构优化 §4.3](../../docs/algo_to_arch_optimization.md#43-int8-uint8-256-entry-lut-精确量化语义与路线权衡)，本节在建模前明确两项架构与功能抽象取舍：① **原始位模式直查而非 `+128` 偏置查表**：若硬件对有符号 `INT8` 补码先加 `128` 映射到 `[0..255]`，会在 8 路选通关键路径引入额外加法器，且一旦离线制表按补码位序落盘便会导致上下半表整体错位，因此硬件与模型统一以原始 8-bit 位模式零加法索引 `idx = in[i][7:0]`；② **直读 `lut_sram` 而非复刻 `256 B` 活跃缓存**：硬件为满足 `8 elems/cyc` 吞吐才例化活跃缓存并配写监听失效，但在软件严守 `SET_EVENT(TMA_LD) → WAIT_EVENT(VEC)` 全序屏障的前提下，功能模型直接读取已更新的 `lut_sram` 与硬件写监听清零后 8 拍冷载新表在数值上逐比特等价（缓存冷载拍数与写监听分支分别归 `1.4 CA Model` 与 `4.1 HW DV` 验证）。
+
+基于上述取舍，模型锁定三项不可偏离的存储与索引语义：
 
 1. **`4 KB LUT_SRAM`（`0xE000..0xE07F`）直写建模**：`PVModel` 在片上存储镜像中维护独立的 `128 × 32 B = 4,096 B` 数组 `lut_sram`（逻辑划为 8 Bank × 16 Lines × 32 B，其中每 Bank 低 8 行即 `256 B` 承载 `INT8 / UINT8` 查表，高 8 行保留兼容后续浮点多项式）。当 `TMA_LOAD_2D` 目的起址落于 `0xE000..0xEEFF` 时自动路由至 `lut_sram`，先做 17-bit 预检 `l1_dst <= 0xE07F && l1_dst + L_tot <= 0x0E080`（违者零脏写报 `IRQ_L1_OOB`），按行写入 `lut_sram[target_line - 0xE000]`（非 32 B 对齐行尾按 `pad_val[7:0]` 补齐整行写盘）。
 2. **原始 8-bit 位模式零加法直查公式**：当 `VEC_SFU`（`CLASS=0x9, OPCODE=0x08`）以 `dtype ∈ {INT8 (0x0), UINT8 (0x1)}` 且 `sfu_func_id ∈ [8..15]` 执行时，直接以每个输入元素原始 8-bit 位模式作为无符号下标，**严禁做 `+128` 偏置加法**：
@@ -458,7 +460,12 @@ $$\text{out}[i] = \text{lut\_sram}[\text{lut\_line} - \text{0xE000}][\text{byte\
 
 **本节要解决的问题**：如何精确定义深度可分离卷积所需的 `VEC_FMA` 无溢出累加、`VEC_CAST` `5×5` 类型互转与标量 `FP16` 零扩展，以及 `PPU_STORE` 的 `UINT8 (0x1)` 与 `FP16 (0x8)` 出站反量化（输入：各管道快照与源数据；输出：逐比特精确的片上或标量写回结果）？
 
-对齐 [ISA v1.0 §5.23](../../arch/specs/npu_isa_v1.md#523-ppu_store)、[§5.28](../../arch/specs/npu_isa_v1.md#528-vec_fma)、[§5.34](../../arch/specs/npu_isa_v1.md#534-vec_cast) 与 [计算通路详设](../../rtl/docs/2.1c_mxu_ppu_vec_lld.md)，三类指令的位精确数学契约如下：
+对齐 [ISA v1.0 §5.23](../../arch/specs/npu_isa_v1.md#523-ppu_store)、[§5.28](../../arch/specs/npu_isa_v1.md#528-vec_fma)、[§5.34](../../arch/specs/npu_isa_v1.md#534-vec_cast) 与 [计算通路详设](../../rtl/docs/2.1c_mxu_ppu_vec_lld.md)，先明确两条决定数值建模方式的底层算术痛点与取舍：
+
+- **为何 `VEC_FMA` 严禁先截断乘积再加（`DWConv` 爆 `INT16` 痛点）**：两个 `INT8` 元素单抽头乘积可达 `[-16256, +16384]`，`3×3`（9 抽头）深度可分离卷积理论累加极值达 `±147,456`、`5×5`（25 抽头）达 `±409,600`，均远超 `INT16` 上限 `32,767`；同理在 `INT32` 模式下，若先截断 32×32 乘积再叠加反向大偏置会造成不可逆回绕。因此必须先在严格无溢出的宽位宽完成融合乘加，仅在末级写回时按 `sat_en` 饱和或截断。
+- **为何 `PPU_STORE FP16 (0x8)` 必须采用非融合 `FP32 RNE` 而非宿主 `FP64` 或单次 `FMA`**：若在功能模型中用 Python 原生 `FP64` 算完全式再转 `FP16`，或把缩放乘与零点加合并为单次融合乘加（`FMA`），在单精度中间值恰好落于半精度舍入中点时会产生**双舍入（Double Rounding）**或省去中间舍入，引发与硬件五级非融合 `FP32` 流水线 `1-ULP` 静默漂移。因此模型必须逐级还原五步非融合标准 IEEE-754 `FP32 RNE` 运算，确保跨端 `0-ULP` 等价。
+
+**一、`VEC_FMA` 与 `VEC_CAST` 位精确契约**
 
 1. **`VEC_FMA`（`DST[i] = SRC0[i] * SRC1[i] + DST[i]`）无溢出融合位宽**：
    - 先在无限精度整数域（等效硬件无溢出宽化位宽：`INT8 / UINT8 → INT32`、`INT16 / INT32 → INT64`）计算 $t = a \cdot b + c$，**严禁先对乘积 $a \cdot b$ 截断或饱和再加 $c$**；
@@ -469,7 +476,10 @@ $$\text{out}[i] = \text{lut\_sram}[\text{lut\_line} - \text{0xE000}][\text{byte\
    - **整数 → `FP16 (0x8)`**：`INT8 / UINT8` 全值域无损；`INT16 / INT32` 按 `round_mode ∈ {RNE(00), RTZ(01)}` 舍入至 IEEE-754 `FP16`（零恒为 `+0.0 = 0x0000`）。`RNE` 拐点为 $|v| \ge 65520$（`sat_en = 1` 钳 `±65504 = 0x7BFF / 0xFBFF`，`sat_en = 0` 输 `±Inf = 0x7C00 / 0xFC00`）；`RTZ` 下任意 $|v| > 65504$ 不论 `sat_en` 均向零截断至 `±65504`；
    - **`FP16 (0x8)` → 整数**：锁定 **`±0.0 → 0`**、**`NaN → 0`**（安全零，零异常）、**`+Inf → dst_max`**、**`-Inf → dst_min`**、`Subnormal → 0`；有限值先按 `RNE / RTZ` 舍入为精确整数，再按 `sat_en` 钳位或截断；`FP16 → FP16` 逐比特透传；
    - **跨位宽步长与标量 `FP16`**：强制 `row_bcast_en == 0`；`row_stride_lines == 0` 时源与目的各自推导紧凑步长 $S_{\text{src}} = \lceil \text{vec\_len} \cdot B_{\text{src}} / 32 \rceil$ 与 $S_{\text{dst}} = \lceil \text{vec\_len} \cdot B_{\text{dst}} / 32 \rceil$；显式 `row_stride_lines != 0` 须满足 `>= max(S_src, S_dst)`；**1-Lane 标量模式下 `FP16` 占 `S[idx][15:0]` 且高 16 位强制零扩展（`[31:16] = 16'h0000`）**。
-3. **`PPU_STORE`（`UINT8 = 0x1` 与 `FP16 = 0x8`，永久锁定 Option A 级序）**：
+
+**二、`PPU_STORE`（`UINT8 = 0x1` 与 `FP16 = 0x8`）出站反量化契约**
+
+3. **`PPU_STORE`（永久锁定 Option A 级序）**：
    - **不可颠倒级序铁律**：不论 `INT8`、`UINT8` 还是 `FP16`，**Stage 4 `Act` 永远严格先于 Stage 5 `ResAdd`**。
    - **`INT8 (0x0)` 与 `UINT8 (0x1)`（`scale_is_fp16 == 0`）统一残差扩展规则**：复用第 4.2.3 节 64-bit 六级定点通路；当 `res_add_en == 1` 时，不论 `out_dtype` 为 `INT8 (0x0)` 还是 `UINT8 (0x1)`，Stage 5 残差扩展均**严格且唯一由 `CSR_PPU_ATTR.res_dtype` 决定**（`INT8 (0x0) → sext64`、`UINT8 (0x1) → zext64`，消除 `out_dtype = INT8 + res_dtype = UINT8` 的 `256 ULP` 分歧）；Stage 6 按 `out_dtype` 分别饱和至 `[-128, +127]` 或 **`[0, 255]`**。
    - **`FP16 (0x8)`（`scale_is_fp16 == 1`；编码 `0x4` 为 `Q15` 严禁混用）**：双向强校验 `scale_is_fp16 == 1`、`out_dtype == FP16 (0x8)`、`shift_amt == 0` 及开启残差时 `res_dtype == FP16 (0x8)`（违者报 `IRQ_ILLEGAL_INSN`）。按以下五步非融合标准 IEEE-754 `FP32 RNE` 运算保证与硬件五级流水 `0-ULP` 等价：

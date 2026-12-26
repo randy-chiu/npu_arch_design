@@ -258,9 +258,13 @@ P1 四大基础算子族实现于 `sw/kernels/gemm_int8.py` 与 `sw/kernels/vec_
 
 ### 4.3 P1 向量算子流水与视觉 CNN 6 大算子族全景总览
 
-P1 向量算子（`bias_add_int8 / relu_int8 / residual_add_int8`）均以 32 B 行对齐流式执行，开启 `cascadable_in / cascadable_out` 时直接原地消费上游 `PPU` 输出跳过 DDR 往返。
+**本节要解决的问题**：梳理 `ResNet-18` 与 `YOLOv8s INT8` 的算子构成，并从硬件算术密度与数据复用率出发，讲清为何将视觉 CNN 划分为 6 大算子族并正交分派至 5 条异步执行管道（输入：视觉计算图算子集合；输出：6 族 `OpFamily` 到 5 管道的职责划分表）。
 
-面向 `ResNet-18` 与 `YOLOv8s INT8` 零中途 CPU 回退，本详设新增注册 **6 大视觉 CNN `OpFamily`**，将全部空间卷积、深度卷积、池化、上采样、非线性查表与通道拼接完全映射至 `Phase 2A-2` 24 条活性硬件原语（`CSU_CAP_MASK_LO = 0x21`，`CAP_INT8 | CAP_IM2COL`），如图 4-2 与表 4-2 所示。
+P1 向量算子（`bias_add_int8 / relu_int8 / residual_add_int8`）均以 32 B 行对齐流式执行，开启 `cascadable_in / cascadable_out` 时原地消费上游 `PPU` 输出跳过 DDR 往返。
+
+进入端侧视觉 CNN（`ResNet-18` 与 `YOLOv8s INT8`）后，全网算子按计算复用特征天然分为四类：其一，占 `YOLOv8s` 算力 `92%+` 的密集 `3×3 / 1×1` 卷积具备极高权重与输入复用率，通过 `TMA_LOAD_IM2COL` 随路展开直喂 `2,048 MAC` `MXU` 与 `PPU`，零专用卷积阵列面积税（`0.2%–4%` vs. `15%–25%`）；其二，`DWConv`（`groups == C`）与 `MaxPool2d` 缺乏跨通道乘加复用，硬塞入 `MXU` 会空置 `15/16` 列，故统一由 `TMA_LOAD_IM2COL(out_layout=1)` 平铺后交 `VEC` 管道执行；其三，`YOLOv8s` 约 `12M` 次 `SiLU` 非线性激活由 `4 KB LUT_SRAM + VEC_SFU` 以 `0-ULP`、`8 elems/cyc` 承接，免除提前引入 `~150 kGE` 浮点超越硬件；其四，`Resize` 与 `Concat` 属纯地址重排与数据搬运，分别落入 `Pipe 0 (TMA_RESIZE)` 与 `Pipe 1 (TMA_COPY_L1 / 零拷贝逻辑视图)`，绝不挤占 `MXU / VEC` 计算周期。
+
+据此，本详设新增注册 **6 大视觉 CNN `OpFamily`**，全部映射至 `Phase 2A-2` 24 条活性原语（`CSU_CAP_MASK_LO = 0x21`，`CAP_INT8 | CAP_IM2COL`），如图 4-2 与表 4-2 所示。
 
 ```mermaid
 flowchart LR
@@ -295,6 +299,8 @@ flowchart LR
 | **`resize_int8`**（`resize`） | `YOLOv8s` PAN-FPN 2× Nearest 上采样；同区原地覆盖损坏源数据 | `MOVI(scale_sreg)` + `TMA_RESIZE(mode=0 Nearest / 1 Bilinear Q16.16)`（挂 `Pipe 0` 与 `TMA_ST` 并发） | 1. `l1_src` 与 `l1_dst` 严格非重叠（跨 BG）<br>2. 禁 `align_corners=1 && half_pixel` |
 | **`silu_lut_int8`**（`vec_sfu_lut`） | `YOLOv8s` ~12M 次 `SiLU` 与异尺度重缩放；浮点 SFU 面积过高 | `TMA_LOAD_2D(0xE000+b*16, base6)` → `TMA_LD->VEC` 同步 → `VEC_SFU(INT8/UINT8, 8+b)` | 1. 256-entry `0-ULP` 直查，`8 elems/cyc`<br>2. 8-Bank 跨层常驻，`lut_already_loaded` 零重装 |
 | **`concat_int8`**（`concat`） | SPPF 4 路与 PAN-FPN 跨尺度通道拼接；避免冗余搬运与计算 | 零拷贝逻辑视图（上游跨步写 DDR） / `TMA_COPY_L1(mode_2d=1)` / 跨步 `TMA_LOAD_2D + TMA_STORE_2D` | 1. 严格零计算，`axis = 3 (NHWC)`<br>2. 异尺度分支由前端预插 `silu_lut_int8` 对齐 |
+
+**本节结论**：按复用密度与数据形态将视觉 6 族正交分配至 5 条管道，在零专用卷积/池化死硅的前提下打通了 `ResNet-18` 与 `YOLOv8s` 全图 NPU 零中途 CPU 回退。
 
 ### 4.4 `conv2d_int8`：隐式 `Im2Col`、跨 BG 权重常驻与 `YOLOv8s` `MFU >= 55%` 详设
 
@@ -433,6 +439,8 @@ flowchart LR
 
 **本节要解决的问题**：依托 `TMA_RESIZE` 实现 `YOLOv8s` PAN-FPN 2× 最近邻上采样及通用双线性插值，并防范分块接缝坐标错位与片上原地踩踏（输入：L1 4D `NHWC` 特征图与 `{scale_h, scale_w}` `FP16` 标量；输出：非重叠 L1 4D `NHWC` 上采样特征图）。
 
+**痛点与路线取舍**：`YOLOv8s` PAN-FPN 包含两级 `2×` 上采样（`20->40`、`40->80`）。若将其回退 Host CPU，会把单一计算图拦腰切碎并引入多次 `NPU <-> CPU` 握手与 DDR 落盘开销；若在 `VEC` 管道用软件循环模拟二维坐标采样，无核内标量寻址下会产生大量碎散指令并挤占 `Pipe 4`。采用挂接于 `Pipe 0 (TMA_LD)` 的 `TMA_RESIZE`（与 `TMA_ST` 共享 `Port M1` 读口、零新增交叉开关端口），既可在 L1 内以 `32 B/cyc` 连续完成 `Nearest / Bilinear Q16.16` 采样，又能与 `TMA_ST` 写回并发重叠。
+
 - **关键硬件约束与前置拦截**：
   1. **`l1_src` 与 `l1_dst` 严格非重叠**：`TMA_RESIZE` 挂在 `Pipe 0 TMA_LD`（与 `TMA_ST` 并发并共享 `Port M1` 读口），硬件不保证原地缩放语义。微核强制要求 `[l1_src, l1_src + in_h*in_w*c_lines)` 与 `[l1_dst, l1_dst + out_h*out_w*c_lines)` 零交集（默认推荐 `l1_src ∈ BG0`、`l1_dst ∈ BG2` 消除同 BG 自冲突），违者抛出 `E_KRN_L1_OOB_OR_OVERLAP`。
   2. **参数合法性与迭代除法器**：通过 `MOVI` 将 `{scale_h(FP16)[31:16], scale_w(FP16)[15:0]}` 装入 `S4..S255`（如 `2×` 为 `0x4000_4000`，二次幂尾数 `m == 0` 走硬件单拍移位直出；非二次幂走 `16–32` 拍迭代恢复除法器求 $\text{step\_q16} = \lceil 2^{16}/\text{scale} \rceil$）。严禁 `align_corners == 1 && coord_mode == 1 (half_pixel)`，违者拦截 `E_KRN_CSR_RANGE_ERR`。
@@ -441,11 +449,15 @@ flowchart LR
   - **计算**：单像素占 `c_lines = ceil(256 / 32) = 8 L`，整幅输出达 `40 × 40 × 8 = 12,800 L = 400 KB > 256 KB`，须沿 `H` 拆为 `10` 个条带（每带输入 `in_h = 2` 行、`320 L = 10 KB` 入 `BG0`；输出 `out_h = 4` 行、`1,280 L = 40 KB` 入 `BG2`，与 `BG3` 乒乓衔接 `TMA_STORE_2D` 并发写回）。依据 [ISA §5.15.2](../../../arch/specs/npu_isa_v1.md#5152-nearest-与-bilinear-位精确坐标映射及插值公式)，`iy_c = clamp((y_off + y_loc) * step_y >>> 16, 0, in_h - 1)` 直接索引 `l1_src` 局部行号——当条带 `k` 已由 `TMA_LOAD_2D` 从 DDR 偏移 `2k` 行载入局部 `2` 行至 `l1_src` 时，整数 `2×` 缩放必须设 **`y_off = 0`**（使 `y_loc = 0,1,2,3 -> iy_c = 0,0,1,1`）；若误设 `y_off = 4k`（`k >= 1`），`iy_c >= 2` 将全部钳位至局部末行 `1` 造成整带错行。对 `Bilinear + half_pixel` 非整数分块，则按 `iy_base = floor((y_g_start * step_y + step_y/2 - 32768) / 65536)` 载入局部源行并配置等价局部起始偏置保证接缝 `0-ULP` 精确。
   - **结论**：单条带搬入 `10 KB` + 片上 `TMA_RESIZE`（`1,280 L` 按 `32 B/cyc` 约 `1,280 cyc`）与 `TMA_ST` 并发隐藏，全层 `10` 带总耗时不足 `15,000 cyc`。
 
+**本节结论**：`resize_int8` 以 `TMA_RESIZE` 替代 CPU 回退与 `VEC` 模拟，通过跨 BG 严格非重叠校验、互斥参数拦截与条带局部 `y_off` 规则实现 `YOLOv8s` PAN-FPN 零接缝上采样。
+
 ---
 
 ### 4.8 `silu_lut_int8`：256-entry `LUT_SRAM` 预加载、同步与 8-Bank 常驻复用
 
 **本节要解决的问题**：以 `VEC_SFU(dtype=INT8/UINT8, sfu_func_id=8..15)` 与 `4 KB LUT_SRAM`（`0xE000..0xE07F`）闭合 `YOLOv8s` 全部 `SiLU` 及任意 8-bit 一元非线性/仿射重缩放算子，同时通过跨层 Bank 常驻复用消除重复换表开销（输入：L1 4D/2D `INT8 / UINT8` 与 `lut_const_id / lut_bank_id / lut_already_loaded`；输出：同位宽 `0-ULP` 激活结果）。
+
+**痛点与路线取舍**：`YOLOv8s` 全网包含约 `12M` 次 `SiLU` 计算且输出值域高度非对称（`[-0.278, +6.34]`）。备选路线中，整数分段线性近似（PWL）在曲率拐点存在 `1–3 ULP` 误差，需 `15–30 kGE` 难以被后续浮点多项式复用的专用插值逻辑；提前引入 `FP16` 浮点 SFU 则额外增加约 `150 kGE` 面积与 `INT8 <-> FP16` 转换税。相比之下，8-bit 输入仅有 $2^8 = 256$ 种离散取值，256-entry 直接查表天然实现 **`0-ULP`** 精确求值并融合非对称重量化，硬件总开销 `< 2%` 核面积（KV260 `0 BRAM36`），且 `4 KB LUT_SRAM` 可 100% 向前复用于 `Iter-2B` 浮点多项式。
 
 图 4-5 展示了 `LUT_SRAM` 首次预加载（Cache Miss）与跨层 Bank 常驻复用（Cache Hit）两条路径的跨管线事件同步闭环。
 
@@ -471,11 +483,15 @@ sequenceDiagram
   3. 仅单消费者且无跨分支引用时允许原地覆盖（`l1_out == l1_in`）；若存在如 `C2f` 残差旁路的多消费者，则写入异组 `l1_out` 保留原值。
 - **逐步数值算例**：`YOLOv8s` P3 `80×80×128` `SiLU` 按 `M_t = 32` 拆 `200` 块（每块 `4,096` 元素）：首块从 `EXT_BASE[6]` 搬入 `256 B`（`8 beats`）+ `8 cyc` 活跃缓冲载入 + `4,096 / 8 = 512 cyc` 查表；后 `199` 块均命中 `lut_already_loaded = True` 且无切体开销，各耗 `512 cyc` 完全藏入 `MXU` `2,990 cyc` 后台，整网 ~12M 次 `SiLU` 仅耗 `~1.5M cyc`（远低于 `MXU` `~7.0M cyc`）。
 
+**本节结论**：`silu_lut_int8` 以 256-entry `0-ULP` 直查替代整数 PWL 与早置浮点 SFU，通过 `TMA_LD -> VEC` 显式事件同步与 8-Bank 常驻复用将全网 `SiLU` 耗时隐藏于 `MXU` 后台。
+
 ---
 
 ### 4.9 `concat_int8`：零计算 L1/DDR 通道拼接与零拷贝逻辑视图
 
 **本节要解决的问题**：在不消耗任何 `MXU / VEC` 算术周期的前提下，闭合 `YOLOv8s` SPPF 4 路与 PAN-FPN 2 路 `NHWC` 通道轴（`axis = 3`）拼接（输入：$K$ 路同 `(H, W)` 且同 `(s, z)` 的 4D `NHWC` 张量；输出：通道连续的 `[1, H, W, sum(C_i)]`）。
+
+**痛点与路线取舍**：若采用朴素内存拷贝将各分支从 DDR 读入 L1 再写回新 DDR 缓冲，在 `YOLOv8s` SPPF（4 路 `20×20×256 -> 1024`）与 PAN-FPN（`80×80` 跨尺度特征图）上会平白翻倍外部 DDR 流量却零有效算力。当各分支均写往 DDR 且无冲突消费者时，最理想方案是零拷贝逻辑视图（上游直接跨步落盘，消耗 `0` 条微核指令）；但当分支驻留片上 L1、存在多消费者需要独立步长、或单分支通道宽非 32 B 对齐时，则无法零拷贝，必须按驻留位置与对齐度回退至片上 `TMA_COPY_L1` 或 DDR 跨步搬运。
 
 按输入驻留位置与通道字节对齐度，`concat_int8` 自动选择三级零计算模式（表 4-4）：
 
@@ -489,6 +505,8 @@ sequenceDiagram
 
 当跨尺度分支量化刻度 `(s_i, z_i)` 不一致时（如 PAN-FPN `Upsample` 与 Backbone 旁路），`3.2a` 先在失配分支前端插入 `silu_lut_int8`（`func_id="affine_requant"`，`f(x) = x`）将全部输入对齐至统一 `(s_out, z_out)`，保证 `concat_int8` 自身始终保持严格零计算。
 
+**本节结论**：`concat_int8` 通过“零拷贝视图优先、32 B 对齐 L1 拷贝次之、DDR 跨步搬运保底”三级分流消除了无谓带宽损耗，同时将异尺度重缩放完全前置解耦。
+
 ### 4.10 本章结论
 
 - P1 4 族与视觉 CNN 6 族共同构成 10 大标准 `OpFamily`，在 `Phase 2A-2` 24 条活性指令集内实现 `ResNet-18` 与 `YOLOv8s INT8` 主干 100% 零中途 CPU 回退。
@@ -498,27 +516,66 @@ sequenceDiagram
 
 ## 5. 自动算子寻优底座（`OPT-EVAL-AI-LOOP`）与高阶自定义算子扩展指南
 
-**本层目标**：在保持编译器 `3.2b / 3.2c` 主干零代码侵入的前提下，冻结面向外部插件与 AI 寻优器的三大核心基础设施 L3 详设：① `TacticRegistry` 隔离注册与回滚协议；② 全仓唯一 `canonical_shape_key` 归一化规范；③ `TacticCostCache v1.0` 持久化原子写盘与防投毒加载器。
+**本层目标**：先从第一性原理讲清“为何必须建设离线自动算子寻优底座、它与编译器全局调度的精确边界在哪里、全栈五方如何串联成闭环”，再逐项展开 `3.1` 承担的三大核心基础设施（隔离插件容器、统一形状键、防投毒持久化缓存）及自定义算子接入指南，全程保持 `3.2b / 3.2c` 调度主干零代码侵入。
 
-### 5.1 新增自定义 `OpFamily` 五步清单与校验分工
+### 5.1 问题背景、寻优边界与整体思路
 
-**本节要解决的问题**：指导外部开发者或算子工程师在不修改编译器调度主干的前提下接入全新算子族。
+**本节要解决的问题**：回答“仅有解析代价公式为何不够用、寻优底座管什么不管什么、业界主流路线为何不直接照搬，以及全栈五方如何分工协同”（输入：新模型算子形状与硬件微架构约束；输出：清晰的跨席位寻优边界、路线选型与三大基建职责拆解）。
 
-1. 继承 `OpFamily` 并实现 `get_trait()`（含 4D `halo` 与 `cascadable_strip_axes`）与 `fusion_sharding()`；
-2. 实现 `layout_dtype()`（及带权重算子的 `pack_weights()`）；
-3. 实现 `resources()` / `resources_for_axes()`，准确申报单槽 `lines`、可选 `pong_bank_group`、`lut_bytes` 与 `intra_event_count <= 16`；
-4. 实现返回 Tier-1 保底策略的 `query_tactics()`（自动并入 `TacticRegistry` Tier-2 候选与 `TacticCostCache`）；
-5. 实现仅含 `local_evt(0..k-1)` 与 `SyncAnchor` 的 `bind_roles / emit_ops / emit_segment(spec)` 并注册至 `sw/kernels/registry.py`。
+#### 5.1.1 背景与痛点：为何不能只靠解析公式与人工启发式
 
-跨算子通用边界（L1 总容量、`(a ^ b) < (pp_xor & -pp_xor)`、事件守恒与 `AGU <= 8`）由公共校验器与 `3.2c` 统一守门；算子私有约束（如 `conv2d_int8` 的 `kh*kw*ic_tile_bytes <= 256`、`resize_int8` 非重叠与 `align_corners` 互斥）下沉至各 `OpFamily` 前置校验。
+在 `16-Bank L1`、`4 KB IBUF_A`、`16-Outstanding AXI4` 与双体 `ACC` 并行交叠的硬件上，单算子真实耗时受多种非线性微架构效应耦合支配。以 `YOLOv8s` P3 `3×3 Conv2D`（`80×80×128 -> 80×80×128`）为例，单 BG 保底策略 `(64, 32, 256)` 实测耗时 `1,030,800 cyc`（`MFU = 44.7%`），而跨 BG 优胜策略 `(32, 128, K_slice<=256)` 仅需 `623,930 cyc`（`MFU = 73.9%`）——两者单层即相差约 **`40.7 万` 拍与 `29.2` 个百分点 MFU**。
+
+仅凭 Level-1 闭式解析公式（`hw_cost_primitives.py`）和人工静态规则，无法在海量新模型、非对齐形状与跨端口争用下准确预测 L1 冲突率（`8.32%` vs. `< 5%`）、`IBUF_A` 跨列驱逐（`K_t > 256`）及 `Im2Col` 4 KB 突发拆包延迟。随着视觉与大模型算子形态扩张，必须引入一条基于周期精确仿真与安全门禁的自动化寻优闭环，将实测优胜分块沉淀进持久化缓存反哺编译器。
+
+#### 5.1.2 寻优边界：单算子内微核寻优 vs. 跨层全局调度
+
+明确寻优底座管什么、不管什么是防止搜索空间爆炸与死锁的前提：
+
+1. **底座负责范围（单算子内微核策略寻优）**：聚焦单个 `OpFamily`（含前端已融合的复合算子，如 `Conv2D + Bias + Requant + Act/ResAdd`）内部的分块尺寸、循环次序、跨 BG 双缓冲排布与局部微核模板寻优。
+2. **明确非目标边界（跨层全局调度留在 `3.2b` 确定性图级 DP）**：不将整网多算子间的跨层 L1 驻留、条带级联、`DDR Arena` 区间着色与 `LUT_SRAM` 8-Bank 替换塞入黑盒搜索。在无硬件记分牌的 16 槽显式同步芯片上，跨层黑盒搜索既会触发组合爆炸，又会产生大量死锁与 L1 越界无效样本。
+3. **两者解耦协同方式**：`3.2b` 通过 `TacticEnv` 向 `3.1` 下传当前 6 维剩余 `TacticBudget`、已驻留输入 `pinned_inputs` 与外层约束，拉取经实测缓存校准的 `Top-K = 16` 单算子 Pareto 候选，再由图级 Joint DP 在亚毫秒内确定性求取整网全局最优。
+4. **未来多算子融合子图平滑复用**：后续面向 `FlashAttention-2` 等宏融合子图时，只需由前端将其归约为单一融合 `OpFamily`（或经 `eval_kernel.py --npub` 评估切片），即可零改动复用同一套插件隔离、规范键与实测缓存底座。
+
+#### 5.1.3 业界路线对比与可量化取舍
+
+面向硅前开发与显式同步端侧 NPU，团队对比了业界两类主流自动调优框架与我方路线：
+
+- **TVM AutoTVM / Ansor**：依赖实体开发板 RPC 实测墙钟耗时并结合遗传黑盒搜索，单模型常需数小时且无法在硅前运行，在显式 16 槽事件硬件上极易生成死锁或越界样本。
+- **Triton Autotune（`@triton.autotune`）**：在运行期于真实 GPU 上遍历配置网格测墙钟并缓存，受温控与频点抖动影响，且不适配离线交叉编译与板端零固件约束。
+- **本项目选型（白盒 `PV + CA + Roofline` 离线闭环）**：在开发机硅前零真机运行，以 `StaticGate + PV/RTL + 0xDE` 零妥协安全闸门拦截错算与踩尾，以 `CA Model`（全流水校准 MAE `0.60%`）毫秒级测绘确定性整数周期，并输出白盒 `actionable_hints` 定向指向 `IBUF_A / ACC / L1 BG` 硬件旋钮，数轮内收敛并落盘比特确定性缓存。
+- **可量化反转条件**：当新增引擎导致 `CA` 相对 RTL 校准 `MAE > 5%` 或引发 Top-2 排序反转时，切入 `--backend both` 先校准 `CA`；当未来单算子候选空间超过 `10^4` 时，外挂贝叶斯或 AI 搜索代理直接复用既有 JSON/CLI 契约，无需改动底座接口。
+
+#### 5.1.4 整体闭环思路与五方分工
+
+图 5-1 从顶层视角展示了人工/AI 寻优器、算子库（`3.1`）、单命令评测器（`4.2`）、周期标尺（`1.4`）与离线编译器（`3.2b / 3.2c`）五方如何解耦协作。
+
+```mermaid
+flowchart LR
+    OPT["外部人/AI 寻优器\n生成 @register_tactic"]
+    K31["3.1 三大基建\n隔离池+统一键+缓存v1.0"]
+    E42["4.2 eval_kernel.py\nStaticGate+PV/RTL+0xDE"]
+    C14["1.4 CA + Roofline\n实测周期+actionable_hints"]
+    B32["3.2b/3.2c 编译器\n指纹校验+确定性.npub"]
+    OPT --> K31 --> E42 --> C14
+    C14 -- "白盒瓶颈提示" --> OPT
+    E42 -- "全闸门PASS原子写盘" --> K31
+    K31 -- "ca_cache 覆盖估算" --> B32
+```
+
+**图 5-1：`OPT-EVAL-AI-LOOP` 自动算子寻优底座五方协同宏观闭环与 `3.1` 三大基建落位图。**
+
+之所以本篇（`3.1`）精准聚焦接下来三节的三大基建，是因为它们共同守住了闭环中三个不可绕过的薄弱点：① 若无 **`§5.2 TacticRegistry` 隔离容器**，外部探索插件会污染进程内置默认池或半途报错留下脏注册；② 若无 **`§5.3 canonical_shape_key` 统一键**，`3.1 / 1.4 / 4.2` 各自拼接字符串会引发静默 Cache Miss 或跨精度碰撞；③ 若无 **`§5.4 TacticCostCache v1.0` 防投毒缓存**，损坏文件、陈旧真源指纹或 `bool` 投毒会破坏编译确定性甚至覆写销毁历史合法记录。
+
+**本节结论**：寻优底座锁定“单算子内白盒闭环寻优 + `3.2b` 确定性图级 DP”正交分工，通过硅前零真机、安全硬闸门与 `3.1` 三大基建为人工与 AI 寻优提供安全可复现的基础设施。
 
 ### 5.2 Tier-2 外部策略插件注册协议：`TacticRegistry` 隔离加载与回滚
 
 **本节要解决的问题**：如何让 `scripts/eval_kernel.py --tactic-module <py_path>`（兼容别名 `--tactic-file <py_path>`）安全动态导入外部手写或 AI 生成的 `@register_tactic` 策略插件，同时完全阻断全局内置策略池污染、同名覆盖冲突与导入中途报错导致的脏残留？（输入：外部 `.py` 插件路径；输出：隔离作用域内可见的新增策略列表，或无副作用的确定性报错回滚。）
 
-**路线分析与反例**：若直接对进程全局 `TACTIC_POOL` 调用 `importlib` 执行外部文件，会产生三类故障：① 批量淘汰赛中一个未过门禁的外部插件残留在 `TACTIC_POOL`，污染同进程后续编译或测试；② 外部插件误用内置名（如 `gemm_t1_fallback`）静默覆盖受信任保底策略；③ 插件第 10 行注册完策略 A、第 30 行抛 `SyntaxError / NameError`，导致策略 A 滞留池中形成半注册脏态。
+**路线分析与取舍**：针对外部 Python 插件加载，存在三类方案：① 直接对进程全局 `TACTIC_POOL` 执行 `importlib`——会引发未过门禁插件泄露、误覆盖 `gemm_t1_fallback` 等内置保底策略，以及插件半途抛 `SyntaxError / NameError` 留存半注册脏态；② 为每个候选单独拉起独立子进程——虽天然隔离，但单次解释器冷启动增加数百毫秒开销，在批量淘汰赛中显著拖慢寻优吞吐；③ **进程内 `TacticRegistry` 快照隔离 + 单文件原子回滚（本方案）**——亚毫秒级零启动税，兼顾绝对纯净与异常回滚。
 
-**冻结 L3 协议设计（图 5-1 左半部）**：`sw/kernels/registry.py` 在 `TACTIC_POOL` 之上封装 `TacticRegistry`（向后兼容全局 `@register_tactic(op_kind, tactic_id, *, tier=2)` 装饰器），锁定四条刚性不变量：
+**冻结 L3 协议设计（图 5-2 左半部）**：`sw/kernels/registry.py` 在 `TACTIC_POOL` 之上封装 `TacticRegistry`（向后兼容全局 `@register_tactic(op_kind, tactic_id, *, tier=2)` 装饰器），锁定四条刚性不变量：
 
 1. **来源打标与冲突硬拒绝**：每条注册项记录元数据 `TacticEntry(op_kind, tactic_id, tier, fn, source)`（内置策略标注 `"builtin"`，外部插件标注 `"external:<abspath>"`）。注册任意 `(op_kind, tactic_id)` 若已存在（无论与内置冲突或同批次两个外部插件重名），立即抛出 `TacticPluginError("E_TACTIC_CONFLICT", ...)`（继承 `ValueError`），**严禁静默覆盖**。
 2. **`isolated_session()` 快照与退出清场**：`with TACTIC_REGISTRY.isolated_session() as sess:` 在入口深拷贝当前 `_entries` 字典并切换线程/上下文活动注册表；外部策略仅在 `sess` 作用域内对 `query_op_tactics()` 可见；无论正常退出或抛出异常，`__exit__` 无条件恢复入口快照，**保证内置默认策略池 100% 零污染**。
@@ -537,9 +594,13 @@ def tactic_yolo_p3_xbg(env: TacticEnv, cost_cache=None) -> List[TacticProposal]:
     ...
 ```
 
+**本节结论**：`TacticRegistry` 以亚毫秒级会话快照、同名冲突硬拒与单文件异常回滚机制，在不引入子进程启动开销的前提下守住了默认策略池的纯净性。
+
 ### 5.3 全仓统一 `shape_key` 归一化函数规范（`canonical_shape_key`）
 
 **本节要解决的问题**：若 `3.1` 算子库、`1.4` CA 模型与 `4.2` `eval_kernel.py` 各自拼接 `shape_key` 字符串（例如一边写 `"1x80x80x128_k3_s1_p1"`、另一边写 `"80x80x128_3x3"` 或漏记非对称 padding / `FP16` 输出位宽），将导致缓存永久未命中或跨精度错误命中投毒（输入：`op_kind` 与规范参数字典 `params`；输出：全仓唯一确定性 ASCII 字符串）。
+
+**路线分析与取舍**：编码格式存在两项关键取舍：① **可读规范 ASCII 串 vs. 不透明参数哈希（如 `sha256(json)`）**——不透明哈希虽短但不可读，在命令行 `--shape`、日志诊断与缓存 JSON 审阅中必须另建反查字典；规范 ASCII 串按固定字段顺序、全小写无空格生成，兼具唯一性与人工/AI 直接可读性。② **默认 `INT8` 省略 `_dt=` 后缀 vs. 强制全量打印精度后缀**——视觉主干 95%+ 算子为纯 `INT8`，默认省略后缀可保持紧凑并与 [3.2 总设 §4.6.3](../../compiler/docs/3.2_compiler_overview_lld.md#463-闭环数据流全景与四大核心子契约冻结) 基准样例零差异对齐，仅当任一操作数为 `UINT8 / FP16` 等非默认精度时强制附加 `_dt=...` 杜绝跨精度碰撞。
 
 **单一真源落位**：冻结于纯标准库模块 **`sw/common/shape_key.py`**（由 `sw/kernels/`、`sw/compiler/`、`verif/ca_model/` 与 `scripts/eval_kernel.py` 统一导入调用，零循环依赖），公开函数签名如下：
 
@@ -548,7 +609,7 @@ def canonical_op_kind(op_kind: str) -> str: ...
 def canonical_shape_key(op_kind: str, params: Mapping[str, Any]) -> str: ...
 ```
 
-表 5-1 冻结全部核心算子族的规范文法与代表算例。其中 **`dtype_sig` 防跨精度碰撞规则**冻结为：默认全 `INT8` 组合（如 `(INT8, INT8, INT8)`）省略后缀以 100% 对齐 [3.2 总设 §4.6.3](../../compiler/docs/3.2_compiler_overview_lld.md#463-闭环数据流全景与四大核心子契约冻结) 基准样例；只要任一操作数精度非 `INT8`（如 `UINT8` 输入或 `FP16` 出站），强制追加小写短码后缀 `_dt=<act>[_<wgt>]_<out>`（短码映射：`INT8->i8, UINT8->u8, INT16->i16, INT32->i32, FP16->f16, BF16->bf16`）。
+表 5-1 冻结全部核心算子族的规范文法与代表算例（短码映射：`INT8->i8, UINT8->u8, INT16->i16, INT32->i32, FP16->f16, BF16->bf16`）。
 
 **表 5-1：全仓统一 `canonical_shape_key(op_kind, params)` 规范文法与正反例表**
 
@@ -565,9 +626,13 @@ def canonical_shape_key(op_kind: str, params: Mapping[str, Any]) -> str: ...
 
 **反例验证**：若 `conv2d_int8` 的 `pads = (1, 0, 1, 0)`（非对称填充）被错误简写为 `p1`，会与对称 `pads = (1, 1, 1, 1)` 碰撞；本规范强制四边不全等时展开全 4 项 `p1x0x1x0`，且拒绝 `isinstance(v, bool)` 防止 Python 中 `True == 1` 悄悄混入尺寸。
 
+**本节结论**：`sw/common/shape_key.py` 以可读规范文法、默认 `INT8` 精简与非默认 `_dt=` 强制后缀，为全仓多模块锁定唯一无歧义的形状标识真源。
+
 ### 5.4 `TacticCostCache v1.0` 持久化存储、原子写盘与防投毒加载器 L3 详设
 
 **本节要解决的问题**：为 `sw/kernels/tactic_cost_cache.py` 冻结生产级持久化读写、版本与真源指纹防陈旧、进程崩溃安全原子落盘以及严格防投毒降级机制（输入：磁盘 JSON 路径、当前 `sku / isa` 配置真源与待写入标定项；输出：可信实测周期或安全回落告警）。
+
+**路线分析与取舍**：持久化方案围绕两项关键取舍收敛：① **规范文本 JSON + 原子替换 vs. SQLite / Python `pickle`**——`pickle` 存在任意代码执行风险且跨版本二进制不稳定；SQLite 产生二进制锁文件，不便于 Git diff 审阅与人工/AI 排查。纯标准库排序 JSON 既可读可审，又可借同目录 `.tmp + fsync + os.replace` 实现 POSIX 崩溃原子替换。② **读盘宽容降级 vs. 写盘严格拒写的非对称安全策略**——读盘位于编译主路径，遇损坏缓存应告警并回落 Level-1 启发式以保障编译不中断；写盘则修改持久化磁盘资产，若对损坏或含投毒条目的既有文件静默清空重写，会永久销毁历史合法标定记录并掩盖上游故障，故写盘必须抛错拒写并保原文件逐字节不变。
 
 #### 5.4.1 7 元复合主键（严格对齐 `3.2 §4.6` 与表 A-3）与版本/精度防陈旧闭环
 
@@ -583,7 +648,7 @@ $$\text{CacheKey}_7 = \big(\text{sku\_name},\; \text{sku\_sha256},\; \text{isa\_
 
 #### 5.4.2 原子合并写盘与严格防投毒读盘状态流
 
-图 5-1 完整呈现了外部插件隔离加载、原子合并写盘与读盘防投毒降级的端到端控制流。
+图 5-2 完整呈现了外部插件隔离加载、原子合并写盘与读盘防投毒降级的端到端控制流。
 
 ```mermaid
 flowchart TB
@@ -604,7 +669,7 @@ flowchart TB
     end
 ```
 
-**图 5-1：`TacticRegistry` 隔离加载与 `TacticCostCache v1.0` 原子合并写盘、防投毒加载状态流图。**
+**图 5-2：`TacticRegistry` 隔离加载与 `TacticCostCache v1.0` 原子合并写盘、防投毒加载状态流图。**
 
 1. **原子合并写盘协议（`upsert_and_save_atomic(path, entry)`）**：
    - **存在性校验与防破坏拒写**：仅在目标缓存文件**不存在**时新建；若目标文件已存在，必须先严格校验原文件结构与全量既有条目——若原文件已损坏、版本非法（`schema_version != "1.0"`）或含强类型投毒条目，**禁止以空表覆写原文件**，必须抛出确定性校验异常拒写并保持原文件逐字节不变（供 `eval_kernel.py` 捕获并返回退出码 `1`，对齐 [4.2 算子独立测试详设](../../../verif/docs/4.2_kernel_qa_lld.md) `TC-TUNE-07`）；仅在原文件合法时按 7 元主键合并更新目标项并**完整保留其他 SKU / 预设 / 算子的合法历史记录**。
@@ -629,13 +694,32 @@ flowchart TB
   2. **条目 B（`bool` 投毒）**：`ca_cycles = true` → `type(True) is int` 为 `False`，加载器拒绝该条目、记 1 条确定性告警，不影响条目 A。
   3. **条目 C（`isa_sha256` 变更过期）**：全部字段合法，但 `isa_sha256` 为旧版指纹 → 加载器不在 `stderr` 逐条刷屏，查询当前新版指纹时未命中回落 Level-1，同时累计 **`stale_hash_count`** 供 `3.2c` 汇总输出 1 条 `CACHE_ENTRY_STALE_HASH` 告警。
   4. **条目 D（另一预设 `kv260`）与写盘防破坏边界**：查询 `ca_preset = asic` 时未命中且记入 `stale_hash_count`；对不含投毒条目 B 的合法文件执行 `upsert_and_save_atomic` 更新条目 A 时，条目 D 经同目录 `.tmp + fsync + os.replace` 原样保留；若对含投毒条目 B 的原文件执行 `upsert_and_save_atomic`，则抛出确定性校验异常拒写并保持磁盘原文件逐字节不变。
-- **结论**：防投毒校验、环境失配静默隔离与原子合并写盘三项机制协同闭环，兼顾安全性、多 SKU 共存与构建确定性。
+- **结论**：防投毒校验、环境失配汇总回传与原子合并写盘三项机制协同闭环，兼顾安全性、多 SKU 共存与构建确定性。
 
-### 5.5 本章结论
+**本节结论**：`TacticCostCache v1.0` 以排序 JSON 原子落盘、读宽写严的非对称安全策略、入口 `canonical_op_kind` 归一化及 `stale_hash_count` 统计回传，构成生产级持久化实测代价真源。
 
+<a id="51-新增自定义-opfamily-五步清单与校验分工"></a>
+
+### 5.5 新增自定义 `OpFamily` 五步清单与校验分工
+
+**本节要解决的问题**：指导外部开发者或算子工程师在不修改编译器调度主干的前提下接入全新算子族（输入：新算子数学定义与硬件映射；输出：可被 `3.2b / 3.2c` 自动消费的注册 `OpFamily`）。
+
+1. 继承 `OpFamily` 并实现 `get_trait()`（含 4D `halo` 与 `cascadable_strip_axes`）与 `fusion_sharding()`；
+2. 实现 `layout_dtype()`（及带权重算子的 `pack_weights()`）；
+3. 实现 `resources()` / `resources_for_axes()`，准确申报单槽 `lines`、可选 `pong_bank_group`、`lut_bytes` 与 `intra_event_count <= 16`；
+4. 实现返回 Tier-1 保底策略的 `query_tactics()`（自动并入 `TacticRegistry` Tier-2 候选与 `TacticCostCache`）；
+5. 实现仅含 `local_evt(0..k-1)` 与 `SyncAnchor` 的 `bind_roles / emit_ops / emit_segment(spec)` 并注册至 `sw/kernels/registry.py`。
+
+跨算子通用边界（L1 总容量、`(a ^ b) < (pp_xor & -pp_xor)`、事件守恒与 `AGU <= 8`）由公共校验器与 `3.2c` 统一守门；算子私有约束（如 `conv2d_int8` 的 `kh*kw*ic_tile_bytes <= 256`、`resize_int8` 非重叠与 `align_corners` 互斥）下沉至各 `OpFamily` 前置校验。
+
+**本节结论**：按五步清单与“公共守门 + 私有下沉”分层校验分工，新算子可零侵入接入全局调度、事件着色与自动寻优闭环。
+
+### 5.6 本章结论
+
+- `§5.1` 确立了“单算子内白盒寻优 + `3.2b` 确定性图级 DP”的正交分工与五方协同闭环，避免显式 16 槽硬件上的跨层黑盒搜索死锁。
 - `TacticRegistry` 以来源标记、冲突硬拒、隔离会话与单次导入回滚守住了内置默认策略池的纯净性。
-- `sw/common/shape_key.py` 冻结全仓唯一的 `canonical_shape_key` 规范并将非默认 `dtype_sig` 无歧义编码进 `shape_key`。
-- `TacticCostCache v1.0` 严格对齐 `3.2 §4.6` 7 元复合主键，通过同目录临时文件/`fsync`/`os.replace` 原子合并写盘与 `type(ca_cycles) is int and ca_cycles > 0` 强校验阻断缓存损坏与投毒。
+- `sw/common/shape_key.py` 冻结全仓唯一的 `canonical_shape_key` 规范（表 5-1）并将非默认 `dtype_sig` 无歧义编码进 `shape_key`。
+- `TacticCostCache v1.0` 严格对齐 `3.2 §4.6` 7 元复合主键，通过同目录 `.tmp / fsync / os.replace` 防破坏原子合并、`type(ca_cycles) is int and ca_cycles > 0` 强校验与 `stale_hash_count` 统计回传阻断缓存损坏与投毒。
 
 ---
 
@@ -794,6 +878,6 @@ python3 scripts/eval_kernel.py \
 | `§2 / §2.1 / §2.2` | `§2 / §2.1 / §2.2 / §2.3` | **原 `§2.1 / §2.2` 锚点零漂移**（`3.2b` 详设引用持续有效） |
 | `§3 / §3.1 / §3.2 / §3.3` | `§3 / §3.1 / §3.2 / §3.3 / §3.4` | **原 `§3.1–§3.3` 锚点零漂移**（`op_contract.py` 引用持续有效） |
 | `§4 / §4.1 / §4.2 / §4.3` | `§4 / §4.1–§4.10` | **原 `§4.1 / §4.2 / §4.3` 锚点零漂移**（`3.2c` 引用 `§4.2` 持续有效）；新增 `§4.4–§4.9` 视觉 6 大算子族详设 |
-| `§5 / §5.1 / §5.2 / §5.3` | `§5 / §5.1–§5.5` | **原 `§5.1 / §5.2` 锚点零漂移**；原 `§5.3` 合并入 `§5.1`，新增 `§5.3 canonical_shape_key` 与 `§5.4 TacticCostCache v1.0` |
+| `§5 / §5.1 / §5.2 / §5.3` | `§5 / §5.1–§5.6` | **原 `§5.2` 与 `表 5-1` 锚点零漂移**；新增 `§5.1` 背景边界与五方闭环，原 `§5.1/§5.3` 合并移至 `§5.5`（保留兼容锚点），新增 `§5.3 canonical_shape_key` 与 `§5.4 TacticCostCache v1.0` |
 | `§6 / §6.1 / §6.2`（`表 6-2`） | `§6 / §6.1 / §6.2 / §6.3`（`表 6-2` `UT-KRN-01..16`） | **原 `§6.1 / §6.2` 与 `表 6-2` 零漂移**（`test_design_master.md` 引用持续有效），用例扩至 `UT-KRN-16` |
 | `§7`（Wave 4 同步清单） | **`§7` 全文结论 + 附录 B（表 B-1）+ 附录 C** | 原 `§7` 同步清单下沉附录 B，正文 `§7` 改为全文结论收口 |
