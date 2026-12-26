@@ -28,10 +28,10 @@ Companion Docs: [1. 架构设计](../../docs/architecture_rationale_4t_20t.md) �
 | **`P2`（Phase 2 — Gen-1 4T 完整版）** | **+12 条（累计 35 条）** | 补齐动态 `CFG_SET`、FlashAttention `ACC_RESCALE`、动态 `TMA_KV_APPEND`、双模式 RoPE、CNN 随路 `TMA_LOAD_IM2COL`、`TMA_RESIZE`、`TMA_TRANSPOSE`、动态量化与 `V_MASK` 无分支选择，100% 覆盖 Vision + 3B LLM + Audio |
 | **`P3`（Phase 3 — Gen-2 20T & `CAP_MASK` 扩展）** | **+4 条（全量 39 条）** | 激活 4 核 `BARRIER` 及按需开启 `CAP_MASK` 扩展（`CSR_KV_PAGE` Paged KV、`TMA_GATHER/SCATTER`、`VEC_TOPK`、FP8、2:4 稀疏），Gen-1 二进制无需重编原生运行 |
 
-> **口径澄清：`P1` 架构分期总集（23 条） vs. `Iter-1` 硬件活性白名单（19 条）**：
+> **口径澄清：`P1` 架构分期总集（23 条） vs. 增量硬件活性白名单**：
 > - **`P1` 架构分期总集（23 条）** 指本 ISA 规范第四章总表中归属 `P1 / Core` 类别的全部 23 条基础指令。
 > - **`Iter-1` 硬件活性白名单（19 条）** 指首个全栈闭环迭代（RTL + `PV/CA` + 编译器 + KV260）实际实现并由硬件译码器放行的 19 条指令（完整位域与硬校验表见 [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md#21-iter-1-指令集位域与保留位检查) 表 2-2）。
-> - 其余 **4 条 `P1` 向量/超越函数指令（`VEC_FMA`、`VEC_CAST`、`VEC_REDUCE`、`VEC_SFU`）** 在 `Iter-1` 译码器中保持硬阻断（触发 `IRQ_ILLEGAL_INSN`），按项目迭代计划分别在 **`Iter-2A`（`VEC_FMA` / `VEC_CAST`）** 与 **`Iter-2B`（`VEC_REDUCE` / `VEC_SFU`）** 增量激活。
+> - **`Phase 2A-2`（方案 A，视觉 CNN 全通路，累计活性 24 条）**：严格保持 39 条冻结 `ISA v1.0` 编码不变（不新增第 40 条指令），增量激活 **5 条指令**（`TMA_LOAD_IM2COL`、`TMA_RESIZE`、`VEC_FMA`、`VEC_CAST`、`VEC_SFU` 的 `INT8 / UINT8` 256-entry 直接查表模式）及 `PPU_STORE` 的 `UINT8 (0x1)` / `FP16 (0x8)` 出站路径，并置位能力位 `CAP_IM2COL`（bit 5）；其余指令（`VEC_REDUCE`、`VEC_SFU` 浮点分段多项式模式、`ACC_RESCALE`、`TMA_KV_APPEND`、`TMA_TRANSPOSE`、`VEC_MIN/ABS/CMP/SEL/QUANT/PERM`、`CFG_SET`）仍触发 `IRQ_ILLEGAL_INSN`，按计划在 **`Iter-2B`** 增量激活。
 
 ---
 
@@ -55,7 +55,7 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 
 > **两个关键硬件边界说明（为什么软件能看到 `LUT_SRAM`，却看不到 `IBUF_A / IBUF_B`？）**
 > 1. **`IBUF_A / IBUF_B` 去哪了？**：架构设计中为矩阵乘服务的 **`IBUF_A / IBUF_B`（各 2–4 KB）** 是夹在 `L1` 与 `MXU` 脉动阵列之间的**硬件透明微架构缓冲 FIFO**——硬件在执行 `MXU_GEMM` 时自动从 `L1` 读数喂进 `IBUF_A/B`，并在里面自动完成 16 拍错拍对齐和 W4→INT8 随路解包。它们**不对软件暴露地址、也不占用 ISA 16-bit 地址空间**，软件和编译器只需把输入 Tile 放进 `L1` 即可，所以张量数据层里不会列出 `IBUF_A/B`。
-> 2. **`LUT_SRAM` 是干啥用的？**：它是核内专供 `VEC_SFU` 使用的 **8 组可编程自定义非线性激活查找表**（Gen-1 物理容量 4 KB = 8 Banks × 64×8B，每表 64 段二次多项式插值 × 8B 系数）。硬件已经固化了 `EXP/RECIP/RSQRT/LOG/SILU/GELU/SIGMOID/TANH` 8 种常见函数；当未来新模型出现硬件没固化的特殊非线性函数时，软件只需先用 `TMA_LOAD_2D` 把查找表系数预加载进 `0xE000–0xEEFF`（加载完后用 `SET/WAIT_EVENT` 同步），随后 `VEC_SFU`（`sfu_func_id = 8..15`）只读查表即可跑通，不用回退到 Host CPU。
+> 2. **`LUT_SRAM` 是干啥用的？**：它是核内专供 `VEC_SFU` 使用的 **8 组可编程自定义非线性激活查找表**（Gen-1 物理容量 `4 KB` = `8 Banks × 16 Lines × 32 B`，地址 `0xE000–0xE07F`），分阶段双模式零返工复用：① **`Phase 2A-2`（`INT8 / UINT8` 直接查表模式）** 消费每个 Bank 前 8 条 Line（`256 B`），按 8-bit 原始位模式 `0..255` 精确直查离线预编译激活表（`0-ULP` 覆盖 `SiLU / HardSwish / GELU / Sigmoid`）；② **`Iter-2B`（`FP16 / BF16` 二次多项式模式）** 消费同 Bank 全部 16 条 Line（`512 B` = `64 × 8 B` 二次多项式系数），并与 8 组硬件固化超越函数协同。软件均通过 `TMA_LOAD_2D` 预载至 `0xE000–0xE07F` 并经 `SET_EVENT / WAIT_EVENT(VEC)` 同步后由 `VEC_SFU`（`sfu_func_id = 8..15`）只读查表。
 > 3. **专用谓词寄存器 `V_MASK`**：Vector 管道独立配备 1 个布尔掩码寄存器 **`V_MASK`**（类比 AVX-512 `k` 寄存器），**严格限定仅由 `VEC_CMP` 写、仅由 `VEC_SEL` 读**，其余 `VEC_*` 指令不受 `V_MASK` 影响，彻底消除隐式状态污染。
 
 ### 2.2 统一 16-bit 片上地址空间
@@ -68,7 +68,7 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 | `0xC000 – 0xC7FF` | `ACC_BANK0` | **32B / Line** | `16 KB`（`0xC000–0xC1FF`） | **`ACC Bank 0`（架构窗口上限 64 KB）**；仅 `MXU` 写、`PPU` 读写；超出物理区间触发 `IRQ_L1_OOB` |
 | `0xC800 – 0xCFFF` | `ACC_BANK1` | **32B / Line** | `16 KB`（`0xC800–0xC9FF`） | **`ACC Bank 1`（架构窗口上限 64 KB）**；与 Bank 0 乒乓切换恒为 `XOR 0x0800`；超出物理区间触发 `IRQ_L1_OOB` |
 | `0xD000 – 0xDFFF` | `L2_WIN` | **32B / Line** | **Gen-1 未实现** | 预留给 Gen-2/3 Shared-L2 直映窗口；Gen-1 访问此区间触发 `IRQ_L1_OOB` |
-| `0xE000 – 0xEEFF` | `LUT_SRAM` | **32B / Line** | `4 KB`（`0xE000–0xE07F`，8 Banks × 64×8B，每表 64 段二次多项式插值 × 8B 系数） | **自定义激活查找表 SRAM（8 组自定义函数表）**；仅 `TMA_LOAD_2D` 写、`VEC_SFU` 只读（加载后需 `SET/WAIT_EVENT` 同步）；超出物理区间触发 `IRQ_L1_OOB` |
+| `0xE000 – 0xEEFF` | `LUT_SRAM` | **32B / Line** | `4 KB`（`0xE000–0xE07F`，8 Banks × 16 Lines = `8 × 512 B`） | **自定义激活查找表 SRAM（8 组自定义表）**：`Phase 2A-2` `INT8/UINT8` 直查用每体前 8 Line（`256 B`），`Iter-2B` `FP16/BF16` PWL 用每体全 16 Line（`512 B`）；仅 `TMA_LOAD_2D` 写、`VEC_SFU` 只读（需 `SET/WAIT_EVENT` 同步）；超出 `0xE07F` 或非法管道访问触发 `IRQ_L1_OOB` |
 | `0xEF00 – 0xEF07` | **`@AGU0..@AGU7`** | **硬件别名** | 8 槽全部实现 | Issue 级检测到 `addr[15:3] == 13'h1DE0` 时，单拍透明替换为 `AGU[addr[2:0]].eff_addr` |
 | `0xF000 – 0xFFFF` | **`S0..S4095`** | **4B (32-bit)** | `256` 槽（`0xF000–0xF0FF`，即 `S0..S255`） | **通用标量寄存器**；只读硬连线：`S0=ZERO`, `S1=CORE_ID`, `S2=NUM_CORES`, `S3=CYCLE_LO`；访问 `>0xF0FF` 触发 `IRQ_ILLEGAL_INSN` |
 
@@ -80,7 +80,7 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 | :---: | :--- | :---: | :--- | :--- |
 | **① 开机识别芯片规格（驱动初始化时只读一次）** | | | | |
 | `0x0000` | `CSU_ISA_VER` | RO | **查芯片身份证**：看这块芯片支持哪一版 ISA 和硅片修订号 | `[31:24] FAMILY=0x01`, `[23:16] MAJOR=0x01`, `[15:8] MINOR=0x00`, `[7:0] SILICON_REV` |
-| `0x0004` | `CSU_CAP_MASK_LO` | RO | **查硬件能力开关（低 32 位）**：告诉驱动这块片子有没有焊 W4A8、FP16、Im2Col、多核、KV 追加等能力 | `[0] INT8`, `[1] FP16`, `[2] BF16`, `[3] FP8`, `[4] W4A8`, `[5] IM2COL`, `[6] GATHER_SCATTER`, `[7] SPARSE_2_4`, `[8] MULTI_CORE`, `[9] SHARED_L2`, `[10] KV_APPEND`, `[11] PAGED_KV`, `[12] TOPK`, `[13] FP32_VEC` |
+| `0x0004` | `CSU_CAP_MASK_LO` | RO | **查硬件能力开关（低 32 位）**：告诉驱动这块片子有没有焊 W4A8、FP16、Im2Col、多核、KV 追加等能力 | `[0] INT8`, `[1] FP16`（`Iter-2B` 全链路 FP16 计算）, `[2] BF16`, `[3] FP8`, `[4] W4A8`, **`[5] IM2COL`（`Phase 2A-2` 视觉 CNN 全通路：`TMA_LOAD_IM2COL / TMA_RESIZE / VEC_FMA / VEC_CAST / VEC_SFU INT8-UINT8 LUT / PPU_STORE UINT8 & FP16` 出站）**, `[6] GATHER_SCATTER`, `[7] SPARSE_2_4`, `[8] MULTI_CORE`, `[9] SHARED_L2`, `[10] KV_APPEND`, `[11] PAGED_KV`, `[12] TOPK`, `[13] FP32_VEC` |
 | `0x0008` | `CSU_CAP_MASK_HI` | RO | **查硬件能力开关（高 32 位）**：预留给未来新特性和定制扩展 | `[63:32] FUTURE_AND_VENDOR_EXT` |
 | `0x000C` | `CSU_SKU_GEOM` | RO | **查片上资源有多大**：看有几个 NPU Core、L1/L2 各多大、MXU 阵列规格是什么（统一驱动据此适配 4T/20T/KV260） | `[31:28] NUM_CORES`, `[27:20] L1_64KB_UNITS`, `[19:12] L2_256KB_UNITS`, `[11:0] MXU_M0N0K0_CODE` |
 | **② 中断控制与故障软复位** | | | | |
@@ -194,14 +194,14 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 | **G2 总线与 KV** | `0x11` | `CSR_WGT_DEQUANT` | P1 | **W4A8 权重随路反量化配置**（`MXU` 用）：开启 INT4/UINT4 权重时，指定对称模式、分组大小及 Scale/ZP 在 L1 的地址 | `[40] sym_mode`；`[39:36] scale_dtype`；`[35:32] grp_size_log2`；`[31:16] l1_scale_addr`；`[15:0] l1_zp_addr` |
 | **G2 总线与 KV** | `0x12` | `CSR_KV_PARAM` | P2 | **LLM KV-Cache 追加参数**（`TMA_KV_APPEND` 用）：设置最大上下文长度、单 Token 字节跨距与环形覆盖开关 | `[47] ring_wrap_en`；`[46:31] max_seq_len`；`[30:0] tok_stride_B` |
 | **G2 总线与 KV** | `0x13` | `CSR_KV_PAGE` | P3 | **Paged KV 分页参数**（Gen-2 扩展）：配置 L1 块页表基址、单页大小与 Head 行步长（Gen-1 不实现物理触发器） | `[35:32] log2_page_size`；`[31:16] page_tbl_l1_addr`；`[15:0] kv_head_stride_lines` |
-| **G3 `TMA_LD`** | `0x18` | `CSR_TMA_LD_STRIDE` | P1 | **搬入 2D 行步长**（`TMA_LD` 用）：告诉硬件在 DDR 里换行要跳多少字节、写进 L1 换行要跳多少个 32B Line | `[47:16] ext_stride_B`；`[15:0] l1_stride_lines` |
+| **G3 `TMA_LD`** | `0x18` | `CSR_TMA_LD_STRIDE` | P1 | **搬入 2D 步长 / 卷积基址偏移**（`TMA_LD` 用）：`TMA_LOAD_2D` 为 DDR 行步长与 L1 行步长；`TMA_LOAD_IM2COL` 复用高 32 位作输入特征图相对 `EXT_BASE` 的字节偏移 `fmap_ext_off32` | `[47:16] ext_stride_B / fmap_ext_off32`；`[15:0] l1_stride_lines` |
 | **G3 `TMA_LD`** | `0x19` | `CSR_TMA_LD_SHAPE` | P1 | **搬入 2D 矩阵形状**（`TMA_LD` 用）：定义要搬多少行、每行有效字节数，以及越界/卷积 Padding 时自动填什么常量值 | `[47:32] rows`；`[31:16] row_bytes`；`[15:0] pad_val` |
 | **G3 `TMA_LD`** | `0x1A` | `CSR_TMA_LD_ATTR` | P1 | **搬入数据格式属性**（`TMA_LD` 用）：指定搬入元素数据类型（INT4 自动解包对齐）及 2:4 结构化稀疏开关 | `[4] sparse_24_en`；`[3:0] ld_dtype`；`[47:5] rsvd(0)` |
-| **G3 `TMA_LD`** | `0x1B` | `CSR_IM2COL_FMAP` | P2 | **卷积输入特征图尺寸**（`AUX0` 复用槽）：做随路 Im2Col 时，告知输入特征图的排布、精度与 `H_in / W_in / C_in` | `[46] layout`；`[45:42] dtype`；`[41:28] H_in`；`[27:14] W_in`；`[13:0] C_in` |
-| **G3 `TMA_LD`** | `0x1B` | `CSR_RESIZE_SHAPE` | P2 | **图像缩放尺寸**（与上行共用 `AUX0`）：做 `TMA_RESIZE` 插值时，告知输入与输出的高宽 `H_in/W_in/H_out/W_out` | `[47:36] H_in`；`[35:24] W_in`；`[23:12] H_out`；`[11:0] W_out` |
-| **G3 `TMA_LD`** | `0x1C` | `CSR_IM2COL_KERNEL` | P2 | **卷积核与步长/填充参数**（`AUX1` 复用槽）：配置卷积核大小 `Kh/Kw`、步长 `Sh/Sw`、空洞率、四边 Padding 与反卷积插零 | `[40] deconv`；`[39:32] dil_hw`；`[31:24] Khw_m1`；`[23:16] Shw_m1`；`[15:0] pad_tblr` |
-| **G3 `TMA_LD`** | `0x1C` | `CSR_RESIZE_CTRL` | P2 | **缩放分块坐标参数**（与上行共用 `AUX1`）：分块做大分辨率 Resize 时，记录当前块起点的 `y_off/x_off` 与通道行数 | `[47:36] y_off`；`[35:24] x_off`；`[23:12] c_lines`；`[0] layout` |
-| **G3 `TMA_LD`** | `0x1D` | `CSR_IM2COL_TILE` | P2 | **卷积输出与分块大小**（`AUX2` 槽）：告知 Im2Col 输出特征图高宽及本次展开的 `M_tile × K_tile` 微块尺寸 | `[47:32] W_out`；`[31:16] H_out`；`[15:8] M_tile_len`；`[7:0] K_tile_len` |
+| **G3 `TMA_LD`** | `0x1B` | `CSR_IM2COL_FMAP` | P2 | **卷积输入特征图尺寸**（`AUX0` 复用槽）：配置输入特征图布局、数据类型与 `in_h / in_w / in_c` | `[47] rsvd(0)`；`[46] layout(0:NHWC)`；`[45:42] dtype`；`[41:28] in_h`；`[27:14] in_w`；`[13:0] in_c` |
+| **G3 `TMA_LD`** | `0x1B` | `CSR_RESIZE_SHAPE` | P2 | **图像缩放尺寸**（与上行共用 `AUX0`）：配置输入与本次输出块的 `in_h / in_w / out_h / out_w` | `[47:36] in_h`；`[35:24] in_w`；`[23:12] out_h`；`[11:0] out_w` |
+| **G3 `TMA_LD`** | `0x1C` | `CSR_IM2COL_KERNEL` | P2 | **卷积核与步长/填充参数**（`AUX1` 复用槽）：`val-1` 编码空洞率、核尺寸与步长，叠加四边 Padding 与反卷积插零开关 | `[47:41] rsvd(0)`；`[40] deconv_zero_ins`；`[39:36] dil_h_m1`；`[35:32] dil_w_m1`；`[31:28] kh_m1`；`[27:24] kw_m1`；`[23:20] stride_h_m1`；`[19:16] stride_w_m1`；`[15:12] pad_top`；`[11:8] pad_bottom`；`[7:4] pad_left`；`[3:0] pad_right` |
+| **G3 `TMA_LD`** | `0x1C` | `CSR_RESIZE_CTRL` | P2 | **缩放分块坐标与通道参数**（与上行共用 `AUX1`）：记录分块全局起点 `y_off / x_off`、每像素通道行数 `c_lines` 与坐标映射模式 | `[47:36] y_off`；`[35:24] x_off`；`[23:12] c_lines`；`[11:2] rsvd(0)`；`[1] coord_mode`；`[0] layout` |
+| **G3 `TMA_LD`** | `0x1D` | `CSR_IM2COL_TILE` | P2 | **卷积输出无除法分块参数**（`AUX2` 槽）：直接给输出宽度、起始像素坐标与本块像素/通道数，免除硬件除法器 | `[47:37] out_w`；`[36:26] oh_start`；`[25:15] ow_start`；`[14:8] out_pix_cnt_m1`；`[7:0] ic_tile_bytes_m1` |
 | **G4 `TMA_ST`** | `0x20` | `CSR_TMA_ST_STRIDE` | P1 | **写出 2D 行步长**（`TMA_ST` 用）：告诉硬件从 L1 读出换行跳多少 Line、写回 DDR 换行跳多少字节 | `[47:16] ext_stride_B`；`[15:0] l1_stride_lines` |
 | **G4 `TMA_ST`** | `0x21` | `CSR_TMA_ST_SHAPE` | P1 | **写出 2D 矩阵形状**（`TMA_ST` 用）：定义要写出到 DDR（或片上 `TMA_COPY_L1`）的行数、行有效字节数与填充值 | `[47:32] rows`；`[31:16] row_bytes`；`[15:0] pad_val` |
 | **G4 `TMA_ST`** | `0x22` | `CSR_TMA_ST_ATTR` | P1 | **写出数据类型属性**（`TMA_ST` 用）：指定写回外部内存时的元素数据类型 | `[3:0] st_dtype`；`[47:4] rsvd(0)` |
@@ -340,14 +340,82 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
   > 硬件执行走查：见 [微架构详设](../../docs/microarchitecture_core_detail.md) §2.2.1（图 3-3）。
 
 ### 5.14 `TMA_LOAD_IM2COL`
-- **编码与归属**：`CLASS=0x4 (TMA_LD)` | `OPCODE=0x01` | **阶段**：`P2` (Core) | **管道**：`TMA_LD` (`0`) | **依赖 CSR**：`CSR_EXT_BASE_0..7`、`CSR_TMA_LD_SHAPE(pad_val)`、`CSR_TMA_LD_AUX0..2`（`IM2COL_FMAP/KERNEL/TILE`）
-- **位域定义**：`FLAGS[2:0] = base_id`，`FLAGS[3] = pad_en`，`FLAGS[4] = out_layout`（`0: MXU 分形排布（按 M0×K0 对齐）, 1: Flat 平铺`），`FLAGS[5] = rsvd(0)`；`DST[15:0] = l1_dst`（支持 `@AGU`）；`SRC0[15:0] = out_pix_tile_idx`（支持 `@AGU`）；`SRC1[15:0] = ic_tile_off`（支持 `@AGU`）。
-- **作用与译码契约**：硬件随路卷积滑窗展开，覆盖 Conv2D/1D、Deconv（`deconv_zero_ins=1`）与 DWConv（`out_layout=1`）。边界越界自动填充 `CSR_TMA_LD_SHAPE.pad_val`（非对称量化 `act_zp`）；`SRC0`/`SRC1` 均支持 `@AGU` 步进，配合内部 `(oh, ow)` 滚动计数器无需硬件除法器即可放进 4 级硬件循环。
+- **编码与归属**：`CLASS=0x4 (TMA_LD)` | `OPCODE=0x01` | **阶段**：`P2`（`Phase 2A-2` 激活，`CAP_IM2COL`） | **管道**：`TMA_LD` (`0`) | **依赖 CSR**：`CSR_EXT_BASE_0..7`、`CSR_TMA_LD_STRIDE`（`[47:16] fmap_ext_off32`、`[15:0] l1_stride_lines`）、`CSR_TMA_LD_SHAPE(pad_val)`、`CSR_TMA_LD_AUX0..2`（`CSR_IM2COL_FMAP / KERNEL / TILE`）
+- **位域定义**：`FLAGS[2:0] = base_id`，`FLAGS[3] = pad_en`，`FLAGS[4] = out_layout`（`0: MXU 行主序 32 B 对齐矩阵块, 1: Flat 逐核位置平铺`），`FLAGS[5] = rsvd(0)`；`DST[15:0] = l1_dst`（支持 `@AGU`）；`SRC0[15:0] = oh_off`（输出起始行附加偏移，支持 `@AGU` 用于外层行带硬件循环步进）；`SRC1[15:0] = ic_tile_off`（输入通道字节偏移，支持 `@AGU`）。
+
+#### 5.14.1 `CSR_TMA_LD_AUX0..2` 精确位宽与取值范围
+1. **`CSR_TMA_LD_AUX0` / `CSR_IM2COL_FMAP`（`0x1B`）**：`[47] rsvd(0)`；`[46] layout`（`0 = NHWC`，`Phase 2A-2` 唯一支持；`1 = NCHW` 保留）；`[45:42] dtype`（`Phase 2A-2` 支持 `INT8 (0)`、`UINT8 (1)`，每元素字节数 $B_{\text{elem}} = 1$；`Iter-2B` 增开 `FP16 (8)` / `BF16 (9)`，$B_{\text{elem}} = 2$）；`[41:28] in_h`（`1..16383`）；`[27:14] in_w`（`1..16383`）；`[13:0] in_c`（`1..16383`）。
+2. **`CSR_TMA_LD_AUX1` / `CSR_IM2COL_KERNEL`（`0x1C`）**：`[47:41] rsvd(0)`；`[40] deconv_zero_ins`（`0 = 标准滑窗`，`Phase 2A-2` 暂不激活 `1`）；`[39:36] dil_h_m1`（$d_h = \text{val} + 1 \in [1, 16]$）；`[35:32] dil_w_m1`（$d_w = \text{val} + 1 \in [1, 16]$）；`[31:28] kh_m1`（$k_h = \text{val} + 1 \in [1, 16]$）；`[27:24] kw_m1`（$k_w = \text{val} + 1 \in [1, 16]$）；`[23:20] stride_h_m1`（$s_h = \text{val} + 1 \in [1, 16]$）；`[19:16] stride_w_m1`（$s_w = \text{val} + 1 \in [1, 16]$）；`[15:12] pad_top`（`0..15`）；`[11:8] pad_bottom`（`0..15`）；`[7:4] pad_left`（`0..15`）；`[3:0] pad_right`（`0..15`）。采用 `val-1` 编码使全零复位态合法对应 `1×1 / stride=1 / dil=1`，并在硬件位级结构性覆盖 $K \le 16$。
+3. **`CSR_TMA_LD_AUX2` / `CSR_IM2COL_TILE`（`0x1D`）**：`[47:37] out_w`（11-bit，`1..2047`，覆盖 `≤ 1080p`）；`[36:26] oh_start`（11-bit，`0..2047`）；`[25:15] ow_start`（11-bit，`0..2047` 且须 `< out_w`）；`[14:8] out_pix_cnt_m1`（7-bit，实际 $\text{out\_pix\_cnt} = \text{val} + 1 \in [1, 128]$）；`[7:0] ic_tile_bytes_m1`（8-bit，实际 $\text{ic\_tile\_bytes} = \text{val} + 1 \in [1, 256]$，与 `4 KB IBUF_A` 零驱逐宽度匹配）。
+
+#### 5.14.2 无除法 `(oh, ow)` 滚动坐标、源地址与越界填充规则
+为消除 16-bit 硬件整数除法器，指令入口直接初始化 $(oh, ow) = (\text{oh\_start} + \text{SRC0},\; \text{ow\_start})$。随后遍历像素序号 $p = 0, 1, \dots, \text{out\_pix\_cnt} - 1$，每处理完一个像素仅用单比较器无除法滚动至下一像素：若 $ow + 1 = \text{out\_w}$ 则置 $ow \leftarrow 0,\; oh \leftarrow oh + 1$，否则 $ow \leftarrow ow + 1$。对每个卷积核抽头 $(r, s) \in [0, k_h - 1] \times [0, k_w - 1]$，有符号输入坐标与外部源字节地址由下式唯一锁定：
+
+$$ih = oh \cdot s_h - p_{\text{top}} + r \cdot d_h, \qquad iw = ow \cdot s_w - p_{\text{left}} + s \cdot d_w$$
+
+$$\text{ext\_addr}(ih, iw) = \text{EXT\_BASE}[\text{base\_id}] + \text{fmap\_ext\_off32} + (ih \cdot W_{\text{in}} + iw) \cdot (C_{\text{in}} \cdot B_{\text{elem}}) + \text{ic\_tile\_off}$$
+
+其中各符号含义如下：
+- `fmap_ext_off32` 取自 `CSR_TMA_LD_STRIDE[47:16]`，用于定位位于共享 Activation Arena（`base1`）内任意字节偏移处的输入特征图；
+- 当 $ih < 0 \lor ih \ge H_{\text{in}} \lor iw < 0 \lor iw \ge W_{\text{in}}$ 时判定坐标越界，不发起 AXI 读事务，直接向目标写入 `ic_tile_bytes` 字节填充值：`pad_en = 1` 填 `CSR_TMA_LD_SHAPE.pad_val[7:0]`（2B 数据类型填 `pad_val[15:0]`），服务非对称量化 `act_zp` 及 `YOLOv8s SPPF MaxPool2d` 边界填 `-128 (0x80)`；`pad_en = 0` 填 `0x00`；
+- 当 $0 \le ih < H_{\text{in}} \land 0 \le iw < W_{\text{in}}$ 时，从 $\text{ext\_addr}(ih, iw)$ 连续读取 `ic_tile_bytes` 字节。
+
+#### 5.14.3 两种输出布局精确字节排布与数值算例
+设 `pad_byte` 为上述行尾与越界填充字节（`pad_en = 1` 取 `pad_val[7:0]`，否则 `0x00`），两类输出布局在片上 `L1` 中的字节排布精确冻结如下：
+
+1. **`out_layout = 0`（MXU 行主序 `M_eff × K_eff` 矩阵块，直喂 `MXU_GEMM` 零转置）**：有效行宽 $K_{\text{eff}} = k_h \cdot k_w \cdot \text{ic\_tile\_bytes}$，最小行步长 $S_{\min} = \lceil K_{\text{eff}} / 32 \rceil$，有效 L1 行步长 $S_{\text{line}} = (\text{l1\_stride\_lines} \neq 0) \ ? \ \text{l1\_stride\_lines} : S_{\min}$。对像素 $p$、核抽头 $(r, s)$ 与通道字节 $c \in [0, \text{ic\_tile\_bytes} - 1]$：
+   $$\text{off} = (r \cdot k_w + s) \cdot \text{ic\_tile\_bytes} + c, \qquad \text{line} = \text{l1\_dst} + p \cdot S_{\text{line}} + \lfloor \text{off} / 32 \rfloor, \qquad \text{byte} = \text{off} \bmod 32$$
+   每行尾部字节 $[K_{\text{eff}},\; 32 \cdot S_{\min} - 1]$ 强制填 `pad_byte`（保证 `MXU_GEMM` 按 `K_tiles = ceil(K_eff / 8)` 读取尾列时零未定义残留）；总写入行数 $L_{\text{tot}} = (\text{out\_pix\_cnt} - 1) \cdot S_{\text{line}} + S_{\min}$。
+2. **`out_layout = 1`（Flat 逐核抽头平铺 `[kh * kw, out_pix_cnt, ic_tile_bytes]`，直喂 `DWConv VEC_FMA` 与 `MaxPool2d VEC_MAX`）**：单像素行最小步长 $S_{\text{fmin}} = \lceil \text{ic\_tile\_bytes} / 32 \rceil$，有效行步长 $S_{\text{flat}} = (\text{l1\_stride\_lines} \neq 0) \ ? \ \text{l1\_stride\_lines} : S_{\text{fmin}}$，单抽头切片步长 $S_{\text{tap}} = \text{out\_pix\_cnt} \cdot S_{\text{flat}}$。按抽头主序 $t = r \cdot k_w + s$ 连续铺放后，同一抽头的全部 `out_pix_cnt` 个像素构成连续 2D 矩阵，使 `MaxPool2d` 仅需 $k_h k_w - 1$ 条整块 `VEC_MAX` 指令、`DWConv` 沿抽头循环直喂 `VEC_FMA` 零转置：
+   $$\text{line} = \text{l1\_dst} + t \cdot S_{\text{tap}} + p \cdot S_{\text{flat}} + \lfloor c / 32 \rfloor, \qquad \text{byte} = c \bmod 32$$
+   每行尾部字节 $[\text{ic\_tile\_bytes},\; 32 \cdot S_{\text{fmin}} - 1]$ 强制填 `pad_byte`；总写入行数 $L_{\text{tot}} = (k_h \cdot k_w \cdot \text{out\_pix\_cnt} - 1) \cdot S_{\text{flat}} + S_{\text{fmin}}$。
+
+**小维度数值算例**（验证无除法换行、越界填零点与两种布局精确字节落位）：
+- **目的**：核验 `3×3×4` `INT8` 特征图在 `2×2` 卷积（`s=1, p_top=1, p_left=1, d=1, pad_en=1, pad_val=0xFE (-2)`）下，从 `(oh_start=0, ow_start=2)` 连续展开 `out_pix_cnt=2` 个像素（`out_w=3, ic_tile_bytes=4, ic_tile_off=0, fmap_ext_off32=0, l1_dst=0x0100, l1_stride_lines=0`）的精确坐标与 L1 字节位置。
+- **计算**：
+  1. 像素 `p=0` 坐标 `(0, 2)` 展开 4 个抽头 `(ih, iw)`：`t=0 (r=0,s=0) → (-1, 1)` 越界填 `0xFE`；`t=1 (0,1) → (-1, 2)` 越界填 `0xFE`；`t=2 (1,0) → (0, 1)` 读 DDR 字节 `[4..7]`；`t=3 (1,1) → (0, 2)` 读 DDR 字节 `[8..11]`。
+  2. 无除法滚动：`ow + 1 = 3 == out_w`，自动换行得像素 `p=1` 坐标 `(1, 0)`，4 个抽头为 `t=0 → (0, -1)` 越界填 `0xFE`；`t=1 → (0, 0)` 读 DDR `[0..3]`；`t=2 → (1, -1)` 越界填 `0xFE`；`t=3 → (1, 0)` 读 DDR `[12..15]`。
+  3. **`out_layout = 0` 落位**：$K_{\text{eff}} = 16\text{ B}$，$S_{\text{line}} = 1$；`L1[0x0100]` 存 `p=0`（字节 `0..7` 为 `0xFE`、`8..11` 为 `X[0,1,:]`、`12..15` 为 `X[0,2,:]`、`16..31` 尾填 `0xFE`）；`L1[0x0101]` 存 `p=1`（`0..3` 为 `0xFE`、`4..7` 为 `X[0,0,:]`、`8..11` 为 `0xFE`、`12..15` 为 `X[1,0,:]`、`16..31` 尾填 `0xFE`）。
+  4. **`out_layout = 1` 落位**：$S_{\text{flat}} = 1$，$S_{\text{tap}} = 2$，共写 8 条 Line（`0x0100..0x0107`）：`t=0` 落 `0x0100/0x0101`（均填 `0xFE`），`t=1` 落 `0x0102`（`0xFE`）与 `0x0103`（字节 `0..3` 为 `X[0,0,:]`），`t=2` 落 `0x0104`（`X[0,1,:]`）与 `0x0105`（`0xFE`），`t=3` 落 `0x0106`（`X[0,2,:]`）与 `0x0107`（`X[1,0,:]`），每行字节 `4..31` 均尾填 `0xFE`。
+- **结论**：两种布局在硬件译码、行为模拟器与独立黄金模型上均具备唯一无歧义的字节级映射。
+
+#### 5.14.4 异常边界与零脏写契约
+在发起任何外部 AXI 读或片上 L1 写之前，译码器与 `TMA_LD` 边界预检器必须完成全量合法性校验（任一违例立即报错且 **0 字节脏写**）：
+- **触发 `IRQ_ILLEGAL_INSN`**：`FLAGS[5] != 0`；`CSR_IM2COL_FMAP[47] != 0` 或 `layout != 0` 或不支持的 `dtype` 或 `in_h == 0 || in_w == 0 || in_c == 0`；`CSR_IM2COL_KERNEL[47:41] != 0` 或 `deconv_zero_ins == 1`（`Phase 2A-2` 暂不支持；汇编器/编译器前端亦须拦截非法 `kh==0 / kw==0 / stride==0 / dil==0`）；`out_w == 0` 或 `ow_start >= out_w`；`ic_tile_off + ic_tile_bytes > in_c * B_elem`；显式 `l1_stride_lines != 0` 且小于最小行步长（`S_min` 或 `S_fmin`）。
+- **触发 `IRQ_L1_OOB`**：`l1_dst >= L1_MAX_LINES` 或 `l1_dst + L_tot > L1_MAX_LINES`。
 
 ### 5.15 `TMA_RESIZE`
-- **编码与归属**：`CLASS=0x4 (TMA_LD)` | `OPCODE=0x02` | **阶段**：`P2` (Core) | **管道**：`TMA_LD` (`0`) | **依赖 CSR**：`CSR_TMA_LD_AUX0..1`（`RESIZE_SHAPE/CTRL`）
-- **位域定义**：`FLAGS[3:0] = dtype`，`FLAGS[4] = mode`（`0:Nearest, 1:Bilinear`），`FLAGS[5] = align_corners`；`DST[15:0] = l1_dst`（支持 `@AGU`）；`SRC0[15:0] = l1_src`（支持 `@AGU`）；`SRC1[15:0] = scale_sreg_addr`（`S0..S255`，编码为 `{scale_h(FP16)[31:16], scale_w(FP16)[15:0]}`，适配典型 ≤1080p 端侧视觉分块）。
-- **作用与译码契约**：片上 L1 2D 空间插值采样（服务 YOLO FPN 与 UNet/VAE Upsample）。发射时在 Issue 级按值快照 `SRC1` 标量与复用槽 `CSR_TMA_LD_AUX0..1` 入 `TMA_LD` FIFO（与相邻 `Im2Col`/`Resize` 零 WAR 冒险）；若 `scale <= 0 / NaN / Inf` 触发 `IRQ_ILLEGAL_INSN`。按 `RESIZE_CTRL(y_off, x_off)` 计算全局坐标确保分块接缝零错位；特意挂在 `TMA_LD` 管道以与 `TMA_ST` DDR 写回并发。
+- **编码与归属**：`CLASS=0x4 (TMA_LD)` | `OPCODE=0x02` | **阶段**：`P2`（`Phase 2A-2` 激活，`CAP_IM2COL`） | **管道**：`TMA_LD` (`0`) | **依赖 CSR**：`CSR_TMA_LD_AUX0..1`（`CSR_RESIZE_SHAPE / CTRL`）
+- **位域定义**：`FLAGS[3:0] = dtype`，`FLAGS[4] = mode`（`0: Nearest, 1: Bilinear`），`FLAGS[5] = align_corners`；`DST[15:0] = l1_dst`（支持 `@AGU`）；`SRC0[15:0] = l1_src`（支持 `@AGU`）；`SRC1[15:0] = scale_sreg_addr`（仅允许 `S0..S255`，编码为 `{scale_h(FP16)[31:16], scale_w(FP16)[15:0]}`，语义同 ONNX `scales = out / in`，如 `2×` 上采样为 `2.0 = 0x4000`）。
+
+#### 5.15.1 `CSR_RESIZE_SHAPE / CTRL` 精确位宽与 `scale` 倒数定点解码
+1. **`CSR_TMA_LD_AUX0` / `CSR_RESIZE_SHAPE`（`0x1B`）**：`[47:36] in_h`（`1..4095`）；`[35:24] in_w`（`1..4095`）；`[23:12] out_h`（本块输出高 `1..4095`）；`[11:0] out_w`（本块输出宽 `1..4095`）。
+2. **`CSR_TMA_LD_AUX1` / `CSR_RESIZE_CTRL`（`0x1C`）**：`[47:36] y_off`（全局输出行起点 `0..4095`）；`[35:24] x_off`（全局输出列起点 `0..4095`）；`[23:12] c_lines`（每像素连续 32 B Line 数 $\lceil C \cdot B_{\text{elem}} / 32 \rceil \in [1, 4095]$）；`[11:2] rsvd(0)`；`[1] coord_mode`（`0 = asymmetric`，对齐 ONNX `Resize(nearest, asymmetric)` 及 `YOLOv8s` 2× 上采样；`1 = half_pixel`，对齐 ONNX `Resize(linear, half_pixel)`）；`[0] layout`（`0 = NHWC`，`Phase 2A-2` 唯一支持）。
+3. **每块一次 `FP16 → Q16.16` 倒数步长解码**：设 `scale` 的 IEEE-754 `FP16` 字段为 `(s, e, m)`，在合法正有限范围内（$s = 0,\; e \in [0, 30]$，非零且不溢出 32-bit `Q16.16`），指令入口仅计算一次无符号 32-bit `Q16.16` 倒数步长 $\text{step\_q16} = \lceil 2^{16} / \text{scale} \rceil$：
+   $$\text{step\_q16}(e, m) = \begin{cases} \left\lceil \dfrac{2^{41 - e}}{1024 + m} \right\rceil, & 1 \le e \le 30 \\[6pt] \left\lceil \dfrac{2^{40}}{m} \right\rceil, & e = 0,\; m \neq 0 \end{cases}$$
+   向上取整（$\lceil \cdot \rceil$）可确保对所有二次幂比例（`2.0 → 32768`、`4.0 → 16384`、`0.5 → 131072`）严格精确，同时对非二次幂比例（如 `3.0 → 21846`）在 `0..4095` 全坐标域内不因 `1/3` 向下截断在整数倍点出现差 1 像素偏移。硬件上 `step_q16` 必须由**多拍迭代恢复除法器（`16–32` 拍，其中 `m == 0` 二次幂走单拍移位直出；严禁组合除法器以守住 `ltp <= 120` 时序红线）**实现。
+
+#### 5.15.2 `Nearest` 与 `Bilinear` 位精确坐标映射及插值公式
+对块内局部像素 $(y_{\text{loc}}, x_{\text{loc}}) \in [0, \text{out\_h}-1] \times [0, \text{out\_w}-1]$，全局坐标为 $y_g = y_{\text{off}} + y_{\text{loc}}$、$x_g = x_{\text{off}} + x_{\text{loc}}$。令 $\text{step}_y = \text{step\_q16}(\text{scale}_h)$、$\text{step}_x = \text{step\_q16}(\text{scale}_w)$，有符号 `Q16.16` 源坐标 $(u_y, u_x)$ 按模式唯一锁定：
+
+- **`align_corners = 0, coord_mode = 0`（`asymmetric`）**：$u_y = y_g \cdot \text{step}_y$，$u_x = x_g \cdot \text{step}_x$；
+- **`align_corners = 0, coord_mode = 1`（`half_pixel`）**：$u_y = y_g \cdot \text{step}_y + (\text{step}_y \gg 1) - 32768$，$u_x = x_g \cdot \text{step}_x + (\text{step}_x \gg 1) - 32768$；
+- **`align_corners = 1`（要求 `coord_mode = 0`）**：`scale_h / scale_w` 编码 $(H_{\text{out,full}} - 1) / (H_{\text{in}} - 1)$ 与 $(W_{\text{out,full}} - 1) / (W_{\text{in}} - 1)$，$u_y = y_g \cdot \text{step}_y$，$u_x = x_g \cdot \text{step}_x$（$H_{\text{in}} = 1$ 或 $W_{\text{in}} = 1$ 时对应轴钳位至 `0`）。
+
+按 `FLAGS[4] = mode` 执行以下位精确采样（`Phase 2A-2` 必落 `mode = 0 (Nearest)` 及 `mode = 1 (Bilinear, INT8/UINT8)`，`Iter-2B` 增开 `Bilinear FP16`）：
+1. **`mode = 0 (Nearest)`**：算术右移 16 位向下取整并钳位：$iy_c = \text{clamp}(u_y \ggg 16,\; 0,\; H_{\text{in}} - 1)$，$ix_c = \text{clamp}(u_x \ggg 16,\; 0,\; W_{\text{in}} - 1)$；按 32 B Line 透明逐字节拷贝全部 `c_lines` 条行（全数据类型逐比特零损失）：
+   $$\text{L1}[\text{l1\_dst} + (y_{\text{loc}} \cdot W_{\text{out}} + x_{\text{loc}}) \cdot c_{\text{lines}} + l] \leftarrow \text{L1}[\text{l1\_src} + (iy_c \cdot W_{\text{in}} + ix_c) \cdot c_{\text{lines}} + l], \quad l \in [0, c_{\text{lines}}-1]$$
+2. **`mode = 1 (Bilinear)`**：先钳位源坐标 $u'_y = \text{clamp}(u_y,\; 0,\; (H_{\text{in}}-1) \ll 16)$、$u'_x = \text{clamp}(u_x,\; 0,\; (W_{\text{in}}-1) \ll 16)$，取四邻域整数索引 $y_0 = u'_y \gg 16$、$y_1 = \min(y_0 + 1, H_{\text{in}} - 1)$、$x_0 = u'_x \gg 16$、$x_1 = \min(x_0 + 1, W_{\text{in}} - 1)$，并把低 16 位小数经对称 `RNE` 舍入为 `Q0.8` 权重（$w_y, w_x \in [0, 256]$，对 2× / 4× 等二次幂完全无损）：
+   $$w_y = \text{round\_rne\_u16}(u'_y[15:0],\; 8), \qquad w_x = \text{round\_rne\_u16}(u'_x[15:0],\; 8)$$
+   $$w_{00} = (256 - w_y)(256 - w_x),\; w_{01} = (256 - w_y) w_x,\; w_{10} = w_y (256 - w_x),\; w_{11} = w_y w_x$$
+   四权重之和恒等于 $65536 = 2^{16}$。对 `INT8 / UINT8` 逐字节在 `INT32` 中无溢出加权求和，并复用与 `PPU_STORE` 完全一致的对称 `RNE` 右移 16 位舍入规则（$\text{round\_rne\_sym}(S, 16)$）钳位至目标区间（`INT8: [-128, 127]`、`UINT8: [0, 255]`）：
+   $$S = w_{00} p_{00} + w_{01} p_{01} + w_{10} p_{10} + w_{11} p_{11}, \qquad y_{\text{out}} = \text{clamp}\big(\text{round\_rne\_sym}(S,\; 16),\; \text{dtype\_min},\; \text{dtype\_max}\big)$$
+   **2× 上采样算例**（`scale_h = scale_w = 2.0 (0x4000)` → $\text{step}_y = \text{step}_x = 32768$）：① `Nearest + asymmetric`（`YOLOv8s`）：$y_g = 0,1,2,3$ 得 $u_y = 0, 32768, 65536, 98304 \rightarrow iy_c = 0,0,1,1$，精确 2× 复制；② `Bilinear + half_pixel`：$y_g = 0,1,2,3$ 得 $u_y = -16384, +16384, +49152, +81920$，钳位后 $y_g=1$ 得 $y_0=0, y_1=1, w_y = 64$（精确 `0.25`），$y_g=2$ 得 $w_y = 192$（精确 `0.75`）。
+
+#### 5.15.3 异常边界、端口共享与非重叠契约
+发射时 Issue 级按值快照 `SRC1` 标量与复用槽 `CSR_TMA_LD_AUX0..1` 入 `TMA_LD` FIFO（与相邻 `Im2Col` / `Resize` 零 WAR 冒险）；`TMA_RESIZE` 挂在 `TMA_LD (Pipe 0)` 上与 `TMA_ST` DDR 写回并发执行，其 L1 读口在 **`tma_top` 内与 `TMA_ST` 共享现有 `Port M1`（2:1 轮询仲裁，零改动 `l1_xbar` 9 口拓扑）**、写口复用 `Port M0`。软件必须保证 `l1_src` 与 `l1_dst` 行区间严格互不重叠（硬件不保证原地缩放语义）。所有合法性与越界校验均在写入 `l1_dst` 前完成（**零脏写**）：
+- **触发 `IRQ_ILLEGAL_INSN`**：`SRC1` 未落入 `[0xF000, 0xF0FF]`；`scale_h` 或 `scale_w` 为 `<= 0`（符号位为 1 或全零）、`NaN`、`Inf` 或过小导致 $\text{step\_q16} \ge 2^{32}$（即 `scale <= 2^-16`）；`in_h == 0 || in_w == 0 || out_h == 0 || out_w == 0 || c_lines == 0`；`CSR_RESIZE_CTRL[11:2] != 0` 或 `layout != 0`；`align_corners == 1 && coord_mode == 1`；`mode == 1` 时 `Phase 2A-2` 不支持的 `dtype`（仅支持 `INT8 (0)` / `UINT8 (1)`）。
+- **触发 `IRQ_L1_OOB`**：`l1_src + in_h * in_w * c_lines > L1_MAX_LINES` 或 `l1_dst + out_h * out_w * c_lines > L1_MAX_LINES`（任一起址 `>= L1_MAX_LINES` 亦报 OOB）。
 
 ### 5.16 `TMA_GATHER`
 - **编码与归属**：`CLASS=0x4 (TMA_LD)` | `OPCODE=0x20` | **阶段**：`P3` (`CAP_GATHER_SCATTER`) | **管道**：`TMA_LD` (`0`) | **依赖 CSR**：`CSR_EXT_BASE_0..7`、`CSR_TMA_LD_STRIDE/SHAPE`
@@ -386,9 +454,20 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
   > 硬件执行走查：见 [微架构详设](../../docs/microarchitecture_core_detail.md) §3.2.1（图 4-3）。
 
 ### 5.23 `PPU_STORE`
-- **编码与归属**：`CLASS=0x7 (PPU)` | `OPCODE=0x00` | **阶段**：`P1` (Core) | **管道**：`PPU` (`3`) | **依赖 CSR**：`CSR_MXU_SHAPE(M_tiles, N_tiles)`、`CSR_PPU_ATTR`、`CSR_QUANT_0..3`、`CSR_POSTOP_0..3`
-- **位域定义**：`FLAGS[3:0] = out_dtype`，`FLAGS[4] = bias_en`，`FLAGS[5] = acc_is_fp32`；`DST[15:0] = l1_dst`（支持 `@AGU`）；`SRC0[15:0] = acc_src`（支持 `@AGU`）；`SRC1[15:0] = l1_bias_addr`（`bias_en=0` 时忽略；`bias_en=1` 时数据类型固定跟随累加器：`acc_is_fp32=0` 为 `INT32`，`acc_is_fp32=1` 为 `FP32`）。
-- **作用与译码契约**：Issue 级按值快照 `(M_tiles, N_tiles)` 及 `CSR_PPU_ATTR / QUANT / POSTOP`（确保双 Bank `ACC` 乒乓期间后续 `MXU_GEMM` 改写 `CSR_MXU_SHAPE` 不干扰在途写回）。随路完成可选 Bias 加法、量化/反量化、激活与截断并按 `dst_l1_stride_lines` 写回 L1；残差加开关**唯一由 `CSR_POSTOP_0..3[37] (res_add_en)` 控制**（非由 `res_l1_addr == 0` 判定），开启时融合读取 `CSR_PPU_ATTR.res_l1_addr` 后写回 `DST`。
+- **编码与归属**：`CLASS=0x7 (PPU)` | `OPCODE=0x00` | **阶段**：`P1`（`Phase 2A-2` 扩展 `UINT8 / FP16` 出站） | **管道**：`PPU` (`3`) | **依赖 CSR**：`CSR_MXU_SHAPE(M_tiles, N_tiles)`、`CSR_PPU_ATTR`、`CSR_QUANT_0..3`、`CSR_POSTOP_0..3`
+- **位域定义**：`FLAGS[3:0] = out_dtype`（`Phase 2A-2` 支持 `INT8 (0x0)`、`UINT8 (0x1)`、`FP16 (0x8)`，**注意 `0x4` 为 `Q15` 而非 `FP16`**），`FLAGS[4] = bias_en`，`FLAGS[5] = acc_is_fp32`（`Phase 2A-2` 固定 `0`）；`DST[15:0] = l1_dst`（支持 `@AGU`）；`SRC0[15:0] = acc_src`（支持 `@AGU`）；`SRC1[15:0] = l1_bias_addr`（`bias_en=0` 时忽略；`bias_en=1` 时数据类型固定跟随累加器：`acc_is_fp32=0` 为 `INT32`，`acc_is_fp32=1` 为 `FP32`）。
+- **作用与译码契约**：Issue 级按值快照 `(M_tiles, N_tiles)` 及 `CSR_PPU_ATTR / QUANT / POSTOP`（确保双 Bank `ACC` 乒乓期间后续 `MXU_GEMM` 改写 `CSR_MXU_SHAPE` 不干扰在途写回）。残差加开关**唯一由 `CSR_POSTOP_0..3[37] (res_add_en)` 控制**（非由 `res_l1_addr == 0` 判定），且 Per-Channel 模式下 `l1_zp_addr == 0x0000` 为合法首址严禁判空跳过。
+- **`Phase 2A-2` `UINT8 (0x1)` 与 `FP16 (0x8)` 位精确出站契约**：
+  1. **`out_dtype = UINT8 (0x1)`（`scale_is_fp16 = 0`）**：完全复用 `INT8` 五级防溢出定点管道（`INT64 Bias → 49-bit Mul → 对称 RNE/RTZ 右移 [0..47] → +zp_i16 → 激活`）；当 `res_add_en = 1` 时，按 `CSR_PPU_ATTR.res_dtype` 决定残差扩展方式（`INT8 (0x0)` 符号扩展至 `INT64`，`UINT8 (0x1)` 零扩展至 `INT64`）；最终饱和区间切换为 **`[0, 255]`**，按 `16 B` 半行加 `32-bit WSTRB`（偶列 `0x0000_FFFF`、奇列 `0xFFFF_0000`）写回 L1。
+  2. **`scale_is_fp16 = 1 → out_dtype = FP16 (0x8)`（出站直出反量化与 32 B 整行写回）**：
+     - **合法性硬校验**：`scale_is_fp16 == 1` 时，`Phase 2A-2` 强制要求 `out_dtype == FP16 (0x8)`、`CSR_QUANT.shift_amt == 0` 且开启残差时 `res_dtype == FP16 (0x8)`，违者立即触发 `IRQ_ILLEGAL_INSN`（零脏写）；反之 `scale_is_fp16 == 0` 与 `out_dtype == FP16 (0x8)` 组合亦触发 `IRQ_ILLEGAL_INSN`。`gran = 0` 时 `CSR_QUANT[31:16]` 与 `[15:0]` 直接解码为 IEEE-754 `scale_fp16` 与 `zp_fp16`；`gran = 1` 时二者分别为 L1 中 `FP16[N_tiles * 16]`（各占 `N_tiles` 条 Line）首址；`CSR_POSTOP` 中 `clamp_max / clamp_min` 同步按 `FP16` 解码。
+     - **五步位精确 `FP32` 中间算术**：硬件在 `INT64` 完成无溢出偏置加后转 `FP32`，依次按非融合标准 IEEE-754 `FP32 RNE` 运算（保证 RTL、`PVModel` 与 `4.2` 黄金模型 `0-ULP` 一致）：
+       $$v_0 = \text{sext}_{64}(\text{acc}_{i32}) + (\text{bias\_en} \ ? \ \text{sext}_{64}(\text{bias}_{i32}) : 0), \qquad f_0 = \text{int64\_to\_fp32\_rne}(v_0)$$
+       $$f_1 = \text{fp32\_add\_rne}\big(\text{fp32\_mul\_rne}(f_0,\; \text{fp16\_to\_fp32}(s_{16})),\; \text{fp16\_to\_fp32}(z_{16})\big)$$
+       $$f_2 = \text{act}_{\text{fp32}}(f_1), \qquad f_3 = \text{res\_add\_en} \ ? \ \text{fp32\_add\_rne}(f_2,\; \text{fp16\_to\_fp32}(\text{res}_{16})) : f_2$$
+       $$y_{\text{fp16}} = \text{fp32\_to\_fp16}(f_3,\; \text{round\_mode})$$
+       其中 `RELU` 钳位 `< +0.0` 为 `+0.0`、`CLAMP / RELU6` 钳位至 `[fp16_to_fp32(clamp_min), fp16_to_fp32(clamp_max)]`；`round_mode = RNE (0)` 按 IEEE-754 偶舍入（`|f_3| >= 65520.0` 输出 `±Inf`、`NaN` 规范化为 `0x7E00`），`round_mode = RTZ (1)` 按向零截断（有限超界截断至 `±65504.0 = 0x7BFF / 0xFBFF`）。
+     - **32 B 整行写回契约**：每 16 通道输出 `16 × 2 B = 32 B` 满行，有效行步长 `eff_stride = (dst_stride != 0) ? dst_stride : N_tiles`（每微列 `n_sub` 占 1 条完整 Line），写回 `Port M6` 恒定驱动整行掩码 **`WSTRB = 32'hFFFF_FFFF`**，稳态吞吐维持 **`16 FP16 elems/cyc (II = 1)`**。
   > 硬件执行走查：见 [微架构详设](../../docs/microarchitecture_core_detail.md) §3.3.1（图 4-5）。
 
 ### 5.24 `ACC_RESCALE`
@@ -412,9 +491,14 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 - **作用与译码契约**：逐元素/标量乘法 `DST = SRC0 * SRC1`（服务 SwiGLU 门控乘、RoPE 旋转乘、RMSNorm 权重缩放与动态标量 `scale` 计算）。
 
 ### 5.28 `VEC_FMA`
-- **编码与归属**：`CLASS=0x8 (VEC)` | `OPCODE=0x03` | **阶段**：`P1` (Core) | **管道**：`VEC` (`4`) | **依赖 CSR**：`CSR_VEC_SHAPE`
-- **位域定义**：`FLAGS[3:0] = dtype`，`FLAGS[4] = src1_scalar`，`FLAGS[5] = sat_en`；`DST/SRC0/SRC1[15:0] = l1_or_sreg`。
-- **作用与译码契约**：原地融合乘加 **`DST = SRC0 * SRC1 + DST`**（服务 DWConv 逐通道卷积、LayerNorm 仿射变换、RoPE 旋转累加与 Online Softmax 分母更新）。
+- **编码与归属**：`CLASS=0x8 (VEC)` | `OPCODE=0x03` | **阶段**：`P1`（`Phase 2A-2` 激活，`CAP_IM2COL`） | **管道**：`VEC` (`4`) | **依赖 CSR**：`CSR_VEC_SHAPE`
+- **位域定义**：`FLAGS[3:0] = dtype`（`Phase 2A-2` 支持 `INT8 (0x0)`、`UINT8 (0x1)`、`INT16 (0x2)`、`INT32 (0x3)`；`Iter-2B` 增开 `FP16 / BF16`），`FLAGS[4] = src1_scalar`，`FLAGS[5] = sat_en`；`DST/SRC0/SRC1[15:0] = l1_or_sreg`（支持 `@AGU`；1-Lane 标量模式禁写 `S0..S3`）。
+- **精确融合中间位宽与饱和/截断契约**：原地计算 **`DST[i] = SRC0[i] * SRC1[i] + DST[i]`**。硬件必须先在**严格无溢出中间位宽**算出精确融合值 $t = a \cdot b + c$，严禁先截断/饱和乘积 $a \cdot b$ 再加 $c$；仅在最终回写时按 `sat_en` 执行钳位或模截断：
+  - **`INT8 (0x0)`（16-Lane / 16 B 半行）**：$a,b,c \in [-128, 127]$ 升至 `INT32` 计算（$t \in [-16384, +16511]$ 零溢出）；`sat_en = 1` 钳位 `[-128, +127]`，`sat_en = 0` 取低 8 位补码截断；
+  - **`UINT8 (0x1)`（16-Lane / 16 B 半行）**：$a,b,c \in [0, 255]$ 零扩展至 `INT32` 计算（$t \in [0, 65280]$ 零溢出）；`sat_en = 1` 钳位 `[0, 255]`，`sat_en = 0` 取低 8 位截断；
+  - **`INT16 (0x2)`（16-Lane / 32 B 整行）**：$a,b,c \in [-32768, 32767]$ 升至 `INT64` 计算；`sat_en = 1` 钳位 `[-32768, +32767]`，`sat_en = 0` 取低 16 位补码截断；
+  - **`INT32 (0x3)`（8-Lane / 32 B 整行）**：$a,b,c \in [-2^{31}, 2^{31}-1]$ 升至有符号 **`INT64`** 计算——数学上极值满足 $a \cdot b + c \in [-2^{62},\; 2^{62} + 2^{31} - 1] \subset [-2^{63},\; 2^{63} - 1]$，严格保留 1-bit 高位符号裕度零溢出；`sat_en = 1` 钳位 `[-2^{31}, 2^{31}-1]`，`sat_en = 0` 取低 32 位补码截断。标量模式下 `INT8 / INT16` 写回 `S4..S255` 时符号扩展至 32-bit，`UINT8` 零扩展至 32-bit。
+- **`DWConv` 累加位宽第一性原理铁律**：对 `INT8` 激活 × `INT8` 权重，单抽头乘积范围即达 `[-16256, +16384]`，`3×3`（9 抽头）理论累加极值达 **`±147,456`**，`5×5`（25 抽头）达 **`±409,600`**——若用 `INT8` 累加首拍即饱和归零，若用 `INT16`（上限 `32,767`）在 `3×3` 离群点即发生不可逆截断失真。因此 **`DWConv` 必须先经 `VEC_CAST` 将输入与权重扩至 `INT32`，再以 `VEC_FMA(dtype = INT32, sat_en = 1)` 累加**（直至 `16×16` 大核理论极值 `4.19M` 仍比 `INT32` 上限低 `512×`，与 `MXU` `INT32` 累加器 0-ULP 同口径对齐）。
 
 ### 5.29 `VEC_MAX`
 - **编码与归属**：`CLASS=0x8 (VEC)` | `OPCODE=0x04` | **阶段**：`P1` (Core) | **管道**：`VEC` (`4`) | **依赖 CSR**：`CSR_VEC_SHAPE`
@@ -442,9 +526,15 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 - **作用与译码契约**：读取 **`V_MASK`** 执行无分支条件选择 `DST = (mask ^ invert_mask) ? SRC0 : SRC1`（服务 Where、LLM Causal Attention `-inf` Mask 与 LeakyReLU/PReLU）。
 
 ### 5.34 `VEC_CAST`
-- **编码与归属**：`CLASS=0x8 (VEC)` | `OPCODE=0x09` | **阶段**：`P1` (Core) | **管道**：`VEC` (`4`) | **依赖 CSR**：`CSR_VEC_SHAPE`
-- **位域定义**：`FLAGS[3:0] = dst_dtype`，`FLAGS[5:4] = round_mode`；`DST/SRC0[15:0] = l1_or_sreg`；`SRC1[3:0] = src_dtype`，`SRC1[4] = sat_en`，`SRC1[15:5] = rsvd(0)`。
-- **作用与译码契约**：显式全精度数据类型互转（`INT8/UINT8/INT16/INT32 ↔ FP16/BF16/FP32/Q15/FP8`），支持饱和截断与舍入控制。
+- **编码与归属**：`CLASS=0x8 (VEC)` | `OPCODE=0x09` | **阶段**：`P1`（`Phase 2A-2` 激活，`CAP_IM2COL`） | **管道**：`VEC` (`4`) | **依赖 CSR**：`CSR_VEC_SHAPE`
+- **位域定义**：`FLAGS[3:0] = dst_dtype`，`FLAGS[5:4] = round_mode`（`Phase 2A-2` 仅允许 `00 = RNE`、`01 = RTZ`；`10 / 11` 触发 `IRQ_ILLEGAL_INSN`）；`DST/SRC0[15:0] = l1_or_sreg`（支持 `@AGU`）；`SRC1[3:0] = src_dtype`，`SRC1[4] = sat_en`，`SRC1[15:5] = rsvd(0)`（非零触发 `IRQ_ILLEGAL_INSN`）。
+- **`Phase 2A-2` 转换矩阵与位精确语义**：锁定 `{INT8 (0x0), UINT8 (0x1), INT16 (0x2), INT32 (0x3), FP16 (0x8)}` 全 `5×5` 互转矩阵（`BF16 / FP32 / Q15 / FP8` 随 `Iter-2B / Gen-2` 增量激活），逐元素规则零歧义如下：
+  1. **整数 → 整数**：先按源类型解释为精确有符号整数 $v \in \mathbb{Z}$（`UINT8` 零扩展、其余符号扩展；同宽或扩宽恒无损）。缩窄或符号变换时，`sat_en = 1` 钳位至目标闭区间（`INT8: [-128, 127]`、`UINT8: [0, 255]`、`INT16: [-32768, 32767]`、`INT32: [-2^{31}, 2^{31}-1]`）；`sat_en = 0` 截取补码低位 `v & ((1 << dst_bits) - 1)`。
+  2. **整数 → `FP16`**：`INT8 / UINT8` 在 `[-128, 255]` 内全值域 100% 精确无损；`INT16 / INT32` 按 `round_mode` 舍入至 IEEE-754 `FP16`（零恒编码 `+0.0 = 0x0000`）：
+     - `round_mode = RNE (0)`：标准偶舍入，超界拐点为 $|v| \ge 65520$（`65504` 与 `65536` 精确中点）；`sat_en = 1` 钳位至最大有限值 `±65504.0 (0x7BFF / 0xFBFF)`，`sat_en = 0` 按 IEEE-754 输出 `±Inf (0x7C00 / 0xFC00)`；
+     - `round_mode = RTZ (1)`：向零截断尾数，按 IEEE-754 规则任意超界有限整数 $|v| > 65504$ 无论 `sat_en` 取值均向零截断至 `±65504.0 (0x7BFF / 0xFBFF)`，不产生 `±Inf`。
+  3. **`FP16` → 整数**：IEEE-754 特殊值统一锁定为 **`±0.0 → 0`**、**`NaN → 0`**（规范化安全零，零异常）、**`+Inf → dst_max`**、**`-Inf → dst_min`**。有限值 $x$ 先按 `round_mode` 舍入为精确整数 $n \in [-65504, +65504]$（`RNE` 向最近偶数，`RTZ` 向零截断小数），再按 `sat_en = 1` 钳位至 `[dst_min, dst_max]` 或 `sat_en = 0` 取低 `dst_bits` 位补码截断。
+- **跨位宽行步长、标量模式与异常约束**：`CSR_VEC_SHAPE.row_bcast_en` 必须为 `0`（否则 `IRQ_ILLEGAL_INSN`）。当 `row_stride_lines == 0` 时，源与目的分别自动推导各自紧凑行步长 $S_{\text{src}} = \lceil \text{vec\_len} \cdot B_{\text{src}} / 32 \rceil$ 与 $S_{\text{dst}} = \lceil \text{vec\_len} \cdot B_{\text{dst}} / 32 \rceil$；当显式 `row_stride_lines != 0` 时双端共用该步长且须满足 `row_stride_lines >= max(S_src, S_dst)`（否则 `IRQ_ILLEGAL_INSN`）。仅当 $B_{\text{src}} == B_{\text{dst}}$ 时允许原地覆盖（`DST == SRC0`），不等宽变换要求源与目的区间互不重叠，尾块由 `exec_strb_c` 精确保护；1-Lane 标量模式下 `FP16` 占用 `S[idx][15:0]`，标量 `FP16` 写回时高 16 位补零（`[31:16] = 16'h0000`，与 `MOVI is_fp16_low = 1` 一致）。
 
 ### 5.35 `VEC_QUANT`
 - **编码与归属**：`CLASS=0x8 (VEC)` | `OPCODE=0x0A` | **阶段**：`P2` (Core) | **管道**：`VEC` (`4`) | **依赖 CSR**：`CSR_VEC_SHAPE`、`CSR_QUANT_0..3`、`CSR_POSTOP_0..3`
@@ -468,9 +558,18 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 - **作用与译码契约**：硬件流式 Top-K 选择，在 `l1_out_val_idx` 中按连续 `(val, UINT16_idx)` 对输出前 `K` 组结果，服务 MoE Router 专家筛选与 LLM Top-K 采样。
 
 ### 5.39 `VEC_SFU`
-- **编码与归属**：`CLASS=0x9 (VEC_EXT)` | `OPCODE=0x08` | **阶段**：`P1` *(P2 补 LOG/LUT)* | **管道**：`VEC` (`4`) | **依赖 CSR**：`CSR_VEC_SHAPE`
-- **位域定义**：`FLAGS[3:0] = dtype`，`FLAGS[5:4] = rsvd(0)`；`DST[15:0] = l1_or_sreg`；`SRC0[15:0] = l1_or_sreg`；`SRC1[3:0] = sfu_func_id`（`0..7` 硬件超越函数，`8..15` Custom LUT Bank `0..7`），`SRC1[15:4] = rsvd(0)`。
-- **作用与译码契约**：逐元素或标量非线性超越函数与通用查表，覆盖 Softmax (`EXP/RECIP`)、RMSNorm/LayerNorm (`RSQRT`)、LLM/ViT 激活 (`SILU/GELU/SIGMOID/TANH`) 及未来自定义非线性激活（LUT SRAM）。
+- **编码与归属**：`CLASS=0x9 (VEC_EXT)` | `OPCODE=0x08` | **阶段**：`P1`（`Phase 2A-2` 激活 `INT8/UINT8` 256-entry LUT 模式，`CAP_IM2COL`；`Iter-2B` 激活 `FP16/BF16` 内置函数与二次多项式 LUT） | **管道**：`VEC` (`4`) | **依赖 CSR**：`CSR_VEC_SHAPE`
+- **位域定义**：`FLAGS[3:0] = dtype`，`FLAGS[5:4] = rsvd(0)`；`DST[15:0] = l1_or_sreg`（支持 `@AGU`）；`SRC0[15:0] = l1_or_sreg`（支持 `@AGU`）；`SRC1[3:0] = sfu_func_id`（`0..7` 硬件超越函数，`8..15` Custom LUT Bank `0..7`），`SRC1[15:4] = rsvd(0)`。
+- **`Phase 2A-2` `INT8 / UINT8` 256-entry 直接查表模式精确契约**：
+  1. **零歧义直查公式**：严格复用既有 `VEC_SFU` 编码（零新增指令）。当 `dtype ∈ {INT8 (0x0), UINT8 (0x1)}` 且 `sfu_func_id ∈ [8..15]`（目标 Bank 编号 $b = \text{sfu\_func\_id} - 8 \in [0, 7]$）时，硬件将每个 8-bit 输入元素的原始位模式作为无符号索引 $\text{idx} = \text{uint8}(\text{in}[i]) \in [0, 255]$（`INT8` 补码 `0x00..0x7F` 对应 `0..127`、`0x80..0xFF` 对应 `128..255`；`UINT8` 直接对应 `0..255`），从 `LUT_SRAM` Bank `b` 的前 8 条 32 B Line（`0xE000 + b * 16` 至 `0xE000 + b * 16 + 7`，共 `256 B`）执行 **100% 逐比特直查**：
+     $$\text{lut\_line} = \text{0xE000} + b \cdot 16 + (\text{idx} \gg 5), \qquad \text{byte\_in\_line} = \text{idx} \mathbin{\&} \text{5'h1F}$$
+     $$\text{out}[i] = \text{LUT\_SRAM}[\text{lut\_line}][\text{byte\_in\_line}]$$
+     输出类型与输入 `dtype` 相同（`L1` 尾块经 `exec_strb_c` 精确保护；1-Lane 标量模式下取 `SRC0[7:0]` 查表后 `INT8` 符号扩展、`UINT8` 零扩展写回 `S4..S255`）。该模式可在离线编译器预生成任意一元量化非线性表（`SiLU / HardSwish / GELU / Sigmoid / Mish`），实现 **0-ULP 精确映射**。
+  2. **装载同步与异常边界**：软件须通过 `TMA_LOAD_2D` 将 `256 B` 查找表写入 `0xE000 + b * 16` 起始的 8 条连续 Line，并严格遵循 **`TMA_LOAD_2D → SET_EVENT(TMA_LD) → WAIT_EVENT(VEC, consume=1) → VEC_SFU`** 同步序列，严禁省略事件握手造成旧表脏读。在 `Phase 2A-2` 下，若 `dtype ∈ {INT8, UINT8}` 但 `sfu_func_id < 8`，或 `dtype` 落入未激活浮点类型，均立即触发 `IRQ_ILLEGAL_INSN`（零脏写）；`CSR_VEC_SHAPE.row_bcast_en != 0` 亦触发 `IRQ_ILLEGAL_INSN`。
+  3. **`LUT_SRAM` 分阶段零返工物理规划（`Phase 2A-2 → Iter-2B`）**：第一性原理算账表明，若 `Phase 2A-2` 仅做 `2 KB` 裁切再于 `Iter-2B` 重做地址译码与 SRAM 宏会引入二次返工；而若直接由单口 `4 KB LUT_SRAM` 逐拍服务多通道随机索引，最坏 `1–2 elems/cyc` 吞吐会使 `YOLOv8s`（~12M `SiLU` 元素）向量耗时反超 `MXU`（~7.0M 拍）并击穿 55% MFU 目标。因此架构锁定 **“全量 `4 KB` 后端存储一次落盘 + `8-Lane` `256 B` 活跃体只读暂存缓冲”**：
+     - **`4 KB` 后端 `LUT_SRAM`（`0xE000..0xE07F`，`128 × 256b = 8 Banks × 16 Lines × 32 B`）** 在 `Phase 2A-2` 一次例化到位：ASIC 推断为 `$mem_v2` 宏（约 `15–20 kGE`，已计入 `303 KB` 片上主 SRAM 预算），KV260 通过 `(* ram_style = "distributed" *)` 映射分布式存储（约 `600 LUTM`，兑现 **`0 BRAM36`**）；8 组 Bank 可同时常驻多层不同量化刻度的 `SiLU` 表零重装，进入 `Iter-2B` 直接复用全部 16 Lines/Bank 承接 `64×8 B` 浮点二次多项式系数，**零地址空间与存储宏返工**；
+     - **`8-Lane` `256 B` 活跃体只读暂存缓冲（8 路 `256:1` 字节选通 + `256 B` 缓存，约 `~20–35 kGE`）** 在切换 `sfu_func_id` Bank 或检测到 `TMA_LOAD_2D` 改写当前活跃 Bank 时仅耗 **8 拍** 整表拉入（同 Bank 连续调用 0 拍命中），稳态锁定 **`8 elems/cyc`**（`YOLOv8s` 全网 ~12M 次 `SiLU` 仅耗 `~1.5M` 拍，完全隐藏于 `MXU` `7.0M` 拍计算流水之内，同时规避 16-lane `60–80 kGE` 选通面积税）。
+  4. **能力位协同**：`Phase 2A-2` 视觉通路统一由既有 `CSU_CAP_MASK_LO[5] (CAP_IM2COL)` 标识（含 `TMA_LOAD_IM2COL / TMA_RESIZE / VEC_FMA / VEC_CAST / VEC_SFU INT8-UINT8 LUT / PPU_STORE UINT8 & FP16` 出站），不新增指令编码亦不改动 `arch/configs/npu_isa_v1.jsonc` 冻结槽位；`CSU_CAP_MASK_LO[1] (CAP_FP16)` 保持留待 `Iter-2B` 全链路 `FP16` 矩阵与超越计算就绪后置位。
 
 ---
 
@@ -621,12 +720,13 @@ CPU 指令处理的是 **0D 标量**，`ADD r1, r2, r3` 仅需 `3×5 = 15 bit` �
 //    base0 = FMAP_DDR_48B, base1 = WGT_DDR_48B, base2 = OUT_DDR_48B（Core 指令流禁止写 G0）
 
 // 1. 写入编译器归属的 Shadow CSR（G1–G6；汇编器支持伪指令别名，底层统一编码为 CFG_SETI）
-CFG_SETI          CSR_IM2COL_FMAP,   {layout=NHWC, dtype=INT8, H=640, W=640, C=64}
-CFG_SETI          CSR_IM2COL_KERNEL, {Kh_m1=2, Kw_m1=2, Sh_m1=0, Sw_m1=0, pad=(1,1,1,1)}
-CFG_SETI          CSR_IM2COL_TILE,   {W_out=640, H_out=640, M_tile=16, K_tile=64}
+CFG_SETI          CSR_TMA_LD_STRIDE, {fmap_ext_off32=0, l1_stride_lines=0}
+CFG_SETI          CSR_IM2COL_FMAP,   {layout=NHWC, dtype=INT8, in_h=640, in_w=640, in_c=64}
+CFG_SETI          CSR_IM2COL_KERNEL, {deconv=0, dil_hw_m1=(0,0), khw_m1=(2,2), shw_m1=(0,0), pad=(1,1,1,1)}
+CFG_SETI          CSR_IM2COL_TILE,   {out_w=640, oh_start=0, ow_start=0, out_pix_cnt_m1=15, ic_tile_bytes_m1=63}
 CFG_SETI          CSR_WGT_DEQUANT,   {sym=1, dtype=FP16, grp_log2=6, scale=L1_SCALE}
 CFG_SETI          CSR_MXU_SHAPE,     {sparse=0, gemv_fold=0, wgt=INT4, M_tiles=1, N_tiles=4, K_tiles=8}
-CFG_SETI          CSR_QUANT_0,       {scale_fp16=1, gran=PerCh, shift=0, scale=L1_OUT_SCALE, zp=0}
+CFG_SETI          CSR_QUANT_0,       {scale_fp16=0, gran=PerCh, shift=16, scale=L1_OUT_SCALE, zp=L1_OUT_ZP}
 CFG_SETI          CSR_POSTOP_0,      {res_add_en=0, round=RNE, act=RELU, clamp_max=127, clamp_min=-128}
 CFG_SETI          CSR_PPU_ATTR,      {res_l1=0, dst_stride=0, res_dtype=INT8, postop=0, quant=0}
 CFG_SETI          CSR_TMA_ST_SHAPE,  {rows=16, row_bytes=64, pad_val=0}
