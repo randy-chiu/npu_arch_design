@@ -1,18 +1,18 @@
 # NPU 软件全栈总体设计（Master Design）
 
-> **文档层级**：L1 软件领域总体设计（Wave 2 冻结基线）  
-> **上游真源**：[架构总设](architecture_rationale_4t_20t.md)、[ISA v1.0 规范](../arch/specs/npu_isa_v1.md)、[芯片总体设计](chip_design_master.md)、[P1 MAS 端口契约](../rtl/docs/p1_mas_pinlist.md)
+> **文档层级**：L1 软件领域总体设计（`Phase 2A-2` Wave 2 冻结基线）  
+> **上游真源**：[架构总设](architecture_rationale_4t_20t.md)、[算法与架构优化决策](algo_to_arch_optimization.md)、[ISA v1.0 规范](../arch/specs/npu_isa_v1.md)、[核心微架构详设](microarchitecture_core_detail.md)、[芯片总体设计](chip_design_master.md)、[P1 MAS 端口契约](../rtl/docs/p1_mas_pinlist.md)
 
 **表 0-1：文档元数据与基线状态。**
 
 | 字段 | 内容 |
 |---|---|
 | 文档编号 | `SW-MASTER-L1` |
-| 版本 | `v4.1`（Wave 2 冻结稿，并入 `SW-ECO-01..03` 第一性原理根治定稿） |
+| 版本 | `v4.2`（`Phase 2A-2` Wave 2 冻结稿，并入 `SW-ECO-01..03`、视觉 CNN 全通路 L2 契约与 `OPT-EVAL-AI-LOOP` 自动算子寻优底座） |
 | 负责席位 | `1.3 软件与编译器架构师` |
 | 适用硬件范围 | `GEN1_4T`、`GEN2_20T`、`KV260_ITER1_K2`、`KV260_ITER3A_K4` |
-| 状态 | 冻结（驱动 Wave 3 L2/L3 详设与 Wave 4 代码单向同步） |
-| 上游契约 | [../arch/specs/npu_isa_v1.md](../arch/specs/npu_isa_v1.md)、[../rtl/docs/p1_mas_pinlist.md](../rtl/docs/p1_mas_pinlist.md)、[chip_design_master.md](chip_design_master.md) |
+| 状态 | 冻结（驱动 `Phase 2A-2` Wave 3 L3 详设与 Wave 4 代码单向同步） |
+| 上游契约 | [algo_to_arch_optimization.md](algo_to_arch_optimization.md)、[../arch/specs/npu_isa_v1.md](../arch/specs/npu_isa_v1.md)、[../rtl/docs/p1_mas_pinlist.md](../rtl/docs/p1_mas_pinlist.md)、[chip_design_master.md](chip_design_master.md) |
 | 下属子文档 | `3.1` 算子核、`3.2/3.2a/3.2b/3.2c` 编译器与静态门禁、`3.3` Host C Runtime 与 HAL（详见表 5-2） |
 
 ## 1. 概述、硬件前提与设计边界
@@ -21,11 +21,11 @@
 
 本软件栈面向 **No-SU（无核内通用标量处理器）** 架构的 NPU 设计。全片不设核内标量控制核、不运行板载固件，由**唯一 `1× Global CSU`（控制与调度单元）**统一承接作业描述符、MMIO 状态监控、中断汇集与两阶段排空软复位。每个 `NPU Core` 内部包含 **5 条异步执行管道**：
 
-- **Pipe 0 `TMA_LD`**：外部 DDR/CMA 至片上 `L1 SRAM` 的异步多维搬运（支持 `48-bit` 基址+偏移与尾块硬件填充 `pad_val[7:0]`）。
-- **Pipe 1 `TMA_ST`**：片上 `L1 SRAM` 至外部 DDR/CMA 的异步写回。
+- **Pipe 0 `TMA_LD`**：外部 DDR/CMA 至片上 `L1 SRAM` / `LUT_SRAM` 的异步多维搬运（支持 `48-bit` 基址+偏移、尾块与空间边界硬件填充 `pad_val[7:0]`、随路卷积展开 `TMA_LOAD_IM2COL` 及片上 `TMA_RESIZE`）。
+- **Pipe 1 `TMA_ST`**：片上 `L1 SRAM` 至外部 DDR/CMA 的异步写回及片上 `TMA_COPY_L1`。
 - **Pipe 2 `MXU`**：分形阵列矩阵乘累加核心，经 `9×16 L1 Crossbar` 消费操作数并累加至双 `ACC`。
-- **Pipe 3 `PPU`**：后处理写回管道，单遍融合 `BiasAdd → INT64 Mul/Shift + RNE/RTZ 舍入 → 激活 → 残差加` 并写回 `L1`。
-- **Pipe 4 `VEC/SFU`**：逐元素向量运算、查表超越函数（`LUT_SRAM 4 KB`）与归约操作。
+- **Pipe 3 `PPU`**：后处理写回管道，按硬件冻结 **Option A（Stage 4 `Act` 严格先于 Stage 5 `ResAdd`）** 单遍融合 `BiasAdd → INT64 Mul/Shift + RNE/RTZ 舍入 → 激活 → 残差加` 并写回 `L1`（`Phase 2A-2` 支持 `INT8 (0x0)`、`UINT8 (0x1)` 及 `FP16 (0x8)` 出站）。
+- **Pipe 4 `VEC/SFU`**：逐元素向量运算（含 `DWConv` 用 `VEC_FMA(INT32)`、`VEC_CAST`）、256-entry `INT8/UINT8` 查表超越函数（`LUT_SRAM 4 KB`，`0-ULP`、`8 elems/cyc`）与归约操作。
 
 上述管道间无硬件动态乱序调度器，完全依赖离线编译静态编排的 **16 个全核对称 `4-bit` 计数事件槽（`EVT[0..15]`，单槽最大在途 `MAX=15`）**、**4 级硬件循环（`HW_LOOP_LEVELS=4`）**与 **8 槽地址生成单元（`AGU_SLOTS=8`）**实现零气泡并发与防死锁同步。硬件参数唯一源自 `arch/configs/npu_sku_params.jsonc`，指令编码唯一派生自 `arch/configs/npu_isa_v1.jsonc`。
 
@@ -45,10 +45,10 @@
 
 | SKU | 物理折叠 `PHYS_K0` | 核心规模与关键微架构参数 | 软件侧可见语义与差异 |
 |---|---|---|---|
-| `GEN1_4T` | `8`（全宽无折叠） | `1 核`、`1000 MHz`、`2048 MAC`、`256 KB L1`、`2 KB ibuf / 4 KB inst_fifo`、`vec_lanes=16`、`0 B Shared L2`、`2×256b AXI (Outstanding=16)` | 标杆全速周期基线；`3.2b` 默认容量门禁与代价锚点 |
-| `GEN2_20T` | `8`（全宽无折叠） | `4 核`、`1250 MHz`、`2048 MAC/核（全片 8192 MAC）`、每核 `512 KB L1`、`4 KB ibuf / 8 KB inst_fifo`、`vec_lanes=32`、`2048 KB Shared L2`、`4×256b AXI (Outstanding=64)` | 经 `CSU_CAP_MASK` / `CSU_SKU_GEOM` 协商多核与 `EXT_BASE[7]` Shared L2 槽，放大 Tile 与向量并行度 |
-| `KV260_ITER1_K2` | `2`（`4×` 时分折叠） | `1 核`、`100 MHz`、`512 MAC`、`256 KB L1`、`2 KB ibuf / 4 KB inst_fifo`、`vec_lanes=16`、`0 B Shared L2`、`1×128b AXI (Outstanding=8)` | 与 `GEN1_4T` **共享同一份 `.npub` 零重编**，仅 `MXU` 实测拍数按 `4×` 折叠比拉长 |
-| `KV260_ITER3A_K4` | `4`（`2×` 时分折叠） | `1 核`、`200 MHz`、`1024 MAC`、`256 KB L1`、`2 KB ibuf / 4 KB inst_fifo`、`vec_lanes=16`、`0 B Shared L2`、`2×128b AXI (Outstanding=16)` | 介于 `K2` 与 `GEN1_4T` 之间的 FPGA `2×` 硬件时分折叠验证档位 |
+| `GEN1_4T` | `8`（全宽无折叠） | `1 核`、`1000 MHz`、`2048 MAC`、`256 KB L1`、`4 KB IBUF_A / 2 KB IBUF_B / 4 KB inst_fifo`、`vec_lanes=16`、`0 B Shared L2`、`2×256b AXI (Outstanding=16)` | 标杆全速周期基线；`3.2b` 默认容量门禁与代价锚点（`K_t <= 256` 零 `IBUF_A` 驱逐） |
+| `GEN2_20T` | `8`（全宽无折叠） | `4 核`、`1250 MHz`、`2048 MAC/核（全片 8192 MAC）`、每核 `512 KB L1`、`4 KB IBUF_A / 4 KB IBUF_B / 8 KB inst_fifo`、`vec_lanes=32`、`2048 KB Shared L2`、`4×256b AXI (Outstanding=64)` | 经 `CSU_CAP_MASK` / `CSU_SKU_GEOM` 协商多核与 `EXT_BASE[7]` Shared L2 槽，放大 Tile 与向量并行度 |
+| `KV260_ITER1_K2` | `2`（`4×` 时分折叠） | `1 核`、`100 MHz`、`512 MAC`、`256 KB L1`、`4 KB IBUF_A / 2 KB IBUF_B / 4 KB inst_fifo`、`vec_lanes=16`、`0 B Shared L2`、`1×128b AXI (Outstanding=8)` | 与 `GEN1_4T` **共享同一份 `.npub` 零重编**，仅 `MXU` 实测拍数按 `4×` 折叠比拉长 |
+| `KV260_ITER3A_K4` | `4`（`2×` 时分折叠） | `1 核`、`200 MHz`、`1024 MAC`、`256 KB L1`、`4 KB IBUF_A / 2 KB IBUF_B / 4 KB inst_fifo`、`vec_lanes=16`、`0 B Shared L2`、`2×128b AXI (Outstanding=16)` | 介于 `K2` 与 `GEN1_4T` 之间的 FPGA `2×` 硬件时分折叠验证档位 |
 
 ### 1.2 输入、输出与明确 Non-Goals
 
@@ -145,38 +145,82 @@
 
 ## 4. 全领域公共设计约定
 
-### 4.1 量化参数、`act_zp` 精确填充与布局契约
+### 4.1 量化参数、`act_zp` / `q_min` 精确填充与布局契约
 
-- **量化零点分离（`SW-ECO-03`）**：`TacticEnv / TileSpec` 显式区分输入激活零点 `act_zp` 与后处理输出激活零点 `relu_zp`。当 `M/K/N` 非 `16/8/16` 整除时，**`TMA_LOAD_2D / IM2COL` 必须将 `act_zp` 写入 `CSR_TMA_LD_SHAPE.pad_val[7:0]` 填充尾块**，彻底消除补 `0` 引入的 `-act_zp × sum(W_tail)` 系统性偏置。
-- **边界布局与舍入**：`NPU ↔ CPU` 交互边界（`EXT_BASE[4/5]`）与逻辑 `(M, K, N)` **强制 Row-Major**；权重在离线阶段预重排为硬件分形格式存入 `WeightBlob`。`PPU_STORE` 融合路径统一采用 `INT64` 中间量 + 显式移位与 `RNE / RTZ` 舍入。
+- **量化零点分离与卷积/池化边界隔离（`SW-ECO-03` + `Phase 2A-2`）**：`TacticEnv / TileSpec` 显式区分输入激活零点 `act_zp` 与后处理输出激活零点 `relu_zp`。对 `Conv2D / DWConv` 及 `GEMM` 非整除尾块，**`TMA_LOAD_2D / TMA_LOAD_IM2COL` 必须将 `uint8(act_zp & 0xFF)` 写入 `CSR_TMA_LD_SHAPE.pad_val[7:0]`**，消除补 `0` 引入的 `-act_zp × sum(W_tail)` 系统性偏置；对 `MaxPool2d` 空间越界填充，严禁复用 `act_zp`，必须填充量化域最小值 **`q_min`**（`INT8` 为 `0x80` 即 `-128`，`UINT8` 为 `0x00` 即 `0`）。
+- **边界布局与出站精度**：`NPU ↔ CPU` 交互边界（`EXT_BASE[4/5]`）强制行主序连续排布（2D 为 `Row-Major`，4D 视觉特征图为标准 `NHWC`）；权重在离线阶段预重排为硬件分形格式存入 `WeightBlob`。`PPU_STORE` 支持 `INT8 (0x0)`、`UINT8 (0x1)` 定点融合路径（`INT64` 中间量 + 显式移位与 `RNE / RTZ` 舍入）及 `FP16 (0x8)` 出站反量化直出路径（`scale_is_fp16 = 1`、`shift_amt = 0`、`32 B` 整行写回）。
 
-### 4.2 两级代价评估体系（`WP-18` 标定）
+### 4.2 自动算子寻优底座（`OPT-EVAL-AI-LOOP`）全栈架构与跨席位权责
 
-1. **Level-1：`hw_cost_primitives.py` 解析周期原语**（由 **`1.4 PPA 量化守护者`** 维护）：提供微秒级无状态公式估算，用于冷启动与非法候选快速剪枝。
-2. **Level-2：`CA TacticCostCache` 实测周期缓存**：由 **`1.4 PPA 量化守护者`** 基于 `CA Model` 周期真源生成，**命中时强制优先覆盖 Level-1 估值**。
-3. **标定基线（`WP-18`）**：在 `24` 个典型算子与切分组合点上，**MAE 为 `3.08%`，Max 为 `9.08%`**，满足静态寻优保序要求。
+**目标**：建立一条离线、确定性、零侵入的“候选微核/子图接入 → 静态安全与功能盲测准入 → [CA Model](glossary.md#term-ca-model) 与 [Roofline](glossary.md#term-roofline) 周期测绘 → 结构化瓶颈反馈 → 持久化 [TacticCostCache](glossary.md#term-tactic-cost-cache) 落盘 → 编译器确定性择优”闭环底座，同时支撑人工算子工程师调优与未来 AI Agent 自动算子搜索，且不改动 `3.2b` 通用调度主干代码。
+
+**分析与全栈闭环拓扑**：仅依赖 Level-1 解析原语（`hw_cost_primitives.py`）难以精确刻画跨存储体冲突、非对称 `IBUF_A` 驱逐与 `Im2Col` 突发拆包开销；而直接照搬上板实测调优又会引入设备依赖、时钟抖动与“跑得快但算错/踩尾”的安全风险。因此软件全栈围绕三层组件与五大席位构建物理隔离的闭环架构（图 4-1 与表 4-1）。
+
+```mermaid
+flowchart LR
+    OPT["人工 / AI Agent\n提交 @register_tactic 或 .npub"]
+    EVAL["4.2 eval_kernel.py\n预算+StaticGate+PV/RTL+0xDE"]
+    CA["1.4 CA Model + Roofline\n实测周期 / MFU / 瓶颈归因"]
+    HINTS["反馈 JSON\nactionable_hints 旋钮建议"]
+    CACHE["TacticCostCache JSON\n7 元防陈旧键 + 原子落盘"]
+    COMP["3.2b npuc --cost-cache\nSHA-256 核验 + ca_cache 覆盖"]
+    NPUB["确定性 .npub 产物\n同输入同缓存 SHA-256 恒等"]
+
+    OPT --> EVAL --> CA
+    CA --> HINTS --> OPT
+    EVAL -- "全闸门 PASS 且 --write-cache" --> CACHE
+    CACHE --> COMP --> NPUB
+```
+
+**图 4-1：`OPT-EVAL-AI-LOOP` 自动算子寻优底座全栈数据流与安全准入闭环。**
+
+**表 4-1：`OPT-EVAL-AI-LOOP` 跨席位权责与契约分工矩阵**
+
+| 席位 | 核心交付职责 | 锁定边界与上游/下游接口 |
+| :---: | :--- | :--- |
+| **`1.3`** | 冻结 `TacticCostCache v1.0` JSON Schema、`eval_kernel.py` 输出与 `actionable_hints` 契约、`--cost-cache` 确定性消费语义 | 完整 L2 接口与算例见 [3.2 编译器总设 §4.6](../sw/compiler/docs/3.2_compiler_overview_lld.md) |
+| **`1.4`** | 维护 Level-1 `hw_cost_primitives.py`、周期真源 `CA Model` 与 `Roofline` 引擎（`Iter-1 WP-18` MAE `3.08%`，`Phase 2A-1` 实测收敛至 **MAE `0.60%` / Max `3.73%`**） | 向 `eval_kernel.py` 提供统一 `ca_cycles / pipe_cycles / l1_conflict / pct_of_roofline` |
+| **`3.1`** | 维护 `TacticPool`（Tier-1 保底 + Tier-2 `@register_tactic` 插件）与持久化 `TacticCostCache` 磁盘加载/校验/降级器 | 校验 `type(ca_cycles) is int and ca_cycles > 0`；命中 `"ca_cache"` 强制覆盖 Level-1 `"analytical"`；损坏或版本不匹配告警回退不崩溃 |
+| **`3.2b / 3.2c`** | `3.2b` 经 `npuc compile --cost-cache` 加载并核验 `sku_sha256 / isa_sha256` 后择优；`3.2c` 执行离线静态并发/越界门禁 | 排序键严禁依赖时间戳，保障相同输入与相同缓存产出 `.npub` SHA-256 100% 恒等 |
+| **`4.2`（协同 `4.1`）** | 维护单命令评测器 `scripts/eval_kernel.py`（插件淘汰赛、外部 `.npub` 评测、`--backend pv\|rtl\|both`）、`FP64 / Fraction` 真值、`0xDE` 哨兵与 `--write-cache` 强制准入闸门 | 仅当 `static_gate_pass && tail_sentinel_0xde_ok && (backend in {"pv","both"} => pv_pass) && (backend in {"rtl","both"} => rtl_pass)` 全满足才允许写盘（`--npub` 模式禁与 `--write-cache` 联用） |
+
+**结论**：`OPT-EVAL-AI-LOOP` 将“候选探索”与“编译器主干”物理隔离，以 7 元防陈旧复合键与全闸门硬准入阻断错误或陈旧代价污染，以确定性白盒 `actionable_hints` 驱动人工与 AI Agent 闭环逼近理论 `Roofline`（完整 JSON Schema、规则表与数值算例冻结于 [3.2 编译器总设 §4.6](../sw/compiler/docs/3.2_compiler_overview_lld.md)）。
 
 ### 4.3 跨代兼容、性能目标与 `[CONTRACT-ECO]` 演进原则
 
-在零历史包袱前提下，优化目标锁定整网端到端 `Effective TOPS`。凡涉及 `NpubHeader`、`EXT_BASE[0..7]`、MMIO 偏移或 `5` 项白盒契约的变更，必须经 **`[CONTRACT-ECO]`** 跨栈评审并同步更新硬件规范、编译器 IR、Runtime C 头文件与独立盲测用例；本版已冻结 `SW-ECO-01..03` 作为 Wave 4 代码单向同步的权威依据。
+在零历史包袱前提下，优化目标锁定整网端到端 `Effective TOPS`（`Phase 2A-2` 视觉 `YOLOv8s INT8` 门禁 `MFU >= 55%`）。凡涉及 `NpubHeader`、`EXT_BASE[0..7]`、MMIO 偏移、`5` 项白盒契约或 `TacticCostCache v1.0` Schema 的变更，必须经 **`[CONTRACT-ECO]`** 跨栈评审并同步更新硬件规范、编译器 IR、Runtime C 头文件与独立盲测用例；本版已冻结 `SW-ECO-01..03`、`Phase 2A-2` 视觉 CNN 契约与 `OPT-EVAL-AI-LOOP` 作为 Wave 3/4 单向同步的权威依据。
+
+### 4.4 `Phase 2A-2` 视觉 CNN 与 256-entry LUT 跨阶段协同契约
+
+**目标**：对齐 Wave 1 冻结的 [算法与架构优化决策 §4](algo_to_arch_optimization.md#4-phase-2a-2-视觉-cnn-映射int8-lut-量化与-roofline-冻结规格) 与 [ISA v1.0 规范](../arch/specs/npu_isa_v1.md)，锁定视觉 CNN 4D 算子表示、256-entry `LUT_SRAM` 全流程协作及融合/切分护栏，使 `YOLOv8s INT8` 骨干与颈部在单一 NPU 子图内零中途 CPU 回退执行。
+
+**分析与四项跨席位冻结边界**：
+
+1. **4D `NHWC` 与 `halo` 统一建模**：`GraphIR` 统一采用 4D `NHWC` `TensorDesc`；`OpFamily` 经 `TensorShapeSpec.halo` 与 `OpTrait.cascadable_strip_axes = ("H",)` 声明空间重叠带。`Conv2D / DWConv` 锁定 `pad_val = act_zp`，`MaxPool2d` 锁定 `pad_val = q_min`；`DWConv` 强制经 `VEC_CAST(→INT32) + VEC_FMA(INT32, sat_en=1)` 累加防溢出；`PPU_STORE` 支持 `UINT8 (0x1)` 与 `FP16 (0x8)` 出站。
+2. **256-entry `INT8 / UINT8` LUT 跨阶段接力（`3.2a → 3.1 → 3.2b → 3.2c`）**：`3.2a` 按 [算法规格 §4.3.1](algo_to_arch_optimization.md#431-离线-256-字节查表生成闭式公式与-0-ulp-等价证明) 离线生成 `256 B` 表并按 `(func, dtype, s_in, z_in, s_out, z_out)` 内容哈希去重打包入 `ConstBlob (EXT_BASE[6])`；`3.1 / 3.2b` 统筹 `LUT_SRAM` 8 槽 Bank（`0xE000 + b*16`，每 Bank 用低 `256 B`），同表跨层常驻免重复 `TMA_LOAD_2D`；`3.2c` 静态证明 `TMA_LOAD_2D(0xE000..) → SET/WAIT_EVENT(VEC) → VEC_SFU` 无竞争，并完成 `TMA_LOAD_IM2COL` 的 `ext_io_min_bytes` 边界推导与 `CAP_IM2COL (bit 5)` 置位。
+3. **融合顺序硬护栏（`PPU_STORE` Option A 不可颠倒级序）**：硬件冻结 `PPU_STORE` 为 **Option A（Stage 4 `Act` 严格先于 Stage 5 `ResAdd`）**，仅适用于 `ReLU(Conv) + x`。对 **`ResNet-18`**（`ReLU(Conv2(x) + x)`），`3.2a` **严禁误融为单遍 `PPU_STORE(res_add_en=1, act=RELU)`**（否则 `q = -10, x = +3` 会错算为 `+3` 而非 `0`），必须拆分为 **`PPU_STORE(res_add_en=1, act=NONE) → VEC_MAX(src, zp)`**（或 `VEC_SFU(LUT_ReLU)`）；对 **`YOLOv8s Bottleneck`**（`x + SiLU(Conv)`），须经 `PPU_STORE(res_add_en=0, act=NONE) → VEC_SFU(LUT_SiLU) → 量化对齐残差加`。
+4. **`YOLOv8s` Detect Head 切分边界**：Backbone、SPPF、PAN-FPN Neck 及 Detect Head 全部卷积分支（P3/P4/P5 末层 `Conv1×1`）聚合为唯一无环 NPU 子图（单帧 1 次 Host 握手），末端 DFL 16-bin 解框、阈值过滤与 NMS 切分至尾部 `target="CPU"` 子图承接。
+
+**结论**：上述四项边界闭合了视觉 CNN 从 ONNX 导入到 `.npub` 封装的全链路跨席位契约，详细属性表与同步证明规则冻结于 [3.2 编译器总设 §4.5](../sw/compiler/docs/3.2_compiler_overview_lld.md)。
 
 ## 5. 冻结契约与下属子文档导航
 
-### 5.1 7 项跨模块冻结契约与 `SW-ECO-01..03` 演进项
+### 5.1 8 项跨模块冻结契约与演进不变量
 
-为杜绝前端、算子库、调度主干、板端加载器与验证工具之间出现隐式共享状态或穿透假设，软件全栈按 7 个正交交界面冻结跨模块契约。下表逐项界定各契约的权威载体、切分边界的设计意图（Why）以及 Wave 2 冻结的 `SW-ECO-01..03` 不变量（例如 `OpContract` 解耦虚拟事件与异组双槽使新增微核对 `3.2b` 零改动，`.npub` `ext_io_min_bytes[3]` 闭合无 SMMU 硬件的全 8 槽物理围栏）。
+为杜绝前端、算子库、调度主干、板端加载器与评测寻优工具之间出现隐式共享状态或穿透假设，软件全栈按 8 个正交交界面冻结跨模块契约。下表逐项界定各契约的权威载体、切分边界的设计意图（Why）以及 `SW-ECO-01..03`、`Phase 2A-2` 视觉通路与 `OPT-EVAL-AI-LOOP` 的锁定不变量。
 
-**表 5-1：跨模块冻结契约矩阵（含 Wave 2 `SW-ECO-01..03` 冻结裁决）。**
+**表 5-1：跨模块冻结契约矩阵（含 `SW-ECO-01..03`、`Phase 2A-2` 视觉与 `OPT-EVAL-AI-LOOP` 裁决）。**
 
 | # | 契约名称 | 权威定义载体 | 边界意图（Why）与锁定不变量（含 ECO 演进） |
 |---|---|---|---|
-| 1 | `GraphIR` | `sw/compiler/ir/graph_ir.py` | 隔离框架解析与硬件调度；锁定拓扑无环、最大子图聚合与量化参数语义 |
-| 2 | `OpContract` | `sw/compiler/ir/op_contract.py` (`5` 项白盒契约 + `TacticPool`) | 解耦算子与 `3.2b` 调度主干；**`[SW-ECO-01]`** 禁硬编码物理 `EVT` 号，仅申报 `intra_event_count` 与虚拟令牌；**`[SW-ECO-02]`** `BufferDemand` 仅报单槽 `lines` + 可选 `pong_bank_group`；**`[SW-ECO-03]`** `TacticEnv` 显式分离 `act_zp / relu_zp` |
-| 3 | `ScheduleIR` | `sw/compiler/ir/schedule_ir.py` | 冻结时空分配与编码间真源；**`[SW-ECO-02]`** `L1Slice` 强制规范序 `base_line < (base_line ^ pp_xor)`，并检验充要条件 `(a ^ b) < (pp_xor & -pp_xor)` 解锁全部 `C(4,2)=6` 种跨 BG 乒乓（放行 `AGU_INIT` 异相消费者 `init_l1 = base_line ^ pp_xor`）；**`[SW-ECO-03]`** `TileSpec` 携带 `act_zp` |
-| 4 | `MachineIR` & `StaticGate` | `sw/compiler/ir/machine_ir.py`、`static_gate.py` | 离线证明防死锁防越界；**`[SW-ECO-01]`** 升级为全 16 槽 `EVT[0..15]` 干涉图统一着色 + 向量时钟抽象解释器（依赖 `npu_isa_v1.md §5.2/§6.1` 无跳过 `WAIT` 且 `src_pipe` 按 FIFO 队头退休序发 `SET_EVENT` 的硬件保序前提；证 `0` 死锁 / `0` 串扰 / `#SET==#WAIT` / 在途 `<=15`） |
-| 5 | `.npub` 镜像契约 | `sw/compiler/ir/npub_format.py`、`sw/runtime/core/npub_loader.h`（无 `npu_npub.h`） | 离线→板端唯一物理契约；`128 B` 小端头 + `64 B` 对齐 + 双 `CRC32`；**`[SW-ECO-03]`** 启用 `0x58–0x6F`（`reserved[40]` 前 `24 B`）为 `uint64_t ext_io_min_bytes[3]`（`Slot 4/5/7`），余 `0x70–0x7F` 共 `16 B` 保留 |
-| 6 | `NpuHal` 8 原语与 6 C API | `sw/runtime/include/npu_hal.h` | 屏蔽 Backend 差异；锁定 `8` 原语最小集、`64 B` `npu_ctrl_slot_t`；**`[SW-ECO-03]`** `submit_and_wait` 前执行全 8 槽 `O(1)` 物理围栏校验 |
-| 7 | `Global CSU` MMIO & `EXT_BASE` | `arch/specs/npu_isa_v1.md §2.3`、`p1_mas_pinlist.md §3.1` | 唯一软硬件控制面 ABI；锁定 `0x0000–0x0198`、8 槽语义、`RW1C` 及排空期间 `STATE` 恒报 `RUN(2'b01)` |
+| 1 | `GraphIR` | `sw/compiler/ir/graph_ir.py` | 隔离框架解析与硬件调度；锁定拓扑无环、4D `NHWC` 视觉属性、`YOLOv8s` vs. `ResNet-18` 融合护栏、Detect Head 末层切分与双零点语义 |
+| 2 | `OpContract` | `sw/compiler/ir/op_contract.py` (`5` 项白盒契约 + `TacticPool`) | 解耦算子与 `3.2b` 调度主干；**`[SW-ECO-01]`** 禁硬编码物理 `EVT` 号；**`[SW-ECO-02]`** `BufferDemand` 支持跨 BG `pong_bank_group`；**`[SW-ECO-03]`** 分离 `act_zp / relu_zp`；**`[Phase 2A-2]`** 冻结 `TensorShapeSpec.halo`、`MaxPool2d pad_val=q_min` 与 `DWConv INT32` |
+| 3 | `ScheduleIR` | `sw/compiler/ir/schedule_ir.py` | 冻结时空分配与编码间真源；**`[SW-ECO-02]`** `L1Slice` 校验充要式 `(a ^ b) < (pp_xor & -pp_xor)` 与规范序（放行异相消费者 `AGU_INIT`）；**`[Phase 2A-2]`** 纳入 `LUT_SRAM` 8-Bank 驻留槽规划与 `TileSpec.act_zp` |
+| 4 | `MachineIR` & `StaticGate` | `sw/compiler/ir/machine_ir.py`、`static_gate.py` | 离线证明防死锁防越界；**`[SW-ECO-01]`** 全 16 槽干涉图着色 + 向量时钟门禁；**`[Phase 2A-2]`** 增补 `LUT_SRAM` `TMA_LD → VEC_SFU` 同步无竞争校验与 `TMA_LOAD_IM2COL` 外部跨度推导 |
+| 5 | `.npub` 镜像契约 | `sw/compiler/ir/npub_format.py`、`sw/runtime/core/npub_loader.h` | 离线→板端唯一物理契约；`128 B` 小端头 + `64 B` 对齐 + 双 `CRC32`；**`[SW-ECO-03]`** `0x58–0x6F` 启用 `ext_io_min_bytes[3]`；**`[Phase 2A-2]`** 视觉指令自动置位 `CAP_IM2COL (bit 5)`，`ConstBlob` 打包去重 `256 B` LUT |
+| 6 | `NpuHal` 8 原语与 6 C API | `sw/runtime/include/npu_hal.h` | 屏蔽 Backend 差异；锁定 `8` 原语最小集、`64 B` `npu_ctrl_slot_t`；`submit_and_wait` 前执行全 8 槽 `O(1)` 物理围栏校验 |
+| 7 | `Global CSU` MMIO & `EXT_BASE` | `arch/specs/npu_isa_v1.md §2.3`、`p1_mas_pinlist.md §3.1` | 唯一软硬件控制面 ABI；锁定 `0x0000–0x0198`、8 槽语义（含 `Slot 6 ConstBlob/LUT`）、`RW1C` 及排空期间 `STATE` 恒报 `RUN(2'b01)` |
+| 8 | `OPT-EVAL-AI-LOOP` 寻优底座 | [3.2 编译器总设 §4.6](../sw/compiler/docs/3.2_compiler_overview_lld.md)、`tactic_cost_cache.py`、`scripts/eval_kernel.py` | 解耦候选搜索与编译器主干；锁定 `TacticCostCache v1.0` 7 元防陈旧复合键、原子落盘与优雅降级、三大评测模式与 `actionable_hints` JSON、`--write-cache` 零妥协准入闸门及 `--cost-cache` 确定性 `.npub` 消费 |
 
 ### 5.2 下属 L2/L3 与跨领域文档导航
 
@@ -209,12 +253,12 @@
 
 | # | 总体架构风险维度 | 硅片级失效后果 | 量化红线 / 验收判据 |
 |---|---|---|---|
-| 1 | 图变换与量化 `act_zp` 语义 | 融合错位或非对称尾块补 `0` 引入 `-act_zp × sum(W_tail)` 不可逆偏置 | `CSR_TMA_LD_SHAPE.pad_val` 精确装入 `act_zp`；相对独立 `PV Model` 精度掉点满足预算 |
+| 1 | 图变换、融合护栏与量化语义 | 融合错位（如误把 `ResNet-18` `ReLU(Conv+x)` 融成 Option A 单遍 `PPU_STORE` 或颠倒 `YOLOv8s` `SiLU` 次序）或边界错填引入偏置 | 严守 Option A 级序护栏；`Conv2D/DWConv` 填 `act_zp`、`MaxPool2d` 填 `q_min`；`LUT_SRAM` `0-ULP`；`ResNet-18` 掉点 `< 0.5%`、`YOLOv8s` `mAP` 掉点 `< 1.0%` |
 | 2 | 片上时空分配与 `pp_xor` 无混叠 | `L1/ACC/AGU` 踩踏、乒乓地址进位穿透或 Bank 冲突腰斩吞吐 | `(a ^ b) < (pp_xor & -pp_xor)` 且双槽 `<= L1_MAX_LINES`（覆盖全部 `6` 种跨 BG 配对与异相消费者 `@AGU`）；水位不越物理窗口 |
-| 3 | 5 管道并发与 16 槽干涉图着色 | 异构重叠边复用同一 `EVT` 导致跨管道误唤醒或永久死锁 | 向量时钟抽象解释器 100% 证明 `0` 死锁、`0` 串扰、`#SET==#WAIT`、峰值 `<=15` |
-| 4 | 零信任 `.npub` 与全 8 槽 DMA 围栏 | 畸形镜像或未对齐/过小缓冲触发无 SMMU 保护的越界 DMA 踩踏 | 双 `CRC32`、三轴协商、`64 B` 对齐与全 8 槽 `ext_io_min_bytes` 负例注入 100% 拒载 |
+| 3 | 5 管道并发、16 槽着色与 `LUT` 同步 | 异构重叠边复用同一 `EVT` 或未同步读 `LUT_SRAM` 导致误唤醒、死锁或读脏表 | 向量时钟静态证明 `0` 死锁、`0` 串扰、`#SET==#WAIT`、峰值 `<=15`，及 `TMA_LD(0xE000..) → VEC_SFU` 强偏序隔离 |
+| 4 | 零信任 `.npub` 与全 8 槽 DMA 围栏 | 畸形镜像或 `TMA_LOAD_IM2COL` 跨度漏算触发无 SMMU 保护的越界 DMA 踩踏 | 双 `CRC32`、三轴协商（含 `CAP_IM2COL`）、`64 B` 对齐与全 8 槽 `ext_io_min_bytes` 负例注入 100% 拒载 |
 | 5 | Cache 内存序与两阶段排空 | 缺 `DC CVAC/CIVAC` + `dsb sy` 读脏数据；未等排空释 CMA 触发 UAF | 故障注入下 `!axi_inflight_any` 前 `STATE` 恒报 `RUN(2'b01)`，先采 `fault_pc/irq_status` 后复位 |
-| 6 | 跨 SKU 零重编与 CA 标定 | 折叠档位结果漂移或代价模型失真导致调度次优 | `GEN1_4T` 与 `KV260_ITER1_K2` 同一 `.npub` **`0-ULP` 一致**；`WP-18` MAE `3.08%` / Max `9.08%` |
+| 6 | 跨 SKU 零重编、CA 标定与寻优底座准入 | 折叠档位漂移、陈旧或错算策略混入缓存导致整网精度/性能回退 | 同一 `.npub` 跨 `K8/K2` **`0-ULP`**；`CA` 误差 `Phase 2A-1` MAE `0.60%`、`YOLOv8s MFU >= 55%`；`--write-cache` 拦截未过闸门候选，`--cost-cache` 维持 `.npub` SHA-256 100% 恒等 |
 
 ### 6.2 20 席编制双层验证防线分工与当前客观边界
 

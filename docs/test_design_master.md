@@ -2,9 +2,12 @@
 
 [TOC]
 
-Status: **L1 Verification Master（Wave 2 定稿基线） / 芯片验证架构师 `4.1` 唯一主笔，`4.2–4.4` 与跨栈架构师 `1.2 / 1.3 / 1.4 / 2.2` 会签**
-Scope: 全仓独立盲测体系统一基于 **纯 C++17 Verilator Harness（`npu_sim_bridge.cpp`）+ 内联 8 规则 `Axi4ProtocolChecker` + Python 3 标准库 `unittest`**（零商业 EDA License、零外部 VPI 协程性能税），覆盖从单模块 RTL、核级随机压力、算子/编译器独立盲测到真实磁盘 `.onnx → npuc → .npub → libnpu_runtime(C) → PV == RTL(K0=8/4/2) [== KV260]` 的全栈闭环。
-上游冻结契约：[1. 架构总览](architecture_rationale_4t_20t.md) · [核心微架构详设](microarchitecture_core_detail.md) · [ISA v1.0 规范](../arch/specs/npu_isa_v1.md) · [2. 芯片总设计](chip_design_master.md) · [P1 MAS Pinlist](../rtl/docs/p1_mas_pinlist.md) · [3. 软件总设计](software_design_master.md) · [机器配置 SSOT (`npu_isa_v1.jsonc`)](../arch/configs/npu_isa_v1.jsonc) · [`npu_sku_params.jsonc`](../arch/configs/npu_sku_params.jsonc)
+Status: **L1 Verification Master（`Phase 2A-2` Wave 2 验证维度冻结基线 · `Phase 2A-1` 实测已闭环） / 芯片验证架构师 `4.1` 唯一主笔，`4.2–4.4` 与跨栈架构师 `1.2 / 1.3 / 1.4 / 2.2` 会签**
+
+Scope: 全仓独立盲测体系统一基于 **纯 C++17 Verilator Harness（`npu_sim_bridge.cpp`）+ 内联 8 规则 `Axi4ProtocolChecker` + Python 3 标准库 `unittest`**（零商业 EDA License、零外部 VPI 协程性能税），覆盖单模块 RTL、核级随机压力、算子/编译器盲测至真实磁盘 `.onnx → npuc → .npub → libnpu_runtime(C) → PV == RTL(K0=8/4/2) [== KV260]` 全栈闭环。
+
+上游冻结契约：[1. 架构总览](architecture_rationale_4t_20t.md) · [1.1 算法与架构优化](algo_to_arch_optimization.md) · [核心微架构详设](microarchitecture_core_detail.md) · [ISA v1.0 规范](../arch/specs/npu_isa_v1.md) · [2. 芯片总设计](chip_design_master.md) · [P1 MAS Pinlist](../rtl/docs/p1_mas_pinlist.md) · [3. 软件总设计](software_design_master.md) · [机器配置 SSOT (`npu_isa_v1.jsonc`)](../arch/configs/npu_isa_v1.jsonc) · [`npu_sku_params.jsonc`](../arch/configs/npu_sku_params.jsonc)
+
 Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](architecture_rationale_4t_20t.md) · [ISA v1.0 规范](../arch/specs/npu_isa_v1.md) · [2. 芯片设计](chip_design_master.md) · [3. 软件设计](software_design_master.md) · **4. 测试设计（本页）** · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
 ---
@@ -13,7 +16,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 ### 1.1 核心验证问题、输入输出边界与四大硅片级硬约束
 
-端侧 Edge-AI NPU 为了在 `≤ 2,535 kGE` 逻辑预算与 `301 KB` 片上 SRAM 内同时覆盖 `GEN1_4T` 单核 ASIC、`GEN2_20T` 四核集群以及 `KV260` FPGA 折叠原型，刻意移除了核内通用标量处理器（No-SU）、硬件自动 Cache、动态乱序互锁记分牌以及片上 SMMU 长度保护。这一架构减法把大量传统由硬件兜底的正确性责任前移给了离线编译器、板端 C Runtime 与片上显式状态机，同时也使全栈验证面临远比传统 CPU 或单一黑盒加速器更严苛的失效模式。
+端侧 Edge-AI NPU 为了在 `≤ 2,535 kGE` 逻辑预算与 `303 KB` 片上 SRAM（含 `4 KB IBUF_A` 与 `4 KB LUT_SRAM`）内同时覆盖 `GEN1_4T` 单核 ASIC、`GEN2_20T` 四核集群以及 `KV260` FPGA 折叠原型，刻意移除了核内通用标量处理器（No-SU）、硬件自动 Cache、动态乱序互锁记分牌以及片上 SMMU 长度保护。这一架构减法把大量传统由硬件兜底的正确性责任前移给了离线编译器、板端 C Runtime 与片上显式状态机，同时也使全栈验证面临远比传统 CPU 或单一黑盒加速器更严苛的失效模式。
 
 在展开具体验证架构前，先明确本测试域的**输入、输出、Non-Goals（非目标边界）**与**最小公共词汇**：
 
@@ -67,7 +70,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
    - **共享验证底座**：C++17 `npu_sim_bridge`（同时充当 `4.1` DV 驱动与 `3.3 SimBackend` 仿真后端，彻底避免两套仿真外壳漂移）、内联 8 规则 `Axi4ProtocolChecker`、独立 `FP64 / Fraction` 数学真值引擎、单命令算子评测 Harness（`scripts/eval_kernel.py`）、全仓唯一一键回归入口（`scripts/run_all_tests.py`）以及 Verilator 覆盖率采集器。
 2. **板块二 · 分层独立盲测 QA（`4.1 ~ 4.4`，物理隔离、逐层夹击）**：
    - `4.1` 芯片硬件验证（L1 7 大核心模块 + `npu_kv260_top` 顶层 UT + L2 四模板随机 ISG/SCB + 覆盖率闭环）；
-   - `4.2` 算子独立测试（非对齐奇偶尾块 + 64B `0xDE` 哨兵 + `FP64/Fraction` vs `PV` vs `RTL(K0=8/2)` 对拍 + Contract v2 盲测）；
+   - `4.2` 算子独立测试（非对齐奇偶尾块 + `64 B 0xDE` 哨兵 + `FP64/Fraction` vs. `PV` vs. `RTL(K0=8/2)` 交叉比对 + Contract v2 盲测 + `OPT-EVAL-AI-LOOP` 自动寻优裁判机）；
    - `4.3` 编译器独立测试（零共享 `GraphIR` 解释器 + PTQ/QAT 精度红线 + `23/23` 负面注入 + 6 类调度最优性 + 3 类复杂拓扑切片）；
    - `4.4` 驱动与全栈系统 E2E（磁盘 `.onnx → npuc → .npub → libnpu_runtime(C) → PV == Sim(K0=8/2/4) [== KV260]` + 全 8 槽 48-bit DMA 围栏 + ARM64 双向脏 Cache 毒化）。
 3. **板块三 · 研发模块白盒自测（`1.3 / 2.1a-c / 2.2 / 2.3 / 3.1 / 3.2a-c / 3.3`）**：紧贴内部状态机与算法分支，负责 RTL 内嵌 SVA 断言、编译 IR 契约检查与 Runtime ASan/UBSan 回归，提供毫秒至秒级研发自检（绝不替代独立盲测签核），并在本页第 4 章集中索引防遗漏。
@@ -90,8 +93,8 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
   1. **`NPU 离线编译器 & 量化（npuc）`**：接收磁盘 `.onnx` 模型与校准集，完成图融合、PTQ/W4A8/INT8 量化与静态门禁（L1/ACC 越界、`pp_xor` 充要无混叠、全 16 槽干涉着色与向量时钟零死锁检查），落盘唯一冻结二进制 `.npub`；
   2. **`Host C Runtime & 8 原语 HAL`**：通过真实 C 加载器（`libnpu_runtime` / `npub_loader.h`）执行零信任双 CRC32 验签、三轴能力协商、全 8 槽 48-bit DMA 物理围栏核验、EL0 Cache 刷洗（`DC CVAC / DC CIVAC`）与异常两阶段排空软复位；
   3. **`SimBackend / KV260 实板执行`**：经 `8` 原语 `npu_hal_ops_t` 无缝路由至纯 C++17 Verilator 仿真桥接库（`K0=8/4/2` 同包通跑）或 Kria KV260 实板 `LinuxUioBackend`；
-  4. **`全栈精度、0-ULP 与性能验收`**：闭合 `PV == RTL(K0=8/2/4) == KV260` 逐字节对拍、第三方 `FP64/Fraction` 数值核验及整网 MFU / mAP / PPL 门禁。
-- **中层 · `L2 核级 / 集群级`（核心随机压力与自动化对拍闭环，专攻并发交织与异常注入）**：
+  4. **`全栈精度、0-ULP 与性能验收`**：闭合 `PV == RTL(K0=8/2/4) == KV260` 逐字节比对、第三方 `FP64/Fraction` 数值核验及整网 MFU / mAP / PPL 门禁。
+- **中层 · `L2 核级 / 集群级`（核心随机压力与自动化仿真校验闭环，专攻并发交织与异常注入）**：
   1. **`单一真相源（SSOT）`**：读取 `npu_isa_v1.jsonc` 与 `npu_sku_params.jsonc`，保证出题器、参考模型与 RTL 编码枚举 100% 零手写漂移；
   2. **`Python 四模板 ISG（出题器）`**：维护轻量虚拟状态账本（L1 活跃区、16 槽事件水位、Shadow CSR 镜像），基于纯 Python 标准库 `unittest` 与固定 Seed 确定性生成 4 类随机并发指令流模板（多管道交织、4 级循环与 `@AGU` 乒乓边界、极值饱和张量、6 类硬件异常故障注入），零外部库依赖且零 VPI 协程税；
   3. **`待测硬件仿真路径：纯 C++17 Verilator Harness（npu_sim_bridge）`**：直接驱动 `Global CSU + NPU Core` 参数矩阵网表（`K0=8/4/2`、`CDC=0/1`、`X-Prop`），并在 C++ 总线侧紧耦合**虚拟 DDR + 随机反压延迟模型**与**内联 8 规则 `Axi4ProtocolChecker`**，每拍零开销拦截任意 AMBA AXI4 协议违例；
@@ -111,7 +114,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 | **核心参考模型** | **[4.0a 功能黄金模型详设 (PV Model) ↗](../verif/pv_model/p1_pv_model_lld.md)** | `4.1` | `verif/pv_model/` | 独立 5 管道异步按值快照 ISA 位精确模拟器、`pv_worker.py` 零拷贝 IPC 帧协议与 `TC-PV-01..08` |
 | **核心参考模型** | **[4.0b 周期精确性能模型详设 (CA Model) ↗](../verif/ca_model/p1_ca_model_lld.md)**<br>└ [Iter-1 RTL 校准实测报告 ↗](../verif/ca_model/iter1_ca_calibration_report.md) | `1.4` *(架构协同)* | `verif/ca_model/` | 独立 5 管道/16-Bank L1/AXI4 周期模型、4T/20T Roofline 标尺、`TC-CA-UT-01..17` 与 24 点 PMU 实测校准报告 |
 | **分层独立盲测** | **[4.1 芯片硬件验证详设 (HW DV)](../verif/docs/4.1_hw_dv_lld.md)** | `4.1` | `verif/{ut,core_isg}/` | 7 模块 + `npu_kv260_top` L1 UT（5 网表 + X-Prop + 互质 CDC）、L2 四模板 ISG + 内联 8 规则 `Axi4ProtocolChecker` 与覆盖率计分卡 |
-| **分层独立盲测** | **[4.2 算子独立测试详设 (Kernel QA)](../verif/docs/4.2_kernel_qa_lld.md)** | `4.2` | `verif/kernel_qa/` | 奇偶尾块 + 64B `0xDE` 哨兵、`FP64/Fraction` vs `PV` vs `RTL(K0=8/2)` 56 次 0-ULP 对拍、Contract v2 盲测与 `eval_kernel.py` |
+| **分层独立盲测** | **[4.2 算子独立测试详设 (Kernel QA)](../verif/docs/4.2_kernel_qa_lld.md)** | `4.2` | `verif/kernel_qa/` | 奇偶尾块 + `64 B 0xDE` 哨兵、`FP64/Fraction` vs. `PV` vs. `RTL(K0=8/2)` 56 次 `0-ULP` 交叉比对、Contract v2 盲测与 `eval_kernel.py` |
 | **分层独立盲测** | **[4.3 编译器独立测试详设 (Compiler QA)](../verif/docs/4.3_compiler_qa_lld.md)** | `4.3` | `verif/compiler_qa/` | 零共享 `GraphIR` 解释器、PTQ/QAT 红线、`23/23` 负面注入、6 类调度最优性与 3 类复杂拓扑/零侵入原型切片 |
 | **分层独立盲测** | **[4.4 驱动与全栈 E2E 详设 (Sys/E2E)](../verif/docs/4.4_sys_e2e_qa_lld.md)** | `4.4` | `verif/e2e/` | 磁盘 `.onnx → npuc → .npub → libnpu_runtime(C) → PV == Sim(K0=8/2) [== KV260]`、全 8 槽 48b DMA 围栏与双向脏 Cache 毒化 |
 
@@ -119,12 +122,12 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 ## 3. 防同源共错机制与 `PV / CA` 双轨参考模型闭环
 
-### 3.1 原始痛点：为何“RTL 对拍单参考模型全绿”仍会静默出错？
+### 3.1 原始痛点：为何“RTL 逐字节比对单参考模型全绿”仍会静默出错？
 
 在图 2-1 建立宏观分层框架后，紧接着必须追问两个最容易在端侧 NPU 流片前栽跟头的底层机理问题：
 
-1. **痛点 A · 同源共错盲区（假绿灯陷阱）**：假设 RTL 与 `PV Model` 的设计者在阅读量化规范时同时产生了一个隐蔽偏差——例如处理非对齐尾块时均默认补 `0` 而忘记填入输入零点 `act_zp`，或者把 `PPU` 的向最近偶数舍入（`RNE`）均错写成传统的四舍五入（`+half >> shift`）。此时拿指令流去跑 `PV Model` 和 `Verilator RTL`，双方输出会呈现完美的 **`0-ULP` 全绿**！然而一旦跑真实非对称量化视觉模型，边缘像素就会悄无声息地累积不可逆的偏置误差。
-2. **痛点 B · 单轨功能盲区（性能悬崖漏检）**：即便功能结果 100% 正确，如果验证体系只建纯功能参考模型而不建独立的周期精确标尺，硬件外围引擎的串行状态机退化（如单在途 `TMA_LD` 实测仅 `2.13 cyc/beat`）、`IBUF_A` 在 `K_t > 128` 跌落慢路径、或编译器错配导致 `L1` 同 Bank 冲突带宽暴跌至 `25%`，在功能回归中依然全部显示 `PASS`——直到芯片流片上板才发现有效算力比设计目标低了 `3×–4×`。
+1. **痛点 A · 同源共错盲区（假绿灯陷阱）**：假设 RTL 与 `PV Model` 的设计者在阅读量化规范时同时产生了一个隐蔽偏差——例如处理非对齐尾块时均默认补 `0` 而忘记填入输入零点 `act_zp`，或者把 `PPU` 的向最近偶数舍入（`RNE`）均错写成传统的四舍五入（`+half >> shift`）。此时拿指令流去跑 `PV Model` 和 `Verilator RTL`，双方输出会呈现完美的 **`0-ULP` 全绿**。然而一旦跑真实非对称量化视觉模型，边缘像素就会悄无声息地累积不可逆的偏置误差。
+2. **痛点 B · 单轨功能盲区（性能悬崖漏检）**：即便功能结果 100% 正确，如果验证体系只建纯功能参考模型而不建独立的周期精确标尺，硬件外围引擎的串行状态机退化（如单在途 `TMA_LD` 实测仅 `2.13 cyc/beat`）、`IBUF_A` 在 `K_t > 128` 跌落慢路径、或编译器错配导致 `L1` 同 Bank 冲突带宽降至 `25%`，在功能回归中依然全部显示 `PASS`——直到芯片流片上板才发现有效算力比设计目标低了 `3×–4×`。
 
 ### 3.2 四方独立真值防线与 `PV / CA` 双轨闭环机理（对照图 3-1）
 
@@ -136,7 +139,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 对照图 3-1，三区各组件与三道数值防线的协同逻辑如下：
 
-- **① 原始痛点区（左栏）**：直观拆解两类硅片致命盲区——同源共错导致 `RTL == 自研模型` 的假绿灯，以及纯功能仿真忽略拍数导致 `Iter-1` 阶段 `2.91×–3.85×` 串行性能缺口若无周期标尺便无法量化追责。
+- **① 原始痛点区（左栏）**：直观拆解两类硅片级高危盲区——同源共错导致 `RTL == 自研模型` 的假绿灯，以及纯功能仿真忽略拍数导致早期 `Iter-1` 串行性能缺口若无周期标尺便无法量化追责（该缺口现已在 `Phase 2A-1` 经周期标尺牵引清零）。
 - **② 功能轨 · 四方独立真值双向夹击（中栏）**：从统一输入真源（`.onnx` 模型 / 算子规格 + 校准集）分出两条代码完全物理隔离的路线：
   - **第 1 方（独立数学真值，`4.2` 维护）**：完全不碰 `ISA v1.0` 编码、不碰 `6D` 分形打包、不碰片上地址映射，直接按未填充的逻辑张量维度，以 **`FP64` 高精度浮点**或 Python 标准库 **`fractions.Fraction` 精确无限精度有理数**计算理论数学答案；
   - **第 2 方（`3.2` 离线编译器）**：将同一模型/算子编译为唯一冻结二进制 `.npub`；
@@ -147,7 +150,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
     - **防线 ②（向下锁物理电路：`PV Model ↔ RTL(K0=8/4/2) ↔ KV260`）**：全网表矩阵与实板在全部合法算子及全部 `6/6` 硬件异常下严格 **`0-ULP` 逐字节全等**（含 `fault_pc / CSU_IRQ_STATUS` 一致与输出外围 `64 B 0xDE` 哨兵字节零越界污染）。
 - **③ 周期轨 · `CA Model` 校准与寻优反哺（右栏）**：
   - 同一份 `.npub` 同步投喂 **`CA Model`（`4.0b` · `1.4` 独立维护）**，不计算任何张量数值，专注仿真 5 管道并发、16-Bank L1 仲裁冲突、AXI4 4KB 拆包与 3 级 `mac_pe (D_pipe=3)` 拍数；
-  - **防线 ③（锁性能：`CA Model ↔ Verilator RTL PMU`）**：将预测拍数与硬件真实 PMU（`CSU_PERF_CYCLE`、`CSU_PERF_PIPE_BUSY[0..4]`）实测值逐点对拍，锚定校准门禁 **单用例 `≤ 10%` / 均值 `≤ 5%`**（红线上限 `< 15%`，Iter-1 24 点实测已达成 **`MAE 3.08% / Max 9.08%`**）；
+  - **防线 ③（锁性能：`CA Model ↔ Verilator RTL PMU`）**：将预测拍数与硬件真实 PMU（`CSU_PERF_CYCLE`、`CSU_PERF_PIPE_BUSY[0..4]`）实测值逐点周期校准，锚定校准门禁 **单用例 `≤ 10%` / 均值 `≤ 5%`**（红线上限 `< 15%`；`Iter-1` 实测 `MAE 3.08% / Max 9.08%`，**`Phase 2A-1` 全流水闭环后 24 点实测进一步收敛至 `MAE 0.60% / Max 3.73%`**）；
   - 经 **`Roofline` 物理标尺与单命令 `scripts/eval_kernel.py`** 串联“功能 `0-ULP` + `CA` 拍数 + 理论 Roofline MFU 缺口”，并把标定周期以只读 **`TacticCostCache`** 反哺 `3.1 / 3.2b` Level-2 代价寻优，形成“校验真值 → 校准周期 → 驱动优化”的工程闭环。
 
 **表 3-1：三大独立参考模型（`FP64/Fraction`、`PV Model`、`CA Model`）定位、仿真机理与证伪基准对照表**
@@ -157,7 +160,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 | **物理隔离原则** | 零 ISA 耦合、零 RTL 耦合、零编译器代码复用；按未填充逻辑张量直算 | 仅读冻结 ISA 与 Pinlist 独立编码，**严禁翻看或复制 `rtl/*.sv`** | 独立微架构离散事件仿真器，**不计算张量数值、不复用 RTL 逻辑** |
 | **核心仿真机理** | `Fraction` 无限精度有理数算术（消除中间舍入与溢出）+ `FP64` 浮点参考 | 逐条执行 64-bit 指令、Shadow CSR 快照、L1/ACC/DDR 字节算术、RNE/RTZ 与 6 类异常；**不建模周期** | 解码同一份 `.npub`，仿真 5 管道并发、16-Bank L1 仲裁、AXI4 4KB 拆包与 `D_pipe=3` 拍数 |
 | **核心证伪职责** | **向上击穿同源共错**（裁决 ISA/编译器/PV 是否共同误解数学语义） | **向下锁定电路行为**（裁决 `RTL(K0=8/4/2)` 与 KV260 实板算得对不对、故障报得准不准） | **校准真实硬件拍数与瓶颈**（裁决跑得快不快、距离 Roofline 极限差多少、反哺寻优） |
-| **量化通过门槛** | 定点精确算子 **`0-ULP`**；融合等价 `Cosine > 0.9999`；视觉 mAP `<1%` / LLM PPL `<0.3` | `PV == RTL(K0=8) == RTL(K0=4) == RTL(K0=2) == KV260` **`0-ULP`** + `6/6` 故障双端一致 | 对拍 RTL PMU：单用例 **`≤ 10%`** / 均值 **`≤ 5%`**（上限 `<15%`，Iter-1 实测均值 **`3.08%`**） |
+| **量化通过门槛** | 定点精确算子 **`0-ULP`**；融合等价 `Cosine > 0.9999`；视觉 mAP `<1%` / LLM PPL `<0.3` | `PV == RTL(K0=8) == RTL(K0=4) == RTL(K0=2) == KV260` **`0-ULP`** + `6/6` 故障双端一致 | 校准 RTL PMU：单用例 **`≤ 10%`** / 均值 **`≤ 5%`**（上限 `< 15%`，`Phase 2A-1` 实测均值 **`0.60%`**） |
 
 ### 3.3 逐步数值与时序推演实例（Worked Examples）
 
@@ -168,8 +171,12 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 1. **`PPU` 64-bit `RNE` 奇偶半值边界推演**：依据 `ISA v1.0` 与 `P1 MAS Pinlist`，`PPU_STORE` 执行 $\text{out} = \text{sat}_{\text{INT8}}\big(\text{round}_{\text{RNE/RTZ}}((\text{acc}_{\text{i32}} + \text{bias}_{\text{i32}}) \cdot \text{scale}_{\text{u16}} \cdot 2^{-\text{shift}_{\text{u8}}}) + \text{zp}_{\text{i16}}\big)$。令 `shift_u8 = 15`（$2^{15} = 32,768$）、`zp_i16 = 0`：
    - **偶数半值边界**：取 `acc_i32 + bias_i32 = 256`、`scale_u16 = 8,256`。`Fraction(256 * 8256, 32768) = Fraction(2113536, 32768) = 64.5`（精确余数 `16,384 = 2^14`）。规范 `RNE`（向最近偶数舍入）必得 **`64`**；若 RTL 与有缺陷的模拟器同时错写成传统加半右移 `((prod + 16384) >> 15)`，双方会共同产出 **`65`** 并在双方直接比对中全绿通过，而独立 `Fraction` 真值会立即抓出 **`1-ULP`** 偏差；
    - **奇数半值与负半值边界**：取 `acc_i32 + bias_i32 = 256`、`scale_u16 = 8,384`，精确商为 **`65.5`**（`RNE → 66`、`RTZ → 65`）；取 `acc_i32 + bias_i32 = -256`、`scale_u16 = 8,384`，精确商为 **`-65.5`**（`RNE → -66`、`RTZ → -65`），同步拦截有符号负数算术右移的向负无穷取整错误；
-   - **49-bit 中间量防溢出边界**：取极端正累加值 `acc_i32 = 2,147,483,647`（$2^{31}-1$）、`bias_i32 = 0`、`scale_u16 = 65,535`、`shift_u8 = 41`（$2^{41} = 2,199,023,255,552$）。精确乘积为 **`140,735,340,806,145`**（需 **47-bit 无符号 / 48-bit 有符号**；叠满极端 `bias_i32` 后需 **49-bit 有符号**），在 `INT32` 下会静默截断回绕、在 `FP32`（仅 24-bit 尾数）下会丢失低位精度；`Fraction` 与硬件 `INT64` 通路均精确算出 $\lfloor 63.999023... \rceil_{\text{RNE}} = \mathbf{64}$。
-2. **非对齐尾块 `act_zp` 填充偏置推演（`SW-ECO-03`）**：考虑一次逻辑宽度为 $K = 10$（不能被 `K0 = 8` 整除，硬件自动填充至 $K_{\text{pad}} = 16$，末尾产生 `6` 列填充元素）的非对称 INT8 矩阵乘，输入激活零点 `act_zp = -20`（`0xEC`），该 6 列对应权重之和 $\sum W_{\text{tail}} = +18$。按仿射量化语义，填充列的真实浮点值为 $0$，对应定点编码必须为 `act_zp = -20`，其对内积的净贡献为 $(-20 - (-20)) \times 18 = \mathbf{0}$。若硬件 `TMA_LOAD_2D` 误将尾块补 `0` 而未消费 `CSR_TMA_LD_SHAPE.pad_val = -20`，累加器就会静默多出 $(0 - (-20)) \times 18 = \mathbf{+360}$ 的系统性偏置！独立 `Fraction` 参考模型直接按未填充逻辑维度 $K = 10$ 计算，无需感知 `K_pad = 16`，第一时间彻底暴露该偏差。
+   - **49-bit 中间量防溢出边界**：取极端正累加值 `acc_i32 = 2,147,483,647`（$2^{31}-1$）、`bias_i32 = 0`、`scale_u16 = 65,535`、`shift_u8 = 41`。其精确中间乘积需 **47-bit 无符号 / 48-bit 有符号**（叠满极端 `bias_i32` 后需 **49-bit 有符号**）：
+     $$\text{prod} = 2{,}147{,}483{,}647 \times 65{,}535 = 140{,}735{,}340{,}806{,}145, \qquad \left\lfloor \frac{\text{prod}}{2^{41}} \right\rceil_{\text{RNE}} = \mathbf{64}$$
+     在 `INT32` 下该乘积会静默截断回绕、在 `FP32`（仅 24-bit 尾数）下会丢失低位精度，而 `Fraction` 与硬件 `INT64` 通路均精确输出 `64`。
+2. **非对齐尾块 `act_zp` 填充偏置推演（`SW-ECO-03`）**：考虑一次逻辑宽度为 `K = 10`（非 `K0 = 8` 整倍数，硬件自动补齐至 `K_pad = 16`，末尾产生 `6` 列填充元素）的非对称 `INT8` 矩阵乘，设输入激活零点 `act_zp = -20`（`0xEC`）、该 6 列对应权重之和为 `+18`。按仿射量化语义，填充列真实实数值必须为 `0.0`，编码为 `act_zp = -20` 时的净贡献与错误补 `0` 时的偏置误差分别为：
+   $$\Delta_{\text{valid}} = (-20 - (-20)) \times 18 = \mathbf{0}, \qquad \Delta_{\text{bug}} = (0 - (-20)) \times 18 = \mathbf{+360}$$
+   若硬件 `TMA_LOAD_2D` 误将尾块补 `0` 而未消费 `CSR_TMA_LD_SHAPE.pad_val = -20`，累加器就会静默多出 `+360` 的系统性偏置。独立 `Fraction` 参考模型直接按未填充逻辑维度 `K = 10` 计算，无需感知 `K_pad = 16`，可在第一时间暴露该偏差。
 
 #### 算例 2（周期轨 · `mlp2_16x64x64_res.onnx` 同一 `.npub` 跨 `PHYS_K0=8/2` 校准与缺口量化）
 
@@ -177,7 +184,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 - **`GEN1_4T (PHYS_K0 = 8)`**：Verilator RTL 硬件 PMU 实测 **`1,799 cyc`**，`CA Model` 预测 **`1,698 cyc`**，相对误差 **`-5.61%`**（严格满足单用例 `≤ 10%` 门禁），DDR 输出相对 `PV Model` 与 `Fraction` 严格 **`0-ULP`**；
 - **`KV260_ITER1_K2 (PHYS_K0 = 2)`**：硬件 `MXU` 状态机自动按 `4×` 时分折叠执行，RTL PMU 实测 **`2,296 cyc`**，`CA Model` 预测 **`2,186 cyc`**，相对误差 **`-4.79%`**，DDR 输出相对 `GEN1_4T` 与 `PV Model` 同样严格 **`0-ULP`**；
-- **全集校准与优化驱动**：覆盖 Iter-1 全部 24 个校准点（7 个微基准 + 5 个 `.onnx` MLP × `K0=8/2`），`CA vs. RTL` 误差达成 **24/24 `< 15%`**（均值 **`MAE 3.08%`**、最大 **`9.08%`**）；同时借由 `CA Model` 对比理想全流水参考下界（`mlp2` `619 cyc`、`mlp_64x192x192` 实测 `21,056 cyc` vs. 满配目标 **`5,476 cyc`**），精准量化出 Iter-1 串行外围状态机的 **`2.91×–3.85×`** 吞吐差距（其中 `mlp2`: `1,799 / 619 = 2.91×`），直接派发 `Phase 2A-1` 硬件底座全流水化优化单 `OPT-I2-01..05`。
+- **全集校准与 `Phase 2A-1` 实测闭环**：在 `Iter-1` 全部 24 个校准点（7 个微基准 + 5 个 `.onnx` MLP × `K0=8/2`）上，`CA vs. RTL` 误差达成 `24/24 < 15%`（均值 **`MAE 3.08%`**、最大 **`9.08%`**），并量化出串行外围状态机的 `2.91×–3.85×` 吞吐缺口（如 `mlp_64x192x192` 实测 `21,056 cyc`）。随后 **`Phase 2A-1` 硬件底座全流水化（`OPT-I2-01..05` + `4 KB IBUF_A`）与软件 `SW-ECO-01..03 / OPT-I2-06` 已全部实测闭环**：`mlp_64x192x192` 实测收敛至 **`6,346 cyc`**（提速 `3.32×`，击穿 `< 6,500 cyc` 门禁），24 点 `CA vs. RTL` 校准精度收窄至 **`MAE 0.60%` / `Max 3.73%`**，全仓回归达成 **`243 / 243 PASS`（`0 FAIL / 0 SKIP / 0` AXI 违例）**。
 
 #### 算例 3（异常排空时序轨 · `TMA_LD` 在途突发期软复位 vs. 硬件异常双终态逐拍走查）
 
@@ -205,19 +212,19 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 **图 4-1：Edge-AI NPU 全栈验证八大总体架构风险维度与“第一道研发白盒/交叉检视 → 第二道 `4.1–4.4` 零同源盲测 → 第三道 `5.1` 红队对抗审计”三道质量防线版图**
 
-对照图 4-1，下表逐一明确八大风险维度所防范的硅片/系统级致命失效模式、研发白盒与独立盲测的职责分工以及量化验收判据：
+对照图 4-1，下表逐一明确八大风险维度所防范的硅片/系统级高危失效模式、研发白盒与独立盲测的职责分工以及量化验收判据：
 
 **表 4-1：全栈八大总体架构测试维度、失效模式、双层分工与核心验收判据总表**
 
-| 总体风险维度 | 防范的硅片 / 系统致命失效模式 | 第一层：研发白盒自测分工 | 第二层：独立盲测 QA（`4.1–4.4`）分工 | 核心量化验收判据 |
+| 总体风险维度 | 防范的硅片 / 系统级高危失效模式 | 第一层：研发白盒自测分工 | 第二层：独立盲测 QA（`4.1–4.4`）分工 | 核心量化验收判据 |
 | :--- | :--- | :--- | :--- | :--- |
 | **维度 1 · ISA 单源译码、特权与精确异常** | `rsvd(0)` 非零或未启用指令被静默当 `NOP` 放过；核内指令误写 `G0` 篡改 DDR 基址；L1/ACC 越界先脏写后迟报中断 | `2.1a` 译码与越界 SVA、`3.2c` 编码往返自检 (`TC-IR-01`) | `4.1` 遍历全部非法 `(CLASS, OPCODE)` / `rsvd` 翻转 / 写 `G0` 与 `S0..S3` / `L1_OOB`；`4.3` 核验 `E_CG_RSVD_NONZERO / HOST_CSR_WRITE / SREG_RO` | 单拍精准触发 `IRQ_ILLEGAL_INSN / L1_OOB`、精确锁存 `fault_pc`，片上 SRAM/`G0` **零脏写**，`6/6` 异常 `PV == RTL` 双端全等 |
 | **维度 2 · 16 槽并发同步与 `@AGU pp_xor` 零混叠** | 异构算子并发重叠复用同一 `EVT` 导致跨管道误唤醒或永久死锁；4-bit 计数器 `>15` 回绕丢令牌；`pp_xor` 内部进位翻转踩踏 | `2.1a` 计分板/循环 SVA、`3.2b/c` `TC-IR-03/04` 与静态向量时钟自检 | `4.1` L2 5 管道满 FIFO 反压 + 4 级循环 `cnt=0` + `15/16` 令牌极限压测；`4.3` 盲测 `SW-ECO-01` 全 16 槽干涉着色与 `SW-ECO-02` `(a^b)<(pp_xor&-pp_xor)`（含 6 组跨 BG 乒乓与异相消费者） | 满 `16` 精准触发 `IRQ_EVENT_OVF`，`HALT` 前全 16 槽严格归零（`#SET == #WAIT`），`pp_xor` 内部翻转反例 100% 拦截 |
-| **维度 3 · 算术微语义、量化精度与跨 `K0` 等价** | `INT32` 乘法溢出、`RNE` 半值 `1-ULP` 漂移、非对齐尾块漏填 `act_zp` 引入 `-act_zp·ΣW` 偏置、跨 `PHYS_K0=8/4/2` 输出分叉 | `2.1c` `mac_pe/PPU` 逐级自检、`3.1/3.2a` 融合与 PTQ 单测 | `4.2` 以独立 `FP64/Fraction` 对拍 `PV` 与 `RTL(K0=8/2)`（含奇偶尾块与 `64 B 0xDE` 哨兵）；`4.1 / 4.4` 跑通同一 `.npub` 跨 `K0=8/4/2` 网表回归 | 定点算子 **`0-ULP`**、哨兵零污染；融合等价 `Cosine > 0.9999`；YOLOv8s mAP 掉点 **`< 1%`**、Qwen2.5 PPL 恶化 **`< 0.3`** |
+| **维度 3 · 算术微语义、量化精度与跨 `K0` 等价** | `INT32` 乘法溢出、`RNE` 半值 `1-ULP` 漂移、非对齐尾块漏填 `act_zp` 引入 `-act_zp·ΣW` 偏置、跨 `PHYS_K0=8/4/2` 输出分叉 | `2.1c` `mac_pe/PPU` 逐级自检、`3.1/3.2a` 融合与 PTQ 单测 | `4.2` 以独立 `FP64/Fraction` 交叉比对 `PV` 与 `RTL(K0=8/2)`（含奇偶尾块与 `64 B 0xDE` 哨兵）；`4.1 / 4.4` 跑通同一 `.npub` 跨 `K0=8/4/2` 网表回归 | 定点算子 **`0-ULP`**、哨兵零污染；融合等价 `Cosine > 0.9999`；YOLOv8s mAP 掉点 **`< 1%`**、Qwen2.5 PPL 恶化 **`< 0.3`** |
 | **维度 4 · AXI4 协议、两阶段排空与零信任 DMA 围栏** | 突发跨 `4 KB` 挂死 SoC 互连；多拍 `SLVERR` 或中途软复位留下孤儿事务；排空前释 CMA 引发 UAF；缺 Cache 刷洗回读脏数据 | `2.1b` 拆包/排空 SVA、`3.3` `npub_loader.h` 与 8 槽围栏单测（ASan+UBSan） | `4.1` 挂载内联 8 规则 `Axi4ProtocolChecker` + 随机反压 + 在途复位/多拍 `SLVERR` 注入；`4.4` 注入全 8 槽越界 `ext_io_min_bytes` 与双向脏 Cache 毒化 | `Axi4ProtocolChecker` **`0` 违例**；排空期 `STATE` 恒报 **`RUN(2'b01)`**；全 8 槽越界/篡改 100% 拒载；缺 `DC CVAC/CIVAC` 必检出 |
 | **维度 5 · 全异常面负面故障注入与防御性拦截** | 损坏 ONNX、动态维度、含环图、越界张量或损坏 `.npub` 被静默降级或生成带病二进制流入硬件 | `3.2a/b/c` 与 `3.3` 模块级负面边界自测 | `4.3` 执行全部 **`23/23`** `CompilerError` 负面轰炸（基线 23 项，随 `SW-ECO-01..03` 同步增量扩展）；`4.4` 注入头/载荷单比特翻转、非法版本与超限缓冲；`4.1` 覆盖全 6 类硬件故障并验证复跑 | **`23/23`** `CompilerError`（及 ECO 增量项）100% 确定性报错拒出包；畸形 `.npub` 100% 拒载；硬件故障后 100% 可干净复跑 |
 | **维度 6 · 覆盖率闭环、可综合性与四态 / 互质 CDC** | 无复位算术流水/SRAM 的 `X` 态穿透控制面；互质异步双时钟亚稳态丢包；大容量数组退化为触发器撑爆面积；FPGA 时序违例 | `2.2` Verilator `-Wall` + Yosys `$mem_v2/ltp` 审计；`2.3` Vivado 物理断言 | `4.1` 执行 5 网表编译矩阵、多 Seed `--x-initial unique` X-Prop、`ASYNC_AXI_CDC=1` 互质频比长跑与覆盖率闭环 | Verilator **Line `≥ 95%` / Branch `≥ 90%` / Toggle `≥ 90%` / FSM `100%`**；0 `X/Z` 泄露；Yosys **`0 $_DLATCH` / `0 Replacing memory`**；KV260 `WNS ≥ 0` |
-| **维度 7 · 周期模型校准、调度最优性与 MFU 防退化** | `CA` 误差失真导致代价排序错误、Joint DP 误将小激活落盘 DDR 或硬件退化拉低有效算力 | `1.4` `TC-CA-UT-01..17` 与 24 点 PMU 标定；`3.2b` DP/Arena 单测 | `4.2` 维护 `eval_kernel.py` 单命令微核评测闭环与 `TacticCostCache` 校验；`4.3` 执行 6 类调度最优性与 DDR Arena 复用盲测 | `CA vs. RTL` 单例 **`≤ 10%`** / 均值 **`≤ 5%`**（Iter-1 `3.08%`）；4T/20T 视觉与 Prefill **MFU `≥ 55%`** |
+| **维度 7 · 周期模型校准、调度最优性与 MFU 防退化** | `CA` 误差失真导致代价排序错误、Joint DP 误将小激活落盘 DDR 或硬件退化拉低有效算力 | `1.4` `TC-CA-UT-01..17` 与 24 点 PMU 标定；`3.2b` DP/Arena 单测 | `4.2` 维护 `eval_kernel.py` 单命令微核评测闭环与 `TacticCostCache` 校验；`4.3` 执行 6 类调度最优性与 DDR Arena 复用盲测 | `CA vs. RTL` 单例 **`≤ 10%`** / 均值 **`≤ 5%`**（`Phase 2A-1` 实测均值 **`0.60%`**）；4T/20T 视觉与 Prefill **MFU `≥ 55%`** |
 | **维度 8 · 真磁盘全栈 E2E 闭环与实板硬件核销** | Python 内存直调仿真器绕过 C 加载器，导致结构体对齐/字节序/UIO 中断/CMA 映射断层直至上板才暴露 | `3.3` CLI 冒烟与 `2.3` KV260 设备树/脚本自检 | `4.4` 严格走通真磁盘 `.onnx → npuc → .npub → libnpu_runtime(C) → PV == Sim(K0=8/2/4) [== KV260]` 全链路无绕过终验 | C Runtime `ASan+UBSan` `0` 报错；三端 HAL 后端逐字节 **`0-ULP`**，KV260 实板 `/dev/uio0` 硬中断与 CMA 48-bit 核销通过 |
 
 ### 4.2 三道独立质量防线与无自审盲区治理机制
@@ -234,7 +241,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 ### 4.3 全仓 12 份详设测试用例总导航（参考模型 + 独立 QA + 研发白盒）
 
-全部具体 `TC-ID` 五要素规格表遵守单一归属原则维护在各自 L2/L3 详设中，由 `scripts/check_workflow.py --all-llds --check-tc-tables` 实行 1:1 双向锁定（防止文档写一套、代码跑一套）。`Iter-1` 阶段全仓统一回归实测达成 **`232 / 232 PASS`, `0 FAIL / 0 SKIP`**（完整历史覆盖率与回归快照归档于 [工程历史台账](engineering_ledger.md)）：
+全部具体 `TC-ID` 五要素规格表遵守单一归属原则维护在各自 L2/L3 详设中，由 `scripts/check_workflow.py --all-llds --check-tc-tables` 实行 1:1 双向锁定（防止文档写一套、代码跑一套）。`Phase 2A-1` 阶段全仓统一回归已实测闭环 **`243 / 243 PASS`, `0 FAIL / 0 SKIP`（`0` AXI 违例，`mlp_64x192x192 = 6,346 cyc`, `CA MAE 0.60%`）**（早期 `Iter-1 G2-Sim` 基线为 `232 / 232 PASS`，完整历史覆盖率与回归快照归档于 [工程历史记录](engineering_ledger.md)）：
 
 **表 4-2：全仓参考模型、独立盲测 QA 与研发白盒测试用例总导航表（12/12 详设 1:1 双向校验）**
 
@@ -255,6 +262,58 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 *注：芯片研发席位（`2.1a-c / 2.2 / 2.3`）的硬件白盒自检（RTL 内嵌 SVA 断言、Verilator `-Wall` 零警告、Yosys 存储宏/锁存器/`ltp` 审计与 KV260 Vivado 物理断言）统一归口于 [芯片总设计 §5.2](chip_design_master.md) 及对应硬件详设分册，不重复单列 `TC-ID` 表。*
 
+### 4.4 `Phase 2A-2` 视觉 CNN 与自动寻优双层隔离验证维度矩阵
+
+**本节目标（What & Why）**：承接 Wave 1 已冻结的视觉架构与指令规范（[算法与架构优化 §4](algo_to_arch_optimization.md#4-phase-2a-2-视觉-cnn-映射int8-lut-量化与-roofline-冻结规格) 与 [ISA v1.0 规范 §5.14 / §5.15 / §5.23 / §5.28 / §5.34 / §5.39](../arch/specs/npu_isa_v1.md)），为 `Phase 2A-2` 新增的 5 条视觉计算/搬运指令（`TMA_LOAD_IM2COL`、`TMA_RESIZE`、`VEC_SFU` 256-entry LUT、`VEC_FMA` `INT32→INT64`、`VEC_CAST` `5×5`）、`PPU_STORE` 出站精度扩展（`UINT8 / FP16=0x8`）、`YOLOv8s INT8` 与 `ResNet-18` 全栈视觉通路以及 `OPT-EVAL-AI-LOOP` 自动算子寻优裁判机，冻结 **`4.1 / 4.2 / 4.3 / 4.4 / 1.4` 五席双层物理隔离验证维度与量化准出门禁**，作为 Wave 3 下游验证与性能详设的唯一上位输入。
+
+本节边界明确排除以下 Non-Goals：① `YOLOv8s` Detect Head 末段的 DFL（Distribution Focal Loss，分布焦点损失）16-bin 解框、类别置信度阈值筛选与跨类别 NMS（Non-Maximum Suppression，非极大值抑制）由 Host CPU 承接，不纳入 NPU 硬件执行验证范围（仅在 `4.4` 整网 `mAP` 指标核算中作为固定参考后处理）；② `FP16 / BF16` 64 段多项式 `VEC_SFU` 与 `W4A8` 大模型通路维持在 `Iter-2B` 验证。
+
+**分析与隔离机理（How we decide）**：视觉 CNN 通路与外部自动寻优插件的引入，在原有 MLP/GEMM 之上新增了三类典型的跨栈同源共错与接缝风险，必须通过五席正交边界彻底封堵：
+
+1. **边界填充语义混淆风险**：`Conv2D / DWConv` 空间越界须填充输入激活零点 `pad_val = act_zp`（确保实数域等于 `0.0`），而 `MaxPool2d` 须填充量化域下界 `q_min`（`INT8: 0x80` / `UINT8: 0x00`）。若硬件与模拟器同时错解或编译器误配填充值，单凭 `PV == RTL` 会静默漏过；必须由 `4.2` 纯 Python `FP64 / Fraction` 数学真值按未填充逻辑维度直接截断。
+2. **残差与激活融合顺序串位风险**：硬件 `PPU_STORE` 固定采用不可颠倒的 **Option A 级序（Stage 4 `Act` 先于 Stage 5 `ResAdd`）**，开启 `act=RELU` 与 `res_add_en=1` 时计算的是 `ReLU(Conv) + x` 而非 `ReLU(Conv + x)`。因此 **`ResNet-18` 的 `ReLU(Conv2(x) + x)` 严禁误融合进 Option A `PPU_STORE(act=RELU, res_add_en=1)`，必须拆为 `PPU_STORE(act=NONE, res_add_en=1) → VEC_MAX(src, zp)`**；而 `YOLOv8s Bottleneck` 的 `x + SiLU(Conv)` 则经 `PPU_STORE(act=NONE, res_add_en=0)` 接 `VEC_SFU(LUT)` 后再做量化对齐残差加。单算子均 `0-ULP` 但融合序写反会导致整网掉点，必须由 `4.3` 独立图解释器与负向拓扑盲测硬拦截。
+3. **自动寻优裁判机投毒与缓存陈旧风险**：`OPT-EVAL-AI-LOOP` 允许动态挂载外部 `@register_tactic` 插件并通过 `--write-cache` 回写实测代价缓存。若裁判机漏检功能误差或越界踩踏，或未绑定硬件/ISA 指纹失效旧条目，带病微核将污染后续编译产物；必须由 `4.2` 裁判机准入拦截与 `4.3` 编译器 `--cost-cache` 确定性盲测双向封口。
+
+基于上述隔离原则，表 4-3 冻结 `Phase 2A-2` 五席验证边界与核心准出门禁，随后逐席锁定 Wave 3 必须承接的细粒度测试维度（零夹缝、零同源共错）：
+
+**表 4-3：`Phase 2A-2` 视觉 CNN 与自动寻优五席双层隔离验证维度总览表**
+
+| 责任席位 | 核心隔离职责与唯一裁判边界 | 承接上游风险维度 | 核心量化准出门禁（Gate） |
+| :---: | :--- | :--- | :--- |
+| **`4.1`** *(HW DV + `PVModel`)* | 锁定 5 条视觉新指令与 `PPU_STORE` 扩展的硬件微语义、异常零脏写、端口共享并发与跨折叠等价 | 维度 1 / 2 / 3 / 4 / 6 | 跨 **`PHYS_K0 = 8 / 4 / 2`** 逐比特 **`0-ULP`**；`Axi4ProtocolChecker` **`0`** 违例；`4 KB LUT_SRAM` `$mem_v2` 零退化（KV260 `0 BRAM36`） |
+| **`4.2`** *(Kernel QA + 寻优裁判机)* | 零 ISA 耦合 `FP64 / Fraction` 视觉单算子真值破同源共错；守住 `OPT-EVAL-AI-LOOP` 裁判机防投毒与指纹失效 | 维度 3 / 5 / 7 | 单算子三方校验 **`0-ULP`**、哨兵零污染；非法 / 算错 / 踩 `0xDE` 策略 **`100%`** 拒入 `--write-cache`；指纹变更自动失效旧缓存 |
+| **`4.3`** *(Compiler QA)* | 独立盲测 `Conv2D + BN` 折算、`ResNet-18`（禁误融 Option A `PPU_STORE`，验 `PPU_STORE(act=NONE, res_add_en=1) + VEC_MAX`）与 `YOLOv8s` 融合序、`4D Halo` L1 与 `LUT_SRAM` 静态门禁及 `--cost-cache` 确定性 | 维度 1 / 2 / 3 / 5 / 7 | 折算与融合等价无串位；静态门禁 `100%` 拦越界与漏同步；`--cost-cache` 命中覆写且 `.npub` SHA-256 `100%` 确定 |
+| **`4.4`** *(Sys / E2E QA)* | 真磁盘全栈闭环 `ResNet-18` 与 `YOLOv8s INT8`（无绕过 C Runtime 与多后端验证），严查零中途 CPU 回退与端到端掉点 | 维度 3 / 4 / 8 | `ResNet-18` Top-1 掉点 **`< 0.5%`**（余弦 `>= 0.995`）；`YOLOv8s` `100%` 主干 NPU 零中途回退、`mAP` 掉点 **`< 1.0%`**（P3–P5 余弦 `>= 0.990`） |
+| **`1.4`** *(`CA Model`)* | 增量建模 5 条视觉指令与 `PPU_STORE` `FP16` 周期方程，核算热点层有效算力并同 RTL PMU 逐点校准 | 维度 7 | `YOLOv8s` 热点层与整网 **`MFU >= 55%`**；`CA vs. RTL` 单点 **`<= 10%`** / 均值 **`<= 5%`** |
+
+五席在 Wave 3 详设与 Wave 4 盲测中必须逐条闭合的硬核验证维度如下（严禁跨席模糊推诿）：
+
+1. **`4.1`（`PVModel` + HW DV · 硬件微语义与总线协议底线）**：
+   - **`TMA_LOAD_IM2COL`（`ISA §5.14`）**：双模式 `out_layout = 0`（MXU 行主序）与 `out_layout = 1`（Flat 逐抽头平铺）、无除法 `(oh, ow)` 跨行换行边界、非对齐尾块与空间四边 `pad_val = act_zp` vs. `q_min`（`INT8: 0x80` / `UINT8: 0x00`）、突发跨 AXI4 `4 KB` 页界拆包交叉、非法参数与越界触发 `IRQ_ILLEGAL_INSN / IRQ_L1_OOB` 且片上 L1 **零脏写 OOB（Out-of-Bounds，越界访问）**；
+   - **`TMA_RESIZE`（`ISA §5.15`）**：`Q16.16` 倒数步长 `Nearest` 与 `Bilinear`（`asymmetric / half_pixel / align_corners`）、非二次幂缩放（典型 `scale = 3.0 → step_q16 = 21846`）全坐标域零 `1-pixel` 漂移、非法 `scale <= 0 / NaN / Inf` 及步长溢出拦截、与 `TMA_ST` 共享 `Port M1`（2:1 轮询仲裁）高并发双向压测及越界零脏写；
+   - **`VEC_SFU` 256-entry LUT（`ISA §5.39`）**：`TMA_LOAD_2D → SET_EVENT → WAIT_EVENT → LUT_SRAM` 跨管道同步装载、8 组 Bank（`sfu_func_id = 8..15`）切换与 `256 B` 活跃体只读缓存刷新（含覆写当前活跃 Bank 自动失效）、`INT8 / UINT8` 全 256 码字 `0-ULP` 及未激活功能号拦截；
+   - **`VEC_FMA`（`ISA §5.28`）、`VEC_CAST`（`ISA §5.34`）与 `PPU_STORE`（`ISA §5.23`）**：覆盖 `VEC_FMA` `INT32 → INT64` 严格无溢出融合位宽（及 `INT8 / UINT8 / INT16` 饱和与截断）、`VEC_CAST` `{INT8, UINT8, INT16, INT32, FP16}` 全 `5×5` 互转与 `RNE / RTZ` 舍入拐点（含 `±65520` / `NaN → 0` / 1-Lane 标量 `FP16` 高 16 位补零）、`PPU_STORE` `UINT8 (0x1)` 饱和 `[0, 255]` 与 `FP16 (0x8)` 五步 `FP32 RNE` 出站 32 B 整行写回（`WSTRB = 32'hFFFF_FFFF`，拦截 `0x4` 为 `Q15` 误用）；
+   - **跨折叠与协议统一底线**：上述全部指令与异常场景在 **`PHYS_K0 = 8 / 4 / 2`** 三档网表上统一闭合 **`0-ULP`** 逐比特一致与内联 8 规则 `Axi4ProtocolChecker` **`0`** 违例。
+2. **`4.2`（独立算子盲测 + 自动寻优裁判机 `OPT-EVAL-AI-LOOP`）**：
+   - **零同源数学真值**：完全基于纯 Python `FP64 / Fraction` 按未填充逻辑张量独立实现 `Conv2D`、`DWConv`、`MaxPool2d`、`Resize` 与 `256-entry LUT` 数学真值（**严禁复写 NPU ISA 编码、分形打包或硬件地址逻辑**），与 `PVModel` 及 RTL 交叉校验达成 `0-ULP`；
+   - **`OPT-EVAL-AI-LOOP` 裁判机闭环盲测**：验证外部 `@register_tactic` 插件动态加载与零侵入注册、多候选策略按实测周期与 MFU 淘汰赛确定性排序、**非法参数 / 计算出错（`> 0-ULP`）/ 踩脏 `64 B 0xDE` 哨兵的策略 `100%` 拒入 `--write-cache`**，以及当 **`sku_sha256` 或 `isa_sha256`** 发生变更时自动识别并失效旧缓存。
+3. **`4.3`（编译器盲测）**：
+   - **前端折算与融合顺序防串位**：盲测 `Conv2D + BN` 离线代数折算精度（零运行期 BN 指令、Per-Channel 权重与非对称 `act_zp` 并入 $b_{\text{eff}, c}$）；以双架构对照图严格验证 **`ResNet-18`（`ReLU(Conv + x)`，严禁误融合进 Option A `PPU_STORE(act=RELU, res_add_en=1)`，须验 `PPU_STORE(act=NONE, res_add_en=1) + VEC_MAX(src, zp)`）**与 `YOLOv8s`（`x + SiLU(Conv)`）残差激活融合顺序互不串位；
+   - **静态空间/同步门禁与缓存确定性**：验证 `4D Halo` L1 分配零重叠越界、`8` 组 `LUT_SRAM` Bank 跨层常驻与换表复用静态同步门禁（严禁缺 `WAIT_EVENT` 读脏表）、以及 `npuc compile --cost-cache` 合法命中覆写、指纹失效回退与 `.npub` 二进制 `SHA-256` `100%` 确定性。
+4. **`4.4`（端到端 E2E QA）**：
+   - **真磁盘双视觉模型全栈终验**：严格走通磁盘 `.onnx → npuc → .npub → libnpu_runtime(C) → PV == RTL(K0=8/4/2)` 全链路无绕过验收；
+   - **指标与零回退红线**：`ResNet-18 INT8` 达成 Top-1 掉点 **`< 0.5%`**、输出余弦 **`>= 0.995`**；`YOLOv8s INT8` 验证 Backbone + SPPF + PAN-FPN + Detect Head 主干 **`100%` NPU 零中途 CPU 回退**、`mAP` 掉点 **`< 1.0%`**、P3–P5 三尺度特征图余弦 **`>= 0.990`** 且三端逐字节 `0-ULP`。
+5. **`1.4`（`CA Model` 周期精确性能模型）**：
+   - **新增 5 指令微架构周期建模与校准**：增量建模 `TMA_LOAD_IM2COL`（滑窗与 `4 KB` 拆包）、`TMA_RESIZE`（迭代除法器与 `M1` 共享仲裁）、`VEC_SFU`（`8` 拍换表与 `8 elems/cyc` 查表）、`VEC_FMA`、`VEC_CAST` 及 `PPU_STORE` `FP16` 整行写出拍数；
+   - **视觉有效算力与精度红线**：实测校准 `YOLOv8s` 热点 `3×3 / 1×1 Conv2D` 层与整网达成 **`MFU >= 55%`**，且全部新增微基准与视觉子图满足 **`CA vs. RTL` 单点误差 `<= 10%` / 均值误差 `<= 5%`**。
+
+**本节结论（What we commit）**：
+
+1. 五席形成“硬件微语义与总线（`4.1`）→ 独立数学真值与寻优裁判机（`4.2`）→ 图融合、静态门禁与 `--cost-cache` 确定性（`4.3`）→ 周期模型与 `MFU >= 55%`（`1.4`）→ 真磁盘双模型全栈零回退与端到端掉点（`4.4`）”的无缝接力链条，彻底消除跨栈验证夹缝。
+2. 凡涉及 `act_zp` vs. `q_min` 边界填充、非二次幂 `Resize` 或 `256-entry LUT` 的数值正确性，一律由 `4.2` 纯 Python `FP64 / Fraction` 独立裁决，阻断 `PV == RTL` 同源共错。
+3. `OPT-EVAL-AI-LOOP` 外部插件寻优回路实行“功能 `0-ULP` + `0xDE` 哨兵 + `sku_sha256 / isa_sha256` 指纹”三重门禁，杜绝带病或过期策略污染编译器缓存。
+4. Wave 3 各席位（`4.1 / 4.2 / 4.3 / 4.4 / 1.4`）须直接承接本节维度扩展各自详设及增量 `TC-ID` 映射表，并在 Wave 4 经 `scripts/check_workflow.py --all-llds --check-tc-tables` 强制双向锁表。
+
 ---
 
 ## 5. 非功能专项验证、全周期双阶门禁与回归节奏
@@ -263,11 +322,13 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 
 常规功能测试只能验证“理想同步世界里的逻辑自洽”，要让 RTL 与软件栈真正跨越向 FPGA 实板与 ASIC 流片的物理鸿沟，必须持续运行五大非功能专项验证：
 
-1. **多 Seed 四态未知态穿透专项（`X-Prop`）**：因 3 级 `mac_pe` 数据通路不接异步复位且 `301 KB` 片上 SRAM 无全阵列清零复位，Verilator 默认二态归零会彻底掩盖控制面门控漏网问题。测试平台强制以多组随机初值种子（Verilator `--x-initial unique` + Vivado `xsim` 四态抽查）对寄存器和未写 SRAM 注入随机初值，确认复位释放后 `valid / wstrb / irq_out / m_axi_*` 全程零 `X/Z` 泄露、计算输出与理想初值 `0-ULP` 一致。
+1. **多 Seed 四态未知态穿透专项（`X-Prop`）**：因 3 级 `mac_pe` 数据通路不接异步复位且 `303 KB` 片上 SRAM 无全阵列清零复位，Verilator 默认二态归零会掩盖控制面门控漏网问题。测试平台强制以多组随机初值种子（Verilator `--x-initial unique` + Vivado `xsim` 四态抽查）对寄存器和未写 SRAM 注入随机初值，确认复位释放后 `valid / wstrb / irq_out / m_axi_*` 全程零 `X/Z` 泄露、计算输出与理想初值 `0-ULP` 一致。
 2. **互质异步双时钟域专项（`ASYNC_AXI_CDC = 1`）**：核内 `clk_core` 与总线 `clk_axi` 经 10 通道格雷码异步 FIFO 隔离。若仅测 `2:1` 或 `4:1` 等整数倍频比，读写指针相位会锁死在少数固定偏移上，掩盖亚稳态与满/空临界翻转缺陷。专项回归在 `4.1` L1 UT 中强制锁定**双向互质频比（`100 : 173` 与 `173 : 100`）**，并在高主频场景扩展覆盖 `1000 : 333 MHz`、`137 : 250 MHz` 叠加双端突发背压，同步要求 Vivado `report_cdc` 0 严重告警且 XDC `set_max_delay -datapath_only` 严禁使用 `-quiet` 静默掩盖。
-3. **AXI4 极端反压与内联 8 规则协议压力专项**：在 `npu_sim_bridge` 虚拟 DDR 侧随机拉低 `ARREADY / RVALID / AWREADY / WREADY / BVALID`（覆盖单拍毛刺、百拍长阻塞与跨 `4 KB` 页界非对齐突发），同时每拍运行内联 8 规则 `Axi4ProtocolChecker`（与 [4.1 HW DV 详设](../verif/docs/4.1_hw_dv_lld.md) 表 2-2 逐条对齐）：① `P1_4KB_BOUNDARY`（`AR/AW` 突发不跨 `4 KB` 页界）、② `P2_VALID_STABLE`（`AR/AW/W` 反压下 `VALID` 与载荷零变化）、③ `P3_WLAST_EXACT`（`WLAST` 精确落在第 `AWLEN + 1` 个 `W` 握手拍）、④ `P4_RESP_READY_STABLE`（无孤儿 `RLAST / BVALID`，且无 `AW` 先行孤儿 `W` 拍 `<= 64`）、⑤ `P5_ALIGNED_SIZE`（`(1 << ARSIZE/AWSIZE) <= AXI_DATA_W / 8`）、⑥ `P6_ADDR48_RANGE`（`BURST == INCR(1)` 且 `(addr >> 48) == 0`）、⑦ `P7_DRAIN_ON_HALT`（`ALL_DONE` 置位时 `rd_outstanding == 0 && wr_outstanding == 0`）、⑧ `P8_DRAIN_ON_FAULT`（故障中断或 `CSU_SOFT_RESET` 归 `IDLE` 时 `rd_outstanding == 0 && wr_outstanding == 0`）。与此同时，由 **SCB 字节级记分牌与 `4.1` L1 UT 专项断言**协同守住 `WSTRB` 首尾哨兵防越界污染、`TMA_ST` 收齐 `BRESP` 前不提前拉高 `pipe_idle`、以及多拍 `SLVERR/DECERR` 丢弃抽干过程恒保持 `RREADY = 1`。
+3. **AXI4 极端反压与内联 8 规则协议压力专项**：在 `npu_sim_bridge` 虚拟 DDR 侧随机拉低 `ARREADY / RVALID / AWREADY / WREADY / BVALID`（覆盖单拍毛刺、百拍长阻塞与跨 `4 KB` 页界非对齐突发），同时每拍运行内联 8 规则 `Axi4ProtocolChecker`（与 [4.1 HW DV 详设](../verif/docs/4.1_hw_dv_lld.md) 表 2-2 逐条对齐）：
+   - **地址与突发合规（`P1–P6`）**：① `P1_4KB_BOUNDARY`（不跨 `4 KB` 页界）；② `P2_VALID_STABLE`（反压下 `VALID` 与载荷零变化）；③ `P3_WLAST_EXACT`（`WLAST` 精确落于 `AWLEN + 1` 拍）；④ `P4_RESP_READY_STABLE`（无孤儿响应与超限先行 `W` 拍）；⑤ `P5_ALIGNED_SIZE`（突发字节宽不超总线宽）；⑥ `P6_ADDR48_RANGE`（`INCR` 且高 16 位地址归零）；
+   - **排空归零与边界守护（`P7–P8` + SCB）**：⑦ `P7_DRAIN_ON_HALT`（`ALL_DONE` 时读写在途均归零）；⑧ `P8_DRAIN_ON_FAULT`（故障或软复位归 `IDLE` 时读写在途均归零）；同时由 SCB 与 `4.1` L1 UT 守住 `WSTRB` 首尾哨兵、`TMA_ST` 收齐 `BRESP` 再报空闲及多拍 `SLVERR` 丢弃抽干恒持 `RREADY = 1`。
 4. **主机内存安全与 ARM64 双向脏 Cache 毒化专项**：C Runtime 全部回归强制开启 `-fsanitize=address,undefined`（ASan + UBSan）消灭缓冲区越界与未定义行为；在 `4.4` 专项中人为向输入与输出 DMA 缓冲区的宿主 Cache 行注入脏数据，验证发车前遗漏 `DC CVAC + dsb sy` 或回读前遗漏 `DC CIVAC + dsb sy`（严禁 EL0 执行 `DC IVAC`）必然立即触发比对报错，从而正向证明实板 Cache 一致性屏障有效。
-5. **可综合性、20 块存储宏零退化与 MFU 防退化专项**：每次 RTL 或编译器大改后，联动 Yosys 0.71 审计确认全网表 **`0 $_DLATCH`**、**`0` 条 `Replacing memory ... with list of registers`** 告警、20 块大容量存储 100% 推断为 `$mem_v2` 且 `Phase 2A-1` 拆拍后全模块 `ltp -noff ≤ 120`；同时通过 `scripts/eval_kernel.py` 监控代表微核与整网有效算力，防止优化某算子时静默引入跨层回退。
+5. **可综合性、片上存储宏零退化与 MFU 防退化专项**：每次 RTL 或编译器大改后，联动 Yosys 0.71 审计确认全网表 **`0 $_DLATCH`**、**`0` 条 `Replacing memory ... with list of registers`** 告警与 `ltp -noff ≤ 120`；其中 **`Phase 2A-1` 已实测闭环 `28` 块 `$mem_v2`（`297 KB`，含 8 块 `4 KB IBUF_A` 斜向交错同步宏）、`~1,618.9 kGE` 与 `npu_top ltp = 120`**；`Phase 2A-2` 首次落盘 `4 KB` `$mem_v2` `LUT_SRAM` 后须同步审计零退化与 KV260 `0 BRAM36`（分布式 `~600 LUTM`），并经 `scripts/eval_kernel.py` 持续守住整网 `MFU >= 55%` 防退化红线。
 
 ### 5.2 全周期双阶签核门禁矩阵（`G1..G4`）
 
@@ -279,6 +340,8 @@ Master Navigation: [0. 项目管理](project_plan.md) · [1. 架构设计](archi
 | :---: | :--- | :--- | :---: |
 | **`G1`** | Iter-0 冻结 | 39 条 ISA / `.jsonc` SSOT / 跨模块契约冻结，`5.1` 前置审验 0 P0/P1 | **已闭环** |
 | **`G2-Sim`** | Iter-1 仿真闭环 | `run_all_tests.py` `0 FAIL / 0 SKIP`（`232/232`）、19/19 活性 ISA + 6/6 异常双端 `PV == RTL`、Verilator 三维覆盖率上墙、Yosys `0 $_DLATCH / 0 Replacing memory`、`CA vs. RTL < 15%`（实测均值 `3.08%`） | **已闭环** |
+| **`Phase 2A-1`** | 全流水与契约闭环 | `run_all_tests.py` **`243/243 PASS`（`0 FAIL / 0 SKIP / 0` AXI 违例）**、`mlp_64x192x192 = 6,346 cyc < 6,500`、24 点 **`CA MAE 0.60% / Max 3.73%`**、4T Yosys **`~1,618.9 kGE` / `28×$mem_v2 (297 KB)` / `npu_top ltp = 120` / `0 $_DLATCH`** | **已闭环** |
+| **`Phase 2A-2`** | 视觉 CNN 与寻优闭环 | 5 条视觉指令与 `PPU_STORE (UINT8 / FP16=0x8)` 跨 `PHYS_K0 = 8/4/2` `0-ULP` + `0` AXI 违例；`OPT-EVAL-AI-LOOP` 裁判机防投毒与指纹失效；`ResNet-18` Top-1 掉点 `< 0.5%`（余弦 `>= 0.995`）；`YOLOv8s INT8` 主干 `100%` NPU 零中途回退、`mAP` 掉点 `< 1.0%`（P3–P5 余弦 `>= 0.990`）；热点层 `MFU >= 55%`、`CA` 单点 `<= 10%` / 均值 `<= 5%` | **Wave 2 维度已冻结** |
 | **`G2-Board`** | Iter-1 实板核销 | KV260 `PHYS_K0=2 @ 100 MHz` 实测 `/dev/uio0` 硬中断、CMA 48-bit 与 ARM64 Cache 刷洗，`LinuxUioBackend == PVBackend` 逐字节 `0-ULP` | 待购板异步核销 |
 | **`G3-RTL`** | **Iter-2B 开源闭环签核** | Verilator **Line `≥ 95%` / Branch `≥ 90%` / Toggle `≥ 90%` / FSM `100%`**；多 Seed `--x-initial unique` 0 污染；`ASYNC_AXI_CDC=1` 互质双时钟 + 内联 8 规则 `Axi4ProtocolChecker` 0 违例；Yosys `0 $_DLATCH / ltp ≤ 120`；YOLOv8s mAP `< 1%`、Qwen2.5 PPL `< 0.3`；KV260 Vivado `WNS ≥ 0` 4 项物理断言与实板 `0-ULP` | 迭代演进中 |
 | **`G3-Tapeout`** | **商业 ASIC 流片后端签核** | *(接入 Foundry PDK 与商业 EDA 后执行)* DC/Genus + PrimeTime MMMC STA（含 Recovery/Removal）、UPF 多电源域隔离、DFT Scan/MBIST、SDF Min/Max 真四态 GLS 与 100% RTL-to-Netlist LEC | 商业后端预留 |

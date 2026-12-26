@@ -2,12 +2,12 @@
 
 [TOC]
 
-> **文档状态**：Iter-1 v1.5 冻结总览与跨模块接口真源（`2.1` 七模块并行 RTL + `2.2` SoC 顶层集成总入口 · 纯净工程设计契约版）  
+> **文档状态**：`Phase 2A-2` v2.0 冻结总览与跨模块接口真源（承接 `Phase 2A-1` 实测闭环基线，冻结 `Phase 2A-2` 视觉 CNN 核内跨模块快照、端口共享与防炸深度契约 · `2.2` 唯一主笔）  
 > **归属主设计文档**：[`docs/chip_design_master.md`](../../docs/chip_design_master.md)  
 > **上游锁定硬件单一真源（SSOT）**：  
 > - 指令集与寄存器编码：[`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) → `rtl/include/npu_isa_v1.svh`（`sha256: 8c353a80f6c30c89`）· [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md)  
 > - SKU 几何与片上存储参数：[`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc) → `rtl/include/npu_sku_params.svh`（`sha256: 8fd5f61f0c09539e`）  
-> - 跨模块快照结构体定义：`rtl/common/npu_p1_pkg.sv`
+> - 跨模块快照结构体定义：`rtl/common/npu_p1_pkg.sv` · [术语表](../../docs/glossary.md)
 
 ---
 
@@ -23,7 +23,7 @@
 | **分册 `2.1a`** | `2.1` 席位 1 & 2 | **[`rtl/docs/2.1a_frontend_csu_lld.md`](./2.1a_frontend_csu_lld.md)** | **`Global CSU` & `Core Frontend`**：MMIO 控制面、7 源 RW1C 中断与两阶段排空软复位（`CSU→TMA drain_req` 组合封锁协议）、`512×64b` 无复位单口同步 BRAM `inst_mem`（省 `73.1%` 单元）与 1.0 IPC 预取、4 级 Loop、`@AGU0..7`、Shadow CSR 快照与 `16×4b` 事件计分板 |
 | **分册 `2.1b`** | `2.1` 席位 3 & 7 | **[`rtl/docs/2.1b_tma_l1xbar_lld.md`](./2.1b_tma_l1xbar_lld.md)** | **`TMA_LD/ST` & `L1 Crossbar`**：全双工 2D DMA、48-bit 寻址、AXI4 4KB 拆包器（`axi4_4kb_splitter`）、`TMA_COPY_L1` 1D/2D 搬运、多拍 `SLVERR` 丢弃排空状态机（`ld_discard_mode` 防死锁协议）、`256 KB` 4-BG×4-Bank 单口 SRAM 零冲突证明与 9 主端口轮询 Crossbar |
 | **分册 `2.1c`** | `2.1` 席位 4, 5 & 6 | **[`rtl/docs/2.1c_mxu_ppu_vec_lld.md`](./2.1c_mxu_ppu_vec_lld.md)** | **`MXU`、`PPU` & `Vector ALU`**：`M0×K0×N0 = 16×8×16` 分形矩阵引擎与 `PHYS_K0=8/4/2` 时分折叠、双热累加寄存器 + `32 KB` 双 Bank `ACC` 与 $T_{\text{MXU}}$ 闭式周期推导、`PPU` 单遍 3 级融合重量化/激活/残差流水线、16-Lane SIMD / 1-Lane 标量统一向量引擎 |
-| **分册 `2.2`** | `2.2` SoC & PPA | **[`rtl/docs/2.2_soc_integration_ppa_lld.md`](./2.2_soc_integration_ppa_lld.md)** | **SoC 顶层集成、CDC 与 ASIC PPA**：面向外部 SoC 客户的硬件 IP 集成用户指南、`npu_top / npu_kv260_top` 顶层互联、格雷码双时钟异步 FIFO（`async_fifo_gray`）以及 Yosys 0.71 综合审计（20 块 `$mem_v2` 宏推断与 `2,535 kGE / 301 KB` PPA 台账） |
+| **分册 `2.2`** | `2.2` SoC & PPA | **[`rtl/docs/2.2_soc_integration_ppa_lld.md`](./2.2_soc_integration_ppa_lld.md)** | **SoC 顶层集成、CDC 与 ASIC PPA**：面向外部 SoC 客户的硬件 IP 集成用户指南、`npu_top / npu_kv260_top` 顶层互联、格雷码双时钟异步 FIFO（`async_fifo_gray`）以及 Yosys 0.71 综合审计（`Phase 2A-1` 实测 `28` 块、`Phase 2A-2` 升至 `36` 块 [`$mem_v2`](../../docs/glossary.md#term-mem-v2) 宏推断与 `2,535 kGE / 303 KB` PPA 核算清单） |
 | **配套 `2.3`** | `2.3` FPGA 上板 | **[`fpga/kv260/kv260_bringup_lld.md`](../../fpga/kv260/kv260_bringup_lld.md)** | **Kria KV260 折叠实现与板级验证**：`PHYS_K0=2/4` Vivado BD、ZynqMP `S_AXI_HP0_FPD` 挂载、设备树 `uio_pdrv_genirq / udmabuf` 与实板 Bring-up 流程 |
 
 ---
@@ -54,7 +54,7 @@
 
 1. **单核内同步时钟域 + 边界集中式 CDC 隔离**：核内全部 7 大子模块（`global_csu`、`core_frontend`、`tma_top`、`mxu_top`、`ppu_top`、`vector_top`、`l1_xbar`）100% 运行在单一同步时钟 `clk_core` 下，彻底消除核内跨时钟域时序收敛风险。外部 `s_axil_*` 与 `m_axi_*` 运行在 `clk_axi` 域，仅在 `npu_top` 壳层通过 `ASYNC_AXI_CDC` 参数选择同频直连或经 `async_fifo_gray` 格雷码双时钟异步 FIFO 桥接；`rst_n` 异步输入经两级同步器（`ASYNC_REG = "TRUE"`）分别产生异步置位、同步释放的 `rst_core_n` 与 `rst_axi_n`。
 2. **标准 AMBA `valid/ready` 握手稳定性**：全芯片所有跨模块及外部总线接口均严格遵守“主端拉高 `valid` 后，在 `valid && ready` 同拍握手成功前，严禁撤回 `valid` 或变更 `payload`；且 `valid` 绝不组合依赖 `ready`”，从根源上杜绝组合逻辑环路。
-3. **无复位同步读 SRAM/BRAM 宏推断铁律**：片上全部大容量存储阵列——包括当前实测 `20` 块（`293 KB`：`16 × 16 KB` L1 单口 SRAM、`2 × 16 KB` 双 Bank `ACC`、**`4 KB`（`512×64b`）指令缓冲 `inst_mem`** 与 `1 KB`（`256×32b`）标量寄存器堆 `S0..S255`），以及 `Phase 2A-1 / Iter-2B` 目标态新增宏（`OPT-I2-04` `IBUF_A` `8` 块 `16×128b (256 B)` `1R1W` 斜向交错同步宏 + `64 B` 缓冲、`IBUF_B` `2 × 1 KB` 乒乓同步宏与 `4 KB` `LUT_SRAM`，Gen-1 终态合计 `38` 块 `301 KB`，含 `Iter-2B V_MASK` 计 `39` 块 / `301.5 KB`）——一律采用**无复位写 + 同步注册读（或分布式 LUTRAM 宏）**封装，确保 Yosys 综合 `0` 条 `Replacing memory ... with list of registers` 告警、Vivado 100% 映射硬件 BRAM/LUTRAM。
+3. **无复位同步读 SRAM/BRAM 宏推断铁律**：片上全部大容量存储阵列——包括 `Phase 2A-1` 实测闭环的 **`28` 块（`297 KB`：`16 × 16 KB` L1 单口 SRAM、`2 × 16 KB` 双 Bank `ACC`、`4 KB`（`512×64b`）指令缓冲 `inst_mem`、`1 KB`（`256×32b`）标量寄存器堆 `S0..S255` 与 `8 × 512 B (32×128b)` `1R1W` 斜向交错同步宏 `IBUF_A`）**、`Phase 2A-2` 一次落盘的 **`4 KB` `LUT_SRAM`（`8 × 16×256b (512 B)` 同步宏，合计 `36` 块 `301 KB`；KV260 走分布式存储 `~600 LUTM, 0 BRAM36`）**，以及 `Iter-2B` 补齐的 `IBUF_B` `2 × 1 KB` 乒乓同步宏（全片闭环 **`38` 块 `303 KB`**，含 `Iter-2B V_MASK` 计 `39` 块 / `303.5 KB`）——一律采用**无复位写 + 同步注册读（或分布式 LUTRAM 宏）**封装，确保 Yosys 综合 `0` 条 `Replacing memory ... with list of registers` 告警、Vivado 100% 映射硬件 BRAM/URAM/LUTRAM。
 4. **单一真源（SSOT）零魔数与异常双端等价契约**：全部 Opcode、Class、CSR 编号、MMIO 偏移与地址常量均由 `rtl/include/npu_isa_v1.svh` 与 `npu_sku_params.svh` 自动派生；全部 6 类硬件异常中断与两阶段排空软复位严格遵守硬件 RTL 与架构参考模型（`PV Model`）逐拍等价契约。
 
 ### 0.3 `rtl/` 目录源码物理落盘清单
@@ -94,10 +94,10 @@ flowchart TB
         FE["席位2: Core Frontend\n同步取指 / 译码 / 5x8 快照派单"]
 
         subgraph PIPES["5 条非阻塞异步执行管道"]
-            TMA["席位3: TMA (Pipe 0/1)\n2D DMA / 4KB 拆包 / L1 拷贝"]
-            MXU["席位4: MXU (Pipe 2)\n分形 MAC 树 + 32KB 双体 ACC"]
-            PPU["席位5: PPU (Pipe 3)\n单遍 3 级融合后处理流水"]
-            VEC["席位6: Vector (Pipe 4)\n16-Lane SIMD 与标量 ALU"]
+            TMA["席位3: TMA (Pipe 0/1)\n2D DMA / Im2Col / Resize"]
+            MXU["席位4: MXU (Pipe 2)\n分形 MAC + 4KB IBUF_A + ACC"]
+            PPU["席位5: PPU (Pipe 3)\n融合后处理 (INT8/UINT8/FP16)"]
+            VEC["席位6: Vector (Pipe 4)\nSIMD/FMA/CAST + 4KB LUT"]
         end
 
         XBAR["席位7: L1 Crossbar\n9 主口 x 16 单口 SRAM (256KB)"]
@@ -113,14 +113,15 @@ flowchart TB
     FE <-- "ifetch 64b" --> TMA
     TMA <--> AXI4
 
-    FE -- "cmd_ld(184b) / cmd_st(202b)" --> TMA
+    FE -- "cmd_ld(401b) / cmd_st(202b)" --> TMA
     FE -- "cmd_mxu(118b)" --> MXU
     FE -- "cmd_ppu(244b)" --> PPU
-    FE <-- "cmd_vec(127b) & S0..S255" --> VEC
+    FE <-- "cmd_vec(130b) & S0..S255" --> VEC
 
+    TMA -- "lut_wr 256b (0xE000..0xE07F)" --> VEC
     MXU -- "acc_rd 512b/cyc" --> PPU
 
-    TMA -- "M0..M2 (32B/cyc)" --> XBAR
+    TMA -- "M0..M2 (32B/cyc, M1 2:1共享)" --> XBAR
     MXU -- "M3/M4 (2x128B/cyc)" --> XBAR
     PPU -- "M5/M6 (32B/cyc)" --> XBAR
     VEC -- "M7/M8 (32B/cyc)" --> XBAR
@@ -144,7 +145,7 @@ flowchart TB
 3. **块分区 L1 16-Bank 零冲突物理底座（PM Ruling `#15` 锁定）**：`256 KB` L1（`8,192` 行 × `32 B/Line`，`L1_ADDR_W = 13`）摒弃会导致多张量全行碰撞的低 4 位纯交织，采用 **“高两位划分 4 个 64 KB Bank Group（`BG = line_addr[12:11]`）+ 低两位组内 4 路交织（`bank_in_bg = line_addr[1:0]`）”**。编译器将激活 `A`、分形权重 `B`、输出 `Out`、辅助表/残差 `Bias/Scale/ZP/Res` 分别锚定于 `BG0..BG3` 后，多管道并发访问在物理上落入完全不相交的单口 SRAM 宏，跨管道冲突率严格为 **0%**，且单组连续 4 行恒覆盖组内 4 个独立子 Bank，单拍稳定供给 `128 B/cyc`（详见 [`2.1b` 第 6 章](./2.1b_tma_l1xbar_lld.md) 数学证明）。
 4. **全代际混合精度数据通路定位与分阶段落地落点（对齐 [`docs/project_plan.md`](../../docs/project_plan.md) 表 3-2）**：
    - **全代际架构目标（`Gen-1 / Gen-2` 一次冻结编码）**：硬件原生面向混合精度计算图——`MXU` 支持 `INT8 / W4A8`（`IBUF_B` 随路分组反量化）与 `FP16 / BF16`（`→ INT32 / FP32 ACC`，Gen-2 可选 `CAP_FP8`）；`PPU` 在 `ACC → L1` 出站单遍支持定点重量化（`INT8 / UINT8`）、`INT32 → FP16` 出站直出反量化、`FP32 → FP16/BF16` 融合输出及 `ACC_RESCALE`；`Vector / SFU` 支持 `INT8 / UINT8 / INT16 / INT32 / FP16 / BF16 / FP32` 逐元素运算、`VEC_QUANT(is_dequant=0/1)` 双向片上量化/反量化、`VEC_REDUCE (FP32)` 与 `VEC_SFU` 非线性超越函数。
-   - **分阶段 RTL 落地范围**：① **`Iter-1`（当前已实现基线）** 先闭环纯 `INT8` 定点与 `INT32` 向量通路——`TMA_LOAD_2D` 读入 `INT8` 激活与 6D 分形 `INT8` 权重、`MXU` 执行 `INT8×INT8→INT32`、`PPU_STORE` 单遍完成随路定点重量化至 `INT8`、`Vector` 执行 `INT8/INT32` 与标量算术；② **`Iter-2A`（视觉）** 增开 `UINT8`、Per-Channel 非对称 ZP、`PPU_STORE(out_dtype=FP16)` 出站反量化及 `VEC_FMA / VEC_CAST (FP16)`；③ **`Iter-2B`（3B LLM）** 激活 `MXU W4A8`（消费 `CSR_WGT_DEQUANT`）与 `FP16/BF16→FP32`、`PPU FP32→FP16/BF16` + `ACC_RESCALE` 以及全量 `VEC/SFU (FP16/BF16/FP32)` 与 `VEC_QUANT`；④ **`Iter-3A / 3B`** 在 KV260（`PHYS_K0=4`）100% 完整保留上述混合精度 DataType，并在 Gen-2 20T 按需点亮 `CAP_FP8` 与 `VEC_TOPK`。
+   - **分阶段 RTL 落地范围**：① **`Iter-1`（首轮功能基线）** 先闭环 19 条活性 P1 指令（`INT8` 定点与 `INT32` 向量通路）；② **`Phase 2A-1`（已实测闭环）** 完成四引擎全流水化与 `4 KB IBUF_A` 同步宏升级（`~1,618.9 kGE`, `npu_top ltp = 120`, `28×$mem_v2 = 297 KB`）；③ **`Phase 2A-2`（视觉 CNN 全通路，累计 24 条活性指令，置位 `CSU_CAP_MASK_LO[5] CAP_IM2COL`）** 增量激活 `TMA_LOAD_IM2COL`、`TMA_RESIZE`、`VEC_FMA`、`VEC_CAST`（`5×5` 互转）、`VEC_SFU` `INT8/UINT8` 256-entry LUT（`4 KB LUT_SRAM` 一次落盘）及 `PPU_STORE` `UINT8 (0x1) / FP16 (0x8)` 出站反量化；④ **`Iter-2B`（3B LLM）** 激活 `MXU W4A8`（消费 `CSR_WGT_DEQUANT`）与 `FP16/BF16→FP32`、`PPU FP32→FP16/BF16` + `ACC_RESCALE` 以及全量 `VEC/SFU (FP16/BF16/FP32)` 与 `VEC_QUANT`；⑤ **`Iter-3A / 3B`** 在 KV260（`PHYS_K0=4`）100% 保留上述混合精度，并在 Gen-2 20T 按需点亮 `CAP_FP8` 与 `VEC_TOPK`。
 5. **五大核心子系统典型 ISA 指令硬件执行走查图双向导航**：上述五管道并发机理在各子系统内部对应的“二维空间切分流向 + 多端口/多级流水逐拍重叠时间轴”完整执行过程专图，统一载于上游 [`docs/microarchitecture_core_detail.md`](../../docs/microarchitecture_core_detail.md)（`§1.2.1` `LOOP_BEGIN + @AGU` 乒乓派单图 2-4、`§2.2.1` `TMA_LOAD_2D ‖ TMA_STORE_2D` 与 `4-BG` 仲裁图 3-3、`§3.2.1` `MXU_GEMM` `M3 ‖ M4` 并行预取与双热寄存器排水图 4-3、`§3.3.1` `PPU_STORE` 三级融合与半行 `WSTRB` 写回图 4-5、`§3.4.1` `VEC_REDUCE + VEC_SFU` 标量广播闭环图 4-6），并与 [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) 对应指令章节双向互指。
 
 ### 1.3 核心微架构选型决策留痕总表
@@ -179,7 +180,7 @@ flowchart TB
 | `0xC000 – 0xC7FF` | **`ACC_BANK0`** | `32 B / Line` | **`0xC000 – 0xC1FF`**（512 Lines = 16 KB = 16 个 `16×16` `INT32/FP32` 微块；Iter-1 落地 `INT32`，Iter-2B 增开 `FP32`） | 紧耦合于 `mxu_top` 内部（不占 `l1_xbar` 带宽），仅 `MXU` 读写、`PPU` 只读；超出 `0xC1FF` 触发 **`IRQ_L1_OOB`** |
 | `0xC800 – 0xCFFF` | **`ACC_BANK1`** | `32 B / Line` | **`0xC800 – 0xC9FF`**（512 Lines = 16 KB = 16 个 `16×16` `INT32/FP32` 微块；Iter-1 落地 `INT32`，Iter-2B 增开 `FP32`） | 与 `ACC_BANK0` 构成双缓冲累加器，乒乓异或掩码恒为 **`0x0800`**（由 `addr[11]` 选 Bank）；超出 `0xC9FF` 触发 **`IRQ_L1_OOB`** |
 | `0xD000 – 0xDFFF` | **`L2_WIN`** | `32 B / Line` | Gen-1 未实现 | Gen-2 四核集群 `Shared L2` 直映预留窗口；Gen-1 访问触发 **`IRQ_L1_OOB`** |
-| `0xE000 – 0xEEFF` | **`LUT_SRAM`** | `32 B / Line` | `0xE000 – 0xE07F`（Iter-2B `VEC_SFU` 激活，4 KB） | 自定义非线性激活查找表窗口；Iter-1 访问触发 **`IRQ_L1_OOB`** |
+| `0xE000 – 0xEEFF` | **`LUT_SRAM`** | `32 B / Line` | **`0xE000 – 0xE07F`**（`Phase 2A-2` 一次落盘 `4 KB` = `8 Banks × 16 Lines × 32 B`） | 自定义非线性激活查找表窗口：仅 `TMA_LOAD_2D` 旁路 `l1_xbar` 经专用 `256-bit` 直写口写入、`VEC_SFU` 只读（需经 `SET_EVENT / WAIT_EVENT(VEC)` 同步）；`Phase 2A-2` `INT8/UINT8` 直查用每 Bank 前 8 Line（`256 B`），`Iter-2B` `FP16/BF16` PWL 复用全 16 Line（`512 B`）；访问 `> 0xE07F` 或非法管道访问触发 **`IRQ_L1_OOB`** |
 | `0xEF00 – 0xEF07` | **`@AGU0..@AGU7`** | 硬件指针别名 | **全 8 槽物理实现** | `Core Frontend` Issue 级检测到 `addr[15:3] == 13'h1DE0` 时，单拍透明替换为 `agu_eff[addr[2:0]]` |
 | `0xF000 – 0xFFFF` | **`S0..S255`** | `4 B (32-bit)` | **`0xF000 – 0xF0FF`**（256 槽 = 1 KB） | 通用标量寄存器堆；`S0=0, S1=CORE_ID(0), S2=NUM_CORES(1), S3=CYCLE_LO` 硬连线只读；写 `S0..S3` 或访问 `> 0xF0FF` 触发 **`IRQ_ILLEGAL_INSN`** |
 
@@ -211,6 +212,22 @@ flowchart TB
 | 18 | `VEC_MUL` | `4'h8` | `6'h02` | `[5]=sat_en, [4]=src1_s, [3:0]=dtype` | `l1_or_sreg` (`@AGU`) | `l1_or_sreg` (`@AGU`) | `l1_or_sreg` (`@AGU`) | 同 `VEC_ADD`；禁写 `S0..S3` 及访问 `>0xF0FF` | `VEC(4)` |
 | 19 | `VEC_MAX` | `4'h8` | `6'h04` | `[4]=src1_s, [3:0]=dtype` | `l1_or_sreg` (`@AGU`) | `l1_or_sreg` (`@AGU`) | `l1_or_sreg` (`@AGU`) | `[53]==0`；其余同 `VEC_ADD` | `VEC(4)` |
 
+#### 2.1.1 `Phase 2A-2` 增量激活指令（+5 条，累计 24 条）与能力位契约
+
+在保持 `ISA v1.0` 冻结 39 条指令编码不变的前提下，`Phase 2A-2`（视觉 CNN 全通路）增量激活 5 条指令并扩展 `PPU_STORE` 与 `TMA_LOAD_2D` 路径，同时将只读能力字 `CSU_CAP_MASK_LO` 从 `32'h0000_0001` 升级为 **`32'h0000_0021`**（置位 `bit[0] CAP_INT8` 与 **`bit[5] CAP_IM2COL`**；`bit[1] CAP_FP16` 维持 `0`，留待 `Iter-2B` 全链路 `FP16` 矩阵与浮点超越函数就绪后置位）。
+
+**表 2-2b：`Phase 2A-2` 增量激活指令（+5 条）与 `PPU_STORE` / `TMA_LOAD_2D` 扩展位域硬校验表**
+
+| # | 助记符 | `CLASS / OPCODE` | `FLAGS[53:48]` | `DST / SRC0 / SRC1` | `rsvd(0)` 与合法性硬校验条件（违者零脏写报 `IRQ_ILLEGAL_INSN` 或 `IRQ_L1_OOB`） | 归属管道 |
+| :---: | :--- | :---: | :--- | :--- | :--- | :---: |
+| 20 | `TMA_LOAD_IM2COL` | `4'h4 / 6'h01` | `[5]=0, [4]=out_layout, [3]=pad_en, [2:0]=base_id` | `l1_dst` / `oh_off` / `ic_tile_off`（均支持 `@AGU`） | `FLAGS[5]==0`；`CSR_IM2COL_FMAP`: `[47]==0, layout==0, dtype∈{INT8,UINT8}, in_h/w/c>0`；`CSR_IM2COL_KERNEL`: `[47:41]==0, deconv_zero_ins==0`；`CSR_IM2COL_TILE`: `out_w>0, ow_start<out_w`；`ic_tile_off+ic_tile_bytes<=in_c*B_elem`；显式 `l1_stride_lines>=S_min/S_fmin`；末行 `<= L1_MAX_LINES` | `TMA_LD(0)` |
+| 21 | `TMA_RESIZE` | `4'h4 / 6'h02` | `[5]=align_corners, [4]=mode, [3:0]=dtype` | `l1_dst (@AGU)` / `l1_src (@AGU)` / `scale_sreg` | `SRC1∈[0xF000,0xF0FF]`（`{scale_h(FP16),scale_w(FP16)}` 正有限且 `step_q16<2^32`）；`in_h/w, out_h/w, c_lines>0`；`CSR_RESIZE_CTRL[11:2]==0, layout==0`；禁 `align_corners==1 && coord_mode==1`；`mode==1` 仅支持 `INT8/UINT8`；`l1_src/dst` 不越界且严禁重叠 | `TMA_LD(0)` |
+| 22 | `VEC_FMA` | `4'h8 / 6'h03` | `[5]=sat_en, [4]=src1_s, [3:0]=dtype` | `l1_or_sreg (@AGU)` ×3 | `dtype∈{INT8(0), UINT8(1), INT16(2), INT32(3)}`；`INT8/UINT8` 宽化 `INT32`、`INT16/INT32` 宽化 `INT64` 零溢出融合；`src1_s=1` 时 `SRC1∈[0xF000,0xF0FF]`；禁写 `S0..S3` 及 `>0xF0FF` | `VEC(4)` |
+| 23 | `VEC_CAST` | `4'h8 / 6'h09` | `[5:4]=round_mode, [3:0]=dst_dtype` | `l1_or_sreg` / `l1_or_sreg` / `{11'b0, sat_en, src_dtype}` | `SRC1[15:5]==0`；`round_mode∈{RNE(00), RTZ(01)}`；`src/dst_dtype∈{INT8,UINT8,INT16,INT32,FP16}`（`5×5` 互转）；`row_bcast_en==0`；显式 `row_stride_lines>=max(S_src,S_dst)`；标量 `FP16` 占 `S[idx][15:0]` 高 16 位补零 | `VEC(4)` |
+| 24 | `VEC_SFU` | `4'h9 / 6'h08` | `[5:4]=0, [3:0]=dtype` | `l1_or_sreg` / `l1_or_sreg` / `{12'b0, sfu_func_id}` | `FLAGS[5:4]==0, SRC1[15:4]==0`；`Phase 2A-2` 仅放行 `dtype∈{INT8(0),UINT8(1)}` 且 `sfu_func_id∈[8..15]`（Custom LUT Bank `0..7`）；`row_bcast_en==0`；其余浮点类型或 `sfu_func_id<8` 报 `IRQ_ILLEGAL_INSN` | `VEC(4)` |
+| 扩展 | `PPU_STORE` | `4'h7 / 6'h00` | `[5]=acc_fp32(0), [4]=bias_en, [3:0]=out_dtype` | `l1_dst` / `acc_src` / `l1_bias` | 增开 `UINT8(0x1)`（`scale_is_fp16==0`，`res_dtype∈{INT8,UINT8}`）与 `FP16(0x8)`（强绑定 `scale_is_fp16==1 && shift_amt==0`，开残差时 `res_dtype==FP16(0x8)`，32 B 整行写回 `WSTRB=32'hFFFF_FFFF`） | `PPU(3)` |
+| 扩展 | `TMA_LOAD_2D` | `4'h4 / 6'h00` | 同表 2-2（`bcast==0`） | `DST∈[0xE000,0xE07F]` 路由 `LUT_SRAM` | 当目的地址落于 `0xE000..0xE07F` 时旁路 `l1_xbar` 经专用 `256b` 口直写 `4 KB LUT_SRAM`；末行越过 `0xE07F` 触发 `IRQ_L1_OOB` | `TMA_LD(0)` |
+
 ### 2.2 Shadow CSR 映射与复位初值
 
 核内 64 槽 48-bit 配置空间按高 3 位划分为 `G0..G6` 七个功能组，其中 `G0 (0x00..0x07)` 物理驻留于 `Global CSU` 并由宿主驱动经 MMIO 独占配置，核内指令流尝试执行 `CFG_SETI` 改写 `G0` 将当拍触发 `IRQ_ILLEGAL_INSN`。`G1..G6` 作为前端 Shadow CSR 在每条管道指令发射当拍被按值复印进命令队列快照，且在每次硬复位、软复位排空完成或宿主敲响 `CSU_CORE_DOORBELL` 时自动恢复至下表锁定的复位初值。
@@ -222,13 +239,16 @@ flowchart TB
 | `CSR_ID` | SSOT 宏名 | 写权限 | 48-bit 精确位域定义（`[47:0]`） | 硬复位 / Doorbell 初值 | `CFG_SETI` 译码拍非法位硬校验（违者立即 `IRQ_ILLEGAL_INSN`） |
 | :---: | :--- | :---: | :--- | :---: | :--- |
 | `6'h00..07` | `CSR_EXT_BASE_0..7` | Host MMIO RW / Core RO | `[47:0] base_addr`（8 槽 48-bit DDR 物理基址） | 保持 MMIO 值（硬复位 `48'h0`） | Core 指令流执行 `CFG_SETI` 写 `0x00..0x07` 立即触发 `IRQ_ILLEGAL_INSN` |
-| `6'h08..0B` | `CSR_QUANT_0..3` | Compiler RW | `[42] scale_is_fp16`, `[41:40] gran(0:Tensor,1:Ch)`, `[39:32] shift_amt`, `[31:16] scale_u16/l1_addr`, `[15:0] zp_i16/l1_addr` | `48'h0000_0000_0000` | `[47:43] != 0` 或 `scale_is_fp16 == 1` 或 `gran >= 2` 或 **`shift_amt > 8'd47`** |
-| `6'h0C..0F` | `CSR_POSTOP_0..3` | Compiler RW | `[37] res_add_en`, `[36:35] round_mode(0:RNE,1:RTZ)`, `[34:32] act_type(0:NONE,1:RELU,2:CLAMP,3:RELU6)`, `[31:16] clamp_max_i16`, `[15:0] clamp_min_i16` | **`48'h0000_007F_FF80`** | `[47:38] != 0` 或 `round_mode >= 2` 或 `act_type >= 4` |
+| `6'h08..0B` | `CSR_QUANT_0..3` | Compiler RW | `[42] scale_is_fp16`, `[41:40] gran(0:Tensor,1:Ch)`, `[39:32] shift_amt`, `[31:16] scale_u16/fp16/l1_addr`, `[15:0] zp_i16/fp16/l1_addr` | `48'h0000_0000_0000` | `[47:43] != 0` 或 `gran >= 2` 或 **`shift_amt > 8'd47`**；`Phase 2A-2` 放行 `scale_is_fp16 == 1`（须配 `shift_amt == 0` 且在 `PPU_STORE` 发射拍强校验 `out_dtype == FP16(0x8)`） |
+| `6'h0C..0F` | `CSR_POSTOP_0..3` | Compiler RW | `[37] res_add_en`, `[36:35] round_mode(0:RNE,1:RTZ)`, `[34:32] act_type(0:NONE,1:RELU,2:CLAMP,3:RELU6)`, `[31:16] clamp_max_i16/fp16`, `[15:0] clamp_min_i16/fp16` | **`48'h0000_007F_FF80`** | `[47:38] != 0` 或 `round_mode >= 2` 或 `act_type >= 4` |
 | `6'h10` | `CSR_EXT_AXI_ATTR` | Compiler RW | `[23:0]` 8×3b `mem_attr`（Gen-1 固定 `0:DDR`） | `48'h0000_0000_0000` | `[47:24] != 0` |
-| `6'h11` | `CSR_WGT_DEQUANT` | Compiler RW | `[40] sym`, `[39:36] scale_dtype`, `[35:32] grp_log2`, `[31:16] l1_scale`, `[15:0] l1_zp` | `48'h0000_0000_0000` | `[47:41] != 0`（Iter-1 架构预存槽，Iter-2B W4A8 消费） |
-| `6'h18` | `CSR_TMA_LD_STRIDE` | Compiler RW | `[47:16] ext_stride_B`, `[15:0] l1_stride_lines` | `48'h0000_0000_0000` | 全 48-bit 合法 |
+| `6'h11` | `CSR_WGT_DEQUANT` | Compiler RW | `[40] sym`, `[39:36] scale_dtype`, `[35:32] grp_log2`, `[31:16] l1_scale`, `[15:0] l1_zp` | `48'h0000_0000_0000` | `[47:41] != 0`（Iter-1/2A 架构预存槽，Iter-2B W4A8 消费） |
+| `6'h18` | `CSR_TMA_LD_STRIDE` | Compiler RW | `[47:16] ext_stride_B / fmap_ext_off32`, `[15:0] l1_stride_lines` | `48'h0000_0000_0000` | 全 48-bit 合法（`TMA_LOAD_IM2COL` 复用高 32 位为 `fmap_ext_off32`） |
 | `6'h19` | `CSR_TMA_LD_SHAPE` | Compiler RW | `[47:32] rows`, `[31:16] row_bytes`, `[15:0] pad_val` | `48'h0000_0000_0000` | 全 48-bit 合法 |
 | `6'h1A` | `CSR_TMA_LD_ATTR` | Compiler RW | `[4] sparse_24_en`, `[3:0] ld_dtype` | `48'h0000_0000_0000` | `[47:5] != 0` 或 `sparse_24_en != 0` |
+| `6'h1B` | `CSR_TMA_LD_AUX0` (`CSR_IM2COL_FMAP` / `CSR_RESIZE_SHAPE`) | Compiler RW | `IM2COL`: `[47] rsvd(0), [46] layout, [45:42] dtype, [41:28] in_h, [27:14] in_w, [13:0] in_c`；`RESIZE`: `[47:36] in_h, [35:24] in_w, [23:12] out_h, [11:0] out_w` | `48'h0000_0000_0000` | 因双指令共用 `0x1B` 且 `RESIZE` 占满 48 位，`CFG_SETI` 拍全 48-bit 放行；在具体指令发射/入口拍按各自位域硬校验保留位与非零维度 |
+| `6'h1C` | `CSR_TMA_LD_AUX1` (`CSR_IM2COL_KERNEL` / `CSR_RESIZE_CTRL`) | Compiler RW | `IM2COL`: `[47:41] rsvd(0), [40] deconv_zero_ins, [39:36] dil_h_m1, [35:32] dil_w_m1, [31:28] kh_m1, [27:24] kw_m1, [23:20] sh_m1, [19:16] sw_m1, [15:0] pad_{t,b,l,r}`；`RESIZE`: `[47:36] y_off, [35:24] x_off, [23:12] c_lines, [11:2] rsvd(0), [1] coord_mode, [0] layout` | `48'h0000_0000_0000` | 因双指令共用 `0x1C` 保留位不重叠，`CFG_SETI` 拍全 48-bit 放行；在具体指令发射/入口拍严格拦截对应非零保留位与禁用模式 |
+| `6'h1D` | `CSR_TMA_LD_AUX2` (`CSR_IM2COL_TILE`) | Compiler RW | `[47:37] out_w`, `[36:26] oh_start`, `[25:15] ow_start`, `[14:8] out_pix_cnt_m1`, `[7:0] ic_tile_bytes_m1` | `48'h0000_0000_0000` | `CFG_SETI` 拍全 48-bit 放行；在 `TMA_LOAD_IM2COL` 入口拍校验 `out_w > 0 && ow_start < out_w` |
 | `6'h20` | `CSR_TMA_ST_STRIDE` | Compiler RW | `[47:16] ext_stride_B`, `[15:0] l1_stride_lines` | `48'h0000_0000_0000` | 全 48-bit 合法 |
 | `6'h21` | `CSR_TMA_ST_SHAPE` | Compiler RW | `[47:32] rows`, `[31:16] row_bytes`, `[15:0] pad_val` | `48'h0000_0000_0000` | 全 48-bit 合法 |
 | `6'h22` | `CSR_TMA_ST_ATTR` | Compiler RW | `[3:0] st_dtype` | `48'h0000_0000_0000` | `[47:4] != 0` |
@@ -272,7 +292,7 @@ flowchart TB
 | `core_soft_rst_req` | `CSU → 全核 6 模块` | `1` | 排空后单拍脉冲 | `ST_RESET_DRAIN` 等到 `!axi_inflight_any` 当拍拉高 1 拍，同步清零全核控制状态机与 FIFO |
 | `axi_inflight_any` | `TMA → CSU` | `1` | 实时在途事务指示 | `rd_outst_q != 0`、`wr_outst_q != 0`、`ar_hold_valid_q`、`aw_hold_valid_q` 或 `w_hold_valid_q` 任一为真时输出 `1` |
 | `core_halt_valid / notify / comp_code` | `Frontend → CSU` | `1 / 1 / 16` | 停机排空完成电平 | 前端译出 `HALT` 且 5 管道 FIFO 全空、5 执行引擎 `pipe_idle` 全为 `1` 时拉高；`CSU` 再等 `!axi_inflight_any` 后转 `ST_HALT` |
-| `agg_fault_valid / agg_fault_mask` | `6 模块按位或 → CSU` | `1 / 7` | 异常上报脉冲/电平 | 汇聚 `Frontend / TMA / MXU / PPU / VEC / L1_Xbar` 全部硬件异常位（`bit[1..6]`），触发 `CSU` 锁存 `fault_pc_q` 并进入 `ST_FAULT_DRAIN` |
+| `agg_fault_valid / agg_fault_mask` | `6 模块按位或 → CSU` | `1 / 7` | 异常上报脉冲/电平 | 汇聚 `Frontend / TMA / MXU / PPU / VEC / L1_Xbar` 全部硬件异常位（`bit[1..6]`，含 `Phase 2A-2` 新增 `tma_illegal_insn_o / tma_l1_oob_o / vec_illegal_insn_o / vec_l1_oob_o / ppu_l1_oob_o`），触发 `CSU` 锁存 `fault_pc_q` 并进入 `ST_FAULT_DRAIN` |
 | `core_cur_pc` / `core_issue_active` | `Frontend → CSU` | `30 / 1` | 实时状态与活性信号 | 当前指令字索引 `PC` 与前端活跃标志（与 `pipe_exec_busy[4:0]` 相或用于清零看门狗计数器 `wdt_cnt_q`） |
 | `ext_base_flat` / `perf_cycle_lo` | `CSU → Frontend` | `384 / 32` | 寄存器直连广播 | 打包的 `8 × 48-bit` `G0 (EXT_BASE_0..7)` 基址镜像与回灌给只读标量寄存器 `S3` 的周期计数低 32 位 |
 | `pipe_exec_busy[4:0]` | `TMA/MXU/PPU/VEC → CSU` | `5` | 实时忙碌电平 | 5 管道真实执行忙信号（`{VEC, PPU, MXU, TMA_ST, TMA_LD}`），驱动 `CSU_PERF_PIPE_BUSY0..4` 饱和累加（不含前端 FIFO 队头 `WAIT_EVENT` 等待时间） |
@@ -286,18 +306,53 @@ flowchart TB
 | 接口通道 / 结构体名 | 方向（以 Frontend 为主视角） | 总位宽 | 精确打包字段构成（源自 `rtl/common/npu_p1_pkg.sv`） |
 | :--- | :---: | :---: | :--- |
 | **`ifetch_req_*` / `ifetch_rsp_*`** | `FE ↔ TMA (IFETCH)` | 请求 `48b+16b` / 响应 `64b+1b` | 请求：`valid/ready, addr[47:0], bytes[15:0]`（最大 `4096 B`）；响应：`valid/ready, data[63:0], err`（`RRESP != OKAY` 时置 `1`） |
-| **Pipe 0: `npu_tma_ld_cmd_t`** | `FE → TMA_LD` (`valid/ready`) | **`184 bit`** | `hdr(19b), ext_addr(48b), l1_dst(16b), ext_stride_b(32b), l1_stride_lines(16b), rows(16b), row_bytes(16b), pad_val(16b), zero_pad(1b), ld_dtype(4b)` |
+| **Pipe 0: `npu_tma_ld_cmd_t`** | `FE → TMA_LD` (`valid/ready`) | **`401 bit`** *(自 `184b` 扩展)* | 既有 `184b`: `hdr(19b), ext_addr(48b), l1_dst(16b), ext_stride_b(32b), l1_stride_lines(16b), rows(16b), row_bytes(16b), pad_val(16b), zero_pad(1b), ld_dtype(4b)` + `Phase 2A-2` 扩展 `217b`: `opcode(6b), im2col_out_layout(1b), resize_mode(1b), resize_align_corners(1b), src0_val(16b), src1_val(16b), resize_scale_hw(32b), csr_aux0(48b), csr_aux1(48b), csr_aux2(48b)` |
 | **Pipe 1: `npu_tma_st_cmd_t`** | `FE → TMA_ST` (`valid/ready`) | **`202 bit`** | `hdr(19b), opcode(6b: STORE_2D 或 COPY_L1), mode_2d(1b), ext_addr(48b), l1_src(16b), l1_dst(16b), ext_stride_b(32b), l1_stride_lines(16b), src_stride_or_cnt(16b), rows(16b), row_bytes(16b)` |
 | **Pipe 2: `npu_mxu_cmd_t`** | `FE → MXU` (`valid/ready`) | **`118 bit`** | `hdr(19b), acc_dst(16b), l1_a(16b), l1_b(16b), acc_en(1b), act_dtype(4b), wgt_dtype(4b), m_tiles(14b), n_tiles(14b), k_tiles(14b)` |
-| **Pipe 3: `npu_ppu_cmd_t`** | `FE → PPU` (`valid/ready`) | **`244 bit`** | `hdr(19b), l1_dst(16b), acc_src(16b), l1_bias(16b), bias_en(1b), out_dtype(4b), m_tiles(14b), n_tiles(14b), csr_ppu_attr(48b), csr_quant(48b), csr_postop(48b)` |
-| **Pipe 4: `npu_vec_cmd_t`** | `FE → VEC` (`valid/ready`) | **`127 bit`** | `hdr(19b), opcode(6b), dtype(4b), sat_en(1b), src1_scalar(1b), dst(16b), src0(16b), src1(16b), csr_vec_shape(48b)` |
+| **Pipe 3: `npu_ppu_cmd_t`** | `FE → PPU` (`valid/ready`) | **`244 bit`** *(位宽零膨胀)* | `hdr(19b), l1_dst(16b), acc_src(16b), l1_bias(16b), bias_en(1b), out_dtype(4b), m_tiles(14b), n_tiles(14b), csr_ppu_attr(48b), csr_quant(48b), csr_postop(48b)`（完整承接 `UINT8/FP16` 与 `scale_is_fp16`） |
+| **Pipe 4: `npu_vec_cmd_t`** | `FE → VEC` (`valid/ready`) | **`130 bit`** *(自 `127b` 扩展)* | `hdr(19b), is_vec_ext(1b), opcode(6b), dtype(4b), round_mode(2b), sat_en(1b), src1_scalar(1b), dst(16b), src0(16b), src1(16b), csr_vec_shape(48b)` |
 | **`pipe_idle_i[4:0]`** | `5 执行引擎 → FE` | `5 bit` | 各执行引擎完全空闲且后台写响应/刷回排空（含 `TMA_ST` `wr_outst_q==0`、`MXU` 末块 16 拍 `ACC` 刷回完毕）时为 `1`，解锁紧随的 `SET_EVENT` 与 `HALT` |
-| **`sreg_vec_*`** | `VEC ↔ FE (scalar_rf)` | `2×(8b+32b)` 读 + `(1b+8b+32b)` 写 | 暴露给 `vector_top` 的双组合旁路标量读口（`rd0/rd1`）与 1-Lane 标量同步写回口（`wr`） |
+| **`sreg_vec_*`** | `VEC ↔ FE (scalar_rf)` | `2×(8b+32b)` 读 + `(1b+8b+32b)` 写 | 暴露给 `vector_top` 的双组合旁路标量读口（`rd0/rd1`）与 1-Lane 标量同步写回口（`wr`；标量 `FP16` 占 `[15:0]` 高 16 位补零） |
+
+#### 3.2.1 `Phase 2A-2` `npu_tma_ld_cmd_t`（`401 bit`）与 `npu_vec_cmd_t`（`130 bit`）按值快照语义
+
+为彻底消除 `TMA_LOAD_IM2COL` 与 `TMA_RESIZE` 复用 `CSR_TMA_LD_AUX0..1` 时的跨指令 [WAR](../../docs/glossary.md#term-raw-war-waw) 冒险，以及消除 `VEC_SEL (CLASS 0x8 / 0x08)` 与 `VEC_SFU (CLASS 0x9 / 0x08)` 的操作码重号，前端在 Issue 拍严格按以下语义打包快照：
+
+- **`npu_tma_ld_cmd_t` 的三指令映射（`opcode` 区分 `6'h00 / 6'h01 / 6'h02`）**：
+  1. **`TMA_LOAD_IM2COL (6'h01)`**：前端在发射拍单拍计算特征图基址 `ext_addr = EXT_BASE[base_id] + CSR_TMA_LD_STRIDE[47:16] (fmap_ext_off32)`；将 `@AGU` 解引用后的 `l1_dst`、`oh_off`、`ic_tile_off` 分别装入 `l1_dst`、`src0_val`、`src1_val`；将 `FLAGS[4] out_layout` 与 `FLAGS[3] pad_en` 装入 `im2col_out_layout` 与 `zero_pad`；将 `CSR_TMA_LD_SHAPE[15:0]` 装入 `pad_val`、`CSR_TMA_LD_STRIDE[15:0]` 装入 `l1_stride_lines`；并按值复印 `CSR_IM2COL_FMAP / KERNEL / TILE` 至 `csr_aux0 / csr_aux1 / csr_aux2`。
+  2. **`TMA_RESIZE (6'h02)`**：前端在发射拍复用既有 Issue 级标量读口（与 `LOOP_BEGIN dyn_sreg=1` 同构）从 `scalar_rf[SRC1]` 按值快照 `{scale_h(FP16)[31:16], scale_w(FP16)[15:0]}` 至 `resize_scale_hw`（前序异步 `VEC_*` 写该标量槽时须由软件经 `WAIT_EVENT(PIPE_ISSUE=7)` 保序）；将 `@AGU` 解引用后的 `l1_dst`、`l1_src` 装入 `l1_dst`、`src0_val`；将 `FLAGS[3:0] dtype`、`FLAGS[4] mode`、`FLAGS[5] align_corners` 装入 `ld_dtype`、`resize_mode`、`resize_align_corners`；并按值复印 `CSR_RESIZE_SHAPE / CTRL` 至 `csr_aux0 / csr_aux1`。
+  3. **异常前检分工与 `drain_req_i` 排空语义**：前端拦截保留位非零、`RESIZE SRC1` 非标量槽、禁用 `layout/mode/dtype` 并直接上报 `fe_fault_illegal_insn_o`（不入队）；`tma_top` 在入口拍执行零维度、`ow_start >= out_w`、通道越界、非法 `scale / step_q16 >= 2^32`、以及 `L1 / LUT_SRAM` 末行越界预检，违者**零字节脏写**拉高 `tma_illegal_insn_o` 或 `tma_l1_oob_o` 回传 `Global CSU`。当 `drain_req_i == 1` 时，当拍封锁新 AXI `AR`、`Port M0` 写、`LUT_SRAM` 直写及 `Port M1` `TMA_RESIZE` 读；在途 `IM2COL` 读突发切入 `ld_discard_mode` 抽干至 `RLAST`，`TMA_RESIZE` 丢弃至多 1 拍已在途的 `Port M1` 同步读响应后即归空闲。
+- **`npu_vec_cmd_t` 的三指令扩展映射（`130 bit`）**：
+  1. **`VEC_FMA (is_vec_ext=0, opcode=6'h03)`**：直接沿用 `dtype / sat_en / src1_scalar / dst / src0 / src1 / csr_vec_shape`；`INT32` 内部宽化至有符号 `INT64` 完成无溢出融合乘加。
+  2. **`VEC_CAST (is_vec_ext=0, opcode=6'h09)`**：`dtype` 存 `dst_dtype`、`round_mode` 存 `FLAGS[5:4]`（仅允许 `00: RNE / 01: RTZ`）、`sat_en` 存 `SRC1[4]`、`src1[3:0]` 存 `src_dtype`；前端校验保留位、支持类型集 `{INT8, UINT8, INT16, INT32, FP16}` 及 `row_bcast_en == 0`，`vector_top` 入口预检显式 `row_stride_lines >= max(S_src, S_dst)` 及双端 `L1` 边界，违者零脏写回传 `vec_illegal_insn_o / vec_l1_oob_o`。
+  3. **`VEC_SFU (is_vec_ext=1, opcode=6'h08)`**：通过 `is_vec_ext = 1` 与 `VEC_SEL` 结构性隔离；`dtype` 仅允许 `INT8 (0x0) / UINT8 (0x1)`、`src1[3:0]` 存 `sfu_func_id ∈ [8..15]`；前端校验 `row_bcast_en == 0` 与合法 Bank 编号，`vector_top` 入口预检 `L1` 边界并回传 `vec_l1_oob_o`。
 
 ### 3.3 TMA_LD/ST 接口契约摘要
 
-- **对内 L1 端口**：占用 `l1_xbar` 3 个独立主端口——`M0`（`TMA_LD` 256b 写 + 32b `wstrb`）、`M1`（`TMA_ST` / `TMA_COPY_L1` 256b 读）、`M2`（`TMA_COPY_L1` 256b 写 + 32b `wstrb`）。
-- **对外 AXI4 Master 端口**：全双工 5 通道独立运行——读通道（`AR/R`）由 `IFETCH (ARID=4'b0000)` 与 `TMA_LD (ARID=4'b1000)` 经固定优先级注册保持仲裁共享，按 `RID[3]` 无阻塞静态分发；写通道（`AW/W/B`）由 `TMA_ST (AWID=4'b0000)` 独占，严格等齐 `wr_outst_q == 0` 后方才拉高 `pipe_idle_st_o`。
+- **对内 L1 端口（保持 `l1_xbar` 9 口拓扑零改动）**：占用 `l1_xbar` 3 个独立主端口——`M0`（`TMA_LD / TMA_LOAD_IM2COL / TMA_RESIZE` 256b 写 + 32b `wstrb`）、`M1`（`tma_top` 内部 **`TMA_ST / TMA_COPY_L1` 与 `TMA_RESIZE` 2:1 轮询共享** 的 256b 读端口）、`M2`（`TMA_COPY_L1` 256b 写 + 32b `wstrb`）。
+- **对外 AXI4 Master 端口**：全双工 5 通道独立运行——读通道（`AR/R`）由 `IFETCH (ARID=4'b0000)` 与 `TMA_LD / TMA_LOAD_IM2COL (ARID=4'b1000)` 经固定优先级注册保持仲裁共享，按 `RID[3]` 无阻塞静态分发；写通道（`AW/W/B`）由 `TMA_ST (AWID=4'b0000)` 独占，严格等齐 `wr_outst_q == 0` 后方才拉高 `pipe_idle_st_o`。
+
+#### 3.3.1 `tma_top` 内部 `Port M1` 2:1 轮询共享与防饥饿契约
+
+`TMA_RESIZE` 归属 `Pipe 0 (TMA_LD)` 以便与 `Pipe 1 (TMA_ST)` 的片外写回全双工并发；为保持 `l1_xbar` 既有 `9 × 16` 仲裁拓扑与 `ltp = 79` 零变动，`TMA_RESIZE` 复用 `Port M0` 写回 L1，并在 `tma_top` 内部与 `TMA_ST / TMA_COPY_L1` 通过纯同步 2:1 轮询仲裁器共享 `Port M1` 读口：
+
+1. **防饥饿 2:1 轮询与稳定性规则**：维护 1-bit 轮询指针 `m1_rr_prio_q`（`0: 优先 TMA_ST/COPY_L1`，`1: 优先 TMA_RESIZE`）与未握手锁存标志 `m1_lock_valid_q / m1_lock_is_resize_q`。双源同时请求时按 `m1_rr_prio_q` 裁决，单源请求零等待直通；若 `m1_rd_valid && !m1_rd_ready` 被 `l1_xbar` 反压，必须锁存胜出方地址直至 `m1_rd_ready == 1` 完成握手（严守 `valid/payload` 稳定铁律）。握手成功当拍立即翻转 `m1_rr_prio_q <= ~m1_rr_prio_q`，保证双方在满载并发下最大连续等待不超过 `1` 拍，绝对零饥饿。
+2. **1 拍同步读响应解复用**：`m1_rd_valid && m1_rd_ready` 握手成功当拍，锁存当拍授权归属至 1-bit 流水寄存器 `m1_rsp_is_resize_q`；下一拍 `l1_xbar` 返回 `m1_rd_rvalid / m1_rd_rdata[255:0]` 时，直接按 `m1_rsp_is_resize_q` 零组合环路精确路由回 `TMA_RESIZE` 或 `TMA_ST / TMA_COPY_L1`。
+3. **非重叠与异常回传**：软件必须保证 `TMA_RESIZE` 的 `l1_src` 与 `l1_dst` 行区间严格互不重叠；`tma_top` 向 `Global CSU` 暴露 `tma_illegal_insn_o` 与 `tma_l1_oob_o`，在发出任何 `Port M1` 读或 `Port M0` 写之前完成几何与边界预检。
+
+#### 3.3.2 `tma_top → vector_top` 专用 `256-bit` `LUT_SRAM` 直写口
+
+当 `TMA_LOAD_2D` 目的行地址落于 `0xE000..0xE07F`（即 `addr[15:7] == 9'b1110_0000_0`）时，`tma_top` 自动旁路 `l1_xbar`（保持 `m0_wr_valid = 0`），经专用 `256-bit` 零等待直写口写入 `vector_top` 内部的 `4 KB LUT_SRAM`。
+
+**表 3-2b：`tma_top → vector_top` 专用 `256-bit` `LUT_SRAM` 直写端口 Pinlist**
+
+| 信号名 | 方向 | 位宽 | 时序属性与硬件语义 |
+| :--- | :---: | :---: | :--- |
+| `lut_wr_valid` | `tma_top → vector_top` | `1` | 同步单拍写使能（零背压直写，无需 `ready`；受 `!drain_req_i` 同步门控封锁） |
+| `lut_wr_addr` | `tma_top → vector_top` | `7` | `addr[6:0]`，其中 `[6:4]` 为 `lut_bank_id (0..7)`、`[3:0]` 为 `line_in_bank (0..15)`，寻址 `128 × 32 B = 4 KB` |
+| `lut_wr_data` | `tma_top → vector_top` | `256` | `32 B` 完整查找表行数据（不足行尾由 `TMA_LOAD_2D` 按 `pad_val` 对齐补全后整行写入） |
+
+> **活跃缓存一致性失效契约**：`vector_top` 持续监听 `lut_wr_valid`；一旦命中 `lut_wr_valid && (lut_wr_addr[6:4] == active_lut_bank_q)`，当拍自动清零 `active_lut_valid_q`，强制后续 `VEC_SFU` 触发 `8` 拍冷载最新表数据，杜绝旧表脏读（软件同步须遵守 `TMA_LOAD_2D → SET_EVENT(TMA_LD) → WAIT_EVENT(VEC, consume=1) → VEC_SFU`）。
 
 ### 3.4 MXU 与双体 ACC 接口摘要
 
@@ -308,22 +363,24 @@ flowchart TB
 
 ### 3.5 PPU 接口契约摘要
 
-- **对内接口**：上游直连 `mxu_top` 的 `512-bit` `ACC` 读端口；片上存储侧占用 `l1_xbar` 的 `M5`（256b 读端口：预取 `INT32 Bias`、Per-Channel `UINT16 Scale / INT16 ZP` 及流式预读 `INT8 Residual`）与 `M6`（256b 写端口 + 32b `wstrb`：支持半行 16B 精确写掩码 `32'h0000_FFFF / 32'hFFFF_0000` 或相邻双块合并 32B 整行写回）。
+- **对内接口**：上游直连 `mxu_top` 的 `512-bit` `ACC` 读端口；片上存储侧占用 `l1_xbar` 的 `M5`（256b 读端口：预取 `INT32 Bias`、Per-Channel `UINT16/FP16 Scale` 与 `INT16/FP16 ZP` 及流式预读 `INT8/UINT8/FP16 Residual`）与 `M6`（256b 写端口 + 32b `wstrb`）。
+- **`Phase 2A-2` `UINT8 (0x1)` 与 `FP16 (0x8)` 出站接口契约**：`UINT8` 路径复用 3 级定点融合流水（饱和区间 `[0, 255]`，按 `res_dtype` 区分 `INT8` 符号扩展与 `UINT8` 零扩展），经 `M6` 输出 `16 B` 半行掩码（`32'h0000_FFFF / 32'hFFFF_0000`）；`scale_is_fp16 == 1 → FP16 (0x8)` 路径经 `M6` 按 **`32 B` 整行写回（`WSTRB = 32'hFFFF_FFFF`，有效行步长 `eff_stride = (dst_stride != 0) ? dst_stride : N_tiles`，稳态 `16 FP16 elems/cyc`, [`II`](../../docs/glossary.md#term-ii) = 1）**。入口越界由 `ppu_l1_oob_o` 零脏写回传 `Global CSU`。
 
 ### 3.6 Vector ALU 接口契约摘要
 
-- **对内接口**：占用 `l1_xbar` 的 `M7`（256b 读端口）与 `M8`（256b 写端口 + 32b `wstrb` 尾块字节保护），并直连 `core_frontend` 内 `scalar_rf_256x32` 的双读单写标量接口；支持 `row_stride_lines == 0` 自动推导紧凑行步长与 `row_bcast_en == 1` 打包一维列向量按行广播。
+- **对内接口**：占用 `l1_xbar` 的 `M7`（256b 读端口）与 `M8`（256b 写端口 + 32b `wstrb` 尾块字节保护），接收 `tma_top` 专用 `256-bit` `LUT_SRAM` 直写口（`§3.3.2`），并直连 `core_frontend` 内 `scalar_rf_256x32` 的双读单写标量接口；支持 `row_stride_lines == 0` 自动推导紧凑行步长与 `row_bcast_en == 1` 打包一维列向量按行广播（`VEC_CAST` 与 `VEC_SFU` 强制要求 `row_bcast_en == 0`）。
+- **`Phase 2A-2` `VEC_FMA / VEC_CAST / VEC_SFU` 端口与异常契约**：`VEC_FMA` 消费 3 源（`SRC0 / SRC1 / 原地 DST`）并在 `INT32 / INT64` 无溢出位宽融合后写回 `M8` 或标量槽；`VEC_CAST` 支持 `{INT8, UINT8, INT16, INT32, FP16}` `5×5` 互转，标量 `FP16` 写回 `sreg_vec_wr` 时固定占 `[15:0]` 且高 16 位补零；`VEC_SFU`（`dtype∈{INT8,UINT8}, sfu_func_id∈[8..15]`）通过 `4 KB` 后端 `LUT_SRAM` + `8-Lane 256 B` 活跃缓存以稳态 `8 elems/cyc` 输出（切体 `8` 拍冷载、同体 `0` 拍命中）。入口步长非法或越界经 `vec_illegal_insn_o / vec_l1_oob_o` 零脏写回传 `Global CSU`。
 
 ### 3.7 L1 Crossbar 9×16 接口汇总
 
-`L1 Crossbar` 在核内 `9` 个读写主端口（`M0..M8`）与 `16` 条单口竖条 SRAM 子体之间提供全连通无死区交换，在协议上显式区分 `32 B` 单行字节掩码读写端口与 `M3/M4` 专用的 `1~4 Line (1,024-bit)` 原子全赢组读端口。每条单口 SRAM 子体独立维护 Round-Robin 轮询优先级并在入口同步拦截 `addr >= L1_MAX_LINES` 越界请求，各主端口的信号形态与峰值带宽汇总如下表。
+`L1 Crossbar` 在核内 `9` 个读写主端口（`M0..M8`）与 `16` 条单口竖条 SRAM 子体之间提供全连通无死区交换，在协议上显式区分 `32 B` 单行字节掩码读写端口与 `M3/M4` 专用的 `1~4 Line (1,024-bit)` 原子全赢组读端口。每条单口 SRAM 子体独立维护 Round-Robin 轮询优先级并在入口同步拦截 `addr >= L1_MAX_LINES` 越界请求；`Phase 2A-2` 通过 `tma_top` 内部 `Port M1` 2:1 共享与 `LUT_SRAM` 旁路直写保持本 `9×16` 拓扑零改动，各主端口汇总如下表。
 
 **表 3-3：`L1 Crossbar` 9 主端口 × 16 单口 SRAM 接口与带宽汇总表**
 
 | 主端口 ID | 挂载发起方 | 读写方向与粒度 | 请求握手信号（`valid / ready` + 载荷） | 读响应信号（1 拍同步返回） | 峰值带宽 |
 | :---: | :--- | :---: | :--- | :--- | :---: |
-| **`M0`** | `tma_top` (`TMA_LD`) | 1-Line 字节掩码写 | `m0_wr_valid/ready, addr[15:0], data[255:0], strb[31:0]` | 写当拍完成，无读响应 | `32 B/cyc` |
-| **`M1`** | `tma_top` (`TMA_ST/CP`) | 1-Line 整行读 | `m1_rd_valid/ready, addr[15:0]` | `m1_rd_rvalid, rdata[255:0]` | `32 B/cyc` |
+| **`M0`** | `tma_top` (`TMA_LD / IM2COL / RESIZE`) | 1-Line 字节掩码写 | `m0_wr_valid/ready, addr[15:0], data[255:0], strb[31:0]` | 写当拍完成，无读响应 | `32 B/cyc` |
+| **`M1`** | `tma_top` (`TMA_ST/CP` ‖ `TMA_RESIZE` 2:1 轮询) | 1-Line 整行读 | `m1_rd_valid/ready, addr[15:0]` | `m1_rd_rvalid, rdata[255:0]` | `32 B/cyc` |
 | **`M2`** | `tma_top` (`TMA_COPY_L1`) | 1-Line 字节掩码写 | `m2_wr_valid/ready, addr[15:0], data[255:0], strb[31:0]` | 写当拍完成，无读响应 | `32 B/cyc` |
 | **`M3`** | `mxu_top` (`IBUF_A`) | **1~4 Line 原子组读** | `m3_rd_valid/ready, addr[15:0], cnt[2:0]` | `m3_rd_rvalid, rdata[1023:0]` | **`128 B/cyc`** |
 | **`M4`** | `mxu_top` (`IBUF_B`) | **1~4 Line 原子组读** | `m4_rd_valid/ready, addr[15:0], cnt[2:0]` | `m4_rd_rvalid, rdata[1023:0]` | **`128 B/cyc`** |
@@ -343,7 +400,20 @@ flowchart TB
 | **时钟、复位与中断** | `clk_core`, `clk_axi`, `rst_n`, `irq_out` | `IN, IN, IN, OUT` | 各 `1` | 异步入 / `clk_axi` 出 | `rst_n` 低有效异步输入（内部双路 2-FF 同步释放）；`irq_out` 高电平有效中断（`ASYNC_AXI_CDC=1` 时自动同步至 `clk_axi`） |
 | **控制面从口** | `s_axil_{aw*, w*, b*, ar*, r*}` | AXI4-Lite Slave | `16b` 地址 / `32b` 数据 | `clk_axi` | 64 KB MMIO 控制窗口（直通或经 5 个格雷码异步 FIFO 接入 `Global CSU`） |
 | **数据面主口（写）** | `m_axi_{aw*, w*, b*}` | AXI4 Master Write | `48b` 地址 / `256b` 或 `128b` 数据 / `4b` ID | `clk_axi` | 全双工写通道（`TMA_STORE_2D` 独占，`INCR` 突发，`AxLEN <= 15`，硬件强制不跨 4KB） |
-| **数据面主口（读）** | `m_axi_{ar*, r*}` | AXI4 Master Read | `48b` 地址 / `256b` 或 `128b` 数据 / `4b` ID | `clk_axi` | 全双工读通道（`IFETCH ID=0` 与 `TMA_LOAD_2D ID=8` 共享，最多 `16/8` 笔在途读突发） |
+| **数据面主口（读）** | `m_axi_{ar*, r*}` | AXI4 Master Read | `48b` 地址 / `256b` 或 `128b` 数据 / `4b` ID | `clk_axi` | 全双工读通道（`IFETCH ID=0` 与 `TMA_LD / IM2COL ID=8` 共享，最多 `16/8` 笔在途读突发） |
+
+### 3.9 `Phase 2A-2` 硬件防炸深度（`ltp <= 120`）与关键路径流水硬约束
+
+`Phase 2A-1` 已将全片组合逻辑拓扑深度（[`ltp -noff`](../../docs/glossary.md#term-ltp)）收敛至 `npu_top = 120`（`tma_top = 82`、`ppu_top = 90`、`vector_top = 113`）。为防止 `Phase 2A-2` 新增的倒数步长计算、64-bit 融合乘加、多精度浮点互转与出站反量化重新顶穿 `120` 级门禁，Wave 3 各 L3 详设与 Wave 4 RTL 编码必须无条件遵守以下四条硬件物理护栏：
+
+**表 3-5：`Phase 2A-2` 核内各执行引擎关键路径防炸深度与物理实现硬约束表**
+
+| 归属模块 | 新增关键计算通路 | 严禁写法（导致 `ltp` 失控的反例） | 冻结物理实现约束与 `ltp` 守门红线 |
+| :--- | :--- | :--- | :--- |
+| **`tma_top` (`2.1b`)** | `TMA_RESIZE` 入口 `step_q16 = ceil(2^16 / scale)` 与非重叠搬运 | 严禁综合组合除法器（`/` 或 `%`，Yosys 展平超 `200+` 级） | 强制使用**多拍迭代恢复除法器（`16–32` 拍；尾数 `m == 0` 的二次幂比例走单拍移位直出）**，守住 `tma_top ltp <= 120`；同时契约锁定 `l1_src` 与 `l1_dst` 行区间严禁重叠 |
+| **`vector_top` (`2.1c`)** | `VEC_FMA`（`INT32 → INT64` 融合）与 `VEC_CAST`（`5×5` 整数 ↔ `FP16`） | 严禁塞入既有 2 级算术拍内导致 32×32 乘法与规格化串接顶穿 `120` 级 | 强制拆分为 **3 级均衡 `valid/ready` 流水**（`S1` 解包/部分积与格式拆解 → `S2` 64b 累加/尾数移位规约 → `S3` `RNE/RTZ` 舍入、饱和与 `exec_strb_c` 写回），守住 `vector_top ltp <= 120` |
+| **`ppu_top` (`2.1c`)** | `PPU_STORE` `scale_is_fp16 == 1 → FP16 (0x8)` 出站反量化 | 严禁在浅流水内级联多拍 `FP32` 乘加或引入 64-bit 全宽前导零计数器（LZC） | 强制拆分为 **4–5 级均衡流水** 守住 `ppu_top ltp <= 120`；因 `acc_i32 + bias_i32` 数学严格落于 33-bit 有符号区间 `[-2^32, 2^32-2]`，内部等价采用 **`int33_to_fp32_rne`（免 64b LZC，与 `int64_to_fp32_rne` 逐比特 0-ULP 等价）** |
+| **`vector_top` (`2.1c`)** | `VEC_SFU` `INT8/UINT8` 256-entry LUT 与 `4 KB LUT_SRAM` | 严禁全 4 KB 退化为 DFF 或强做 `16-Lane 256:1` 选通（面积暴涨 `60–80 kGE`） | 后端 `4 KB LUT_SRAM`（`8 × 16 × 256b`）封装为 **`8` 块 `$mem_v2` 同步宏**（KV260 走 `distributed ~600 LUTM, 0 BRAM36`）；前端配 **`8-Lane 256 B` 活跃缓存与 `256:1` 选通**（切体 8 拍冷载、同体 0 拍命中、稳态 `8 elems/cyc`） |
 
 ---
 
@@ -373,6 +443,6 @@ flowchart TB
 | 工程质量维度 | 架构与工具约束基线 | 强制冻结硬标准 |
 | :--- | :--- | :--- |
 | **1. 语法、Lint 与零锁存器** | `verilator --lint-only -Wall` + `yosys`（`proc; opt`） | `K0=8/AXI=256`、`K0=2/AXI=128`、`ASYNC_AXI_CDC=1`、`npu_kv260_top` 全参数组合 **0 Warning / 0 Error / 0 Latch（`$dlatch == 0`）** |
-| **2. SRAM / BRAM 宏推断约束** | `yosys` `memory_bram / $mem_v2` 综合审计 | 全芯片 **20 块大容量存储宏（16×L1 + 2×ACC + `inst_mem` + `scalar_rf`）0 条 `Replacing memory` 告警**，严禁退化为触发器阵列 |
+| **2. SRAM / BRAM 宏推断约束** | `yosys` `memory_bram / $mem_v2` 综合审计 | 全芯片 **`28` 块（`Phase 2A-1` 实测：`297 KB`）→ `36` 块（`Phase 2A-2` 含 `8` 块 `4 KB LUT_SRAM`：`301 KB`）→ `38` 块（`Iter-2B` 含 `2` 块 `IBUF_B`：`303 KB`）大容量存储宏 0 条 `Replacing memory` 告警**，严禁退化为触发器阵列 |
 | **3. 全量 ISA 与硬件异常双端等价** | 冻结 SSOT（`npu_isa_v1.jsonc` / `npu_sku_params.jsonc`） | 当轮全量活性 ISA 指令与 6 类硬件异常及软复位恢复均须满足 `PV Model == RTL(K0=8) == RTL(K0=2/4)` 0-ULP 逐字节一致 |
 | **4. 闭式周期方程与 CA 模型对齐** | `§3.4` $T_{\text{MXU}}$ 与 `2.1b` `TMA` 闭式公式 | 全核周期行为须与 `1.4 CA Model` 精确标定对齐，保持周期误差在架构准出红线内（`< 15%`） |

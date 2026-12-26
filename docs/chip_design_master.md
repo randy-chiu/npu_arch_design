@@ -3,7 +3,7 @@
 [TOC]
 
 Status: **L1 Hardware Implementation Master / 芯片架构师 `2.2` 唯一主笔，`1.2 / 2.1a-c / 2.3` 会签**
-Scope: 同一份纯可综合 SystemVerilog 源码覆盖 **KV260 FPGA（`PHYS_K0=2/4 @ 100–200 MHz`）**、**Gen-1 4T 单核 ASIC（`16×8×16 @ 1.0 GHz`，`≤2,535 kGE`，`303 KB SRAM`）** 与 **Gen-2 20T 四核集群（`@ 1.25 GHz`）**。当前已完成 `Iter-1 G2-Sim`（19 条活性 P1 指令、3 级 `mac_pe`、`~1,821 kGE / 0 $_DLATCH`），`Phase 2A-1` 优先推进四引擎全流水化与存储宏收敛（`OPT-I2-01..05`）。
+Scope: 同一份纯可综合 SystemVerilog 源码覆盖 **KV260 FPGA（`PHYS_K0=2/4 @ 100–200 MHz`）**、**Gen-1 4T 单核 ASIC（`16×8×16 @ 1.0 GHz`，`≤2,535 kGE`，`303 KB SRAM`）** 与 **Gen-2 20T 四核集群（`@ 1.25 GHz`）**。`Phase 2A-1` 已实测闭环（`~1,618.9 kGE`、`npu_top` [`ltp`](glossary.md#term-ltp) `= 120`、`28×`[`$mem_v2`](glossary.md#term-mem-v2) `= 297 KB`、`mlp = 6,346c`），当前冻结 **`Phase 2A-2`** 视觉 CNN 全通路增量预算（预期 `~1,920–2,030 kGE`、`36×$mem_v2 = 301 KB`）与 `CSU_CAP_MASK_LO[5] (CAP_IM2COL)` 激活契约。
 Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史记录](engineering_ledger.md) · [1. 架构设计](architecture_rationale_4t_20t.md) · [ISA v1.0 规范](../arch/specs/npu_isa_v1.md) · **2. 芯片设计（本页）** · [3. 软件设计](software_design_master.md) · [4. 测试设计](test_design_master.md) · [5. FPGA 上板](fpga_bringup.md) · [附录：术语表](glossary.md)
 
 ---
@@ -23,7 +23,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史记录
 | **多引擎分散寄存器组** | NVIDIA NVDLA | 各引擎独立 CSB 配置空间，依靠 Ping-Pong 双寄存器组切换层间参数 | 依赖预编译宏裁剪位宽与缓冲，无统一内积时分折叠且产物的二进制不互通 | 多套寄存器组与独立 DMA 控制面重复占面积，细粒度长图 Host 中断过频 | 仅面向单一固定工艺节点且单款出货 `> 1,000` 万片、模型固定为粗粒度静态 CNN 时可接受 |
 | **核内微控制器固件调度** | Arm Ethos-U85 | 内置专用控制微核运行命令流与块级 DMA 链，紧耦合私有 SRAM | 按 MAC 档位（`128..2048`）定制阵列规模，配套专用硬件权重解压器 | 控制微核、固件存储与解压流控带来固定面积底噪，并增加固件工具链协同验证负担 | 当目标负载中动态条件分支或非规则稀疏图占比 `> 35%`、静态硬件循环与 `@AGU` 无法收敛代码体积时 |
 | **宿主核紧耦合协处理器** | UC Berkeley Gemmini | 挂载于 RISC-V RoCC 接口，直接共享宿主 CPU 虚拟地址、TLB 与标量流水线 | 基于 Chisel 参数化生成不同网格尺寸的 2D 波阵脉动阵列 | 强绑定特定 RISC-V 宿主核微架构，跨异构 SoC 总线独立交付 IP 与双时钟 CDC 隔离困难 | 当芯片定位为 RISC-V CPU 核内原生矩阵扩展指令（而非挂载在通用 AMBA AXI 总线上的独立加速 IP）时 |
-| **外置单 `Global CSU` + `PHYS_K0` 折叠 + 5 管道快照** | **本设计（Edge-AI NPU）** | 唯一 `Global CSU`（AXI4-Lite）+ 核内无 SU 前端按值快照 + `4-BG×4-SB` 单口 6T L1 与独立双体 `ACC` | 单套纯可综合 SV 源码借 `PHYS_K0 ∈ {8,4,2}` 与 `AXI_DATA_W` 参数跨 FPGA/4T/20T 零重编运行 | `4T` 完整配置实测约 `1,821 kGE`（预算 `71.8%`）、`20` 块宏 `293 KB`，控制面总占比 `< 5%` | 若后续演进出现细粒度动态路由 MoE 导致每层 Host 同步开销 `> 10%`，再评估在集群级引入轻量调度微核 |
+| **外置单 `Global CSU` + `PHYS_K0` 折叠 + 5 管道快照** | **本设计（Edge-AI NPU）** | 唯一 `Global CSU`（AXI4-Lite）+ 核内无 SU 前端按值快照 + `4-BG×4-SB` 单口 6T L1 与独立双体 `ACC` | 单套纯可综合 SV 源码借 `PHYS_K0 ∈ {8,4,2}` 与 `AXI_DATA_W` 参数跨 FPGA/4T/20T 零重编运行 | `Phase 2A-1` 4T 实测约 **`1,618.9 kGE`**（预算 `63.9%`）、`28` 块宏 `297 KB`；`Phase 2A-2` 预期 `~1,920–2,030 kGE`、`36` 块宏 `301 KB`，控制面 `< 5%` | 若后续演进出现细粒度动态路由 MoE 导致每层 Host 同步开销 `> 10%`，再评估在集群级引入轻量调度微核 |
 
 ### 1.1 `npu_top` 七模块物理拓扑与双时钟域隔离
 
@@ -36,11 +36,11 @@ Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史记录
 对照**图 1-1**，核内七大可综合硬件实体的物理职责与边界严格正交：
 1. **`Global CSU`（`rtl/global_csu/`）**：全芯片唯一对外 MMIO 控制节点，托管 Host 独占的 `G0 (EXT_BASE[0..7])` 48-bit 物理基址表、`DOORBELL` 启动校验、7 源 `RW1C` 中断汇聚、看门狗（`WDT`）、64-bit 性能计数器（`PMU`）以及协同 `TMA` 的两阶段在途排空软复位状态机。
 2. **`Core Frontend`（`rtl/core_frontend/`）**：集成 `4 KB`（`512×64b`）无复位单口同步 BRAM 指令缓冲 `inst_mem`、1.0 IPC 前瞻预取器、4 级零气泡硬件循环栈、`@AGU0..7` 步进与 `pp_xor` 异或双缓冲引擎、`G1..G6` 48-bit Shadow CSR、`S0..S255`（`1 KB`）标量寄存器堆、`5×8` 按值快照命令 FIFO（合计 `875 B`）以及 `16×4-bit` 对称事件记分牌。
-3. **`TMA` 全双工张量访存引擎（`rtl/tma/`）**：承载 `Pipe 0 (TMA_LD)`、`Pipe 1 (TMA_ST / TMA_COPY_L1)` 与前端 `IFETCH` 预取仲裁，内置 3 颗纯组合 `axi4_4kb_splitter` 页边界拆包器、`64 B` 双行字节对齐移位桶、行尾 `pad_val[7:0]` 填充电路以及多拍 `SLVERR/DECERR` 丢弃抽干（`ld_discard_mode`）防死锁状态机。
+3. **`TMA` 全双工张量访存引擎（`rtl/tma/`）**：承载 `Pipe 0 (TMA_LD / TMA_LOAD_IM2COL / TMA_RESIZE)`、`Pipe 1 (TMA_ST / TMA_COPY_L1)` 与前端 `IFETCH` 预取仲裁，内置 3 颗纯组合 `axi4_4kb_splitter` 页边界拆包器、`64 B` 双行字节对齐移位桶、行尾 `pad_val[7:0]` 填充、多拍 `SLVERR/DECERR` 丢弃抽干（`ld_discard_mode`）状态机；`Phase 2A-2` 增配无除法 `Im2Col` 坐标机、多拍迭代恢复除法器（`16–32` 拍）与 `Port M1` 内部 2:1 轮询共享（保持 `l1_xbar` 9 口零改动），并对 `0xE000..0xE07F` 暴露 `256-bit` `LUT_SRAM` 旁路直写口。
 4. **`L1 Crossbar (9×16)` 与 `256 KB` 片上 L1（`rtl/l1_xbar/`）**：互连 `M0..M8` 共 9 个核内读写主端口与 `4-BG × 4-SB` 共 16 条竖条单口 6T SRAM（总聚合带宽 `512 B/cyc`），具备每子体独立 Round-Robin 仲裁、`M3/M4` `4-Line (1,024b)` 原子全赢组读授权及前置 `addr >= L1_MAX_LINES` 零脏写拦截。
-5. **`MXU` 分形矩阵引擎与双体 `32 KB ACC`（`rtl/mxu/`）**：采用 `16×PHYS_K0×16` 折叠点积树与 3 级 `mac_pe` 标准同步流水（`D_pipe = 3`），经 `M3 ‖ M4` 双 `128 B/cyc` 通道并行预取 `IBUF_A / IBUF_B`，通过双 `1 KB` 热寄存器（`PREG + aux_reg`）向紧耦合双体 `ACC_BANK0/1`（`2 × 16 KB`，`512-bit` 宽行）后台刷写部分和。
-6. **`PPU` 融合后处理管道（`rtl/ppu/`，`Pipe 3`）**：直连异体 `ACC` 的 `512-bit/cyc` 专用读口，配合 `2 KB` 256 通道参数缓冲单遍完成 `INT64` 偏置乘加、右移 `RNE/RTZ` 舍入、`ReLU/ReLU6/Clamp` 激活与残差融合，以 `128b + 32b WSTRB` 半行字节掩码精确写回 L1。
-7. **`Vector ALU & Reduce/SFU`（`rtl/vector/`，`Pipe 4`）**：按 `CLASS 0x8`（16-Lane 逐元素与标量广播算术）与 `CLASS 0x9`（树形归约写回 `S4..S255` 及 `4 KB LUT_SRAM` 分段多项式超越函数）双子单元解耦，尾部由 `32b exec_strb_c` 掩码保护非对齐张量边界。
+5. **`MXU` 分形矩阵引擎与双体 `32 KB ACC`（`rtl/mxu/`）**：采用 `16×PHYS_K0×16` 折叠点积树与 3 级 `mac_pe` 标准同步流水（`D_pipe = 3`），经 `M3 ‖ M4` 双 `128 B/cyc` 通道并行预取 `4 KB IBUF_A`（`8 × 32×128b` 斜向同步宏）与 `IBUF_B`，通过双 `1 KB` 热寄存器（`PREG + aux_reg`）向紧耦合双体 `ACC_BANK0/1`（`2 × 16 KB`，`512-bit` 宽行）后台刷写部分和。
+6. **`PPU` 融合后处理管道（`rtl/ppu/`，`Pipe 3`）**：直连异体 `ACC` 的 `512-bit/cyc` 专用读口，配合 `2 KB` 256 通道参数缓冲单遍完成 `INT64` 偏置乘加、右移 `RNE/RTZ` 舍入、`ReLU/ReLU6/Clamp` 激活与残差融合，以 `128b + 32b WSTRB` 半行掩码写回 `INT8/UINT8`；`Phase 2A-2` 增开 4–5 级 `FP16 (0x8)` 出站反量化流水（内部用 `int33_to_fp32_rne` 等价免 64b LZC，按 `32 B` 整行写回 L1）。
+7. **`Vector ALU & Reduce/SFU`（`rtl/vector/`，`Pipe 4`）**：按 `CLASS 0x8`（16-Lane 逐元素、3 级 `VEC_FMA / VEC_CAST` 流水与标量广播算术）与 `CLASS 0x9`（`VEC_SFU` 与 `Iter-2B` 树形归约）双子单元解耦；`Phase 2A-2` 一次落盘 `4 KB`（`8 × 16×256b`）`$mem_v2` `LUT_SRAM` 与 `8-Lane 256 B` 活跃缓存（稳态 `8 elems/cyc`），尾部由 `32b exec_strb_c` 掩码保护非对齐张量边界。
 
 在时钟与复位域隔离上，核内全部 7 个模块 100% 运行在单一同步时钟 `clk_core` 下，从根源消除核内跨时钟时序收敛风险；外部 `s_axil_*` 与 `m_axi_*` 运行在 `clk_axi` 总线时钟域，仅在 `npu_top` 顶层壳内通过 `ASYNC_AXI_CDC` 参数选择同频直通或例化 **10 通道格雷码双时钟异步 FIFO（`async_fifo_gray`，覆盖 AXI4-Lite 5 通道 + AXI4 Master 5 通道）** 完成无亚稳态隔离。
 
@@ -89,33 +89,47 @@ Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史记录
 
 ## 3. Gen-1 架构目标 vs. Iter-1 实现偏差与 4T PPA 摘要
 
-### 3.1 阶段性裁剪偏差与 `Phase 2A-1` 全流水化收敛路线
+### 3.1 `Phase 2A-1` 全流水化实测闭环与 `Phase 2A-2` 实现态演进矩阵
 
-在 `Iter-1` 首轮全栈硅前贯通阶段，工程策略优先锁定“19 条 P1 指令全栈 `0-ULP` 功能闭环、3 级 `mac_pe` 算术核时序达标与 20 块大容量存储宏零退化”，而对 `TMA`、`PPU`、`Vector` 外围引擎暂采用了面积紧凑的单在途串行状态机，`IBUF_A` 亦暂以 `2 KB` 寄存器阵列承载。上述阶段性裁剪虽使 `Iter-1 G2-Sim` 232/232 用例一次跑通，但也留下了四引擎串行吞吐瓶颈及 `tma_top / ppu_top / vector_top` 组合逻辑级数偏高的技术债。为此，项目在叠加 `Iter-2A` 视觉新算子前专门设立 **`Phase 2A-1` 硬件底座全流水化子阶段**，通过 `OPT-I2-01..05` 一次性清零流水与关键路径债务，具体偏差对照与收敛目标如下表所示。
+在 `Iter-1` 首轮全栈贯通之后，`Phase 2A-1` 通过 `OPT-I2-01..05` 与 `[CONTRACT-ECO-21C-04]` 已一次性清零外围串行状态机与逻辑深度债务，并完成实测闭环：**全片等效逻辑降至 `~1,618.9 kGE`（占 `2,535 kGE` 预算 `63.9%`）、`npu_top` 逻辑深度 `ltp = 120`、真同步宏 `28×$mem_v2 = 297 KB`、`mlp_64x192x192_res = 6,346c`（较 `Iter-1` 提速 `3.32×`）**。在此底座之上，`Phase 2A-2` 保持 `ISA v1.0` 39 条冻结编码零改动，增量激活 5 条视觉指令与 `PPU` `UINT8 / FP16` 出站路径；各引擎跨阶段实现态演进矩阵如下表所示。
 
-**表 3-1：Gen-1 锁定微架构目标 vs. Iter-1 当前实现态偏差与 `Phase 2A-1` 收敛排期表**
+**表 3-1：Gen-1 锁定微架构目标、`Phase 2A-1` 已实测闭环基线与 `Phase 2A-2` 视觉演进矩阵**
 
-| 硬件子模块 | Gen-1 4T 锁定目标形态 | Iter-1 当前已实现基线（v1.6–v2.4） | 性能/物理影响与收敛优化单 |
+| 硬件子模块 | Gen-1 4T 锁定目标形态 | `Phase 2A-1` 已实测闭环基线（`~1,618.9 kGE`, `ltp = 120`, `28×$mem_v2 = 297 KB`, `mlp = 6,346c`） | `Phase 2A-2` 视觉 CNN 全通路冻结增量（及 `Iter-2B` 尾项） |
 | :--- | :--- | :--- | :--- |
-| **`MXU · IBUF_A / B`** | `IBUF_A` `8` 块 `32×128b (512 B) = 4 KB` `1R1W` 斜向交错同步宏 + `64 B` 配对缓冲（4 个 K-切片覆盖 `K_t <= 256` 零驱逐）；`IBUF_B` `2×1 KB` 乒乓同步宏（共 `6 KB`，`Iter-2B` 增配入口随路 W4A8 解包） | `IBUF_A` 暂用 `2 KB` 寄存器阵列（`K_t > 128` 回退逐块慢路径，跨 `M` 条带冷填 `+8 拍`）；`IBUF_B` 用 `2×128 B` 乒乓寄存器 | **`Phase 2A-1` (`OPT-I2-04` / `[CONTRACT-ECO-21C-04]`)**：`IBUF_A` 升级为 **`8` 块 `32×128b (512 B) = 4 KB` `1R1W` 斜向交错同步宏 + `64 B` 配对缓冲**，以 `+~15–22 kGE` 宏面积（KV260 原生 `RAM32M` `0 BRAM36`、`ltp` 零恶化）消除 `K = 192–256` 算力腰斩悬崖并击穿 `mlp_64x192x192 < 6,500` 拍门禁，相对 Iter-1 触发器阵列仍净省 **`~95–105 kGE`**（全片仍净省 `~180 kGE`） |
-| **`TMA_LD / TMA_ST`** | 双工 `256b` AXI4，`16-Outstanding` 深流水（逼近 `1.05 cyc/beat` 线速），`ltp ≤ 120` | 单在途突发串行 FSM（实测 `TMA_LD ~2.13 cyc/beat`、`TMA_ST ~5 cyc/32B`；`tma_top ltp = 248`） | **`Phase 2A-1` (`OPT-I2-01 / 03`)**：拆拍对齐移位桶与 4KB 拆包链，压降 `ltp ≤ 120` 并开满 16 在途突发 |
-| **`PPU` 融合流水线** | 3 级真流水（`II = 1 cyc/半行`，256 拍排空 `16 KB ACC`）+ `FP16/BF16` 出站与 `ACC_RESCALE` | 多拍串行 FSM（无残差 `4 cyc/半行`、带残差 `6 cyc/半行`，`ltp = 174`），仅激活 `INT32→INT8` 通路 | **`Phase 2A-1` (`OPT-I2-02`)**：展开 S1/S2/S3 三级流水寄存器达 `1 cyc/半行`；`Iter-2A/2B` 增开浮点与原地缩放 |
-| **`Vector & LUT_SRAM`** | 16-Lane 2 级全流水（`16 elems/cyc`）+ `FP16/BF16/FP32` 双子单元 + `4 KB LUT_SRAM` | 多拍串行 FSM（`4–6 cyc`，`ltp = 168`），仅激活 `INT8/INT32` 与标量模式，暂未例化 `4 KB LUT_SRAM` | **`Phase 2A-1` (`OPT-I2-05`)**：升级 2 级全流水并压降 `ltp ≤ 120`；`Iter-2B` 例化 `4 KB` PWL `LUT_SRAM` |
+| **`MXU · IBUF_A / B`** | `IBUF_A` `4 KB`（`8×32×128b` `1R1W` 斜向宏）+ `IBUF_B` `2×1 KB` 乒乓同步宏（共 `6 KB`），`Iter-2B` 增配入口随路 W4A8 解包 | **已实测闭环**：`IBUF_A` 升级为 `4 KB`（`8×32×128b` 同步宏 + `64 B` 配对缓冲），纯逻辑较 `Iter-1` 降 `-141.7 kGE`、`mxu_top ltp = 59 (K0=2) / 62 (K0=8)`、`64×256×64 = 626c`、`mlp = 6,346c`；`IBUF_B` 暂为 `2×128 B` 乒乓寄存器 | `Phase 2A-2` 零改动沿用 `4 KB IBUF_A` 底座；**`Iter-2B`** 补齐 `IBUF_B` `2×1 KB` 同步宏（使全片闭环 `38` 块 `303 KB`）与 W4A8 / `FP16` 矩阵通路 |
+| **`TMA_LD / TMA_ST`** | 双工 `256b` AXI4、`16-Outstanding` 深流水 + 随路 `Im2Col / Resize / KV_APPEND`，`ltp <= 120` | **已实测闭环**：`TMA_LD` 16-Outstanding 逼近 `1.05 cyc/beat`、`TMA_ST` INCR16 提速 `4.65×`，`tma_top ltp = 82`（较 `Iter-1` 降 `-66.9%`），`l1_xbar ltp = 79` | **`Phase 2A-2`（`+40–65 kGE`）**：新增 `TMA_LOAD_IM2COL` 无除法坐标机、`TMA_RESIZE`（多拍迭代恢复除法器 `16–32` 拍、`m == 0` 单拍直出、核内 `Port M1` 2:1 共享保 `l1_xbar` 9 口不变）与 `256b LUT_SRAM` 直写口；`Iter-2B` 补 `KV_APPEND / TRANSPOSE` |
+| **`PPU` 融合流水线** | 3 级定点真流水（`II = 1`，256 拍排空 `16 KB ACC`）+ `UINT8 / FP16 / BF16` 出站与 `ACC_RESCALE` | **已实测闭环**：S1/S2/S3 三级全流水达 `II = 1`（排空 `16 KB ACC` 压至 `256` 拍，提速 `5.71×`），`ppu_top ltp = 90`（达标算术内控 `<= 90`），激活 `INT32 → INT8` 通路 | **`Phase 2A-2`（与 VEC 合计 `+220–290 kGE`）**：增开 `out_dtype = UINT8 (0x1)` 与 `scale_is_fp16 = 1 → FP16 (0x8)` 出站（4–5 级流水、`int33_to_fp32_rne` 免 64b LZC、32 B 整行写回 `WSTRB = 32'hFFFF_FFFF`），守 `ltp <= 120`；`Iter-2B` 补 `ACC_RESCALE` 与 `FP32/BF16` |
+| **`Vector & LUT_SRAM`** | 16-Lane 流水 + `VEC_FMA / CAST / QUANT / PERM / REDUCE / SFU` + `4 KB LUT_SRAM` + `0.5 KB V_MASK` | **已实测闭环**：升级 2 级全流水达 `16 elems/cyc`，`vector_top ltp = 113`（达标全片门禁 `<= 120`），暂未例化 `4 KB LUT_SRAM` | **`Phase 2A-2`**：一次落盘 `4 KB $mem_v2 LUT_SRAM`（`8` 块宏，`~15–20 kGE`，KV260 `distributed ~600 LUTM, 0 BRAM36`）+ `8-Lane 256 B` 活跃缓存选通（`~20–35 kGE`，稳态 `8 elems/cyc`），并增 `VEC_FMA / VEC_CAST` 3 级流水守 `ltp <= 120`；`Iter-2B` 复同块 `4 KB` 宏补浮点 SFU / `V_MASK` |
 
-### 3.2 4T 完整配置 Yosys 五维 PPA 与逻辑拓扑深度（`ltp`）实测账本
+### 3.2 `Phase 2A-1` 4T 完整配置 Yosys 五维 PPA 与逻辑深度（`ltp`）实测核算
 
-基于开源综合器 Yosys 0.71 对 `GEN1_4T` 完整参数配置（`PHYS_K0 = 8, L1_KB = 256, AXI_DATA_W = 256, ASYNC_AXI_CDC = 1`）的实测综合审计，单核纯逻辑等效门数折算约为 **`~1,821 kGE`**，仅消耗 `1.4` 架构预算上限 `2,535 kGE` 的 **`71.8%`**（留出约 `714 kGE` 裕度承接 `Phase 2A-1` 流水寄存器及 `Iter-2A/2B` W4A8/FP16/SFU 数据通路扩展）。全片 `16` 块 `16 KB` L1 单口 SRAM、`2` 块 `16 KB` 双体 `ACC`、`1` 块 `4 KB` `inst_mem`（使 `core_frontend` 单元面积直降 `-73.1%`）与 `1` 块 `1 KB` `scalar_rf` 合计 **`20` 块（`293 KB`）大容量存储 100% 推断为 `$mem_v2` 存储原语**，全网表 `$_DLATCH == 0`。与此同时，`ltp -noff` 拓扑级数精准暴露出 `mac_pe (37)` 与 `mxu_top (57)` 已满足 `1.0 GHz` 级预算，而串行状态机耦合宽移位器的 `TMA (248)`、`PPU (174)` 与 `Vector (168)` 则是 `Phase 2A-1` 拆拍优化的核心靶点（详账见 [2.5 SoC/PPA 详设](../rtl/docs/2.2_soc_integration_ppa_lld.md) 与 [Yosys 4T PPA/LTP 实测报告](../ppa/gen1_4t_yosys_ppa_ltp_report.md)）。
+基于开源综合器 Yosys 0.71 对 `Phase 2A-1` 闭环态 `GEN1_4T` 完整配置（`PHYS_K0 = 8, L1_KB = 256, AXI_DATA_W = 256, ASYNC_AXI_CDC = 0/1`）的同口径实测审计，单核纯逻辑等效门数由 `Iter-1` 的 `~1,821 kGE` 净降至 **`~1,618.9 kGE`**（`CDC = 1` 为 `~1,639.2 kGE`），仅消耗 `2,535 kGE` 预算的 **`63.9%`**。全片 **`28` 块（`297 KB`）大容量存储 100% 推断为 `$mem_v2` 宏**，全网表 `0 $_DLATCH`、`0` 条 `Replacing memory` 告警，全片展平态 `npu_top ltp -noff` 由 `254` 收敛至 **`120`**（详见 [2.5 SoC/PPA 详设](../rtl/docs/2.2_soc_integration_ppa_lld.md) 与 [Yosys 4T PPA/LTP 实测报告](../ppa/gen1_4t_yosys_ppa_ltp_report.md)）。
 
-**表 3-2：4T 完整配置（`PHYS_K0=8`）Yosys 0.71 面积、`$mem_v2` 宏推断与 `ltp -noff` 实测汇总表**
+**表 3-2：`Phase 2A-1` 4T 完整配置（`PHYS_K0=8`）Yosys 0.71 同口径面积、`$mem_v2` 宏推断与 `ltp -noff` 实测汇总表**
 
-| 模块分组 | `1.4` 面积预算（kGE） | Yosys 实测折算 | `$mem_v2` 实测 → Gen-1 终态 | Yosys `ltp -noff` 级数与物理健康度评估 |
+| 模块分组 | `1.4` 面积预算（kGE） | `Phase 2A-1` 实测折算 | `$mem_v2` 实测 → `Phase 2A-2` → Gen-1 终态 | Yosys `ltp -noff` 实测级数与健康度 |
 | :--- | :---: | :---: | :---: | :--- |
-| `Global CSU` + `Core Frontend` | `160` | **`~46 kGE`** | `2` 块 (`5 KB`) → `2` 块 (`5 KB`) | `CSU = 30 / FE = 120`；`inst_mem` 同步 BRAM 化节省 `-73.1%` 面积 |
-| `TMA_LD/ST`（含 4KB 拆包器） | `275` | **`~195 kGE`** | `0` 块 → `Line FIFO` | `TMA = 248`（64B 桶移位与拆包组合链偏长，`OPT-I2-01` 拆拍至 `≤ 120`） |
-| `MXU`（3 级 `mac_pe` + `ACC`） | `1,400` | **`~1,250 kGE`** | `2` 块 (`32 KB`) → `12` 块 (`38 KB`：`IBUF_A 4 KB + IBUF_B 2 KB + ACC 32 KB`) | **`mac_pe = 37/62 · mxu_top = 57/62`**（3 级流水拆拍降 `-52.1%`，满足算术内控 `≤ 90`；`OPT-I2-04` 相对 Iter-1 净省 `~95–105 kGE`） |
-| `PPU` + `Vector ALU` | `450` | **`~225 kGE`** | `0` 块 → `8` 块 (`4 KB` `LUT_SRAM`，含 `V_MASK` `9` 块 / `4.5 KB`) | `PPU = 174 / VEC = 168`（`OPT-I2-02 / 05` 三级/二级流水化压降至门禁上限 `≤ 120` / 算术内控 `≤ 90`） |
-| `L1 Crossbar` + `soc_top` | `250` | **`~105 kGE`** | `16` 块 (`256 KB`) → `16` 块 (`256 KB`) | `Xbar = 128`；10 通道格雷码 CDC 100% 标记 `ASYNC_REG`（`CDC=1` 附加 `~123 kGE`） |
-| **4T 单核总计** | **`2,535 kGE`** | **`~1,821 kGE` (71.8%)** | **`20` 块 (`293 KB`) → `38` 块（`303 KB`，仅 `IBUF_A` 8 宏深度 `16 → 32`；含 `Iter-2B V_MASK` 计 `39` 块 / `303.5 KB`）** | **`0 $_DLATCH / 0 Memory-to-FF 退化 / 净面积余量 ~714 kGE`；全片门禁上限 `ltp ≤ 120`（算术数据通路内控 `≤ 90`）** |
+| `Global CSU` + `Core Frontend` | `160` | **`~33.0 kGE`** | `2` 块 (`5 KB`) → `2` 块 (`5 KB`) → `2` 块 (`5 KB`) | `CSU = 30 / FE = 120`（全片最长路径决定项，压线达标） |
+| `TMA_LD/ST`（含 4KB 拆包器） | `275` | **`~85.5 kGE`** | `0` 块 → `0` 块 → `0` 块 | `TMA = 82`（较 `Iter-1` 降 `-66.9%`，留 `38` 级裕量给 `Phase 2A-2`） |
+| `MXU`（3 级 `mac_pe` + `4 KB IBUF_A` + `ACC`） | `1,400` | **`~1,170.3 kGE`** | `10` 块 (`36 KB`) → `10` 块 (`36 KB`) → `12` 块 (`38 KB`) | **`mac_pe = 37/62 · mxu_top = 59/62`**（`4 KB IBUF_A` 升级后 `K0=8` 稳守 `62`） |
+| `PPU` + `Vector ALU` | `450` | **`~264.9 kGE`** | `0` 块 → **`8` 块 (`4 KB` `LUT_SRAM`)** → `8` 块 *(含 `V_MASK` 9 块 / `4.5 KB`)* | `PPU = 90 / VEC = 113`（`PPU` 达标算术内控 `<= 90`，`VEC` 达标 `<= 120`） |
+| `L1 Crossbar` + `soc_top` | `250` | **`~65.2 kGE`** *(CDC=1: `~85.5`)* | `16` 块 (`256 KB`) → `16` 块 (`256 KB`) → `16` 块 (`256 KB`) | `Xbar = 79`（降 `-38.3%`）；10 通道格雷码 CDC 100% 标记 `ASYNC_REG` |
+| **4T 单核总计（`Phase 2A-1` 实测）** | **`2,535 kGE`** | **`~1,618.9 kGE` (`63.9%`)** | **`28` 块 (`297 KB`) → `36` 块 (`301 KB`) → `38` 块 (`303 KB`)** | **`0 $_DLATCH / 0 Memory-to-FF 退化 / npu_top ltp = 120`（`mlp = 6,346c`）** |
+
+### 3.3 `Phase 2A-2` 芯片级 PPA 增量预算与 `303 KB` 主 SRAM 闭合核算
+
+本节在 `Phase 2A-1` 实测闭环基线（`~1,618.9 kGE`, `28×$mem_v2 = 297 KB`）上逐项核算 `Phase 2A-2` 视觉 CNN 全通路的逻辑面积、`$mem_v2` 存储宏与时序深度增量，确保 Wave 3 详设与 Wave 4 编码严格受控于 `2,535 kGE` 与 `ltp <= 120` 红线，同时为 `Iter-2B` 的 `W4A8` 与浮点 `SFU` 留足 `500+ kGE` 安全余量。
+
+**表 3-3：`Phase 2A-2` 芯片级 PPA 增量预算与片上主 SRAM 闭合核算表（`GEN1_4T`, `PHYS_K0 = 8`）**
+
+| 预算条目 | 归属席位 | 等效逻辑估算（kGE） | `$mem_v2` 存储宏变化 | `ltp -noff` 门禁与关键物理防线 |
+| :--- | :---: | :---: | :---: | :--- |
+| **`Phase 2A-1` 实测闭环基线** | 全核已签核 | **`~1,618.9 kGE`** *(CDC=1: `~1,639.2`)* | **`28` 块（`297 KB`）** | `npu_top = 120`, `0 $_DLATCH`, `mlp = 6,346c` |
+| **增量 1：`TMA_LOAD_IM2COL + TMA_RESIZE`** | `2.1a / 2.1b` | **`+40–65 kGE`** | `0` 块 | 无除法坐标机 + `16–32` 拍多拍恢复除法器（`m == 0` 单拍直出，严禁组合除法）+ `Port M1` 2:1 共享；守 `tma_top ltp <= 120` |
+| **增量 2：`4 KB LUT_SRAM` + `8-Lane 256 B` 活跃缓存** | `2.1c` | **`+35–55 kGE`** *(`4 KB` 宏 `~15–20` + 缓存选通 `~20–35`)* | **`+8` 块（`+4 KB`）** *(已含于 `303 KB` 预算)* | ASIC 推断 `8×$mem_v2`；KV260 走 `distributed ~600 LUTM, 0 BRAM36`；稳态 `8 elems/cyc` 规避 16-Lane 选通税 |
+| **增量 3：`PPU FP16 (0x8)` 出站 + `VEC_FMA / VEC_CAST`** | `2.1c` | **`+220–290 kGE`** | `0` 块 | `PPU FP16` 拆 4–5 级流水（内部 `int33_to_fp32_rne` 免 64b LZC）；`VEC_FMA / CAST` 拆 3 级流水；守 `ppu / vector ltp <= 120` |
+| **`Phase 2A-2` 预期全片总计** | **芯片全团队** | **`~1,920–2,030 kGE`** *(占 `2,535 kGE` **`75.7%–80.1%`**)* | **`36` 块（`301 KB`）** | **仍留 `~500+ kGE`（`505–615 kGE`）裕量给 `Iter-2B W4A8 / 浮点 SFU`；仅余 `Iter-2B` `IBUF_B 2` 块（`2 KB`）即闭环全片 `38` 块（`303 KB`）** |
 
 ---
 
@@ -127,6 +141,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史记录
 1. **对称无标签 `16×4b` 计数事件与管道队头保序退休（支撑 `SW-ECO-01` 全 16 槽干涉图着色）**：核内 `EVT[0..15]` 在电路上是 **16 个完全对称、无硬件保留标签的 4-bit 饱和防回绕计数信号量**（上限 `15`，满 `15` 再加立即上报 `IRQ_EVENT_OVF` 绝不回绕归零）；且支持多在途 AXI 突发的管道（如 `TMA_LD`、`TMA_ST`）严格按各自管道命令 FIFO **队头顺序**且在数据写入 L1 可见 / `BRESP` 全部收齐后才触发紧随的 `SET_EVENT`，结合核内无条件跳转跳过 `WAIT_EVENT` 的特征，从硬件电路上保证编译器可将全 16 槽自由用于全局活跃期干涉图着色而无乱序偷牌风险。
 2. **`@AGU` 纯按位异或双缓冲电路对跨 BG 多比特掩码的原生透明性（支撑 `SW-ECO-02`）**：`core_frontend` 内 `@AGU0..7` 的有效片上行地址计算电路严格为纯按位异或 `eff_addr = (base_acc + offset) ^ (pp_phase ? pp_xor : 0)`，硬件**从未限制 `pp_xor` 只能是单比特 2 次幂**。只要软件分配的区间 `[a, b]`（$a = \text{base\_line}, b = a + L - 1$）满足无进位混叠充要式 `(a ^ b) < (pp_xor & -pp_xor)` 且双槽 `< L1_MAX_LINES`，硬件即可单拍零开销支持同 BG 乒乓及 **`BG1(0x0800) ↔ BG2(0x1000)`（`pp_xor = 0x1800`）等全部 6 组跨 BG 异岛零争用双缓冲**，同时原生允许 180° 异相消费者在 `AGU_INIT` 中直接以高槽 `init_l1 = base_line ^ pp_xor` 起步。
 3. **非对称零点行尾填充解耦与 8 槽 48-bit 物理围栏保护（支撑 `SW-ECO-03`）**：`TMA_LOAD_2D` 开启 `zero_pad_en = 1` 时，对行尾不足 `32 B` 或越界补齐字节严格填充 `CSR_TMA_LD_SHAPE.pad_val[7:0]`（由编译器填入输入激活真实零点 `act_zp`，与 `PPU` `CSR_POSTOP` 输出侧 `relu_zp` 彻底解耦），消除尾块非对称量化偏差；同时 `Global CSU` 将 `G0 (CSR_EXT_BASE_0..7)` 锁死为 Host MMIO 独占只写（核内 `CFG_SETI` 触碰即抛 `IRQ_ILLEGAL_INSN`），配合两阶段排空期间恒报 `RUN` 状态，与 Runtime 基于 `.npub` `0x58` `ext_io_min_bytes[3]` 的派发前物理缓冲区下界核验共同闭合全 8 槽 DMA 安全围栏。
+4. **`CSU_CAP_MASK_LO[5] (CAP_IM2COL)` 激活契约与双阶能力隔离**：`Phase 2A-2` 将 `Global CSU` 只读能力字 `CSU_CAP_MASK_LO` 从 `32'h0000_0001` 升级为 **`32'h0000_0021`**（`bit[0] CAP_INT8 = 1` 且 **`bit[5] CAP_IM2COL = 1`**），对外统一标识视觉 CNN 全通路已就绪（覆盖 `TMA_LOAD_IM2COL`、`TMA_RESIZE`、`VEC_FMA`、`VEC_CAST`、`VEC_SFU` 的 `INT8/UINT8` 256-entry LUT 模式以及 `PPU_STORE` `UINT8 / FP16` 出站）。`bit[1] (CAP_FP16)` 严格保持 `0` 至 `Iter-2B` 全链路 `FP16` 矩阵与浮点超越函数就绪，防止 Runtime 误判全链路浮点能力；Host 驱动加载 `.npub` 前执行 `(req_cap_mask & CSU_CAP_MASK_LO) == req_cap_mask` 硬核验，零风险拦截不兼容模型包。
 
 ### 4.2 硬件微架构变更的 HW→SW 爆炸半径守门规则
 
@@ -157,7 +172,7 @@ Master Navigation: [0. 项目管理](project_plan.md) · [0.1 工程历史记录
 | **3. AXI4 4KB 页拆包、非对齐 `WSTRB` 与错误/复位两阶段排空** | 突发跨 `4 KB` 页界挂死 SoC 互连，尾块非对齐写踩脏相邻 DDR 字节，或多拍 `SLVERR` / 中途 `SOFT_RESET` 留下孤儿事务锁死总线 | 首尾 `1..31 B` 全字节偏移 + 跨 `4 KB` 长突发 + `Axi4ProtocolChecker` 全程挂载 + 4~16 拍读突发中途注入 `SLVERR/DECERR` 与高峰在途 `CSU_SOFT_RESET` | `0` 条 AMBA AXI4 协议违例，DDR `0xAA/0xCC` 哨兵字节零越界污染，排空期恒报 `RUN` 直至 `!axi_inflight_any` 后 100% 干净恢复可二次重跑 |
 | **4. L1 `4-BG×4-SB` 原子组读与跨 `PHYS_K0` 折叠算术等价** | `M3/M4` 半赢放行导致激活权重错拍，9 主端口同抢单 BG 饿死低优先级管道，或 `PHYS_K0=8/4/2` / `PPU` 64-bit `RNE` 半值边界出现 `1-ULP` 漂移 | `M3 ‖ M4` 并发叠加 `TMA/PPU/VEC` 同 BG 满载争用；极值累加 `±2^31 × 65535` + `shift=0..47` 奇偶半值舍入；同一 `.npub` 跨 `K0=8/4/2` 三网表回归 | 轮询仲裁零饥饿，全算子与全异常序列满足 **`PV Model == RTL(K0=8) == RTL(K0=4) == RTL(K0=2)` `0-ULP` 逐字节全等** |
 | **5. 四态 `X` 态传播防护与异频互质时钟 CDC 稳定性** | 无复位算术流水或未初始化 SRAM 的 `X` 态穿透至 `valid / wstrb / irq_out`，或 `ASYNC_AXI_CDC=1` 在互质频比下格雷码指针亚稳态丢包 | 开启四态仿真多随机初值 Seed X-prop 注入；在 `clk_core : clk_axi` 互质异步频比（如 `1000 : 333 MHz`、`137 : 250 MHz`）叠加双端极端满/空抖动下长跑多图 | 控制握手线、写使能与中断输出全程 **零 `X/Z` 态泄露**，异步桥零丢包、零重包、零死锁且数据逐字节一致 |
-| **6. 可综合性、20 块存储宏零退化与 FPGA/ASIC 物理时序深度** | RTL 混入组合环路或隐式锁存器，大容量数组退化为十万级触发器撑爆面积，或关键路径 `ltp` 失控导致 Vivado `WNS < 0` | 对全参数矩阵（`K0=8/2/4`、`CDC=0/1`、`npu_kv260_top`）实跑 `verilator --lint-only -Wall`、Yosys 0.71 `$mem_v2 / ltp -noff` 与 Vivado 物理实现检查 | **0 Warning / 0 Error / `0 $_DLATCH` / `0` 条 `Replacing memory` 告警**，`Phase 2A-1` 全片门禁上限 `ltp ≤ 120`（算术数据通路内控 `≤ 90`），KV260 `WNS ≥ 0, TNS = 0` |
+| **6. 可综合性、36 块存储宏零退化与 FPGA/ASIC 物理时序深度** | RTL 混入组合环路或隐式锁存器，大容量数组退化为十万级触发器撑爆面积，或关键路径 `ltp` 失控导致 Vivado `WNS < 0` | 对全参数矩阵（`K0=8/2/4`、`CDC=0/1`、`npu_kv260_top`）实跑 `verilator --lint-only -Wall`、Yosys 0.71 `$mem_v2 / ltp -noff` 与 Vivado 物理实现检查 | **0 Warning / 0 Error / `0 $_DLATCH` / `0` 条 `Replacing memory` 告警**（`Phase 2A-1` `28` 块 → `Phase 2A-2` `36` 块含 `4 KB LUT_SRAM`），全片门禁上限 `ltp <= 120`（算术数据通路内控 `<= 90`），KV260 `WNS >= 0, TNS = 0` |
 
 ### 5.2 芯片研发白盒自检与测试组独立盲测的双层隔离分工
 
