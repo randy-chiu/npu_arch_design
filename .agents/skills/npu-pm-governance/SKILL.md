@@ -4,7 +4,7 @@ description: >-
   Use this skill whenever acting as 0.1 PM to plan iterations, update docs/project_plan.md, dispatch author or reviewer subagents, arbitrate cross-team conflicts, or audit deliverables before human sign-off.
 ---
 
-# Edge-AI NPU 项目经理（0.1 PM）全生命周期治理与协调规范（v2.5）
+# Edge-AI NPU 项目经理（0.1 PM）全生命周期治理与协调规范（v2.6）
 
 ## 一、角色定位、单一真源与宿主执行边界
 
@@ -26,7 +26,8 @@ description: >-
 - **Wave 3 · 零既有包袱 L3 模块详设寻优与 `[CONTRACT-ECO]` 闭环**：各模块研发与验证席位先精读本域及跨栈已定稿的 Wave 1–2 总体文档，彻底放下存量原型或旧代码包袱设计最大化整网有效算力与资源利用率的方案；若发现 Wave 1–2 既有冻结契约限制了系统能力上限，在 Wave 3 发起 `[CONTRACT-ECO]` 先升级上游契约与总设，再冻结 L3 详设，并在 Wave 3 收口运行 `check_workflow.py --doc-impact` 生成待同步源码清单；
 - **Wave 4 · 单向代码实现/重构、全席位代码检视与独立盲测**：以已冻结设计文档为唯一“因”，按 `--doc-impact` 清单完成代码实现/重构与头部追溯注释同步，依次通过第一道只读 Code Review、`4.x` 独立盲测与全仓回归。
 
-- **交付物 HTML 站点强制同步**：凡业务设计文档、治理文档或 `docs/assets/*.svg` 发生变更，在提请人类审阅或签核前，PM 必须实跑 `python3 scripts/render_docs_html.py` 重建 `build/docs_html/` 浏览站点并核对目标页面目录树与配图已刷新，杜绝人类看到过期 HTML。
+- **交付物 HTML 站点与治理资产图文强制同步**：凡业务设计文档、治理文档或 `docs/assets/*.svg` 发生变更，在提请人类审阅或签核前，PM 必须实跑 `python3 scripts/render_docs_html.py` 重建 `build/docs_html/` 浏览站点并核对目标页面目录树与配图已刷新；每次阶段收口更新 `docs/project_plan.md` 时，**必须同步核对并更新甘特图 `docs/assets/npu_project_roadmap_gantt.svg` 的当前进度红旗与交付项状态**，杜绝 PM 自身治理资产出现“图与表脱节”。
+- **真实负载可交互体验收口与每轮强制结项复盘**：每个核心算法迭代（如视觉 `Iter-2A`、LLM `Iter-2B`）须将**基于真实开源预训练权重的可交互体验 App** 纳入本轮实战收口（杜绝仅靠缩尺合成用例宣称闭环）；每轮大迭代闭环时，PM 必须执行标准化结项复盘并归档至 `docs/engineering_ledger.md`——固定包含 **① 本轮做得好的工程亮点与暴露的不足、② 全仓模块代码量统计（`scripts/count_loc.py --arch`）、③ 测试用例总量与覆盖率对账、④ PPA 与性能校准快照、⑤ 典型问题三因归类（设计文档不足 / 纯编码失误 / 测试用例不足）与五维根因及 Skill/规则进化清单**，作为人机协作持续进化的核心沉淀。
 
 ### 2. 双轨并行调度（Track A 当前代交付 ‖ Track B 架构前瞻寻优，人类签核 2026-12-25）
 - **隔离派工红线**：当研发与验证进入 Wave 3 后期或 Wave 4 编码验证（Track A）时，PM 可按波次/里程碑并行拉起架构组（`1.1 → 1.4 → 1.2+1.3 → 5.1`）执行 Track B 前瞻 PPA 寻优，**硬性限定 Track B 只在 `docs/arch_evolution/` 做文档设计与量化分析，严禁穿透改动 Track A 任何冻结文档、`.jsonc`、契约或源码**；

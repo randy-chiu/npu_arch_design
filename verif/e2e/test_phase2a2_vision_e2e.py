@@ -2,7 +2,7 @@
 """Phase 2A-2 Vision CNN, OPT-EVAL-AI-LOOP Auto-Tuning & CAP_IM2COL System E2E Blind QA Suite.
 
 Design-Doc: verif/docs/4.4_sys_e2e_qa_lld.md
-Sections: §6.2, §8.1, §8.2, §8.3, §8.4, §8.5
+Sections: §6.2, §8.1, §8.2, §8.3, §8.4, §8.5, §8.6
 Contracts: sw/runtime/include/npu_hal.h, sw/compiler/ir/npub_format.py, sw/kernels/tactic_cost_cache.py
 
 Implements 1:1 all 8 frozen Phase 2A-2 system E2E test cases from `verif/docs/4.4_sys_e2e_qa_lld.md`
@@ -57,6 +57,7 @@ from sw.compiler.frontend.onnx_proto import (
     OnnxNode,
     OnnxTensor,
     OnnxValueInfo,
+    decode_onnx_bytes,
     decode_onnx_file,
     encode_onnx_model,
 )
@@ -1791,6 +1792,118 @@ class TestPhase2A2VisionE2E(unittest.TestCase):
                 0,
                 msg=f"cap-im2col-gate C Runtime test failed:\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}",
             )
+
+    def test_tc_e2e_v06_vision_demo_postprocess_and_real_model_lowering_contract(self) -> None:
+        """TC-E2E-V06: Zero-network offline regression for `apps/vision_demo/model_prep.py`:
+        (a) `decode_yolov8_heads` recovers exact synthetic boxes (IoU > 0.99) & class-aware NMS
+            suppresses same-class duplicates while preserving different-class overlaps;
+        (b) `softmax_top_k` returns normalized Top-5 probabilities (sum <= 1.0) in strict descending order;
+        (c) If local cached pretrained `build/vision_demo_models/yolov8n.onnx` (and `resnet18-v1-7.onnx`)
+            exists, verifies `prepare_yolov8_npu_onnx(..., 64)` lowers all C2f `Split` nodes to 0 `Split`
+            nodes & 1 single pure-NPU subgraph (gracefully bypassing only the optional local-file check
+            when large binaries are not downloaded, with 0 SKIPs).
+        """
+        import numpy as np
+        from apps.vision_demo.model_prep import (
+            MODELS_DIR,
+            cosine_and_sqnr,
+            decode_yolov8_heads,
+            prepare_resnet18_npu_onnx,
+            prepare_yolov8_npu_onnx,
+            softmax_top_k,
+        )
+
+        # (a) Synthetic 6-head DFL (reg_max=16) box recovery + class-aware NMS
+        img_size = 320
+        p3_reg = np.zeros((1, 40, 40, 64), dtype=np.float32)
+        p3_cls = np.full((1, 40, 40, 80), -10.0, dtype=np.float32)
+        p4_reg = np.zeros((1, 20, 20, 64), dtype=np.float32)
+        p4_cls = np.full((1, 20, 20, 80), -10.0, dtype=np.float32)
+        p5_reg = np.zeros((1, 10, 10, 64), dtype=np.float32)
+        p5_cls = np.full((1, 10, 10, 80), -10.0, dtype=np.float32)
+
+        def _set_dfl(reg_arr: np.ndarray, y: int, x: int, bins_ltrb: Tuple[int, int, int, int]) -> None:
+            for side, b_idx in enumerate(bins_ltrb):
+                reg_arr[0, y, x, side * 16 + b_idx] = 20.0
+
+        # Box 1 (P3 stride 8, cell x=12,y=10 -> cx=100, cy=84): exact [76, 68, 132, 124], class 0 (person)
+        _set_dfl(p3_reg, 10, 12, (3, 2, 4, 5))
+        p3_cls[0, 10, 12, 0] = 4.0
+        # Duplicate of Box 1 (same class 0, lower score, cell x=13,y=10 -> cx=108, cy=84, l=4,t=2,r=3,b=5 -> [76,68,132,124])
+        _set_dfl(p3_reg, 10, 13, (4, 2, 3, 5))
+        p3_cls[0, 10, 13, 0] = 2.0
+        # Different-class overlap on cell x=12,y=11 (cx=100, cy=92, l=3,t=3,r=4,b=4 -> [76,68,132,124]), class 5 (bus)
+        _set_dfl(p3_reg, 11, 12, (3, 3, 4, 4))
+        p3_cls[0, 11, 12, 5] = 3.0
+        # Box 2 (P4 stride 16, cell x=14,y=12 -> cx=232, cy=200, l=2,t=2,r=3,b=2 -> [200,168,280,232]), class 2 (car)
+        _set_dfl(p4_reg, 12, 14, (2, 2, 3, 2))
+        p4_cls[0, 12, 14, 2] = 2.5
+
+        dets = decode_yolov8_heads([p3_reg, p3_cls, p4_reg, p4_cls, p5_reg, p5_cls], img_size=img_size, conf_thresh=0.25, iou_thresh=0.45)
+        self.assertEqual(len(dets), 3, msg=f"Expected 3 boxes after class-aware NMS (1 duplicate suppressed), got {dets}")
+        self.assertEqual([d["class_id"] for d in dets], [0, 5, 2])
+        self.assertGreater(dets[0]["score"], dets[1]["score"])
+        self.assertGreater(dets[1]["score"], dets[2]["score"])
+
+        gt_boxes = {
+            0: (76.0, 68.0, 132.0, 124.0),
+            5: (76.0, 68.0, 132.0, 124.0),
+            2: (200.0, 168.0, 280.0, 232.0),
+        }
+        for d in dets:
+            iou = _box_iou(tuple(d["box"]), gt_boxes[d["class_id"]])
+            self.assertGreater(iou, 0.99, msg=f"Decoded box {d} IoU {iou:.5f} <= 0.99 vs GT {gt_boxes[d['class_id']]}")
+
+        # Verify cosine_and_sqnr helper contract
+        ref_arr = np.linspace(-2.0, 2.0, 256, dtype=np.float32)
+        c_eq, s_eq = cosine_and_sqnr(ref_arr, ref_arr)
+        self.assertEqual(c_eq, 1.0)
+        self.assertEqual(s_eq, 120.0)
+        c_noisy, s_noisy = cosine_and_sqnr(ref_arr, ref_arr + 0.01)
+        self.assertGreater(c_noisy, 0.999)
+        self.assertGreater(s_noisy, 35.0)
+
+        # (b) softmax_top_k numerical stability, strict descending order & probability sum <= 1.0
+        logits = np.full((1000,), 500.0, dtype=np.float32)
+        planted = [(281, 510.0), (207, 508.5), (468, 507.2), (705, 506.0), (817, 505.1)]
+        for cid, val in planted:
+            logits[cid] = val
+        top5 = softmax_top_k(logits, k=5)
+        self.assertEqual(len(top5), 5)
+        self.assertEqual([item["class_id"] for item in top5], [cid for cid, _ in planted])
+        probs = [float(item["prob"]) for item in top5]
+        for i in range(len(probs) - 1):
+            self.assertGreater(probs[i], probs[i + 1], msg=f"Top-5 probs not strictly descending: {probs}")
+        self.assertGreater(probs[-1], 0.0)
+        self.assertLessEqual(sum(probs), 1.0 + 1e-5, msg=f"Top-5 prob sum exceeded 1.0: {sum(probs)}")
+
+        # (c) Real pretrained ONNX lowering contract (optional local cache check, zero network, 0 SKIPs)
+        isa = IsaSpec.load_default()
+        cap_tbl = CapabilityTable(isa, sku_name="GEN1_4T")
+
+        yolo_cached = MODELS_DIR / "yolov8n.onnx"
+        if yolo_cached.is_file():
+            lowered_yolo, head_names = prepare_yolov8_npu_onnx(yolo_cached, img_size=64)
+            self.assertEqual(len(head_names), 6)
+            dec_m = decode_onnx_bytes(lowered_yolo)
+            split_nodes = [n.name for n in dec_m.graph.nodes if n.op_type == "Split"]
+            self.assertEqual(split_nodes, [], msg=f"Expected 0 Split nodes after lowering, found {split_nodes}")
+            raw_g, _ = import_onnx(lowered_yolo)
+            part_g = partition_graph_acyclic(raw_g, cap_tbl)
+            self.assertEqual(len(part_g.subgraphs), 1, msg=f"Expected 1 pure-NPU subgraph for YOLOv8n, got {len(part_g.subgraphs)}")
+            self.assertEqual(part_g.subgraphs[0].target, "NPU")
+
+        resnet_cached = MODELS_DIR / "resnet18-v1-7.onnx"
+        if resnet_cached.is_file():
+            lowered_res, res_outs = prepare_resnet18_npu_onnx(resnet_cached, img_size=224)
+            self.assertEqual(len(res_outs), 1)
+            dec_r = decode_onnx_bytes(lowered_res)
+            leftover = [n.op_type for n in dec_r.graph.nodes if n.op_type in ("GlobalAveragePool", "Flatten", "Gemm")]
+            self.assertEqual(leftover, [], msg=f"Unexpected unlowered ResNet-18 tail ops: {leftover}")
+            raw_r, _ = import_onnx(lowered_res)
+            part_r = partition_graph_acyclic(raw_r, cap_tbl)
+            self.assertEqual(len(part_r.subgraphs), 1)
+            self.assertEqual(part_r.subgraphs[0].target, "NPU")
 
 
 if __name__ == "__main__":

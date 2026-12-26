@@ -1,6 +1,6 @@
 # Edge-AI NPU 团队角色工作手册索引（Role Playbooks）
 
-本目录沉淀本项目全仓统一编制的 **20 个物理执行席位（Iter-2B 起 `3.1` 拆为 `3.1a/3.1b` 扩至 21 席：1 名 PM + 架构 4 席 + 芯片 5 席 [`2.1a/b/c, 2.2, 2.3`] + 软件 5 席 [`3.1, 3.2a/b/c, 3.3`] + 测试 4 席 [`4.1–4.4`] + 1 名独立红队 `5.1`）** 对应的 **18 份角色工作手册（Role Playbooks）**（`2.1a/b/c` 三并行子席共用 1 份 `2.1` 手册，其余各席位 1 席对应 1 份专属手册）。跨模块通用工程方法论统一收敛在 **6 大仓库级 Skill**（`.agents/skills/`：`npu-pm-governance` v2.5、`npu-design-doc` v3.9、`npu-hw-rtl-physical` v2.9、`npu-arch-ppa-model` v3.0、`npu-sw-stack` v3.0、`npu-verif-redteam-qa` v4.3），角色手册仅定义各席位权责边界与分阶段输入路由，具体架构参数统一以 L1/L2 设计文档与 `arch/configs/*.jsonc` 为准。
+本目录沉淀本项目全仓统一编制的 **20 个物理执行席位（Iter-2B 起 `3.1` 拆为 `3.1a/3.1b` 扩至 21 席：1 名 PM + 架构 4 席 + 芯片 5 席 [`2.1a/b/c, 2.2, 2.3`] + 软件 5 席 [`3.1, 3.2a/b/c, 3.3`] + 测试 4 席 [`4.1–4.4`] + 1 名独立红队 `5.1`）** 对应的 **18 份角色工作手册（Role Playbooks）**（`2.1a/b/c` 三并行子席共用 1 份 `2.1` 手册，其余各席位 1 席对应 1 份专属手册）。跨模块通用工程方法论统一收敛在 **6 大仓库级 Skill**（`.agents/skills/`：`npu-pm-governance` v2.6、`npu-design-doc` v3.9、`npu-hw-rtl-physical` v2.9、`npu-arch-ppa-model` v3.0、`npu-sw-stack` v3.1、`npu-verif-redteam-qa` v4.4），角色手册仅定义各席位权责边界与分阶段输入路由，具体架构参数统一以 L1/L2 设计文档与 `arch/configs/*.jsonc` 为准。
 
 > **全仓四波次正向推进序与分层主笔铁律**：
 > - **Wave 1–2 · L1 领域总设与 L2 子系统总设/跨模块接口统一由领域架构师唯一主笔先行定稿**（由 `scripts/check_workflow.py` `L1_L2_ARCHITECT_OWNERS` 硬拦截）：架构与 ISA 归 `1.2`，算法演进归 `1.1`（Wave 1）；芯片与核内 `p1_mas_pinlist.md` 归 `2.2`，软件总设与 `3.2_compiler_overview_lld.md` 归 `1.3`（横向对齐硬件跨模块契约），测试总设归 `4.1`，FPGA 总指南归 `2.3`（Wave 2）；
@@ -55,4 +55,4 @@
 | :---: | :--- | :--- | :--- |
 | **5.1** | 独立对抗审查 Agent（Red-Team） | [5.1_adversarial_reviewer.md](red_team/5.1_adversarial_reviewer.md) | 关键闸门全仓只读审查（Step 0 零源码盲读与物理因果链推演 + 分波次单向因果核查、跨栈反例与规则反思），输出 `PASS / REVISE / BLOCK` |
 
-> **全员通用工程约束与三道质量防线**：统一以 [AGENTS.md（v3.10）](../AGENTS.md)、[.agents/skills/npu-design-doc/SKILL.md（v3.9）](../.agents/skills/npu-design-doc/SKILL.md) 与 [.agents/skills/npu-verif-redteam-qa/SKILL.md（v4.3）](../.agents/skills/npu-verif-redteam-qa/SKILL.md) 为唯一真源（本索引不重复抄写）。
+> **全员通用工程约束与三道质量防线**：统一以 [AGENTS.md（v3.11）](../AGENTS.md)、[.agents/skills/npu-design-doc/SKILL.md（v3.9）](../.agents/skills/npu-design-doc/SKILL.md) 与 [.agents/skills/npu-verif-redteam-qa/SKILL.md（v4.4）](../.agents/skills/npu-verif-redteam-qa/SKILL.md) 为唯一真源（本索引不重复抄写）。

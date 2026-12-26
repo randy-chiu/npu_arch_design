@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # Design-Doc: verif/docs/4.3_compiler_qa_lld.md
-# Sections: §7.1, §7.2.2, §7.2.3, §7.2.4, §7.2.5, §7.3, 附录 B
+# Sections: §7.1, §7.2.2, §7.2.3, §7.2.4, §7.2.5, §7.2.6, §7.3, 附录 B
 # Contracts: sw/compiler/ir/graph_ir.py, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/op_contract.py, sw/compiler/ir/machine_ir.py, sw/compiler/ir/npub_format.py
-"""4.3 Compiler QA (Phase 2A-2): Independent Blind Verification for Vision CNN Pipeline (TC-CMP-V01..V08).
+"""4.3 Compiler QA (Phase 2A-2): Independent Blind Verification for Vision CNN Pipeline (TC-CMP-V01..V11).
 
 Strictly zero-shared with `sw/compiler/` math internals: all Conv2D+BN folding, 256-entry LUT
 IEEE-754 RNE tables, 4D NHWC integer/FP64 references, VC[5] RAW/WAR checks, and TMA_LOAD_IM2COL
@@ -15,7 +15,9 @@ import pathlib
 import random
 import struct
 import sys
+import time
 import unittest
+from collections import Counter
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -1404,6 +1406,347 @@ class TestVisionCnnCompilerQA(unittest.TestCase):
         self.assertEqual(art_mlp.npub_header.req_cap_mask, CAP_INT8)
         self.assertEqual(art_mlp.npub_header.req_cap_mask & CAP_IM2COL, 0)
         self.assertEqual(art_mlp.npub_header.req_cap_mask & CAP_FP16, 0)
+
+    # ── TC-CMP-V09 ──
+    def test_tc_cmp_v09_real_scale_multistrip_halo_lut_eviction_and_compile_speed(self) -> None:
+        """TC-CMP-V09: Real-scale multi-strip Halo (>=4 H-strips, C=32/128), SPPF 5x5 MaxPool2d at 10x10x128,
+        >=10 unique VecSfuLut forcing >8 LUT_SRAM bank eviction, compile time <10.0s, <=2 Star Barriers,
+        and PVModel == eval_graph_int8 0-ULP."""
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+
+        rng = random.Random(909)
+        nodes: List[OnnxNode] = []
+        inits: List[OnnxTensor] = []
+
+        # 1. Multi-strip 3x3 Conv2D (s=1, p=1) -> SiLU chain at 40x40x32 (>= 4 H-strips; stresses Halo + DDR Arena reuse)
+        n, i = _make_conv_bn_silu_onnx_nodes(rng, "c1", "X", "s1", 32, 32, 3, 3, 1, 1)
+        nodes += n; inits += i
+        n, i = _make_conv_bn_silu_onnx_nodes(rng, "c2", "s1", "s2", 32, 32, 3, 3, 1, 1)
+        nodes += n; inits += i
+        # 2. Downsample 40x40x32 -> 20x20x32 -> 10x10x128 (real-scale C=32 & C=128)
+        n, i = _make_conv_bn_silu_onnx_nodes(rng, "d1", "s2", "s3", 32, 32, 3, 3, 2, 1)
+        nodes += n; inits += i
+        n, i = _make_conv_bn_silu_onnx_nodes(rng, "d2", "s3", "s4", 32, 128, 3, 3, 2, 1)
+        nodes += n; inits += i
+        # 3. SPPF 5x5 (s=1, p=2) MaxPool2d x3 + Concat(512) + Conv1x1(512->128)+SiLU at 10x10x128
+        mp_attrs = {
+            "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[5, 5]),
+            "strides": OnnxAttribute("strides", ATTR_INTS, ints=[1, 1]),
+            "pads": OnnxAttribute("pads", ATTR_INTS, ints=[2, 2, 2, 2]),
+        }
+        nodes.append(OnnxNode("MaxPool", ["s4"], ["mp1"], name="sppf_mp1", attributes=dict(mp_attrs)))
+        nodes.append(OnnxNode("MaxPool", ["mp1"], ["mp2"], name="sppf_mp2", attributes=dict(mp_attrs)))
+        nodes.append(OnnxNode("MaxPool", ["mp2"], ["mp3"], name="sppf_mp3", attributes=dict(mp_attrs)))
+        nodes.append(
+            OnnxNode("Concat", ["s4", "mp1", "mp2", "mp3"], ["sppf_cat"], name="sppf_cat", attributes={"axis": OnnxAttribute("axis", ATTR_INT, i=1)})
+        )
+        n, i = _make_conv_bn_silu_onnx_nodes(rng, "sppf_cv2", "sppf_cat", "p0", 512, 128, 1, 1, 1, 0)
+        nodes += n; inits += i
+
+        # 4. 6 additional distinct QDQ-locked SiLU stages so total unique LUTs >= 10 (> 8 LUT_SRAM banks -> real eviction)
+        inits.append(OnnxTensor("z0", [1], ONNX_DTYPE_INT8, [0]))
+        prev = "p0"
+        for li in range(6):
+            sc_val = 0.011 + li * 0.004
+            inits.append(OnnxTensor(f"lsc_{li}", [1], ONNX_DTYPE_DOUBLE, [sc_val]))
+            qi, dqi, sigi = f"lq_{li}", f"ldq_{li}", f"lsig_{li}"
+            muli = f"lmul_{li}" if li < 5 else "Y"
+            nodes.extend([
+                OnnxNode("QuantizeLinear", [prev, f"lsc_{li}", "z0"], [qi], name=qi),
+                OnnxNode("DequantizeLinear", [qi, f"lsc_{li}", "z0"], [dqi], name=dqi),
+                OnnxNode("Sigmoid", [dqi], [sigi], name=sigi),
+                OnnxNode("Mul", [dqi, sigi], [muli], name=muli),
+            ])
+            prev = muli
+
+        g = OnnxGraph(
+            "v09_real_scale_halo_lut_sppf",
+            nodes=nodes,
+            initializers=inits,
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 32, 40, 40])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 128, 10, 10])],
+        )
+        x_f = [rng.uniform(-1.0, 1.0) for _ in range(40 * 40 * 32)]
+        onnx_blob = encode_onnx_model(OnnxModel(graph=g))
+
+        # Quasi-linear compile-time gate (< 10.0s)
+        t0 = time.perf_counter()
+        npub, art = compile_onnx_to_npub(onnx_blob, [{"X": x_f}])
+        t_compile = time.perf_counter() - t0
+        self.assertLess(t_compile, 10.0, msg=f"Compile time {t_compile:.2f}s exceeded 10.0s quasi-linear gate")
+        self.assertTrue(art.gate_report.passed)
+
+        # Verify multi-strip (>= 4 strips on c1_conv), real DDR Arena reuse, >= 10 unique LUTs, and real Bank eviction
+        c1_tiles = [t for t in art.schedule_ir.tiles if t.extra.get("node_name") == "c1_conv"]
+        self.assertGreaterEqual(len(c1_tiles), 4, msg=f"Expected >= 4 H-strips on 40x40x32 Conv2D, got {len(c1_tiles)}")
+        self.assertGreater(art.arena_size, 0, msg="Real-scale CNN graph must exercise DDR Arena reuse")
+        self.assertGreaterEqual(len(art.weight_layout.lut_offsets), 10, msg="Must generate >= 10 unique LUT tables")
+        lut_loads = [op.dst for op in art.kernel_ops if op.mnemonic == "TMA_LOAD_2D" and _LUT_BASE <= op.dst <= _LUT_END]
+        bank_reloads = Counter((dst - _LUT_BASE) // LUT_BANK_STRIDE_LINES for dst in lut_loads)
+        self.assertTrue(
+            any(cnt >= 2 for cnt in bank_reloads.values()),
+            msg=f"Expected real LUT_SRAM bank eviction/reload (count >= 2), got {dict(bank_reloads)}",
+        )
+
+        # Star Barrier ceiling check (<= 2)
+        star_barrier_ids = {
+            op.comment.split()[0]
+            for op in art.kernel_ops
+            if op.comment and op.comment.startswith("Barrier#")
+        }
+        self.assertLessEqual(
+            len(star_barrier_ids), 2,
+            msg=f"Too many Star Barriers ({len(star_barrier_ids)} > 2): {sorted(star_barrier_ids)}",
+        )
+
+        # Bit-exact 0-ULP PVModel execution + 64 B 0xDE guard tail
+        xq = art.graph_ir.tensors["X"].quant
+        x_q = [max(-128, min(127, int(round(v / float(xq.scale[0]))) + int(xq.zero_point[0]))) for v in x_f]
+        got, tail = _run_npub_on_pv(npub, x_q, 10 * 10 * 128, arena_size=art.arena_size)
+        self.assertEqual(tail, bytes([0xDE] * 64))
+        ref_i8 = eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"]
+        self.assertEqual(got, bytes(v & 0xFF for v in ref_i8), msg="V09 real-scale CNN PVModel != eval_graph_int8 0-ULP")
+
+    # ── TC-CMP-V10 ──
+    def test_tc_cmp_v10_concat_mode_b_ddr_l1_mxu_off_diagonal_matrix(self) -> None:
+        """TC-CMP-V10: Off-diagonal storage & cross-pipe cascade matrix for 4-branch Concat (C_i=32,
+        Mode B `tier2_concat_l1_copy_2d`, all 4 inputs in DDR EXT_BASE[1]): covers both
+        (a) Concat -> graph output (out_to_ddr=True) and (b) Concat -> 1x1 Conv2D (L1-cascaded TMA_ST -> MXU)."""
+        from sw.common.shape_key import canonical_shape_key
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+        from sw.kernels.tactic_cost_cache import CalibratedTacticCost, TacticCostCache
+
+        rng = random.Random(910)
+        h, w, c = 4, 4, 32
+
+        for label, with_conv1x1, force_mode_b in [
+            ("concat_mode_b_to_ddr_output", False, True),
+            ("concat_mode_b_l1_cascade_to_conv1x1_mxu", True, False),
+        ]:
+            with self.subTest(case=label):
+                nodes: List[OnnxNode] = []
+                inits: List[OnnxTensor] = []
+                n, i = _make_conv_bn_silu_onnx_nodes(rng, "stem", "X", "s0", c, c, 3, 3, 1, 1)
+                nodes += n; inits += i
+                br_names: List[str] = []
+                for bi in range(4):
+                    bn = f"b{bi}"
+                    n, i = _make_conv_bn_silu_onnx_nodes(rng, f"br{bi}", "s0", bn, c, c, 3, 3, 1, 1)
+                    nodes += n; inits += i
+                    br_names.append(bn)
+                cat_out = "cat_mid" if with_conv1x1 else "Y"
+                nodes.append(
+                    OnnxNode("Concat", br_names, [cat_out], name="cat4", attributes={"axis": OnnxAttribute("axis", ATTR_INT, i=1)})
+                )
+                out_c = 128
+                if with_conv1x1:
+                    out_c = 32
+                    inits.append(
+                        OnnxTensor("pw_w", [out_c, 128, 1, 1], ONNX_DTYPE_FLOAT, [rng.uniform(-0.1, 0.1) for _ in range(out_c * 128)])
+                    )
+                    inits.append(OnnxTensor("pw_b", [out_c], ONNX_DTYPE_FLOAT, [0.01] * out_c))
+                    nodes.append(
+                        OnnxNode(
+                            "Conv", [cat_out, "pw_w", "pw_b"], ["Y"], name="pw1x1",
+                            attributes={
+                                "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[1, 1]),
+                                "strides": OnnxAttribute("strides", ATTR_INTS, ints=[1, 1]),
+                                "pads": OnnxAttribute("pads", ATTR_INTS, ints=[0, 0, 0, 0]),
+                            },
+                        )
+                    )
+                g = OnnxGraph(
+                    f"v10_{label}",
+                    nodes=nodes,
+                    initializers=inits,
+                    inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, c, h, w])],
+                    outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, out_c, h, w])],
+                )
+                x_f = [rng.uniform(-1.0, 1.0) for _ in range(h * w * c)]
+                cache = None
+                if force_mode_b:
+                    sk = canonical_shape_key("concat_int8", {"N": 1, "H": h, "W": w, "channels": (32, 32, 32, 32), "axis": 3})
+                    cache = TacticCostCache()
+                    cache.put(CalibratedTacticCost("GEN1_4T", "concat_int8", "tier2_concat_l1_copy_2d", sk, ca_cycles=10))
+                npub, art = compile_onnx_to_npub(encode_onnx_model(OnnxModel(graph=g)), [{"X": x_f}], cost_cache=cache)
+
+                # Verify StaticGate explicitly (0 RAW/WAR races)
+                rep = verify_static_gates(
+                    art.kernel_ops, self.isa, const_size=art.npub_header.const_size, arena_size=art.arena_size
+                )
+                self.assertTrue(rep.passed)
+
+                # Verify Concat selected Mode B (`tier2_concat_l1_copy_2d`) with all 4 inputs in DDR EXT_BASE[1]
+                cat_tiles = [t for t in art.schedule_ir.tiles if t.op_kind == "concat_int8"]
+                self.assertGreaterEqual(len(cat_tiles), 1)
+                self.assertEqual({t.extra.get("tactic_id") for t in cat_tiles}, {"tier2_concat_l1_copy_2d"})
+                ddr_map = {a.tensor_name: a.ext_base_id for a in art.schedule_ir.ddr_allocs}
+                cat_in_bases = [ddr_map.get(tn) for tn in cat_tiles[0].extra.get("in_tensors", [])]
+                self.assertEqual(cat_in_bases, [1, 1, 1, 1], msg="All 4 Concat input branches must reside in DDR EXT_BASE[1]")
+                if not with_conv1x1:
+                    self.assertTrue(all(bool(t.extra.get("out_to_ddr")) for t in cat_tiles))
+                else:
+                    self.assertTrue(all(not bool(t.extra.get("out_to_ddr")) for t in cat_tiles))
+                    pw_tiles = [t for t in art.schedule_ir.tiles if t.extra.get("node_name") == "pw1x1"]
+                    self.assertGreaterEqual(len(pw_tiles), 1)
+                    self.assertTrue(all(bool(t.extra.get("a_in_l1")) for t in pw_tiles), msg="1x1 Conv2D must consume Concat output directly from L1")
+
+                # Execute on PVModel & verify 0-ULP + 64 B 0xDE guard tail
+                xq = art.graph_ir.tensors["X"].quant
+                x_q = [max(-128, min(127, int(round(v / float(xq.scale[0]))) + int(xq.zero_point[0]))) for v in x_f]
+                got, tail = _run_npub_on_pv(npub, x_q, h * w * out_c, arena_size=art.arena_size)
+                self.assertEqual(tail, bytes([0xDE] * 64))
+                ref_i8 = eval_graph_int8(art.graph_ir, art.quant_data, {"X": x_q})["Y"]
+                self.assertEqual(got, bytes(v & 0xFF for v in ref_i8), msg=f"{label}: PVModel != eval_graph_int8 0-ULP")
+
+    # ── TC-CMP-V11 ──
+    def test_tc_cmp_v11_partitioner_tiler_op_closure_and_single_npu_subgraph(self) -> None:
+        """TC-CMP-V11: Frontend-Backend op capability closure (Partitioner <= Tiler U KnownFusedOrNormalized)
+        plus single-NPU-subgraph zero-mid-CPU-fallback verification on ResNet-18 and YOLOv8 topologies."""
+        from sw.compiler.backend.tiler import resolve_op_kind
+        from sw.compiler.frontend.partitioner import ITER1_SUPPORTED_OPS, VISION_CAP_IM2COL_OPS
+        from sw.compiler.ir.graph_ir import OpNode, TensorDesc
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+
+        cap_table = CapabilityTable(self.isa)
+        all_partitioner_ops = set(ITER1_SUPPORTED_OPS) | set(VISION_CAP_IM2COL_OPS)
+        known_fused_or_normalized = {
+            "Relu",
+            "Clip",
+            "BiasAdd",
+            "Sigmoid",
+            "Mul",
+            "BatchNormalization",
+            "GlobalAveragePool",
+            "Flatten",
+            "Split",
+        }
+
+        # 1. Closure check: EVERY op_type in Partitioner MUST resolve in Tiler OR be explicitly accounted for in midend/frontend normalization
+        unhandled_ops: List[str] = []
+        for op_type in sorted(all_partitioner_ops):
+            try:
+                resolve_op_kind(op_type)
+                resolvable = True
+            except CompilerError:
+                resolvable = False
+            if not resolvable and op_type not in known_fused_or_normalized:
+                unhandled_ops.append(op_type)
+        self.assertEqual(
+            unhandled_ops, [],
+            msg=f"Partitioner->Tiler closure broken! Ops accepted by CapabilityTable without Tiler or known fusion handling: {unhandled_ops}",
+        )
+
+        # Also assert CapabilityTable rejects known CPU-only ops (e.g., Softmax, NonMaxSuppression, TopK)
+        dummy_tensors = {"x": TensorDesc("x", (1, 4, 4, 16), "INT8", layout="NHWC")}
+        for cpu_op in ("Softmax", "NonMaxSuppression", "TopK", "ScatterND"):
+            self.assertFalse(
+                cap_table.is_supported(OpNode("n", cpu_op, ("x",), ("y",)), dummy_tensors),
+                msg=f"CPU-only op {cpu_op!r} must NOT be accepted by CapabilityTable",
+            )
+
+        # 2. ResNet-18-style topology (Conv+BN+Relu+MaxPool+ResAdd) -> 1 single NPU subgraph, 0 mid-CPU fallback, PV 0-ULP
+        rng = random.Random(911)
+        c = 16
+        rn_nodes = [
+            OnnxNode("Conv", ["X", "w0", "b0"], ["c0"], name="stem_conv", attributes={
+                "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[3, 3]),
+                "strides": OnnxAttribute("strides", ATTR_INTS, ints=[1, 1]),
+                "pads": OnnxAttribute("pads", ATTR_INTS, ints=[1, 1, 1, 1]),
+            }),
+            OnnxNode("BatchNormalization", ["c0", "g0", "be0", "m0", "v0"], ["bn0"], name="stem_bn", attributes={"epsilon": OnnxAttribute("epsilon", ATTR_FLOAT, f=1e-5)}),
+            OnnxNode("Relu", ["bn0"], ["r0"], name="stem_relu"),
+            OnnxNode("MaxPool", ["r0"], ["mp0"], name="stem_mp", attributes={
+                "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[3, 3]),
+                "strides": OnnxAttribute("strides", ATTR_INTS, ints=[2, 2]),
+                "pads": OnnxAttribute("pads", ATTR_INTS, ints=[1, 1, 1, 1]),
+            }),
+            OnnxNode("Conv", ["mp0", "w1", "b1"], ["c1"], name="res_conv1", attributes={
+                "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[3, 3]),
+                "strides": OnnxAttribute("strides", ATTR_INTS, ints=[1, 1]),
+                "pads": OnnxAttribute("pads", ATTR_INTS, ints=[1, 1, 1, 1]),
+            }),
+            OnnxNode("BatchNormalization", ["c1", "g1", "be1", "m1", "v1"], ["bn1"], name="res_bn1", attributes={"epsilon": OnnxAttribute("epsilon", ATTR_FLOAT, f=1e-5)}),
+            OnnxNode("Relu", ["bn1"], ["r1"], name="res_relu1"),
+            OnnxNode("Conv", ["r1", "w2", "b2"], ["c2"], name="res_conv2", attributes={
+                "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[3, 3]),
+                "strides": OnnxAttribute("strides", ATTR_INTS, ints=[1, 1]),
+                "pads": OnnxAttribute("pads", ATTR_INTS, ints=[1, 1, 1, 1]),
+            }),
+            OnnxNode("BatchNormalization", ["c2", "g2", "be2", "m2", "v2"], ["bn2"], name="res_bn2", attributes={"epsilon": OnnxAttribute("epsilon", ATTR_FLOAT, f=1e-5)}),
+            OnnxNode("Add", ["bn2", "mp0"], ["add0"], name="res_add"),
+            OnnxNode("Relu", ["add0"], ["Y"], name="res_relu2"),
+        ]
+        rn_inits: List[OnnxTensor] = []
+        for idx in range(3):
+            rn_inits.extend([
+                OnnxTensor(f"w{idx}", [c, c, 3, 3], ONNX_DTYPE_FLOAT, [rng.uniform(-0.1, 0.1) for _ in range(c * c * 9)]),
+                OnnxTensor(f"b{idx}", [c], ONNX_DTYPE_FLOAT, [0.01] * c),
+                OnnxTensor(f"g{idx}", [c], ONNX_DTYPE_FLOAT, [1.0] * c),
+                OnnxTensor(f"be{idx}", [c], ONNX_DTYPE_FLOAT, [0.0] * c),
+                OnnxTensor(f"m{idx}", [c], ONNX_DTYPE_FLOAT, [0.0] * c),
+                OnnxTensor(f"v{idx}", [c], ONNX_DTYPE_FLOAT, [1.0] * c),
+            ])
+        g_rn = OnnxGraph(
+            "v11_resnet18_closure",
+            nodes=rn_nodes,
+            initializers=rn_inits,
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, c, 8, 8])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, c, 4, 4])],
+        )
+        rn_blob = encode_onnx_model(OnnxModel(graph=g_rn))
+        raw_rn, _ = import_onnx(rn_blob)
+        part_rn = partition_graph_acyclic(raw_rn, cap_table)
+        self.assertEqual([(sg.target,) for sg in part_rn.subgraphs], [("NPU",)], msg="ResNet-18 must partition into 1 NPU subgraph")
+        x_rn = [rng.uniform(-1.0, 1.0) for _ in range(c * 8 * 8)]
+        npub_rn, art_rn = compile_onnx_to_npub(rn_blob, [{"X": x_rn}])
+        xq_rn = art_rn.graph_ir.tensors["X"].quant
+        x_rn_q = [max(-128, min(127, int(round(v / float(xq_rn.scale[0]))) + int(xq_rn.zero_point[0]))) for v in x_rn]
+        got_rn, tail_rn = _run_npub_on_pv(npub_rn, x_rn_q, c * 4 * 4, arena_size=art_rn.arena_size)
+        self.assertEqual(tail_rn, bytes([0xDE] * 64))
+        self.assertEqual(got_rn, bytes(v & 0xFF for v in eval_graph_int8(art_rn.graph_ir, art_rn.quant_data, {"X": x_rn_q})["Y"]))
+
+        # 3. YOLOv8-style topology (Conv+SiLU+SPPF+Resize+Concat) -> 1 single NPU subgraph, 0 mid-CPU fallback, PV 0-ULP
+        y_nodes: List[OnnxNode] = []
+        y_inits: List[OnnxTensor] = []
+        n, i = _make_conv_bn_silu_onnx_nodes(rng, "y_stem", "X", "ys0", 16, 16, 3, 3, 1, 1)
+        y_nodes += n; y_inits += i
+        mp_a = {
+            "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[5, 5]),
+            "strides": OnnxAttribute("strides", ATTR_INTS, ints=[1, 1]),
+            "pads": OnnxAttribute("pads", ATTR_INTS, ints=[2, 2, 2, 2]),
+        }
+        y_nodes.append(OnnxNode("MaxPool", ["ys0"], ["ym1"], name="y_mp1", attributes=dict(mp_a)))
+        y_nodes.append(OnnxNode("MaxPool", ["ym1"], ["ym2"], name="y_mp2", attributes=dict(mp_a)))
+        y_nodes.append(OnnxNode("MaxPool", ["ym2"], ["ym3"], name="y_mp3", attributes=dict(mp_a)))
+        y_nodes.append(OnnxNode("Concat", ["ys0", "ym1", "ym2", "ym3"], ["ycat1"], name="y_sppf_cat", attributes={"axis": OnnxAttribute("axis", ATTR_INT, i=1)}))
+        n, i = _make_conv_bn_silu_onnx_nodes(rng, "y_down", "ycat1", "ydown", 64, 16, 3, 3, 2, 1)
+        y_nodes += n; y_inits += i
+        y_inits.append(OnnxTensor("y_scales", [4], ONNX_DTYPE_FLOAT, [1.0, 1.0, 2.0, 2.0]))
+        y_nodes.append(
+            OnnxNode("Resize", ["ydown", "", "y_scales"], ["yup"], name="y_up", attributes={
+                "mode": OnnxAttribute("mode", ATTR_STRING, s=b"nearest"),
+                "coordinate_transformation_mode": OnnxAttribute("coordinate_transformation_mode", ATTR_STRING, s=b"asymmetric"),
+            })
+        )
+        y_nodes.append(OnnxNode("Concat", ["yup", "ys0"], ["Y"], name="y_fpn_cat", attributes={"axis": OnnxAttribute("axis", ATTR_INT, i=1)}))
+        g_yolo = OnnxGraph(
+            "v11_yolov8_closure",
+            nodes=y_nodes,
+            initializers=y_inits,
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 16, 8, 8])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 32, 8, 8])],
+        )
+        yolo_blob = encode_onnx_model(OnnxModel(graph=g_yolo))
+        raw_y, _ = import_onnx(yolo_blob)
+        part_y = partition_graph_acyclic(raw_y, cap_table)
+        self.assertEqual([(sg.target,) for sg in part_y.subgraphs], [("NPU",)], msg="YOLOv8 backbone must partition into 1 NPU subgraph")
+        npub_y, art_y = compile_onnx_to_npub(yolo_blob, [{"X": x_rn}])
+        xq_y = art_y.graph_ir.tensors["X"].quant
+        x_y_q = [max(-128, min(127, int(round(v / float(xq_y.scale[0]))) + int(xq_y.zero_point[0]))) for v in x_rn]
+        got_y, tail_y = _run_npub_on_pv(npub_y, x_y_q, 32 * 8 * 8, arena_size=art_y.arena_size)
+        self.assertEqual(tail_y, bytes([0xDE] * 64))
+        self.assertEqual(got_y, bytes(v & 0xFF for v in eval_graph_int8(art_y.graph_ir, art_y.quant_data, {"X": x_y_q})["Y"]))
 
 
 if __name__ == "__main__":
