@@ -33,6 +33,7 @@ from .l1_allocator import (
     LutAllocation,
     LutSramBankAllocator,
     allocate_ddr_arena,
+    group_execution_nodes,
     validate_lut_sram_bank,
 )
 from .tiler import (
@@ -940,28 +941,7 @@ def _emit_tile_for_node(
     return spec, loop_spec, agu_spec
 
 
-def _group_execution_nodes(plans: Sequence[TilePlan]) -> List[Tuple[bool, List[int]]]:
-    """Partition node indices into (is_strip_cascade_group, [node_indices]) execution groups (M or H strip)."""
-    groups: List[Tuple[bool, List[int]]] = []
-    n = len(plans)
-    i = 0
-    while i < n:
-        axis = plans[i].cascade_strip_axis
-        if axis in ("M", "H") and plans[i].cascade_out_l1:
-            grp = [i]
-            while grp[-1] + 1 < n:
-                u = grp[-1]
-                v = u + 1
-                if plans[u].cascade_out_l1 and plans[v].cascade_in_l1 and plans[v].cascade_strip_axis == axis:
-                    grp.append(v)
-                else:
-                    break
-            groups.append((len(grp) >= 2, grp))
-            i = grp[-1] + 1
-        else:
-            groups.append((False, [i]))
-            i += 1
-    return groups
+_group_execution_nodes = group_execution_nodes
 
 
 def _prescan_lut_sequence(
@@ -1026,12 +1006,12 @@ def lower_to_schedule_ir(
         cost_cache_summary=cost_cache_summary,
     )
     wgt_layout = pack_weights_for_subgraph(subgraph, plans, tensors, data)
-    ddr_allocs, arena_size = allocate_ddr_arena(subgraph, tensors, plans)
+    groups = _group_execution_nodes(plans)
+    ddr_allocs, arena_size = allocate_ddr_arena(subgraph, tensors, plans, execution_groups=groups)
     ddr_map: Dict[str, BufferAlloc] = {ba.tensor_name: ba for ba in ddr_allocs}
 
     l1_alloc = L1ArenaAllocator(l1_kb=l1_kb, num_bank_groups=COMMON_PARAMS["L1_BANK_GROUPS"])
     bg_lines = l1_alloc.bg_lines
-    groups = _group_execution_nodes(plans)
     lut_seq = _prescan_lut_sequence(subgraph, plans, groups)
     lut_bank_alloc = LutSramBankAllocator(lut_seq)
     lut_step = 0

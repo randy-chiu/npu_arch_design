@@ -11,6 +11,13 @@ import struct
 from collections import deque
 from typing import Deque, Dict, List, Optional, Sequence, Tuple
 
+try:
+    import numpy as np  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover
+    np = None  # type: ignore[assignment]
+
+_USE_NUMPY: bool = np is not None
+
 from sw.compiler.ir.npu_isa_v1 import (
     CSU_IRQ_BITS,
     CsrId,
@@ -60,6 +67,7 @@ from .state import (
     PvFault,
     PvMemoryModel,
     PvRunResult,
+    ShmMappedMemoryModel,
 )
 
 IRQ_ALL_DONE = CSU_IRQ_BITS["ALL_DONE"]
@@ -88,6 +96,141 @@ def _is_agu(addr: int) -> bool:
 
 def _is_sreg(addr: int) -> bool:
     return SCALAR_BASE <= addr <= SCALAR_END
+
+
+# ---------------------------------------------------------------------------
+# Optional 100% Bit-Exact (0-ULP) NumPy Vectorized Helpers
+# ---------------------------------------------------------------------------
+
+def _np_shift_round_signed(prod_i64: "np.ndarray", shift: int, round_mode: int) -> "np.ndarray":
+    """Vectorized bit-exact signed right shift with RNE (0) or RTZ (1), 0 <= shift <= 47."""
+    if shift == 0:
+        return prod_i64
+    neg = prod_i64 < 0
+    mag = np.where(neg, -prod_i64, prod_i64).astype(np.uint64)
+    sh = np.uint64(shift)
+    quot = mag >> sh
+    if round_mode == 0:  # RNE (ties to even)
+        mask = (np.uint64(1) << sh) - np.uint64(1)
+        half = np.uint64(1) << np.uint64(shift - 1)
+        rem = mag & mask
+        inc = (rem > half) | ((rem == half) & ((quot & np.uint64(1)) != np.uint64(0)))
+        quot = quot + inc.astype(np.uint64)
+    q_i64 = quot.astype(np.int64)
+    return np.where(neg, -q_i64, q_i64)
+
+
+def _np_fp32_to_fp16_bits(f32_arr: "np.ndarray", round_mode: int) -> "np.ndarray":
+    """Vectorized bit-exact IEEE-754 FP32 -> FP16 (RNE=0 / RTZ=1), pure-integer bit ops."""
+    bits = np.ascontiguousarray(f32_arr, dtype=np.float32).view(np.uint32)
+    s16 = ((bits >> np.uint32(31)) << np.uint32(15)).astype(np.uint16)
+    e32 = ((bits >> np.uint32(23)) & np.uint32(0xFF)).astype(np.int32)
+    m32 = bits & np.uint32(0x7FFFFF)
+    e_unb = e32 - 127
+    sig24 = (np.uint32(1) << np.uint32(23)) | m32
+
+    out = s16.copy()
+
+    # Normal range: e32 < 255 and e_unb >= -14
+    mask_norm = (e32 < 255) & (e_unb >= -14)
+    if np.any(mask_norm):
+        sn = sig24[mask_norm]
+        en = e_unb[mask_norm]
+        qn = sn >> np.uint32(13)
+        if round_mode == 0:
+            rem = sn & np.uint32(0x1FFF)
+            inc = (rem > np.uint32(0x1000)) | (
+                (rem == np.uint32(0x1000)) & ((qn & np.uint32(1)) != np.uint32(0))
+            )
+            qn = qn + inc.astype(np.uint32)
+        carry = qn == np.uint32(0x800)
+        qn = np.where(carry, np.uint32(0x400), qn)
+        en = en + carry.astype(np.int32)
+        ovf_val = np.uint16(0x7C00) if round_mode == 0 else np.uint16(0x7BFF)
+        sn16 = s16[mask_norm]
+        packed = sn16 | (
+            ((en + 15).astype(np.uint16) << np.uint16(10))
+            | (qn.astype(np.uint16) & np.uint16(0x3FF))
+        )
+        out[mask_norm] = np.where(en > 15, sn16 | ovf_val, packed)
+
+    # Subnormal range: e32 > 0 and -24 <= e_unb <= -15
+    mask_sub = (e32 > 0) & (e_unb >= -24) & (e_unb <= -15)
+    if np.any(mask_sub):
+        d = (-14 - e_unb[mask_sub]).astype(np.uint32)
+        sh = np.uint32(13) + d
+        ss = sig24[mask_sub]
+        qs = ss >> sh
+        if round_mode == 0:
+            rem = ss & ((np.uint32(1) << sh) - np.uint32(1))
+            half = np.uint32(1) << (sh - np.uint32(1))
+            inc = (rem > half) | ((rem == half) & ((qs & np.uint32(1)) != np.uint32(0)))
+            qs = qs + inc.astype(np.uint32)
+        ss16 = s16[mask_sub]
+        out[mask_sub] = np.where(
+            qs == np.uint32(0x400),
+            ss16 | np.uint16(0x0400),
+            ss16 | qs.astype(np.uint16),
+        )
+
+    # Deep underflow RNE edge: e_unb == -25 and m32 != 0 -> min subnormal 0x0001
+    if round_mode == 0:
+        mask_du = (e_unb == -25) & (m32 != np.uint32(0))
+        if np.any(mask_du):
+            out[mask_du] = s16[mask_du] | np.uint16(0x0001)
+
+    # Inf & NaN: e32 == 255
+    mask_spec = e32 == 255
+    if np.any(mask_spec):
+        m_sp = m32[mask_spec]
+        s_sp = s16[mask_spec]
+        out[mask_spec] = np.where(
+            m_sp != np.uint32(0), np.uint16(0x7E00), s_sp | np.uint16(0x7C00)
+        )
+
+    return out
+
+
+def _np_dtype_for_isa(dtype: int) -> "np.dtype":
+    if dtype == int(DType.INT8):
+        return np.dtype(np.int8)
+    if dtype == int(DType.UINT8):
+        return np.dtype(np.uint8)
+    if dtype == int(DType.INT16):
+        return np.dtype(np.int16)
+    if dtype == int(DType.FP16):
+        return np.dtype(np.uint16)
+    return np.dtype(np.int32)
+
+
+def _np_l1_strided_view(
+    l1: bytearray, start_line: int, rows: int, cols: int, row_stride_lines: int, np_dt: "np.dtype"
+) -> "np.ndarray":
+    """Zero-copy 2D strided view into L1 bytearray (caller MUST pre-check bounds)."""
+    eb = np_dt.itemsize
+    base = np.frombuffer(l1, dtype=np_dt, offset=start_line * 32)
+    return np.lib.stride_tricks.as_strided(
+        base, shape=(rows, cols), strides=(row_stride_lines * 32, eb)
+    )
+
+
+def _np_finalize_int(arr_i64: "np.ndarray", dtype: int, sat_en: int) -> "np.ndarray":
+    if dtype == int(DType.INT8):
+        if sat_en:
+            return np.clip(arr_i64, -128, 127).astype(np.int8)
+        return (arr_i64 & 0xFF).astype(np.uint8).view(np.int8)
+    if dtype == int(DType.UINT8):
+        if sat_en:
+            return np.clip(arr_i64, 0, 255).astype(np.uint8)
+        return (arr_i64 & 0xFF).astype(np.uint8)
+    if dtype == int(DType.INT16):
+        if sat_en:
+            return np.clip(arr_i64, -32768, 32767).astype(np.int16)
+        return (arr_i64 & 0xFFFF).astype(np.uint16).view(np.int16)
+    # INT32
+    if sat_en:
+        return np.clip(arr_i64, -0x8000_0000, 0x7FFF_FFFF).astype(np.int32)
+    return (arr_i64 & 0xFFFF_FFFF).astype(np.uint32).view(np.int32)
 
 
 def _resolve_agu(core: PvCoreState, addr: int) -> int:
@@ -381,6 +524,107 @@ def _exec_tma_load_im2col(core: PvCoreState, ddr: PvMemoryModel, op: PipeMicroOp
     oh = oh_start + oh_off
     ow = ow_start
 
+    # Bit-exact NumPy fast path when DDR has no injected fault ranges
+    if _USE_NUMPY and not ddr._fault_ranges:
+        p_idx = np.arange(out_pix_cnt, dtype=np.int64)
+        tot_w = ow_start + p_idx
+        oh_arr = (oh_start + oh_off) + (tot_w // out_w)
+        ow_arr = tot_w % out_w
+        r_arr = np.arange(kh, dtype=np.int64)
+        s_arr = np.arange(kw, dtype=np.int64)
+        ih_grid = oh_arr[:, None] * sh - pad_top + r_arr[None, :] * dil_h  # (P, kh)
+        iw_grid = ow_arr[:, None] * sw - pad_left + s_arr[None, :] * dil_w  # (P, kw)
+        valid_h = (ih_grid >= 0) & (ih_grid < in_h)
+        valid_w = (iw_grid >= 0) & (iw_grid < in_w)
+        valid = valid_h[:, :, None] & valid_w[:, None, :]  # (P, kh, kw)
+
+        if not np.any(valid):
+            # All taps out-of-bounds: zero DDR reads, fill destination with pad_byte
+            l1 = core.l1
+            if out_layout == 0:
+                fill_row = bytes([pad_byte]) * (s_min * 32)
+                for p in range(out_pix_cnt):
+                    dst_off = (l1_dst + p * s_line) * 32
+                    l1[dst_off : dst_off + s_min * 32] = fill_row
+            else:
+                fill_flat = bytes([pad_byte]) * (s_fmin * 32)
+                for t in range(num_taps):
+                    for p in range(out_pix_cnt):
+                        dst_off = (l1_dst + t * s_tap + p * s_flat) * 32
+                        l1[dst_off : dst_off + s_fmin * 32] = fill_flat
+            return
+
+        # Compute exact bounding row span of touched input rows
+        ih_valid_vals = ih_grid[valid_h]
+        ih_min = int(ih_valid_vals.min())
+        ih_max = int(ih_valid_vals.max())
+        slice_rows = ih_max - ih_min + 1
+        slice_addr = base_fmap + ih_min * in_w * row_c_bytes
+        slice_len = slice_rows * in_w * row_c_bytes
+
+        fmap_slice: Optional["np.ndarray"] = None
+        if slice_addr + slice_len <= EXT_ADDR_LIMIT:
+            if isinstance(ddr, ShmMappedMemoryModel):
+                shm_off = ddr._find_region(slice_addr, slice_len)
+                if shm_off is not None:
+                    fmap_slice = np.frombuffer(
+                        ddr._shm, dtype=np.uint8, count=slice_len, offset=shm_off
+                    ).reshape(slice_rows, in_w, row_c_bytes)
+            else:
+                resp, raw_slice = ddr.read(slice_addr, slice_len)
+                if resp == AXI_RESP_OKAY:
+                    fmap_slice = np.frombuffer(raw_slice, dtype=np.uint8).reshape(
+                        slice_rows, in_w, row_c_bytes
+                    )
+
+        if fmap_slice is not None:
+            ih_cl = np.clip(ih_grid - ih_min, 0, slice_rows - 1)
+            iw_cl = np.clip(iw_grid, 0, in_w - 1)
+            fmap_ic = fmap_slice[:, :, ic_tile_off : ic_tile_off + ic_tile_bytes]
+            gathered = fmap_ic[ih_cl[:, :, None], iw_cl[:, None, :]]  # (P, kh, kw, ic_b)
+            if not np.all(valid):
+                gathered = np.where(valid[:, :, :, None], gathered, np.uint8(pad_byte))
+
+            l1 = core.l1
+            if out_layout == 0:
+                row_span_b = s_min * 32
+                out_2d = np.full((out_pix_cnt, row_span_b), pad_byte, dtype=np.uint8)
+                out_2d[:, : num_taps * ic_tile_bytes] = gathered.reshape(
+                    out_pix_cnt, num_taps * ic_tile_bytes
+                )
+                if s_line >= s_min:
+                    dst_view = _np_l1_strided_view(
+                        l1, l1_dst, out_pix_cnt, row_span_b, s_line, np.dtype(np.uint8)
+                    )
+                    dst_view[...] = out_2d
+                else:
+                    for p in range(out_pix_cnt):
+                        dst_off = (l1_dst + p * s_line) * 32
+                        l1[dst_off : dst_off + row_span_b] = out_2d[p].tobytes()
+            else:
+                flat_span_b = s_fmin * 32
+                out_3d = np.full((num_taps, out_pix_cnt, flat_span_b), pad_byte, dtype=np.uint8)
+                out_3d[:, :, :ic_tile_bytes] = gathered.reshape(
+                    out_pix_cnt, num_taps, ic_tile_bytes
+                ).transpose(1, 0, 2)
+                if s_flat >= s_fmin:
+                    for t in range(num_taps):
+                        dst_view = _np_l1_strided_view(
+                            l1,
+                            l1_dst + t * s_tap,
+                            out_pix_cnt,
+                            flat_span_b,
+                            s_flat,
+                            np.dtype(np.uint8),
+                        )
+                        dst_view[...] = out_3d[t]
+                else:
+                    for t in range(num_taps):
+                        for p in range(out_pix_cnt):
+                            dst_off = (l1_dst + t * s_tap + p * s_flat) * 32
+                            l1[dst_off : dst_off + flat_span_b] = out_3d[t, p].tobytes()
+            return
+
     # Stage output lines (pre-filled with pad_byte for both OOB taps and mandatory tail padding)
     if out_layout == 0:
         staged_rows = [bytearray([pad_byte] * (s_min * 32)) for _ in range(out_pix_cnt)]
@@ -541,6 +785,61 @@ def _exec_tma_resize(core: PvCoreState, op: PipeMicroOp) -> None:
     c_bytes = c_lines * 32
     max_uy = (in_h - 1) << 16
     max_ux = (in_w - 1) << 16
+
+    # Bit-exact NumPy fast path (non-overlapping src/dst guaranteed when strict_resize_non_overlap=True)
+    if _USE_NUMPY and not (l1_src < (l1_dst + dst_lines) and l1_dst < (l1_src + src_lines)):
+        yg = np.arange(y_off, y_off + out_h, dtype=np.int64)
+        xg = np.arange(x_off, x_off + out_w, dtype=np.int64)
+        if align_corners == 1:
+            uy = np.zeros(out_h, dtype=np.int64) if in_h == 1 else (yg * step_y)
+            ux = np.zeros(out_w, dtype=np.int64) if in_w == 1 else (xg * step_x)
+        elif coord_mode == 1:
+            uy = yg * step_y + (step_y >> 1) - 32768
+            ux = xg * step_x + (step_x >> 1) - 32768
+        else:
+            uy = yg * step_y
+            ux = xg * step_x
+
+        src_3d = np.frombuffer(
+            l1, dtype=np.uint8, count=src_lines * 32, offset=l1_src * 32
+        ).reshape(in_h, in_w, c_bytes)
+        dst_3d = np.frombuffer(
+            l1, dtype=np.uint8, count=dst_lines * 32, offset=l1_dst * 32
+        ).reshape(out_h, out_w, c_bytes)
+
+        if mode == 0:
+            iy_c = np.clip(uy >> 16, 0, in_h - 1)
+            ix_c = np.clip(ux >> 16, 0, in_w - 1)
+            dst_3d[...] = src_3d[iy_c[:, None], ix_c[None, :], :]
+        else:
+            uy_c = np.clip(uy, 0, max_uy)
+            ux_c = np.clip(ux, 0, max_ux)
+            y0 = uy_c >> 16
+            y1 = np.minimum(y0 + 1, in_h - 1)
+            x0 = ux_c >> 16
+            x1 = np.minimum(x0 + 1, in_w - 1)
+            wy = _np_shift_round_signed(uy_c & 0xFFFF, 8, 0)
+            wx = _np_shift_round_signed(ux_c & 0xFFFF, 8, 0)
+            w00 = ((256 - wy)[:, None] * (256 - wx)[None, :])[:, :, None]
+            w01 = ((256 - wy)[:, None] * wx[None, :])[:, :, None]
+            w10 = (wy[:, None] * (256 - wx)[None, :])[:, :, None]
+            w11 = (wy[:, None] * wx[None, :])[:, :, None]
+            if dtype == int(DType.INT8):
+                s_i64 = src_3d.view(np.int8).astype(np.int64)
+            else:
+                s_i64 = src_3d.astype(np.int64)
+            s_acc = (
+                w00 * s_i64[y0[:, None], x0[None, :]]
+                + w01 * s_i64[y0[:, None], x1[None, :]]
+                + w10 * s_i64[y1[:, None], x0[None, :]]
+                + w11 * s_i64[y1[:, None], x1[None, :]]
+            )
+            res_i64 = _np_shift_round_signed(s_acc, 16, 0)
+            if dtype == int(DType.INT8):
+                dst_3d[...] = np.clip(res_i64, -128, 127).astype(np.int8).view(np.uint8)
+            else:
+                dst_3d[...] = np.clip(res_i64, 0, 255).astype(np.uint8)
+        return
 
     for y_loc in range(out_h):
         y_g = y_off + y_loc
@@ -721,6 +1020,40 @@ def _exec_mxu_gemm(core: PvCoreState, op: PipeMicroOp) -> None:
     acc_mem = core.acc[bank_id]
     l1 = core.l1
 
+    # Bit-exact NumPy fast path: exact matmul with 32-bit two's-complement wrap
+    if _USE_NUMPY:
+        m_total = m_tiles * 16
+        n_total = n_tiles * 16
+        k_total = k_tiles * 8
+        a_arr = np.frombuffer(
+            l1, dtype=np.int8, count=m_total * a_row_stride_b, offset=l1_a * 32
+        ).reshape(m_total, a_row_stride_b)[:, :k_total]
+        b_arr = (
+            np.frombuffer(
+                l1, dtype=np.int8, count=k_tiles * n_tiles * 128, offset=l1_b * 32
+            )
+            .reshape(k_tiles, n_tiles, 8, 16)
+            .transpose(0, 2, 1, 3)
+            .reshape(k_total, n_total)
+        )
+        # For K <= 1_000_000, max |dot| <= 16384 * K <= 1.6e10 << 2^53 (exact in IEEE-754 float64!)
+        # float64 @ float64 dispatches to BLAS/AMX dgemm (~100x faster than int64 matmul) with 0 rounding error.
+        if k_total <= 1_000_000:
+            dot_i64 = np.rint(a_arr.astype(np.float64) @ b_arr.astype(np.float64)).astype(np.int64)
+        else:
+            dot_i64 = a_arr.astype(np.int64) @ b_arr.astype(np.int64)
+
+        dot_tiles = dot_i64.reshape(m_tiles, 16, n_tiles, 16).transpose(0, 2, 1, 3)
+        acc_view = np.frombuffer(
+            acc_mem, dtype=np.int32, count=m_tiles * n_tiles * 256, offset=acc_bank_line_off * 32
+        ).reshape(m_tiles, n_tiles, 16, 16)
+        if acc_en == 0:
+            acc_view[...] = (dot_tiles & 0xFFFF_FFFF).astype(np.uint32).view(np.int32)
+        else:
+            total = acc_view.astype(np.int64) + dot_tiles
+            acc_view[...] = (total & 0xFFFF_FFFF).astype(np.uint32).view(np.int32)
+        return
+
     for m_t in range(m_tiles):
         for n_t in range(n_tiles):
             tile_byte_base = (acc_bank_line_off + (m_t * n_tiles + n_t) * 32) * 32
@@ -868,6 +1201,132 @@ def _exec_ppu_store(core: PvCoreState, op: PipeMicroOp) -> None:
 
     acc_mem = core.acc[bank_id]
     l1 = core.l1
+
+    # Bit-exact NumPy fast path for both FP16 (0x8) and INT8/UINT8 fixed-point PPU_STORE
+    if _USE_NUMPY:
+        acc_2d = (
+            np.frombuffer(
+                acc_mem,
+                dtype=np.int32,
+                count=m_tiles * n_tiles * 256,
+                offset=acc_bank_line_off * 32,
+            )
+            .reshape(m_tiles, n_tiles, 16, 16)
+            .transpose(0, 2, 1, 3)
+            .reshape(m_total, n_total)
+            .astype(np.int64)
+        )
+        if bias_en:
+            bias_1d = np.frombuffer(
+                l1, dtype=np.int32, count=n_total, offset=l1_bias * 32
+            ).astype(np.int64)
+            v0 = acc_2d + bias_1d[None, :]
+        else:
+            v0 = acc_2d
+
+        if is_fp16:
+            f0 = v0.astype(np.float32)  # exact single-rounding int33 -> FP32 RNE
+            if gran == 0:
+                s_u16 = np.uint16(scale_field & 0xFFFF)
+                z_u16 = np.uint16(zp_field & 0xFFFF)
+                s_f32 = s_u16.view(np.float16).astype(np.float32)
+                z_f32 = z_u16.view(np.float16).astype(np.float32)
+            else:
+                s_f32 = (
+                    np.frombuffer(l1, dtype=np.uint16, count=n_total, offset=scale_field * 32)
+                    .view(np.float16)
+                    .astype(np.float32)[None, :]
+                )
+                z_f32 = (
+                    np.frombuffer(l1, dtype=np.uint16, count=n_total, offset=zp_field * 32)
+                    .view(np.float16)
+                    .astype(np.float32)[None, :]
+                )
+            # Strict non-fused FP32 RNE mul then add
+            f_mul = np.multiply(f0, s_f32, dtype=np.float32)
+            f1 = np.add(f_mul, z_f32, dtype=np.float32)
+            # Stage 4: Act before ResAdd (Option A)
+            f2 = f1
+            if act_type == 1:
+                f2 = np.where(
+                    (~np.isnan(f1)) & (f1 < np.float32(0.0)), np.float32(0.0), f1
+                )
+            elif act_type in (2, 3):
+                lo_f32 = np.uint16(clamp_min_u16).view(np.float16).astype(np.float32)
+                hi_f32 = np.uint16(clamp_max_u16).view(np.float16).astype(np.float32)
+                if not np.isnan(lo_f32):
+                    f2 = np.where((~np.isnan(f2)) & (f2 < lo_f32), lo_f32, f2)
+                if not np.isnan(hi_f32):
+                    f2 = np.where((~np.isnan(f2)) & (hi_f32 < f2), hi_f32, f2)
+            # Stage 5: Optional FP16 residual add in FP32 RNE
+            if res_add_en:
+                res_u16 = _np_l1_strided_view(
+                    l1, res_l1_addr, m_total, n_total, eff_stride_lines, np.dtype(np.uint16)
+                )
+                f3 = np.add(f2, res_u16.view(np.float16).astype(np.float32), dtype=np.float32)
+            else:
+                f3 = f2
+            # Stage 6: Bit-exact FP32 -> FP16 (RNE=0 / RTZ=1)
+            out_u16 = _np_fp32_to_fp16_bits(f3, round_mode)
+            if eff_stride_lines >= row_lines:
+                dst_view = _np_l1_strided_view(
+                    l1, l1_dst, m_total, n_total, eff_stride_lines, np.dtype(np.uint16)
+                )
+                dst_view[...] = out_u16
+            else:
+                for row in range(m_total):
+                    dst_off = (l1_dst + row * eff_stride_lines) * 32
+                    l1[dst_off : dst_off + n_total * 2] = out_u16[row].tobytes()
+            return
+
+        # Fixed-point INT8 / UINT8 path
+        out_is_uint8 = out_dtype == int(DType.UINT8)
+        res_is_uint8 = res_dtype == int(DType.UINT8)
+        if gran == 0:
+            scale_i64 = np.int64(scale_field & 0xFFFF)
+            zp_i64 = np.int64(s16(zp_field))
+            prod = v0 * scale_i64
+            q = _np_shift_round_signed(prod, shift_u8, round_mode) + zp_i64
+            if act_type == 1:
+                q = np.maximum(q, zp_i64)
+            elif act_type in (2, 3):
+                q = np.clip(q, clamp_min_i16, clamp_max_i16)
+        else:
+            scale_1d = np.frombuffer(
+                l1, dtype=np.uint16, count=n_total, offset=scale_field * 32
+            ).astype(np.int64)[None, :]
+            zp_1d = np.frombuffer(
+                l1, dtype=np.int16, count=n_total, offset=zp_field * 32
+            ).astype(np.int64)[None, :]
+            prod = v0 * scale_1d
+            q = _np_shift_round_signed(prod, shift_u8, round_mode) + zp_1d
+            if act_type == 1:
+                q = np.maximum(q, zp_1d)
+            elif act_type in (2, 3):
+                q = np.clip(q, clamp_min_i16, clamp_max_i16)
+
+        if res_add_en:
+            res_dt = np.dtype(np.uint8) if res_is_uint8 else np.dtype(np.int8)
+            res_2d = _np_l1_strided_view(
+                l1, res_l1_addr, m_total, n_total, eff_stride_lines, res_dt
+            ).astype(np.int64)
+            q = q + res_2d
+
+        if out_is_uint8:
+            out_u8 = np.clip(q, 0, 255).astype(np.uint8)
+        else:
+            out_u8 = np.clip(q, -128, 127).astype(np.int8).view(np.uint8)
+
+        if eff_stride_lines >= row_lines:
+            dst_view = _np_l1_strided_view(
+                l1, l1_dst, m_total, n_total, eff_stride_lines, np.dtype(np.uint8)
+            )
+            dst_view[...] = out_u8
+        else:
+            for row in range(m_total):
+                dst_off = (l1_dst + row * eff_stride_lines) * 32
+                l1[dst_off : dst_off + n_total] = out_u8[row].tobytes()
+        return
 
     if is_fp16:
         for m_t in range(m_tiles):
@@ -1080,6 +1539,40 @@ def _exec_vec_p1(core: PvCoreState, op: PipeMicroOp) -> None:
     s1_val = _read_elem_from_sreg(core.read_sreg(src1), dtype) if src1_is_sreg else 0
     l1 = core.l1
 
+    # Bit-exact NumPy fast path for VEC_ADD / SUB / MUL / MAX when rows do not overlap
+    if _USE_NUMPY and eff_stride >= row_lines:
+        np_dt = _np_dtype_for_isa(dtype)
+        a_arr = (
+            np.int64(s0_val)
+            if src0_is_sreg
+            else _np_l1_strided_view(l1, src0, rows, vec_len, eff_stride, np_dt).astype(np.int64)
+        )
+        if src1_is_sreg:
+            b_arr = np.int64(s1_val)
+        elif row_bcast_en == 1:
+            b_arr = np.frombuffer(
+                l1, dtype=np_dt, count=rows, offset=src1 * 32
+            ).astype(np.int64)[:, None]
+        else:
+            b_arr = _np_l1_strided_view(l1, src1, rows, vec_len, eff_stride, np_dt).astype(np.int64)
+
+        if mnemonic == "VEC_ADD":
+            raw = a_arr + b_arr
+            out_arr = _np_finalize_int(np.broadcast_to(raw, (rows, vec_len)), dtype, sat_en)
+        elif mnemonic == "VEC_SUB":
+            raw = a_arr - b_arr
+            out_arr = _np_finalize_int(np.broadcast_to(raw, (rows, vec_len)), dtype, sat_en)
+        elif mnemonic == "VEC_MUL":
+            raw = a_arr * b_arr
+            out_arr = _np_finalize_int(np.broadcast_to(raw, (rows, vec_len)), dtype, sat_en)
+        else:  # VEC_MAX
+            raw = np.maximum(a_arr, b_arr)
+            out_arr = np.broadcast_to(raw, (rows, vec_len)).astype(np_dt)
+
+        dst_view = _np_l1_strided_view(l1, dst, rows, vec_len, eff_stride, np_dt)
+        dst_view[...] = out_arr
+        return
+
     # Compute row-by-row into temporary buffer to be safe for in-place dst==src0/src1
     for r in range(rows):
         dst_base = (dst + r * eff_stride) * 32
@@ -1181,6 +1674,29 @@ def _exec_vec_fma(core: PvCoreState, op: PipeMicroOp) -> None:
     s0_val = _read_elem_from_sreg(core.read_sreg(src0), dtype) if src0_is_sreg else 0
     s1_val = _read_elem_from_sreg(core.read_sreg(src1), dtype) if src1_is_sreg else 0
     l1 = core.l1
+
+    # Bit-exact NumPy fast path for VEC_FMA (INT8/UINT8/INT16/INT32 -> exact INT64 fusion)
+    if _USE_NUMPY and eff_stride >= row_lines:
+        np_dt = _np_dtype_for_isa(dtype)
+        a_arr = (
+            np.int64(s0_val)
+            if src0_is_sreg
+            else _np_l1_strided_view(l1, src0, rows, vec_len, eff_stride, np_dt).astype(np.int64)
+        )
+        if src1_is_sreg:
+            b_arr = np.int64(s1_val)
+        elif row_bcast_en == 1:
+            b_arr = np.frombuffer(
+                l1, dtype=np_dt, count=rows, offset=src1 * 32
+            ).astype(np.int64)[:, None]
+        else:
+            b_arr = _np_l1_strided_view(l1, src1, rows, vec_len, eff_stride, np_dt).astype(np.int64)
+        dst_view = _np_l1_strided_view(l1, dst, rows, vec_len, eff_stride, np_dt)
+        c_arr = dst_view.astype(np.int64)
+        # For INT32: |a*b + c| <= 2^62 + 2^31 < 2^63 -> zero INT64 overflow!
+        res_arr = _np_finalize_int(a_arr * b_arr + c_arr, dtype, sat_en)
+        dst_view[...] = res_arr
+        return
 
     for r in range(rows):
         dst_base = (dst + r * eff_stride) * 32
@@ -1295,6 +1811,30 @@ def _exec_vec_cast(core: PvCoreState, op: PipeMicroOp) -> None:
 
     l1 = core.l1
     s0_val = _read_elem_from_sreg(core.read_sreg(src0), src_dtype) if src0_is_sreg else 0
+
+    # Bit-exact NumPy fast path for VEC_CAST (int <-> int, FP16 -> FP16, and INT8/UINT8 -> FP16)
+    if _USE_NUMPY and dst_stride >= dst_lines and (
+        (src_dtype != int(DType.FP16) and dst_dtype != int(DType.FP16))
+        or (src_dtype == int(DType.FP16) and dst_dtype == int(DType.FP16))
+        or (src_dtype in (int(DType.INT8), int(DType.UINT8)) and dst_dtype == int(DType.FP16))
+    ):
+        src_np_dt = _np_dtype_for_isa(src_dtype)
+        dst_np_dt = _np_dtype_for_isa(dst_dtype)
+        if src0_is_sreg:
+            src_arr = np.full((rows, vec_len), s0_val, dtype=np.int64)
+        else:
+            src_arr = _np_l1_strided_view(l1, src0, rows, vec_len, src_stride, src_np_dt)
+        if src_dtype == int(DType.FP16) and dst_dtype == int(DType.FP16):
+            out_arr = np.array(src_arr, dtype=np.uint16, copy=True)
+        elif dst_dtype == int(DType.FP16):
+            # INT8 [-128,127] & UINT8 [0,255] convert 100% losslessly to FP16
+            out_arr = src_arr.astype(np.float16).view(np.uint16)
+        else:
+            out_arr = _np_finalize_int(src_arr.astype(np.int64), dst_dtype, sat_en)
+        dst_view = _np_l1_strided_view(l1, dst, rows, vec_len, dst_stride, dst_np_dt)
+        dst_view[...] = out_arr
+        return
+
     staged_rows: List[bytearray] = []
     for r in range(rows):
         s0_base = (src0 + r * src_stride) * 32
@@ -1370,6 +1910,18 @@ def _exec_vec_sfu(core: PvCoreState, op: PipeMicroOp) -> None:
 
     l1 = core.l1
     s0_out_u8 = lut[bank_base_byte + (core.read_sreg(src0) & 0xFF)] if src0_is_sreg else 0
+
+    # Bit-exact NumPy fast path for VEC_SFU (256-entry LUT_SRAM raw 8-bit gather)
+    if _USE_NUMPY and eff_stride >= row_lines:
+        dst_view = _np_l1_strided_view(l1, dst, rows, vec_len, eff_stride, np.dtype(np.uint8))
+        if src0_is_sreg:
+            dst_view[...] = np.uint8(s0_out_u8)
+        else:
+            lut_tbl = np.frombuffer(lut, dtype=np.uint8, count=256, offset=bank_base_byte)
+            src_view = _np_l1_strided_view(l1, src0, rows, vec_len, eff_stride, np.dtype(np.uint8))
+            dst_view[...] = lut_tbl[src_view]
+        return
+
     for r in range(rows):
         dst_base = (dst + r * eff_stride) * 32
         s0_base = (src0 + r * eff_stride) * 32

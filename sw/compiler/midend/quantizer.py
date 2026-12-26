@@ -8,14 +8,19 @@ import hashlib
 import math
 import struct
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+try:
+    import numpy as _np
+except ImportError:  # pragma: no cover - pure-Python fallback
+    _np = None
 
 from sw.compiler.frontend.onnx_importer import TensorDataStore
 from sw.compiler.ir.graph_ir import GraphIR, OpNode, QuantParam, Subgraph, TensorDesc
 from sw.compiler.ir.npu_isa_v1 import ENUMS, DType
 from sw.compiler.isa_spec import CompilerError
 
-from .graph_interpreter import eval_graph_fp64, eval_unary_lut_fp64
+from .graph_interpreter import _eval_graph_fp64_np, eval_graph_fp64, eval_unary_lut_fp64
 
 _MSE_GRID_STEPS = 50
 _MSE_MAX_EVAL_SAMPLES = 32768
@@ -188,7 +193,15 @@ def _scale_zp_from_range(lo: float, hi: float, force_sym: bool, dtype: str = "IN
     return s, z
 
 
-def _calibrate_percentile(vals: Sequence[float], percentile: float, force_sym: bool, dtype: str = "INT8") -> Tuple[float, int]:
+def _calibrate_percentile(vals: Any, percentile: float, force_sym: bool, dtype: str = "INT8") -> Tuple[float, int]:
+    if _np is not None and isinstance(vals, _np.ndarray):
+        if vals.size == 0:
+            return _scale_zp_from_range(0.0, 0.0, force_sym, dtype=dtype)
+        if percentile >= 1.0 or vals.size == 1:
+            return _scale_zp_from_range(float(vals.min()), float(vals.max()), force_sym, dtype=dtype)
+        q_lo, q_hi = _np.quantile(vals, [1.0 - percentile, percentile])
+        return _scale_zp_from_range(min(float(q_lo), 0.0), max(float(q_hi), 0.0), force_sym, dtype=dtype)
+
     if not vals:
         return _scale_zp_from_range(0.0, 0.0, force_sym, dtype=dtype)
     if percentile >= 1.0 or len(vals) == 1:
@@ -203,13 +216,51 @@ def _calibrate_percentile(vals: Sequence[float], percentile: float, force_sym: b
 
 
 def _calibrate_mse(
-    vals: Sequence[float],
+    vals: Any,
     force_sym: bool,
     steps: int = _MSE_GRID_STEPS,
     dtype: str = "INT8",
 ) -> Tuple[float, int]:
     """Deterministic grid search over [0.75..1.00] minimizing sum((x - dequant(quant(x)))^2),
     with high-quantile winsorization pre-guard against isolated extreme outlier spikes."""
+    if _np is not None and isinstance(vals, _np.ndarray):
+        if vals.size == 0:
+            return _scale_zp_from_range(0.0, 0.0, force_sym, dtype=dtype)
+        abs_v = _np.abs(vals)
+        nz = abs_v[abs_v > 1e-12]
+        work = vals
+        if nz.size >= 16:
+            p90 = float(_np.quantile(nz, 0.90))
+            if p90 > 1e-12 and float(nz.max()) > 6.0 * p90:
+                fence = 6.0 * p90
+                filtered = vals[abs_v <= fence]
+                if filtered.size > 0:
+                    work = filtered
+        base_lo = float(work.min())
+        base_hi = float(work.max())
+        if max(abs(base_lo), abs(base_hi)) <= 1e-12:
+            return _scale_zp_from_range(base_lo, base_hi, force_sym, dtype=dtype)
+        if work.size > _MSE_MAX_EVAL_SAMPLES:
+            sw = _np.sort(work)
+            m = sw.size
+            idx = (_np.arange(_MSE_MAX_EVAL_SAMPLES, dtype=_np.int64) * (m - 1)) // (_MSE_MAX_EVAL_SAMPLES - 1)
+            eval_arr = sw[idx]
+        else:
+            eval_arr = work
+        q_min, q_max = (-128, 127) if dtype == "INT8" else (0, 255)
+        best_err = float("inf")
+        best_sz = _scale_zp_from_range(base_lo, base_hi, force_sym, dtype=dtype)
+        for step in range(steps, -1, -1):
+            ratio = 0.75 + 0.25 * (step / steps)
+            s, z = _scale_zp_from_range(base_lo * ratio, base_hi * ratio, force_sym, dtype=dtype)
+            q = _np.clip(_np.rint(eval_arr * (1.0 / s)) + z, q_min, q_max)
+            d = eval_arr - (q - z) * s
+            err = float(_np.dot(d, d))
+            if err < best_err - 1e-18:
+                best_err = err
+                best_sz = (s, z)
+        return best_sz
+
     if not vals:
         return _scale_zp_from_range(0.0, 0.0, force_sym, dtype=dtype)
     nz = sorted(abs(v) for v in vals if abs(v) > 1e-12)
@@ -330,6 +381,7 @@ def quantize_graph(
     t_min: Dict[str, float] = {}
     t_max: Dict[str, float] = {}
     t_samples: Dict[str, List[float]] = {}
+    t_samples_np: Dict[str, List[Any]] = {}
     need_samples = cfg.calib_method in ("mse", "percentile")
     for sample in calib_inputs:
         for sg in graph.subgraphs:
@@ -345,18 +397,34 @@ def quantize_graph(
                             "midend",
                             f"Calibration tensor {inp!r} len={len(sample[inp])} != expected {expected}",
                         )
-        env = eval_graph_fp64(graph, data, sample, skip_cpu_subgraphs=True)
-        for name, vals in env.items():
-            if name not in graph.tensors or graph.tensors[name].is_const:
-                continue
-            lo = min(vals)
-            hi = max(vals)
-            if not (math.isfinite(lo) and math.isfinite(hi)):
-                raise CompilerError("E_MID_QUANT_OVERFLOW", "midend", f"Non-finite calibration value on {name!r}")
-            t_min[name] = lo if name not in t_min else min(t_min[name], lo)
-            t_max[name] = hi if name not in t_max else max(t_max[name], hi)
-            if need_samples:
-                t_samples.setdefault(name, []).extend(vals)
+        if _np is not None:
+            arr_env = _eval_graph_fp64_np(graph, data, sample, skip_cpu_subgraphs=True)
+            for name, arr in arr_env.items():
+                if name not in graph.tensors or graph.tensors[name].is_const:
+                    continue
+                if arr.size == 0:
+                    continue
+                lo = float(arr.min())
+                hi = float(arr.max())
+                if not (math.isfinite(lo) and math.isfinite(hi)):
+                    raise CompilerError("E_MID_QUANT_OVERFLOW", "midend", f"Non-finite calibration value on {name!r}")
+                t_min[name] = lo if name not in t_min else min(t_min[name], lo)
+                t_max[name] = hi if name not in t_max else max(t_max[name], hi)
+                if need_samples:
+                    t_samples_np.setdefault(name, []).append(arr)
+        else:
+            env = eval_graph_fp64(graph, data, sample, skip_cpu_subgraphs=True)
+            for name, vals in env.items():
+                if name not in graph.tensors or graph.tensors[name].is_const:
+                    continue
+                lo = min(vals)
+                hi = max(vals)
+                if not (math.isfinite(lo) and math.isfinite(hi)):
+                    raise CompilerError("E_MID_QUANT_OVERFLOW", "midend", f"Non-finite calibration value on {name!r}")
+                t_min[name] = lo if name not in t_min else min(t_min[name], lo)
+                t_max[name] = hi if name not in t_max else max(t_max[name], hi)
+                if need_samples:
+                    t_samples.setdefault(name, []).extend(vals)
 
     # 2. Identify Residual & Scale-Preserving Equivalence Classes via Union-Find (force residual z_C = 0!)
     act_names = [k for k, td in graph.tensors.items() if not td.is_const]
@@ -457,15 +525,33 @@ def quantize_graph(
             if cfg.calib_method == "minmax":
                 s, z = _scale_zp_from_range(lo_all, hi_all, force_sym, dtype=q_dt)
             elif cfg.calib_method == "percentile":
-                pooled_p: List[float] = []
-                for m in members:
-                    pooled_p.extend(t_samples.get(m, ()))
-                s, z = _calibrate_percentile(pooled_p, cfg.calib_percentile, force_sym, dtype=q_dt)
+                if _np is not None:
+                    chunks = [c for m in members for c in t_samples_np.get(m, ())]
+                    pooled_np = (
+                        chunks[0]
+                        if len(chunks) == 1
+                        else (_np.concatenate(chunks) if chunks else _np.empty(0, dtype=_np.float64))
+                    )
+                    s, z = _calibrate_percentile(pooled_np, cfg.calib_percentile, force_sym, dtype=q_dt)
+                else:
+                    pooled_p: List[float] = []
+                    for m in members:
+                        pooled_p.extend(t_samples.get(m, ()))
+                    s, z = _calibrate_percentile(pooled_p, cfg.calib_percentile, force_sym, dtype=q_dt)
             else:
-                pooled_m: List[float] = []
-                for m in members:
-                    pooled_m.extend(t_samples.get(m, ()))
-                s, z = _calibrate_mse(pooled_m, force_sym, dtype=q_dt)
+                if _np is not None:
+                    chunks = [c for m in members for c in t_samples_np.get(m, ())]
+                    pooled_np = (
+                        chunks[0]
+                        if len(chunks) == 1
+                        else (_np.concatenate(chunks) if chunks else _np.empty(0, dtype=_np.float64))
+                    )
+                    s, z = _calibrate_mse(pooled_np, force_sym, dtype=q_dt)
+                else:
+                    pooled_m: List[float] = []
+                    for m in members:
+                        pooled_m.extend(t_samples.get(m, ()))
+                    s, z = _calibrate_mse(pooled_m, force_sym, dtype=q_dt)
         for m in members:
             act_scale[m] = s
             act_zp[m] = z
@@ -553,25 +639,42 @@ def quantize_graph(
         else:
             eff_w_gran = cfg.weight_granularity
             w_f = data.float_tensors[w_name]
-            w_q = [0] * (k_eff * n_dim)
-            if eff_w_gran == "per_tensor":
-                w_max = max((abs(v) for v in w_f), default=1e-8)
-                s_w_list = [max(w_max, 1e-8) / 127.0] * n_dim
-                w_quant_param = QuantParam("per_tensor", (s_w_list[0],), (0,))
+            if _np is not None:
+                w_mat = _np.asarray(w_f, dtype=_np.float64).reshape(k_eff, n_dim)
+                if eff_w_gran == "per_tensor":
+                    w_max = float(_np.max(_np.abs(w_mat))) if w_mat.size else 1e-8
+                    sw0 = max(w_max, 1e-8) / 127.0
+                    s_w_list = [sw0] * n_dim
+                    w_quant_param = QuantParam("per_tensor", (sw0,), (0,))
+                    w_q_mat = _np.clip(_np.rint(w_mat * (1.0 / sw0)), -127, 127).astype(_np.int64)
+                else:
+                    cmax = _np.max(_np.abs(w_mat), axis=0) if k_eff > 0 else _np.full(n_dim, 1e-8, dtype=_np.float64)
+                    sw_arr = _np.maximum(cmax, 1e-8) / 127.0
+                    s_w_list = sw_arr.tolist()
+                    w_quant_param = QuantParam("per_channel", tuple(s_w_list), tuple([0] * n_dim))
+                    w_q_mat = _np.clip(_np.rint(w_mat / sw_arr.reshape(1, n_dim)), -127, 127).astype(_np.int64)
+                w_col_sum = w_q_mat.sum(axis=0).tolist()
+                w_q = w_q_mat.ravel().tolist()
             else:
-                s_w_list = []
-                for ni in range(n_dim):
-                    cmax = max((abs(w_f[ki * n_dim + ni]) for ki in range(k_eff)), default=1e-8)
-                    s_w_list.append(max(cmax, 1e-8) / 127.0)
-                w_quant_param = QuantParam("per_channel", tuple(s_w_list), tuple([0] * n_dim))
+                w_q = [0] * (k_eff * n_dim)
+                if eff_w_gran == "per_tensor":
+                    w_max = max((abs(v) for v in w_f), default=1e-8)
+                    s_w_list = [max(w_max, 1e-8) / 127.0] * n_dim
+                    w_quant_param = QuantParam("per_tensor", (s_w_list[0],), (0,))
+                else:
+                    s_w_list = []
+                    for ni in range(n_dim):
+                        cmax = max((abs(w_f[ki * n_dim + ni]) for ki in range(k_eff)), default=1e-8)
+                        s_w_list.append(max(cmax, 1e-8) / 127.0)
+                    w_quant_param = QuantParam("per_channel", tuple(s_w_list), tuple([0] * n_dim))
 
-            w_col_sum = [0] * n_dim
-            for ki in range(k_eff):
-                row_off = ki * n_dim
-                for ni in range(n_dim):
-                    qval = _clamp_int(_round_rne(w_f[row_off + ni] / s_w_list[ni]), -127, 127)
-                    w_q[row_off + ni] = qval
-                    w_col_sum[ni] += qval
+                w_col_sum = [0] * n_dim
+                for ki in range(k_eff):
+                    row_off = ki * n_dim
+                    for ni in range(n_dim):
+                        qval = _clamp_int(_round_rne(w_f[row_off + ni] / s_w_list[ni]), -127, 127)
+                        w_q[row_off + ni] = qval
+                        w_col_sum[ni] += qval
 
         q_data.int_tensors[w_name] = w_q
         q_tensors[w_name] = TensorDesc(

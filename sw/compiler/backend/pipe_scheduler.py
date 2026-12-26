@@ -18,6 +18,7 @@ Implements:
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
@@ -74,9 +75,10 @@ _ANCHOR_PIPE_TO_ID: Dict[str, int] = {
     "PPU": PipeId.PPU,
     "VEC": PipeId.VEC,
 }
-_COMPUTE_READ_PIPES = frozenset({"MXU", "PPU", "VEC"})
-_COMPUTE_WRITE_PIPES = frozenset({"PPU", "VEC"})
+_COMPUTE_READ_PIPES = frozenset({"MXU", "PPU", "VEC", "TMA_LD"})
+_COMPUTE_WRITE_PIPES = frozenset({"PPU", "VEC", "TMA_ST"})
 _TMA_LD_MNEMS = ("TMA_LOAD_2D", "TMA_LOAD_IM2COL", "TMA_RESIZE")
+_TMA_ST_MNEMS = ("TMA_STORE_2D", "TMA_COPY_L1")
 _VEC_MNEMS = ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_FMA", "VEC_MAX", "VEC_MIN", "VEC_CAST", "VEC_SFU")
 
 
@@ -105,6 +107,8 @@ def _is_role_already_loaded(spec: TileSpec, role: str, tb_map: Dict[str, TensorB
         return bool(ex.get("res_in_l1", False))
     if role in ("scale", "zp"):
         return bool(ex.get("quant_l1_loaded", False))
+    if role.startswith("in_"):
+        return bool(ex.get("inputs_in_l1", False))
     return False
 
 
@@ -271,6 +275,10 @@ def _tile_role_accesses(
     compute_writes: List[Tuple[int, str, Set[int]]] = []
     tma_st_reads: List[Tuple[str, Set[int]]] = []
 
+    seg_ops = ops if ops is not None else (seg.ops if seg is not None else ())
+    if ops is not None and len(seg_ops) == 0:
+        return tma_ld_writes, compute_reads, compute_writes, tma_st_reads
+
     is_gemm = spec.uses_acc()
     ab_pipe = PipeId.MXU if is_gemm else PipeId.VEC
     aux_pipe = PipeId.PPU if is_gemm else PipeId.VEC
@@ -284,6 +292,9 @@ def _tile_role_accesses(
         seen_cw: Set[Tuple[int, str]] = set()
         seen_cw_roles: Set[str] = set()
         seen_st: Set[str] = set()
+        written_roles: Set[str] = set()
+
+        # Pass 1: Collect all L1 writers in this tile (TMA_LD, PPU, VEC, TMA_ST/TMA_COPY_L1)
         for a in seg.anchors:
             sl = spec.l1_bufs.get(a.role)
             if sl is None:
@@ -291,40 +302,63 @@ def _tile_role_accesses(
             if a.kind == "l1_write_start" and a.pipe == "TMA_LD":
                 if a.role not in seen_ld:
                     seen_ld.add(a.role)
+                    written_roles.add(a.role)
                     tma_ld_writes[a.role] = _slice_lines(sl)
-            elif a.kind == "l1_read_start" and a.pipe in _COMPUTE_READ_PIPES:
-                pid = _ANCHOR_PIPE_TO_ID[a.pipe]
-                key = (pid, a.role)
-                if key not in seen_cr:
-                    seen_cr.add(key)
-                    seen_cr_roles.add(a.role)
-                    compute_reads.append((pid, a.role, _slice_lines(sl)))
             elif a.kind == "l1_write_start" and a.pipe in _COMPUTE_WRITE_PIPES:
                 pid = _ANCHOR_PIPE_TO_ID[a.pipe]
                 key = (pid, a.role)
                 if key not in seen_cw:
                     seen_cw.add(key)
                     seen_cw_roles.add(a.role)
+                    written_roles.add(a.role)
                     compute_writes.append((pid, a.role, _slice_lines(sl)))
+
+        # Pass 2: Collect all L1 readers.
+        # TMA_ST reads of roles NOT written in this tile (e.g., Concat Mode B TMA_COPY_L1 reading
+        # L1-resident in_0/in_1, or Mode C strided TMA_STORE_2D reading L1-resident inputs) belong to
+        # Phase-2 `compute_reads` so cross-tile RAW-2 syncs them; TMA_ST reads of roles written in
+        # this tile (e.g., post-write TMA_STORE_2D of `out`) belong to Phase-4 `tma_st_reads`.
+        for a in seg.anchors:
+            sl = spec.l1_bufs.get(a.role)
+            if sl is None:
+                continue
+            if a.kind == "l1_read_start" and a.pipe in _COMPUTE_READ_PIPES:
+                pid = _ANCHOR_PIPE_TO_ID[a.pipe]
+                key = (pid, a.role)
+                if key not in seen_cr:
+                    seen_cr.add(key)
+                    seen_cr_roles.add(a.role)
+                    compute_reads.append((pid, a.role, _slice_lines(sl)))
             elif a.kind == "l1_read_start" and a.pipe == "TMA_ST":
-                if a.role not in seen_st:
-                    seen_st.add(a.role)
-                    tma_st_reads.append((a.role, _slice_lines(sl)))
+                if a.role in written_roles:
+                    if a.role not in seen_st:
+                        seen_st.add(a.role)
+                        tma_st_reads.append((a.role, _slice_lines(sl)))
+                else:
+                    key = (PipeId.TMA_ST, a.role)
+                    if key not in seen_cr:
+                        seen_cr.add(key)
+                        seen_cr_roles.add(a.role)
+                        seen_st.add(a.role)
+                        compute_reads.append((PipeId.TMA_ST, a.role, _slice_lines(sl)))
 
         # Supplement any roles in spec.l1_bufs omitted by partial SyncAnchors (e.g., Conv2D aux bias/scale/zp/res)
-        seg_ops = ops if ops is not None else seg.ops
         tma_ld_dsts: Set[int] = {
             op.dst for op in seg_ops if op.mnemonic in _TMA_LD_MNEMS
         }
         has_agu_ld = any(AGU_ALIAS_BASE <= d <= AGU_ALIAS_END for d in tma_ld_dsts)
         has_ppu = any(op.mnemonic == "PPU_STORE" for op in seg_ops)
+        has_vec = any(op.mnemonic in _VEC_MNEMS for op in seg_ops)
+        has_copy_l1 = any(op.mnemonic == "TMA_COPY_L1" for op in seg_ops)
+        has_tma_st_2d = any(op.mnemonic == "TMA_STORE_2D" for op in seg_ops)
         for role, sl in spec.l1_bufs.items():
             lines = _slice_lines(sl)
             if role == "out":
-                if "out" not in seen_cw_roles:
+                if "out" not in seen_cw_roles and "out" not in seen_ld and (has_ppu or has_vec or has_copy_l1):
+                    eff_wr = PipeId.PPU if has_ppu else (PipeId.VEC if has_vec else PipeId.TMA_ST)
                     seen_cw_roles.add("out")
-                    compute_writes.append((wr_pipe, "out", lines))
-                if out_to_ddr and "out" not in seen_st:
+                    compute_writes.append((eff_wr, "out", lines))
+                if out_to_ddr and "out" not in seen_st and has_tma_st_2d:
                     seen_st.add("out")
                     tma_st_reads.append(("out", lines))
             else:
@@ -336,7 +370,7 @@ def _tile_role_accesses(
                     seen_ld.add(role)
                     tma_ld_writes[role] = lines
                 # Track compute read (especially PPU_STORE reads of bias/scale/zp/res)
-                if role not in seen_cr_roles:
+                if role not in seen_cr_roles and role not in seen_st:
                     if is_gemm:
                         rd_pipe = PipeId.MXU if role in ("a", "b") else (PipeId.PPU if has_ppu else aux_pipe)
                     else:
@@ -346,16 +380,29 @@ def _tile_role_accesses(
         return tma_ld_writes, compute_reads, compute_writes, tma_st_reads
 
     # Legacy fallback when kernel only implements emit() without explicit SyncAnchors
+    has_copy_l1 = any(op.mnemonic == "TMA_COPY_L1" for op in seg_ops)
+    has_resize = any(op.mnemonic == "TMA_RESIZE" for op in seg_ops)
+    has_ppu_or_vec = any(op.mnemonic == "PPU_STORE" or op.mnemonic in _VEC_MNEMS for op in seg_ops)
     for role, sl in spec.l1_bufs.items():
         lines = _slice_lines(sl)
         if role == "out":
-            compute_writes.append((wr_pipe, role, lines))
+            if has_resize and not has_ppu_or_vec:
+                tma_ld_writes[role] = lines
+            elif has_copy_l1 and not has_ppu_or_vec:
+                compute_writes.append((PipeId.TMA_ST, role, lines))
+            else:
+                compute_writes.append((wr_pipe, role, lines))
             if out_to_ddr:
                 tma_st_reads.append((role, lines))
         else:
             if not _is_role_already_loaded(spec, role, tb_map):
                 tma_ld_writes[role] = lines
-            rd_pipe = ab_pipe if role in ("a", "b") else aux_pipe
+            if has_resize and not has_ppu_or_vec:
+                rd_pipe = PipeId.TMA_LD
+            elif has_copy_l1 and not has_ppu_or_vec:
+                rd_pipe = PipeId.TMA_ST
+            else:
+                rd_pipe = ab_pipe if role in ("a", "b") else aux_pipe
             compute_reads.append((rd_pipe, role, lines))
     return tma_ld_writes, compute_reads, compute_writes, tma_st_reads
 
@@ -524,7 +571,8 @@ def _color_tagged_stream(
                 loop_multi_iter[span] = dyn or (cnt != 1)
 
     # Collect sync-event positions for the forward Happens-Before DAG H
-    pos_to_sync_idx: Dict[int, int] = {}
+    node_pipe: List[int] = []
+    node_seq: List[int] = []
     pipe_sync_idxs: List[List[int]] = [[] for _ in range(5)]
     pipe_wait_idxs: List[List[int]] = [[] for _ in range(5)]
     channels: Dict[Any, _SyncChannel] = {}
@@ -542,12 +590,15 @@ def _color_tagged_stream(
             pipe = int(op.flags.get("dst_pipe_id", 0))
             is_set = False
 
-        sync_idx = len(pos_to_sync_idx)
-        pos_to_sync_idx[pos] = sync_idx
+        sync_idx = len(node_pipe)
+        node_pipe.append(pipe)
         if 0 <= pipe < 5:
+            node_seq.append(len(pipe_sync_idxs[pipe]))
             pipe_sync_idxs[pipe].append(sync_idx)
             if not is_set:
                 pipe_wait_idxs[pipe].append(sync_idx)
+        else:
+            node_seq.append(-1)
 
         cids = item.channel_ids
         if len(cids) > 1:
@@ -609,12 +660,12 @@ def _color_tagged_stream(
         return True, {}, None, None, 0
 
     # Build strict forward Happens-Before DAG H over 0..M-1 (every edge goes strictly u -> v with u < v)
-    num_sync = len(pos_to_sync_idx)
-    adj: List[List[int]] = [[] for _ in range(num_sync)]
+    num_sync = len(node_pipe)
+    preds: List[List[int]] = [[] for _ in range(num_sync)]
     for p in range(5):
         seq = pipe_sync_idxs[p]
-        for k in range(len(seq) - 1):
-            adj[seq[k]].append(seq[k + 1])
+        for k in range(1, len(seq)):
+            preds[seq[k]].append(seq[k - 1])
 
     for ch in channels.values():
         if ch.in_skippable_loop:
@@ -623,82 +674,282 @@ def _color_tagged_stream(
             s_i = ch.set_sync_idxs[0]
             w_i = ch.wait_sync_idxs[0]
             if s_i < w_i:
-                adj[s_i].append(w_i)
+                preds[w_i].append(s_i)
         elif len(ch.src_pipes) > 1 and len(ch.dst_pipes) == 1 and ch.wait_sync_idxs:
             # Multi-producer fan-in barrier: all producer SETs must complete before the final WAIT retires
             last_w = ch.wait_sync_idxs[-1]
             for s_i in ch.set_sync_idxs:
                 if s_i < last_w:
-                    adj[s_i].append(last_w)
+                    preds[last_w].append(s_i)
         else:
             # 1:1 FIFO pairing for multi-pair intra-tile channels (e.g. K-loop double buffering)
             for s_i, w_i in zip(ch.set_sync_idxs, ch.wait_sync_idxs):
                 if s_i < w_i:
-                    adj[s_i].append(w_i)
+                    preds[w_i].append(s_i)
 
-    # Transitive closure bitsets in O(M * edges / 64)
-    reach: List[int] = [0] * num_sync
-    for u in range(num_sync - 1, -1, -1):
-        bits = 0
-        for v in adj[u]:
-            bits |= (1 << v) | reach[v]
-        reach[u] = bits
+    # O(5 * M) 5-pipe Vector Clock transitive closure:
+    # For any u, v on hardware pipes 0..4, (u ->+ v) iff (u < v and vc[v][node_pipe[u]] >= node_seq[u]).
+    all_std_pipes = all(0 <= p < 5 for p in node_pipe)
+    vc0 = [-1] * num_sync
+    vc1 = [-1] * num_sync
+    vc2 = [-1] * num_sync
+    vc3 = [-1] * num_sync
+    vc4 = [-1] * num_sync
+    reach_fallback: Optional[List[int]] = None
 
-    def _ordered_strictly_no_theft(first: _SyncChannel, second: _SyncChannel) -> bool:
-        """Return True iff `first` completely retires before `second` can either produce OR steal a token.
+    if all_std_pipes:
+        for u in range(num_sync):
+            v0 = v1 = v2 = v3 = v4 = -1
+            p = node_pipe[u]
+            s = node_seq[u]
+            if p == 0:
+                v0 = s
+            elif p == 1:
+                v1 = s
+            elif p == 2:
+                v2 = s
+            elif p == 3:
+                v3 = s
+            else:
+                v4 = s
+            for pr in preds[u]:
+                pv = vc0[pr]
+                if pv > v0:
+                    v0 = pv
+                pv = vc1[pr]
+                if pv > v1:
+                    v1 = pv
+                pv = vc2[pr]
+                if pv > v2:
+                    v2 = pv
+                pv = vc3[pr]
+                if pv > v3:
+                    v3 = pv
+                pv = vc4[pr]
+                if pv > v4:
+                    v4 = pv
+            vc0[u] = v0
+            vc1[u] = v1
+            vc2[u] = v2
+            vc3[u] = v3
+            vc4[u] = v4
+    else:
+        # Rare synthetic-pipe fallback (pipes outside 0..4)
+        adj_fb: List[List[int]] = [[] for _ in range(num_sync)]
+        for v_i, pr_list in enumerate(preds):
+            for u_i in pr_list:
+                adj_fb[u_i].append(v_i)
+        reach_fallback = [0] * num_sync
+        for u in range(num_sync - 1, -1, -1):
+            bits = 0
+            for v in adj_fb[u]:
+                bits |= (1 << v) | reach_fallback[v]
+            reach_fallback[u] = bits
 
-        On non-blocking 5-pipe FIFOs with untagged EVT[0..15]:
-          1) Every `first.wait` must happen-before every `second.set` (prevents token production overlap);
-          2) Every `second.wait` must be blocked behind `first.wait` so `second.dst_pipe` cannot sit at
-             its FIFO head and steal `first`'s token before `first.wait` retires:
-             - Same consumer pipe (`first.dst_pipes == second.dst_pipes`): `first.last_wait < second.first_wait`;
-             - Different consumer pipe: there must exist a preceding `WAIT_EVENT` guard `w_guard` on each
-               `second.dst_pipe` with `w_guard < second.wait` and `first.wait <_hb w_guard`.
-        """
-        if not all((reach[w] >> s) & 1 for w in first.wait_sync_idxs for s in second.set_sync_idxs):
-            return False
-        if len(first.dst_pipes) == 1 and first.dst_pipes == second.dst_pipes:
-            return first.last_wait < second.first_wait
-        # Different consumer pipe(s): every wait of `second` must have an earlier WAIT guard on its pipe
-        # that strictly happens-after all waits of `first`.
-        for dp in second.dst_pipes:
-            if not (0 <= dp < 5):
-                return False
-            dp_waits = pipe_wait_idxs[dp]
-            first_sec_w = min(second.wait_sync_idxs)
-            has_guard = False
-            for w_guard in dp_waits:
-                if w_guard >= first_sec_w:
+    @dataclass
+    class _FastCh:
+        cid: Any
+        w_max: int
+        hint_slot: Optional[int]
+        outer_loop: Optional[Tuple[int, int]]
+        first_tile: int
+        order_tie: int
+        first_set: int
+        first_wait: int
+        last_wait: int
+        eff_set_lo: int
+        eff_set_hi: int
+        eff_wait_lo: int
+        eff_wait_hi: int
+        max_pos_end: int
+        single_src_pipe: int
+        single_dst_pipe: int
+        min_src_pipe: int
+        min_dst_pipe: int
+        valid_hw: bool
+        min_set_sync: int
+        max_wait_sync: int
+        wait_req: Tuple[Tuple[int, int], ...]
+        min_set_vc: Tuple[int, int, int, int, int]
+        has_all_guards: bool
+        guard_min_sync: int
+        guard_min_vc: Tuple[int, int, int, int, int]
+        raw: _SyncChannel
+
+    fast_channels: List[_FastCh] = []
+    for ch in channels.values():
+        fs = ch.first_set
+        ls = ch.last_set
+        fw = ch.first_wait
+        lw = ch.last_wait
+        ol = ch.outer_loop
+        eff_sl = min(fs, ol[0]) if (ol is not None and fs >= 0) else fs
+        eff_sh = max(ls, ol[1]) if (ol is not None and ls >= 0) else ls
+        eff_wl = min(fw, ol[0]) if (ol is not None and fw >= 0) else fw
+        eff_wh = max(lw, ol[1]) if (ol is not None and lw >= 0) else lw
+        max_pe = max(ls, lw, ol[1] if ol is not None else -1)
+
+        sp = next(iter(ch.src_pipes)) if len(ch.src_pipes) == 1 else -1
+        dp = next(iter(ch.dst_pipes)) if len(ch.dst_pipes) == 1 else -1
+        if not (0 <= sp < 5):
+            sp = -1
+        if not (0 <= dp < 5):
+            dp = -1
+
+        valid_hw = bool(ch.set_sync_idxs and ch.wait_sync_idxs)
+        min_ss = min(ch.set_sync_idxs) if ch.set_sync_idxs else -1
+        max_ws = max(ch.wait_sync_idxs) if ch.wait_sync_idxs else -1
+        min_ws = min(ch.wait_sync_idxs) if ch.wait_sync_idxs else -1
+
+        wait_req_list: List[Tuple[int, int]] = []
+        min_set_vc = (-1, -1, -1, -1, -1)
+        has_guards = False
+        guard_min_sync = -1
+        guard_min_vc = (-1, -1, -1, -1, -1)
+
+        if all_std_pipes and valid_hw:
+            req_by_p: Dict[int, int] = {}
+            for w_i in ch.wait_sync_idxs:
+                wp = node_pipe[w_i]
+                ws_seq = node_seq[w_i]
+                if ws_seq > req_by_p.get(wp, -1):
+                    req_by_p[wp] = ws_seq
+            wait_req_list = list(req_by_p.items())
+
+            s_idxs = ch.set_sync_idxs
+            if len(s_idxs) == 1:
+                si = s_idxs[0]
+                min_set_vc = (vc0[si], vc1[si], vc2[si], vc3[si], vc4[si])
+            else:
+                min_set_vc = (
+                    min(vc0[si] for si in s_idxs),
+                    min(vc1[si] for si in s_idxs),
+                    min(vc2[si] for si in s_idxs),
+                    min(vc3[si] for si in s_idxs),
+                    min(vc4[si] for si in s_idxs),
+                )
+
+            # Precompute latest WAIT_EVENT guard strictly before min_ws on each dst_pipe via O(log M) bisect:
+            # Because pipe_wait_idxs[d] is a FIFO chain, VC is monotonic along it, so checking the largest
+            # w_guard < min_ws is 100% equivalent to checking all w_guard < min_ws!
+            guards: List[int] = []
+            ok_g = True
+            for d in ch.dst_pipes:
+                if not (0 <= d < 5):
+                    ok_g = False
                     break
-                if all((reach[fw] >> w_guard) & 1 for fw in first.wait_sync_idxs):
-                    has_guard = True
+                dw = pipe_wait_idxs[d]
+                idx = bisect_left(dw, min_ws) - 1
+                if idx < 0:
+                    ok_g = False
                     break
-            if not has_guard:
-                return False
-        return True
+                guards.append(dw[idx])
+            if ok_g and guards:
+                has_guards = True
+                if len(guards) == 1:
+                    gi = guards[0]
+                    guard_min_sync = gi
+                    guard_min_vc = (vc0[gi], vc1[gi], vc2[gi], vc3[gi], vc4[gi])
+                else:
+                    guard_min_sync = min(guards)
+                    guard_min_vc = (
+                        min(vc0[gi] for gi in guards),
+                        min(vc1[gi] for gi in guards),
+                        min(vc2[gi] for gi in guards),
+                        min(vc3[gi] for gi in guards),
+                        min(vc4[gi] for gi in guards),
+                    )
 
-    def _cond_a(u: _SyncChannel, v: _SyncChannel) -> bool:
-        if (u.cid, v.cid) in same_op_pairs:
+        fast_channels.append(
+            _FastCh(
+                cid=ch.cid,
+                w_max=ch.w_max,
+                hint_slot=ch.hint_slot,
+                outer_loop=ol,
+                first_tile=ch.first_tile,
+                order_tie=ch.order_tie,
+                first_set=fs,
+                first_wait=fw,
+                last_wait=lw,
+                eff_set_lo=eff_sl,
+                eff_set_hi=eff_sh,
+                eff_wait_lo=eff_wl,
+                eff_wait_hi=eff_wh,
+                max_pos_end=max_pe,
+                single_src_pipe=sp,
+                single_dst_pipe=dp,
+                min_src_pipe=min(ch.src_pipes) if ch.src_pipes else 9,
+                min_dst_pipe=min(ch.dst_pipes) if ch.dst_pipes else 9,
+                valid_hw=valid_hw,
+                min_set_sync=min_ss,
+                max_wait_sync=max_ws,
+                wait_req=tuple(wait_req_list),
+                min_set_vc=min_set_vc,
+                has_all_guards=has_guards,
+                guard_min_sync=guard_min_sync,
+                guard_min_vc=guard_min_vc,
+                raw=ch,
+            )
+        )
+
+    if all_std_pipes:
+        def _ordered_strictly_no_theft(first: _FastCh, second: _FastCh) -> bool:
+            if first.max_wait_sync >= second.min_set_sync:
+                return False
+            svc = second.min_set_vc
+            for p, req in first.wait_req:
+                if svc[p] < req:
+                    return False
+            if first.single_dst_pipe >= 0 and first.single_dst_pipe == second.single_dst_pipe:
+                return first.last_wait < second.first_wait
+            if not second.has_all_guards or first.max_wait_sync >= second.guard_min_sync:
+                return False
+            gvc = second.guard_min_vc
+            for p, req in first.wait_req:
+                if gvc[p] < req:
+                    return False
+            return True
+    else:
+        assert reach_fallback is not None
+        rf = reach_fallback
+
+        def _ordered_strictly_no_theft(first: _FastCh, second: _FastCh) -> bool:
+            f_raw = first.raw
+            s_raw = second.raw
+            if not all((rf[w] >> s) & 1 for w in f_raw.wait_sync_idxs for s in s_raw.set_sync_idxs):
+                return False
+            if len(f_raw.dst_pipes) == 1 and f_raw.dst_pipes == s_raw.dst_pipes:
+                return first.last_wait < second.first_wait
+            for dp in s_raw.dst_pipes:
+                if not (0 <= dp < 5):
+                    return False
+                dp_waits = pipe_wait_idxs[dp]
+                first_sec_w = min(s_raw.wait_sync_idxs)
+                idx = bisect_left(dp_waits, first_sec_w) - 1
+                if idx < 0:
+                    return False
+                w_guard = dp_waits[idx]
+                if not all((rf[fw] >> w_guard) & 1 for fw in f_raw.wait_sync_idxs):
+                    return False
+            return True
+
+    def _cond_a(u: _FastCh, v: _FastCh) -> bool:
+        if same_op_pairs and (u.cid, v.cid) in same_op_pairs:
             return False
         if u.outer_loop is not None and u.outer_loop == v.outer_loop:
             return False
-        if not u.set_sync_idxs or not u.wait_sync_idxs or not v.set_sync_idxs or not v.wait_sync_idxs:
+        if not u.valid_hw or not v.valid_hw:
             return False
         return _ordered_strictly_no_theft(u, v) or _ordered_strictly_no_theft(v, u)
 
-    def _cond_b(u: _SyncChannel, v: _SyncChannel) -> bool:
-        if (u.cid, v.cid) in same_op_pairs:
+    def _cond_b(u: _FastCh, v: _FastCh) -> bool:
+        if same_op_pairs and (u.cid, v.cid) in same_op_pairs:
             return False
         if u.outer_loop is not None and u.outer_loop == v.outer_loop:
             return False
-        if len(u.src_pipes) != 1 or len(u.dst_pipes) != 1:
+        if u.single_src_pipe < 0 or u.single_dst_pipe < 0:
             return False
-        if u.src_pipes != v.src_pipes or u.dst_pipes != v.dst_pipes:
-            return False
-        # Only hardware execution pipes 0..4 guarantee strict FIFO head-of-line retirement
-        sp = next(iter(u.src_pipes))
-        dp = next(iter(u.dst_pipes))
-        if not (0 <= sp < 5 and 0 <= dp < 5):
+        if u.single_src_pipe != v.single_src_pipe or u.single_dst_pipe != v.single_dst_pipe:
             return False
         if u.eff_set_hi < v.eff_set_lo and u.eff_wait_hi < v.eff_wait_lo:
             return True
@@ -706,62 +957,124 @@ def _color_tagged_stream(
             return True
         return False
 
-    def _interferes(u: _SyncChannel, v: _SyncChannel) -> bool:
-        return (not _cond_a(u, v)) and (not _cond_b(u, v))
-
     # Deterministic total ordering: (first_set, first_wait, src_pipe, dst_pipe, order_tie)
     ordered = sorted(
-        channels.values(),
+        fast_channels,
         key=lambda c: (
             c.first_set,
             c.first_wait,
-            min(c.src_pipes) if c.src_pipes else 9,
-            min(c.dst_pipes) if c.dst_pipes else 9,
+            c.min_src_pipe,
+            c.min_dst_pipe,
             c.order_tie,
         ),
     )
 
-    color_members: Dict[int, List[_SyncChannel]] = {s: [] for s in range(_NUM_EVENT_SLOTS)}
+    # Exact per-slot frontier compression: safe whenever all valid channels have first_set <= first_wait
+    # (100% of forward sync graphs). Any older member `m` on the same dst_pipe strictly ordered before
+    # newly placed `ch` with `m.max_pos_end < ch.first_set` is transitively guaranteed to satisfy
+    # Condition A with every future channel compatible with `ch`, keeping per-slot active sets O(1).
+    can_compress = all_std_pipes and not any(
+        c.valid_hw and c.first_wait < c.first_set for c in ordered
+    )
+    active_members: List[List[_FastCh]] = [[] for _ in range(_NUM_EVENT_SLOTS)]
+    retired_overlap: Dict[Any, int] = {}
     assigned: Dict[Any, int] = {}
     used_colors: Set[int] = set()
     tile_at_color_count: Dict[int, int] = {}
+    all_slots = tuple(range(_NUM_EVENT_SLOTS))
 
     for ch in ordered:
-        if ch.hint_slot is not None and 0 <= ch.hint_slot < _NUM_EVENT_SLOTS:
-            candidates = [ch.hint_slot] + [s for s in range(_NUM_EVENT_SLOTS) if s != ch.hint_slot]
+        h = ch.hint_slot
+        if h is not None and 0 <= h < _NUM_EVENT_SLOTS:
+            candidates = (h,) + tuple(s for s in all_slots if s != h)
         else:
-            candidates = list(range(_NUM_EVENT_SLOTS))
+            candidates = all_slots
 
         chosen: Optional[int] = None
         for slot in candidates:
-            members = color_members[slot]
-            if any(_interferes(ch, m) for m in members):
+            members = active_members[slot]
+            conflict = False
+            overlapping: List[_FastCh] = []
+            overlap_u = ch.w_max
+            # Walk newest-first to fail fast on live conflicts
+            for m in reversed(members):
+                if _cond_a(ch, m):
+                    continue
+                if not _cond_b(ch, m):
+                    conflict = True
+                    break
+                overlapping.append(m)
+                overlap_u += m.w_max
+                if overlap_u > _MAX_EVENT_TOKENS:
+                    conflict = True
+                    break
+            if conflict:
                 continue
+
             # Enforce <= 15 concurrent in-flight tokens across overlapping Condition-B peers
-            overlap_u = ch.w_max + sum(m.w_max for m in members if not _cond_a(ch, m))
-            if overlap_u > _MAX_EVENT_TOKENS:
-                continue
-            cap_ok = True
-            for m in members:
-                if not _cond_a(ch, m):
-                    overlap_m = m.w_max + ch.w_max + sum(
-                        w.w_max for w in members if w is not m and not _cond_a(m, w)
-                    )
-                    if overlap_m > _MAX_EVENT_TOKENS:
-                        cap_ok = False
+            if overlapping:
+                cap_ok = True
+                for m in overlapping:
+                    overlap_m = m.w_max + ch.w_max + retired_overlap.get(m.cid, 0)
+                    for w in members:
+                        if w is not m and not _cond_a(m, w):
+                            overlap_m += w.w_max
+                            if overlap_m > _MAX_EVENT_TOKENS:
+                                cap_ok = False
+                                break
+                    if not cap_ok:
                         break
-            if not cap_ok:
-                continue
+                if not cap_ok:
+                    continue
+
             chosen = slot
             break
 
         if chosen is None:
-            # Prefer backtracking to where <= 11 colors were live so the 5-slot Star Barrier always fits
-            cut_hint = tile_at_color_count.get(12) or tile_at_color_count.get(16)
+            # Find where the live 16-slot clique around ch.first_tile first exceeded 11 live slots
+            slot_latest = sorted(
+                max(m.first_tile for m in active_members[s])
+                for s in range(_NUM_EVENT_SLOTS)
+                if active_members[s]
+            )
+            cut_hint: Optional[int] = None
+            for cand_t in reversed(slot_latest[:12]):
+                if 0 < cand_t < ch.first_tile:
+                    cut_hint = cand_t
+                    break
+            if cut_hint is None:
+                cut_hint = tile_at_color_count.get(12) or tile_at_color_count.get(16)
             return False, {}, ch.first_tile, cut_hint, 0
 
         assigned[ch.cid] = chosen
-        color_members[chosen].append(ch)
+        members = active_members[chosen]
+        if can_compress and ch.valid_hw and ch.single_dst_pipe >= 0 and members:
+            ch_dp = ch.single_dst_pipe
+            ch_fs = ch.first_set
+            kept: List[_FastCh] = []
+            retired_now: List[_FastCh] = []
+            for m in members:
+                if (
+                    m.valid_hw
+                    and m.single_dst_pipe == ch_dp
+                    and m.max_pos_end < ch_fs
+                    and _ordered_strictly_no_theft(m, ch)
+                ):
+                    retired_now.append(m)
+                else:
+                    kept.append(m)
+            if retired_now:
+                for r in retired_now:
+                    for w in kept:
+                        if not _cond_a(r, w):
+                            retired_overlap[w.cid] = retired_overlap.get(w.cid, 0) + r.w_max
+                kept.append(ch)
+                active_members[chosen] = kept
+            else:
+                members.append(ch)
+        else:
+            members.append(ch)
+
         if chosen not in used_colors:
             used_colors.add(chosen)
             n_used = len(used_colors)
@@ -924,14 +1237,20 @@ def schedule_tiles(
     inter_wmax: Dict[Any, int] = {}
     inter_seq = 0
 
-    def _add_before(t_idx: int, op_idx: int, tagged: _TaggedOp) -> None:
+    def _eff_before_idx(t_idx: int, op_idx: int) -> int:
         span = outer_loops[t_idx][op_idx]
-        target_idx = span[0] if span is not None else op_idx
+        return span[0] if span is not None else op_idx
+
+    def _eff_after_idx(t_idx: int, op_idx: int) -> int:
+        span = outer_loops[t_idx][op_idx]
+        return span[1] if span is not None else op_idx
+
+    def _add_before(t_idx: int, op_idx: int, tagged: _TaggedOp) -> None:
+        target_idx = _eff_before_idx(t_idx, op_idx)
         before_ins[t_idx].setdefault(target_idx, []).append(tagged)
 
     def _add_after(t_idx: int, op_idx: int, tagged: _TaggedOp) -> None:
-        span = outer_loops[t_idx][op_idx]
-        target_idx = span[1] if span is not None else op_idx
+        target_idx = _eff_after_idx(t_idx, op_idx)
         after_ins[t_idx].setdefault(target_idx, []).append(tagged)
 
     def _find_anchor_idx(
@@ -969,9 +1288,21 @@ def schedule_tiles(
             return idx
         ops = norm_ops[t_idx]
         if pipe_id == PipeId.TMA_LD:
+            if kind == "l1_read_end":
+                found = _find_op_idx(ops, ("TMA_RESIZE",), first=False)
+                if found >= 0:
+                    return found
             return _find_op_idx(ops, _TMA_LD_MNEMS, first=False)
         if pipe_id == PipeId.TMA_ST:
-            return _find_op_idx(ops, ("TMA_STORE_2D",), first=False)
+            if kind == "l1_write_end":
+                found = _find_op_idx(ops, ("TMA_COPY_L1",), first=False)
+                if found >= 0:
+                    return found
+            elif kind == "l1_read_end" and roles == {"out"}:
+                found = _find_op_idx(ops, ("TMA_STORE_2D",), first=False)
+                if found >= 0:
+                    return found
+            return _find_op_idx(ops, _TMA_ST_MNEMS, first=False)
         if pipe_id == PipeId.MXU:
             return _find_op_idx(ops, ("MXU_GEMM",), first=False)
         if pipe_id == PipeId.PPU:
@@ -1005,9 +1336,21 @@ def schedule_tiles(
         if idx >= 0:
             return idx
         if pipe_id == PipeId.TMA_LD:
+            if kind == "l1_read_start":
+                found = _find_op_idx(ops, ("TMA_RESIZE",), first=True)
+                if found >= 0:
+                    return found
             return _find_op_idx(ops, _TMA_LD_MNEMS, first=True)
         if pipe_id == PipeId.TMA_ST:
-            return _find_op_idx(ops, ("TMA_STORE_2D",), first=True)
+            if kind == "l1_write_start":
+                found = _find_op_idx(ops, ("TMA_COPY_L1",), first=True)
+                if found >= 0:
+                    return found
+            elif kind == "l1_read_start" and roles == {"out"}:
+                found = _find_op_idx(ops, ("TMA_STORE_2D",), first=True)
+                if found >= 0:
+                    return found
+            return _find_op_idx(ops, _TMA_ST_MNEMS, first=True)
         if pipe_id == PipeId.MXU:
             return _find_op_idx(ops, ("MXU_GEMM",), first=True)
         if pipe_id == PipeId.PPU:
@@ -1022,7 +1365,51 @@ def schedule_tiles(
     last_readers_by_line: Dict[int, Dict[int, Tuple[int, str]]] = {}      # line -> {reader_pipe: (tile_idx, role)}
     last_acc_ppu: Dict[int, int] = {}                                     # acc_bank_id -> last tile_idx whose PPU read it
     ddr_writers: Dict[str, List[int]] = {}                                # tensor_name -> tile indices writing EXT_BASE_1
-    last_synced: Dict[Tuple[int, int, int], int] = {}                     # (prod_pipe, cons_pipe, hint_slot) -> prod_t
+    # Exact direct + transitive 5x5 FIFO Happens-Before Vector Clock across hardware pipes 0..4:
+    # - max_prev_prod[(p, c)] = max direct (prod_t, eff_prod_op) synced on (p, c) in earlier tiles < t
+    # - pipe_vc[c][p] = max transitive (prod_t, eff_prod_op) guaranteed to happen-before tile `t` on `c`
+    # - cur_tile_syncs[(p, c)] = [(prod_t, eff_prod_op, eff_cons_op)] already synced in current tile t
+    max_prev_prod: Dict[Tuple[int, int], Tuple[int, int]] = {}
+    pipe_vc: List[List[Tuple[int, int]]] = [[(-1, -1)] * 5 for _ in range(5)]
+    cur_tile_syncs: Dict[Tuple[int, int], List[Tuple[int, int, int]]] = {}
+    tile_start_vc: List[List[Tuple[Tuple[int, int], ...]]] = []
+    tile_end_vc: List[List[Tuple[Tuple[int, int], ...]]] = []
+    tile_pipe_last_op: List[List[int]] = []
+
+    def _op_pipe_id(op: KernelOp) -> int:
+        m = op.mnemonic
+        if m in _TMA_LD_MNEMS:
+            return PipeId.TMA_LD
+        if m in _TMA_ST_MNEMS:
+            return PipeId.TMA_ST
+        if m == "MXU_GEMM":
+            return PipeId.MXU
+        if m == "PPU_STORE":
+            return PipeId.PPU
+        if m in _VEC_MNEMS:
+            return PipeId.VEC
+        return -1
+
+    def _absorb_vc(dst_vec: List[Tuple[int, int]], src_vec: Sequence[Tuple[int, int]]) -> None:
+        for k in range(5):
+            if src_vec[k] > dst_vec[k]:
+                dst_vec[k] = src_vec[k]
+
+    def _propagate_edge_to_vc(
+        dst_vec: List[Tuple[int, int]],
+        prod_pipe: int,
+        prod_t: int,
+        eff_p: int,
+    ) -> None:
+        if not (0 <= prod_pipe < 5):
+            return
+        pos_p = (prod_t, eff_p)
+        if pos_p > dst_vec[prod_pipe]:
+            dst_vec[prod_pipe] = pos_p
+        if 0 <= prod_t < len(tile_start_vc):
+            _absorb_vc(dst_vec, tile_start_vc[prod_t][prod_pipe])
+            if prod_t < len(tile_end_vc) and eff_p >= tile_pipe_last_op[prod_t][prod_pipe]:
+                _absorb_vc(dst_vec, tile_end_vc[prod_t][prod_pipe])
 
     # Phase 2A-2 LUT_SRAM 8-bank bidirectional RAW-LUT (TMA_LD -> VEC) & WAR-LUT (VEC -> TMA_LD) ledger
     last_lut_writer: Dict[int, Tuple[int, int]] = {}                      # bank_id -> (tile_idx, load_op_idx)
@@ -1038,6 +1425,8 @@ def schedule_tiles(
         cons_t: int,
         cons_op_idx: int,
         label: str,
+        *,
+        cur_t: int = -1,
     ) -> None:
         nonlocal inter_seq
         if prod_t < 0 or cons_t < 0 or prod_op_idx < 0 or cons_op_idx < 0:
@@ -1067,6 +1456,18 @@ def schedule_tiles(
             prod_pipe, cons_pipe, hint = PipeId.VEC, PipeId.TMA_LD, EVT_LUT_WAR
             synced_lut_war.add(dedup_key)
 
+        eff_p = _eff_after_idx(prod_t, prod_op_idx)
+        eff_c = _eff_before_idx(cons_t, cons_op_idx)
+        pipe_pair = (prod_pipe, cons_pipe)
+        if prod_t < cons_t and cons_t == cur_t:
+            if (prod_t, eff_p) <= pipe_vc[cons_pipe][prod_pipe]:
+                return
+            if any(
+                (prod_t, eff_p) <= (pt, po) and co <= eff_c
+                for pt, po, co in cur_tile_syncs.get(pipe_pair, ())
+            ):
+                return
+
         cid = ("inter_lut", inter_seq)
         inter_seq += 1
         inter_hints[cid] = hint
@@ -1081,6 +1482,8 @@ def schedule_tiles(
             cons_op_idx,
             _TaggedOp(wait_event(cons_pipe, 1 << hint, consume=1, comment=f"Wait {label}"), cons_t, (cid,)),
         )
+        if prod_t < cons_t and cons_t == cur_t:
+            cur_tile_syncs.setdefault(pipe_pair, []).append((prod_t, eff_p, eff_c))
 
     def _emit_sync_if_newer(
         prod_t: int,
@@ -1100,9 +1503,6 @@ def schedule_tiles(
         nonlocal inter_seq
         if prod_pipe == cons_pipe:
             return
-        key = (prod_pipe, cons_pipe, evt_slot_hint)
-        if prod_t <= last_synced.get(key, -1):
-            return
         prod_op_idx = _resolve_set_idx(prod_t, prod_pipe, prod_kind, prod_roles)
         cons_op_idx = _resolve_wait_idx(
             cons_t,
@@ -1113,6 +1513,23 @@ def schedule_tiles(
             include_agu=include_agu,
         )
         if prod_op_idx < 0 or cons_op_idx < 0:
+            return
+        eff_p = _eff_after_idx(prod_t, prod_op_idx)
+        eff_c = _eff_before_idx(cons_t, cons_op_idx)
+        pipe_pair = (prod_pipe, cons_pipe)
+        if (prod_t, eff_p) <= max_prev_prod.get(pipe_pair, (-1, -1)):
+            return
+        if (
+            cons_t - prod_t > 2
+            and 0 <= prod_pipe < 5
+            and 0 <= cons_pipe < 5
+            and (prod_t, eff_p) <= pipe_vc[cons_pipe][prod_pipe]
+        ):
+            return
+        if any(
+            (prod_t, eff_p) <= (pt, po) and co <= eff_c
+            for pt, po, co in cur_tile_syncs.get(pipe_pair, ())
+        ):
             return
         cid = ("inter", inter_seq)
         inter_seq += 1
@@ -1128,9 +1545,10 @@ def schedule_tiles(
             cons_op_idx,
             _TaggedOp(wait_event(cons_pipe, 1 << evt_slot_hint, consume=1, comment=f"Wait {label}"), cons_t, (cid,)),
         )
-        last_synced[key] = prod_t
+        cur_tile_syncs.setdefault(pipe_pair, []).append((prod_t, eff_p, eff_c))
 
     for t, (spec, seg) in enumerate(zip(tiles, segments)):
+        tile_start_vc.append([tuple(pipe_vc[p]) for p in range(5)])
         tb_map = _tile_binding_map(spec)
         tma_ld_writes, compute_reads, compute_writes, tma_st_reads = _tile_role_accesses(
             spec, seg, tb_map, ops=norm_ops[t]
@@ -1165,7 +1583,7 @@ def schedule_tiles(
                     )
 
         # ── RAW-2: Cross-layer L1 Cascading & Multi-Consumer Shared L1 RAW ──
-        raw_conflicts: Dict[Tuple[int, int], Tuple[int, Set[str], Set[str]]] = {}
+        raw_conflicts: Dict[Tuple[int, int], List[Any]] = {}
         for cons_pipe, cons_role, lines in compute_reads:
             if cons_role in tma_ld_writes:
                 continue
@@ -1179,13 +1597,14 @@ def schedule_tiles(
                 k = (wpipe, cons_pipe)
                 cur = raw_conflicts.get(k)
                 if cur is None:
-                    raw_conflicts[k] = (wt, {wrole}, {cons_role})
-                elif wt > cur[0]:
-                    raw_conflicts[k] = (wt, {wrole}, cur[2] | {cons_role})
-                elif wt == cur[0]:
-                    raw_conflicts[k] = (cur[0], cur[1] | {wrole}, cur[2] | {cons_role})
+                    raw_conflicts[k] = [wt, {wrole}, {cons_role}]
                 else:
-                    raw_conflicts[k] = (cur[0], cur[1], cur[2] | {cons_role})
+                    if wt > cur[0]:
+                        cur[0] = wt
+                        cur[1] = {wrole}
+                    elif wt == cur[0]:
+                        cur[1].add(wrole)
+                    cur[2].add(cons_role)
         for (wpipe, cons_pipe) in sorted(raw_conflicts.keys()):
             wt, wroles, croles = raw_conflicts[(wpipe, cons_pipe)]
             casc_evt = _select_l1_sync_slot(wpipe, cons_pipe, wroles)
@@ -1204,7 +1623,7 @@ def schedule_tiles(
 
         # ── WAR / WAW on TMA_LD writes (WAR-1b ST->LD, WAR-2 MXU/VEC->LD, WAR-3 PPU/VEC->LD) ──
         if tma_ld_writes:
-            ld_war: Dict[Tuple[int, int], Tuple[int, str, Set[str], Set[str], Set[int]]] = {}
+            ld_war: Dict[Tuple[int, int], List[Any]] = {}
             for cons_role, lines in tma_ld_writes.items():
                 for line in lines:
                     readers = last_readers_by_line.get(line)
@@ -1212,30 +1631,51 @@ def schedule_tiles(
                         for prev_pipe, (pt, prole) in readers.items():
                             if prev_pipe == PipeId.TMA_LD:
                                 continue
-                            slot = _select_l1_sync_slot(prev_pipe, PipeId.TMA_LD, {prole})
+                            if prev_pipe == PipeId.TMA_ST:
+                                slot = EVT_ST2LD_DDR
+                            elif prev_pipe == PipeId.MXU:
+                                slot = EVT_MXU2LD_TILE
+                            elif prev_pipe == PipeId.PPU:
+                                slot = EVT_PPU2LD_AUX
+                            else:
+                                slot = EVT_MXU2LD_TILE if (prole == "a" or prole == "b") else EVT_PPU2LD_AUX
                             k = (prev_pipe, slot)
                             cur = ld_war.get(k)
                             if cur is None:
-                                ld_war[k] = (pt, "l1_read_end", {prole}, {cons_role}, {line})
-                            elif pt > cur[0]:
-                                ld_war[k] = (pt, "l1_read_end", {prole}, cur[3] | {cons_role}, cur[4] | {line})
-                            elif pt == cur[0]:
-                                ld_war[k] = (cur[0], "l1_read_end", cur[2] | {prole}, cur[3] | {cons_role}, cur[4] | {line})
+                                ld_war[k] = [pt, "l1_read_end", {prole}, {cons_role}, {line}]
                             else:
-                                ld_war[k] = (cur[0], cur[1], cur[2], cur[3] | {cons_role}, cur[4] | {line})
+                                if pt > cur[0]:
+                                    cur[0] = pt
+                                    cur[1] = "l1_read_end"
+                                    cur[2] = {prole}
+                                elif pt == cur[0]:
+                                    cur[1] = "l1_read_end"
+                                    cur[2].add(prole)
+                                cur[3].add(cons_role)
+                                cur[4].add(line)
                     else:
                         wr = last_l1_writer_by_line.get(line)
                         if wr is not None and wr[1] != PipeId.TMA_LD:
                             wt, wpipe, wrole = wr
-                            slot = _select_l1_sync_slot(wpipe, PipeId.TMA_LD, {wrole})
+                            if wpipe == PipeId.TMA_ST:
+                                slot = EVT_ST2LD_DDR
+                            elif wpipe == PipeId.MXU:
+                                slot = EVT_MXU2LD_TILE
+                            elif wpipe == PipeId.PPU:
+                                slot = EVT_PPU2LD_AUX
+                            else:
+                                slot = EVT_MXU2LD_TILE if (wrole == "a" or wrole == "b") else EVT_PPU2LD_AUX
                             k = (wpipe, slot)
                             cur = ld_war.get(k)
                             if cur is None:
-                                ld_war[k] = (wt, "l1_write_end", {wrole}, {cons_role}, {line})
-                            elif wt > cur[0]:
-                                ld_war[k] = (wt, "l1_write_end", {wrole}, cur[3] | {cons_role}, cur[4] | {line})
+                                ld_war[k] = [wt, "l1_write_end", {wrole}, {cons_role}, {line}]
                             else:
-                                ld_war[k] = (cur[0], cur[1], cur[2], cur[3] | {cons_role}, cur[4] | {line})
+                                if wt > cur[0]:
+                                    cur[0] = wt
+                                    cur[1] = "l1_write_end"
+                                    cur[2] = {wrole}
+                                cur[3].add(cons_role)
+                                cur[4].add(line)
 
             for (prev_pipe, slot) in sorted(ld_war.keys()):
                 prev_t, prev_kind, proles, croles, clines = ld_war[(prev_pipe, slot)]
@@ -1256,31 +1696,38 @@ def schedule_tiles(
 
         # ── WAR / WAW on Compute Writes (WAR-1a TMA_ST->PPU/VEC & Multi-Tile Strip Cascading) ──
         for wr_pipe, wr_role, out_lines in compute_writes:
-            cw_war: Dict[Tuple[int, int], Tuple[int, str, Set[str]]] = {}
+            cw_war: Dict[Tuple[int, int], List[Any]] = {}
             for line in out_lines:
                 readers = last_readers_by_line.get(line)
                 if readers:
                     for prev_pipe, (pt, prole) in readers.items():
                         if prev_pipe == wr_pipe:
                             continue
-                        slot = _select_l1_sync_slot(prev_pipe, wr_pipe, {prole})
+                        slot = EVT_CASC_TO_VEC if wr_pipe == PipeId.VEC else EVT_ST2PPU
                         k = (prev_pipe, slot)
                         cur = cw_war.get(k)
                         if cur is None:
-                            cw_war[k] = (pt, "l1_read_end", {prole})
+                            cw_war[k] = [pt, "l1_read_end", {prole}]
                         elif pt > cur[0]:
-                            cw_war[k] = (pt, "l1_read_end", {prole})
+                            cur[0] = pt
+                            cur[1] = "l1_read_end"
+                            cur[2] = {prole}
                         elif pt == cur[0]:
-                            cw_war[k] = (cur[0], "l1_read_end", cur[2] | {prole})
+                            cur[1] = "l1_read_end"
+                            cur[2].add(prole)
                 else:
                     wr = last_l1_writer_by_line.get(line)
                     if wr is not None and wr[1] != wr_pipe:
                         wt, wpipe, wrole = wr
-                        slot = _select_l1_sync_slot(wpipe, wr_pipe, {wrole})
+                        slot = EVT_CASC_TO_VEC if wr_pipe == PipeId.VEC else EVT_ST2PPU
                         k = (wpipe, slot)
                         cur = cw_war.get(k)
-                        if cur is None or wt > cur[0]:
-                            cw_war[k] = (wt, "l1_write_end", {wrole})
+                        if cur is None:
+                            cw_war[k] = [wt, "l1_write_end", {wrole}]
+                        elif wt > cur[0]:
+                            cur[0] = wt
+                            cur[1] = "l1_write_end"
+                            cur[2] = {wrole}
 
             for (prev_pipe, slot) in sorted(cw_war.keys()):
                 prev_t, prev_kind, proles = cw_war[(prev_pipe, slot)]
@@ -1346,7 +1793,7 @@ def schedule_tiles(
                     )
                     c_idx = _find_lut_load_idx(norm_ops[cons_t], b, first=True)
                     _emit_lut_sync_edge(
-                        "WAR_LUT", b, prev_t, p_idx, cons_t, c_idx, f"WAR-LUT bank{b} {edge.lut_const_id}"
+                        "WAR_LUT", b, prev_t, p_idx, cons_t, c_idx, f"WAR-LUT bank{b} {edge.lut_const_id}", cur_t=t
                     )
             elif edge.kind == "RAW_LUT":
                 prod_t = edge.producer_tile_idx if edge.producer_tile_idx >= 0 else (
@@ -1365,7 +1812,7 @@ def schedule_tiles(
                     )
                     c_idx = _find_lut_sfu_idx(norm_ops[cons_t], b, first=True)
                     _emit_lut_sync_edge(
-                        "RAW_LUT", b, prod_t, p_idx, cons_t, c_idx, f"RAW-LUT bank{b} {edge.lut_const_id}"
+                        "RAW_LUT", b, prod_t, p_idx, cons_t, c_idx, f"RAW-LUT bank{b} {edge.lut_const_id}", cur_t=t
                     )
 
         # 2) Ledger-driven LUT_SRAM bidirectional sync (closes any bank load/read/eviction in exact op order)
@@ -1375,7 +1822,7 @@ def schedule_tiles(
                 if b_ld in last_lut_reader:
                     prev_t, prev_sfu_idx = last_lut_reader[b_ld]
                     _emit_lut_sync_edge(
-                        "WAR_LUT", b_ld, prev_t, prev_sfu_idx, t, op_i, f"WAR-LUT bank{b_ld}"
+                        "WAR_LUT", b_ld, prev_t, prev_sfu_idx, t, op_i, f"WAR-LUT bank{b_ld}", cur_t=t
                     )
                 last_lut_writer[b_ld] = (t, op_i)
                 last_lut_reader.pop(b_ld, None)
@@ -1384,21 +1831,79 @@ def schedule_tiles(
                 if b_sfu in last_lut_writer:
                     wt, w_idx = last_lut_writer[b_sfu]
                     _emit_lut_sync_edge(
-                        "RAW_LUT", b_sfu, wt, w_idx, t, op_i, f"RAW-LUT bank{b_sfu}"
+                        "RAW_LUT", b_sfu, wt, w_idx, t, op_i, f"RAW-LUT bank{b_sfu}", cur_t=t
                     )
                 last_lut_reader[b_sfu] = (t, op_i)
 
-        # ── Update line-granular state in exact intra-tile execution order ──
+        # ── Update 5x5 transitive pipe VC & line-granular state in exact intra-tile execution order ──
+        def _record_direct_prod(p_pipe: int, c_pipe: int, prod_pos: Tuple[int, int]) -> None:
+            pair = (p_pipe, c_pipe)
+            if prod_pos > max_prev_prod.get(pair, (-1, -1)):
+                max_prev_prod[pair] = prod_pos
+
+        # 1) Fold cross-tile syncs injected into tile `t`
+        for (p_pipe, c_pipe), edges in cur_tile_syncs.items():
+            for pt, po, _co in edges:
+                _record_direct_prod(p_pipe, c_pipe, (pt, po))
+                if 0 <= p_pipe < 5 and 0 <= c_pipe < 5:
+                    _propagate_edge_to_vc(pipe_vc[c_pipe], p_pipe, pt, po)
+        cur_tile_syncs.clear()
+
+        # 2) Fold proven non-skippable intra-tile SET_EVENT -> WAIT_EVENT chains & track per-pipe last op
+        cur_outer = outer_loops[t]
+        skip_spans: Set[Tuple[int, int]] = set()
+        for op_i, op in enumerate(cur_ops):
+            if op.mnemonic == "LOOP_BEGIN":
+                sp_l = cur_outer[op_i]
+                if sp_l is not None and sp_l[0] == op_i:
+                    if bool(op.flags.get("dyn_sreg_cnt", 0)) or int(op.dst) == 0:
+                        skip_spans.add(sp_l)
+
+        last_op_by_pipe = [-1, -1, -1, -1, -1]
+        evt_vc_local: Dict[int, Tuple[List[Tuple[int, int]], Optional[Tuple[int, int]]]] = {}
+        for op_i, op in enumerate(cur_ops):
+            sp_l = cur_outer[op_i]
+            eff_i = sp_l[1] if sp_l is not None else op_i
+            m = op.mnemonic
+            if m == "SET_EVENT":
+                sp = int(op.flags.get("src_pipe_id", -1))
+                if 0 <= sp < 5:
+                    if eff_i > last_op_by_pipe[sp]:
+                        last_op_by_pipe[sp] = eff_i
+                    if sp_l not in skip_spans:
+                        snap = list(pipe_vc[sp])
+                        for b_bit in _extract_mask_bits(op.dst):
+                            evt_vc_local[b_bit] = (snap, sp_l)
+            elif m == "WAIT_EVENT":
+                dp = int(op.flags.get("dst_pipe_id", -1))
+                if 0 <= dp < 5:
+                    if eff_i > last_op_by_pipe[dp]:
+                        last_op_by_pipe[dp] = eff_i
+                    if sp_l not in skip_spans:
+                        for b_bit in _extract_mask_bits(op.dst):
+                            rec = evt_vc_local.get(b_bit)
+                            if rec is not None and (rec[1] is None or rec[1] == sp_l):
+                                _absorb_vc(pipe_vc[dp], rec[0])
+            else:
+                pid = _op_pipe_id(op)
+                if 0 <= pid < 5:
+                    if eff_i > last_op_by_pipe[pid]:
+                        last_op_by_pipe[pid] = eff_i
+                    if sp_l not in skip_spans and (t, eff_i) > pipe_vc[pid][pid]:
+                        pipe_vc[pid][pid] = (t, eff_i)
+
+        tile_pipe_last_op.append(last_op_by_pipe)
+        tile_end_vc.append([tuple(pipe_vc[p]) for p in range(5)])
+
         for role, lines in tma_ld_writes.items():
             for line in lines:
                 last_l1_writer_by_line[line] = (t, PipeId.TMA_LD, role)
                 last_readers_by_line.pop(line, None)
         for rd_pipe, role, _lines in compute_reads:
             if role in tma_ld_writes and rd_pipe != PipeId.TMA_LD:
-                intra_slot = _select_l1_sync_slot(PipeId.TMA_LD, rd_pipe, {role})
-                key = (PipeId.TMA_LD, rd_pipe, intra_slot)
-                if t > last_synced.get(key, -1):
-                    last_synced[key] = t
+                raw_p = _resolve_set_idx(t, PipeId.TMA_LD, "l1_write_end", {role})
+                if raw_p >= 0:
+                    _record_direct_prod(PipeId.TMA_LD, rd_pipe, (t, _eff_after_idx(t, raw_p)))
 
         for rd_pipe, role, lines in compute_reads:
             for line in lines:
@@ -1407,9 +1912,10 @@ def schedule_tiles(
         has_mxu_read = any(rp == PipeId.MXU for rp, _, _ in compute_reads)
         has_ppu_write = any(wp == PipeId.PPU for wp, _, _ in compute_writes)
         if has_mxu_read and has_ppu_write:
-            mxu_ppu_key = (PipeId.MXU, PipeId.PPU, EVT_ST2PPU)
-            if t > last_synced.get(mxu_ppu_key, -1):
-                last_synced[mxu_ppu_key] = t
+            raw_p = _resolve_set_idx(t, PipeId.MXU, "l1_read_end", {"a", "b"})
+            if raw_p >= 0:
+                _record_direct_prod(PipeId.MXU, PipeId.PPU, (t, _eff_after_idx(t, raw_p)))
+
         for wr_pipe, role, lines in compute_writes:
             for line in lines:
                 last_l1_writer_by_line[line] = (t, wr_pipe, role)
@@ -1457,6 +1963,8 @@ def schedule_tiles(
 
     # ── SW-ECO-01 Full 16-Slot Interference-Graph Coloring with Loop-Exterior Barrier Backtracking ──
     barriers: Dict[int, Tuple[int, int]] = {}  # cut_tile -> (barrier_seq, start_pipe)
+    bad_cuts: Set[int] = set()
+    last_added_cut: Optional[int] = None
     barrier_seq = 0
     num_tiles = len(tile_tagged)
 
@@ -1479,6 +1987,11 @@ def schedule_tiles(
         if ok:
             break
 
+        # If the previously inserted barrier did not move fail_tile strictly past it, discard it
+        if last_added_cut is not None and fail_tile is not None and fail_tile <= last_added_cut:
+            barriers.pop(last_added_cut, None)
+            bad_cuts.add(last_added_cut)
+
         # Backtrack to nearest loop_depth == 0 tile boundary before full 16-slot saturation
         cut_tile: Optional[int] = None
         if (
@@ -1486,16 +1999,17 @@ def schedule_tiles(
             and fail_tile is not None
             and 0 < first_16th_tile <= fail_tile
             and first_16th_tile not in barriers
+            and first_16th_tile not in bad_cuts
         ):
             cut_tile = first_16th_tile
         elif fail_tile is not None:
             for cand in range(fail_tile, 0, -1):
-                if cand not in barriers:
+                if cand not in barriers and cand not in bad_cuts:
                     cut_tile = cand
                     break
         if cut_tile is None:
             for cand in range(1, num_tiles):
-                if cand not in barriers:
+                if cand not in barriers and cand not in bad_cuts:
                     cut_tile = cand
                     break
         if cut_tile is None:
@@ -1505,6 +2019,7 @@ def schedule_tiles(
                 f"SW-ECO-01 event coloring exceeded 16 physical slots with no available cut boundary (tile={fail_tile})",
             )
         barriers[cut_tile] = (barrier_seq, start_pipe)
+        last_added_cut = cut_tile
         barrier_seq += 1
 
     # Rewrite SET_EVENT / WAIT_EVENT bitmasks with colored physical slots in 0..15

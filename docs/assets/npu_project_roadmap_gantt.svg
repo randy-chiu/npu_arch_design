@@ -37,14 +37,14 @@
     <rect class="lane-bg-even" x="20" y="340" width="1240" height="88"/>
     <rect class="lane-bg-odd" x="20" y="428" width="1240" height="92"/>
 
-    <!-- Subtle Completed Zone Shading (Iter-0 + Iter-1 G2-Sim: x=180..600) -->
-    <rect class="done-tint" x="180" y="138" width="420" height="382"/>
+    <!-- Subtle Completed Zone Shading (Iter-0 + Iter-1 G2-Sim + Iter-2A: x=180..810) -->
+    <rect class="done-tint" x="180" y="138" width="630" height="382"/>
 
     <!-- Header boxes (y=92..138) -->
     <rect class="hdr-box" x="20" y="92" width="160" height="46"/>
     <rect class="hdr-done" x="180" y="92" width="190" height="46"/>
     <rect class="hdr-done" x="370" y="92" width="230" height="46"/>
-    <rect class="hdr-box" x="600" y="92" width="210" height="46"/>
+    <rect class="hdr-done" x="600" y="92" width="210" height="46"/>
     <rect class="hdr-box" x="810" y="92" width="230" height="46"/>
     <rect class="hdr-box" x="1040" y="92" width="220" height="46"/>
 
@@ -58,17 +58,18 @@
 
     <!-- Gate vertical dashed lines -->
     <line class="gate-done-line" x1="370" y1="138" x2="370" y2="536"/>
-    <line class="now-line" x1="600" y1="62" x2="600" y2="536"/>
+    <line class="gate-done-line" x1="600" y1="138" x2="600" y2="536"/>
+    <line class="now-line" x1="810" y1="62" x2="810" y2="536"/>
     <line class="gate-line" x1="1040" y1="138" x2="1040" y2="536"/>
     <line class="gate-line" x1="1260" y1="138" x2="1260" y2="536"/>
   </g>
 
   <!-- Layer 2: Task Bars, Current Progress Flag & Gate Pills -->
   <g id="layer-bars">
-    <!-- Current Progress Flag at x=600 (Red Pennant + Status Pill) -->
-    <line x1="600" y1="56" x2="600" y2="92" stroke="#991b1b" stroke-width="2.5"/>
-    <polygon points="600,56 626,64 600,72" fill="#dc2626" stroke="#991b1b" stroke-width="1"/>
-    <rect class="flag-pill" x="630" y="56" width="268" height="24" rx="12"/>
+    <!-- Current Progress Flag at x=810 (Red Pennant + Status Pill) -->
+    <line x1="810" y1="56" x2="810" y2="92" stroke="#991b1b" stroke-width="2.5"/>
+    <polygon points="810,56 836,64 810,72" fill="#dc2626" stroke="#991b1b" stroke-width="1"/>
+    <rect class="flag-pill" x="840" y="56" width="290" height="24" rx="12"/>
 
     <!-- Lane 1: Architecture & PPA Guardian -->
     <rect class="bar-arch" x="188" y="150" width="174" height="64" rx="6"/>
@@ -124,10 +125,10 @@
   <g id="layer-text">
     <!-- Title -->
     <text x="24" y="28" font-size="16.5" font-weight="700" fill="#0f172a">四团队协同、当前里程碑进度与分阶段端到端闭环甘特图</text>
-    <text x="24" y="47" font-size="11.5" fill="#475569">Iter-0 契约冻结 ✓ → Iter-1 G2-Sim 闭环 ✓（G2-Board 待购板异步核销）→ Iter-2A 流水+视觉 App → Iter-2B 0.5B→3B App → Iter-3A/3B</text>
+    <text x="24" y="47" font-size="11.5" fill="#475569">Iter-0 契约冻结 ✓ → Iter-1 G2-Sim ✓ → Iter-2A 流水+视觉+交互 App ✓（G2-Board 异步）→ Iter-2B 0.5B→3B → Iter-3A/3B</text>
 
     <!-- Current Flag Pill Text -->
-    <text x="764" y="72" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">当前进度：G2-Sim 完成 · 待启 Iter-2A</text>
+    <text x="985" y="72" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">当前进度：Iter-2A 完成 ✓ · 待启 Iter-2B</text>
 
     <!-- Header Labels -->
     <text x="100" y="111" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">团队泳道 / 席位</text>
@@ -139,8 +140,8 @@
     <text x="485" y="111" text-anchor="middle" font-size="12" font-weight="700" fill="#15803d">Iter-1 ✓ G2-Sim 完成</text>
     <text x="485" y="127" text-anchor="middle" font-size="10" fill="#166534">19 ISA · 契约 v2 · 232/232</text>
 
-    <text x="705" y="111" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Iter-2A（流水→视觉）</text>
-    <text x="705" y="127" text-anchor="middle" font-size="10" fill="#64748b">2A-1 流水 → 2A-2 YOLOv8s</text>
+    <text x="705" y="111" text-anchor="middle" font-size="12" font-weight="700" fill="#15803d">Iter-2A ✓ 已完成</text>
+    <text x="705" y="127" text-anchor="middle" font-size="10" fill="#166534">24 ISA · 视觉+寻优+App</text>
 
     <text x="925" y="111" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Iter-2B（0.5B→3B）</text>
     <text x="925" y="127" text-anchor="middle" font-size="10" fill="#64748b">2B-1 0.5B → 2B-2 3B+G3</text>
@@ -174,8 +175,8 @@
     <text x="536" y="177" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">Iter-1 PPA ✓</text>
     <text x="536" y="194" text-anchor="middle" font-size="9.5" fill="#334155">CA 3.08% · 契约 v2</text>
 
-    <text x="747" y="177" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">Iter-2A PPA</text>
-    <text x="747" y="194" text-anchor="middle" font-size="9.5" fill="#334155">2A-1 拍数+视觉 MFU</text>
+    <text x="747" y="177" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">Iter-2A PPA ✓</text>
+    <text x="747" y="194" text-anchor="middle" font-size="9.5" fill="#334155">1760 kGE · CA 0.56%</text>
 
     <text x="976" y="177" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">Iter-2B PPA</text>
     <text x="976" y="194" text-anchor="middle" font-size="9.5" fill="#334155">0.5B→3B + 4T 面积</text>
@@ -190,11 +191,11 @@
     <text x="553" y="305" text-anchor="middle" font-size="9.5" font-weight="700" fill="#92400e">KV260 待购板</text>
     <text x="553" y="321" text-anchor="middle" font-size="8.8" fill="#b45309">G2-Board 异步</text>
 
-    <text x="705" y="255" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">2A-1 四引擎全流水化</text>
-    <text x="705" y="271" text-anchor="middle" font-size="9.5" fill="#334155">OPT-I2-01..05 · 省 90 kGE</text>
+    <text x="705" y="255" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">2A-1 四引擎全流水化 ✓</text>
+    <text x="705" y="271" text-anchor="middle" font-size="9.5" fill="#334155">OPT-I2-01..05 · 省 102 kGE</text>
 
-    <text x="705" y="305" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">2A-2 视觉硬件通路</text>
-    <text x="705" y="321" text-anchor="middle" font-size="9.5" fill="#334155">IM2COL / RESIZE / VEC_FMA</text>
+    <text x="705" y="305" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">2A-2 视觉硬件通路 ✓</text>
+    <text x="705" y="321" text-anchor="middle" font-size="9.5" fill="#334155">IM2COL / RESIZE / LUT 4KB</text>
 
     <text x="925" y="255" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">2B-1 W4A8/FP16 底座</text>
     <text x="925" y="271" text-anchor="middle" font-size="9.5" fill="#334155">M=1 折叠 · VEC_SFU/QUANT</text>
@@ -217,9 +218,9 @@
     <text x="485" y="387" text-anchor="middle" font-size="9.5" fill="#334155">Joint DP · 条带级联 · 共享 L1</text>
     <text x="485" y="404" text-anchor="middle" font-size="9.5" fill="#334155">Runtime C SDK (PV/Sim/UIO)</text>
 
-    <text x="705" y="370" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">视觉算子与 AI 寻优接入</text>
+    <text x="705" y="370" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">视觉算子与 AI 寻优 ✓</text>
     <text x="705" y="387" text-anchor="middle" font-size="9.5" fill="#334155">Conv2D / DWConv / Resize</text>
-    <text x="705" y="404" text-anchor="middle" font-size="9.5" fill="#334155">XBG 乒乓 · eval_kernel 升级</text>
+    <text x="705" y="404" text-anchor="middle" font-size="9.5" fill="#334155">XBG 乒乓 · eval_kernel 闭环</text>
 
     <text x="925" y="370" text-anchor="middle" font-size="10.5" font-weight="600" fill="#0f172a">3.1a/b 双席 LLM 算子+编译</text>
     <text x="925" y="387" text-anchor="middle" font-size="9.5" fill="#334155">W4A8 / RMSNorm / RoPE</text>
@@ -234,8 +235,8 @@
     <text x="485" y="476" text-anchor="middle" font-size="9.5" fill="#334155">RTL 92.87% · SW 90.9~93.7%</text>
     <text x="485" y="493" text-anchor="middle" font-size="9.5" fill="#334155">切片 A/B 真 RTL + 11 双向表</text>
 
-    <text x="705" y="460" text-anchor="middle" font-size="10" font-weight="600" fill="#0f172a">WP-22 视觉回归 (mAP &lt;1%)</text>
-    <text x="705" y="498" text-anchor="middle" font-size="10" font-weight="700" fill="#9d174d">可交互视觉检测 Demo App</text>
+    <text x="705" y="460" text-anchor="middle" font-size="10" font-weight="600" fill="#0f172a">WP-22 视觉回归 (337+ PASS) ✓</text>
+    <text x="705" y="498" text-anchor="middle" font-size="10" font-weight="700" fill="#9d174d">可交互视觉检测 Demo App ✓</text>
 
     <text x="925" y="460" text-anchor="middle" font-size="10" font-weight="600" fill="#0f172a">WP-25 0.5B→3B + 覆率≥95%</text>
     <text x="925" y="498" text-anchor="middle" font-size="10" font-weight="700" fill="#9d174d">本地交互对话 LLM Demo App</text>
@@ -259,6 +260,6 @@
     <text x="518" y="588" font-size="10.5" fill="#334155">软件 / 编译 / HAL</text>
     <text x="646" y="588" font-size="10.5" fill="#334155">四类 QA 验证</text>
     <text x="758" y="588" font-size="10.5" fill="#9d174d">用户可玩 Demo App</text>
-    <text x="904" y="588" font-size="10.5" font-weight="700" fill="#dc2626">当前进度位置 (Iter-1 G2-Sim ✓)</text>
+    <text x="904" y="588" font-size="10.5" font-weight="700" fill="#dc2626">当前进度位置 (Iter-2A 全栈 + 视觉 App ✓)</text>
   </g>
 </svg>

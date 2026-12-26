@@ -10,6 +10,11 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple, TypeVar, Union
 
+try:
+    import numpy as _np
+except ImportError:  # pragma: no cover - pure-Python fallback
+    _np = None
+
 from sw.compiler.ir.graph_ir import GraphIR, OpNode, QuantParam, Subgraph, TensorDesc
 from sw.compiler.isa_spec import CompilerError
 
@@ -29,7 +34,11 @@ class TensorDataStore:
 
 
 def _transpose_2d(vals: List[_T], rows: int, cols: int) -> List[_T]:
-    out = [vals[0]] * (rows * cols) if vals else []
+    if not vals:
+        return []
+    if _np is not None:
+        return _np.asarray(vals).reshape(rows, cols).T.ravel().tolist()
+    out = [vals[0]] * (rows * cols)
     for r in range(rows):
         for c in range(cols):
             out[c * rows + r] = vals[r * cols + c]
@@ -38,9 +47,11 @@ def _transpose_2d(vals: List[_T], rows: int, cols: int) -> List[_T]:
 
 def _reorder_oihw_to_hwio(vals: Sequence[_T], oc: int, ic: int, kh: int, kw: int) -> List[_T]:
     """Reorder ONNX Conv2D weight OIHW (C_out, C_in, K_h, K_w) -> HWIO (K_h, K_w, C_in, C_out)."""
-    total = oc * ic * kh * kw
     if not vals:
         return []
+    if _np is not None:
+        return _np.asarray(vals).reshape(oc, ic, kh, kw).transpose(2, 3, 1, 0).ravel().tolist()
+    total = oc * ic * kh * kw
     out: List[_T] = [vals[0]] * total
     for o in range(oc):
         for c in range(ic):
@@ -54,9 +65,11 @@ def _reorder_oihw_to_hwio(vals: Sequence[_T], oc: int, ic: int, kh: int, kw: int
 
 def _reorder_dw_oihw_to_hwc(vals: Sequence[_T], channels: int, kh: int, kw: int) -> List[_T]:
     """Reorder ONNX DWConv weight (C, 1, K_h, K_w) -> tap-major (K_h, K_w, C)."""
-    total = channels * kh * kw
     if not vals:
         return []
+    if _np is not None:
+        return _np.asarray(vals).reshape(channels, kh, kw).transpose(1, 2, 0).ravel().tolist()
+    total = channels * kh * kw
     out: List[_T] = [vals[0]] * total
     for c in range(channels):
         for r in range(kh):
@@ -120,14 +133,22 @@ def _fold_conv_bn_fp64(
     if len(w_vals) % c_out != 0:
         raise CompilerError("E_FE_DYNAMIC_SHAPE", "frontend", f"Conv+BN {nname!r} weight length not divisible by C_out={c_out}")
     k_eff = len(w_vals) // c_out
-    w_new = [0.0] * len(w_vals)
-    for k in range(k_eff):
-        base = k * c_out
-        for c in range(c_out):
-            wv = alphas[c] * float(w_vals[base + c])
-            if not math.isfinite(wv):
-                raise CompilerError("E_MID_QUANT_OVERFLOW", "frontend", f"Conv+BN {nname!r} folded weight non-finite")
-            w_new[base + c] = wv
+    if _np is not None:
+        w_arr = _np.asarray(w_vals, dtype=_np.float64).reshape(k_eff, c_out)
+        a_arr = _np.asarray(alphas, dtype=_np.float64).reshape(1, c_out)
+        w_fold = w_arr * a_arr
+        if not bool(_np.all(_np.isfinite(w_fold))):
+            raise CompilerError("E_MID_QUANT_OVERFLOW", "frontend", f"Conv+BN {nname!r} folded weight non-finite")
+        w_new = w_fold.ravel().tolist()
+    else:
+        w_new = [0.0] * len(w_vals)
+        for k in range(k_eff):
+            base = k * c_out
+            for c in range(c_out):
+                wv = alphas[c] * float(w_vals[base + c])
+                if not math.isfinite(wv):
+                    raise CompilerError("E_MID_QUANT_OVERFLOW", "frontend", f"Conv+BN {nname!r} folded weight non-finite")
+                w_new[base + c] = wv
 
     b_new = [0.0] * c_out
     for c in range(c_out):

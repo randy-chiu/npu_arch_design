@@ -6,7 +6,12 @@ from __future__ import annotations
 
 import math
 import struct
-from typing import Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+try:
+    import numpy as _np
+except ImportError:  # pragma: no cover - pure-Python fallback
+    _np = None
 
 from sw.compiler.frontend.onnx_importer import TensorDataStore
 from sw.compiler.ir.graph_ir import GraphIR
@@ -152,6 +157,303 @@ def _split_along_axis(
     return outs
 
 
+def eval_unary_lut_fp64_np(func_id: str, x: Any) -> Any:
+    """Vectorized NumPy IEEE-754 FP64 unary activation matching eval_unary_lut_fp64."""
+    fid = func_id.lower()
+    if fid == "silu":
+        xc = _np.clip(x, -700.0, 700.0)
+        return _np.where(x < -700.0, 0.0, _np.where(x > 700.0, x, x / (1.0 + _np.exp(-xc))))
+    if fid == "sigmoid":
+        xc = _np.clip(x, -700.0, 700.0)
+        return _np.where(x < -700.0, 0.0, _np.where(x > 700.0, 1.0, 1.0 / (1.0 + _np.exp(-xc))))
+    if fid == "relu":
+        return _np.maximum(x, 0.0)
+    if fid == "hardswish":
+        return x * _np.clip(x + 3.0, 0.0, 6.0) / 6.0
+    if fid == "gelu":
+        inv_s2 = 1.0 / math.sqrt(2.0)
+        flat = x.ravel()
+        out = _np.fromiter((0.5 * v * (1.0 + math.erf(v * inv_s2)) for v in flat), dtype=_np.float64, count=flat.size)
+        return out.reshape(x.shape)
+    if fid == "mish":
+        xc = _np.clip(x, -700.0, 40.0)
+        return _np.where(x < -700.0, 0.0, _np.where(x > 40.0, x, x * _np.tanh(_np.log1p(_np.exp(xc)))))
+    if fid == "tanh":
+        return _np.tanh(x)
+    if fid == "affine_requant":
+        return x.copy()
+    raise CompilerError("E_FE_UNSUPPORTED_OP", "midend", f"Unsupported LUT func_id={func_id!r}")
+
+
+def _eval_graph_fp64_np(
+    graph: GraphIR,
+    data: TensorDataStore,
+    inputs: Dict[str, Any],
+    *,
+    skip_cpu_subgraphs: bool = False,
+) -> Dict[str, Any]:
+    """Vectorized NumPy IEEE-754 FP64 GraphIR evaluator (lazy weight conversion, chunked Im2Col)."""
+    arr_env: Dict[str, Any] = {}
+    for k, vals in inputs.items():
+        arr_env[k] = _np.asarray(vals, dtype=_np.float64).ravel()
+
+    def _get(name: str) -> Any:
+        arr = arr_env.get(name)
+        if arr is not None:
+            return arr
+        raw = data.float_tensors[name]
+        arr = _np.asarray(raw, dtype=_np.float64).ravel()
+        arr_env[name] = arr
+        return arr
+
+    # Strip-chunking limit (~64 MB peak col buffer for huge 640x640 Conv2D)
+    max_col_elems = 8 * 1024 * 1024
+
+    for sg in graph.subgraphs:
+        if skip_cpu_subgraphs and sg.target == "CPU":
+            continue
+        for node in sg.nodes:
+            op = node.op_type
+            if op == "Linear":
+                m, k_dim = graph.tensors[node.inputs[0]].shape
+                _, n_dim = graph.tensors[node.inputs[1]].shape
+                x = _get(node.inputs[0]).reshape(m, k_dim)
+                w = _get(node.inputs[1]).reshape(k_dim, n_dim)
+                bias_en = bool(node.attrs.get("bias_en", False))
+                res_en = bool(node.attrs.get("res_add_en", False))
+                act_type = str(node.attrs.get("act_type", "NONE"))
+                idx_next = 2
+                b = _get(node.inputs[idx_next]) if bias_en else None
+                if bias_en:
+                    idx_next += 1
+                res = _get(node.inputs[idx_next]) if res_en else None
+
+                out = x @ w
+                if b is not None:
+                    out = out + b.reshape(1, n_dim)
+                if act_type == "RELU":
+                    _np.maximum(out, 0.0, out=out)
+                elif act_type in ("CLAMP", "RELU6"):
+                    cmin = float(node.attrs.get("clamp_min", -1e30))
+                    cmax = float(node.attrs.get("clamp_max", 1e30))
+                    _np.clip(out, cmin, cmax, out=out)
+                if res is not None:
+                    out = out + res.reshape(m, n_dim)
+                arr_env[node.outputs[0]] = out.ravel()
+
+            elif op == "Conv2D":
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                kh, kw, _, c_out = graph.tensors[node.inputs[1]].shape
+                _, h_out, w_out, _ = graph.tensors[node.outputs[0]].shape
+                sh, sw = (int(node.attrs["strides"][0]), int(node.attrs["strides"][1]))
+                pt, pb, pl, pr = (int(p) for p in node.attrs["pads"])
+                dh, dw = (int(d) for d in node.attrs.get("dilations", (1, 1)))
+                bias_en = bool(node.attrs.get("bias_en", False))
+                res_en = bool(node.attrs.get("res_add_en", False))
+                act_type = str(node.attrs.get("act_type", "NONE"))
+                idx_next = 2
+                b = _get(node.inputs[idx_next]) if bias_en else None
+                if bias_en:
+                    idx_next += 1
+                res = _get(node.inputs[idx_next]) if res_en else None
+
+                x_4d = _get(node.inputs[0]).reshape(n_b, h_in, w_in, c_in)
+                k_eff = kh * kw * c_in
+                w_2d = _get(node.inputs[1]).reshape(k_eff, c_out)
+
+                if kh == 1 and kw == 1 and sh == 1 and sw == 1 and pt == 0 and pb == 0 and pl == 0 and pr == 0:
+                    out = (x_4d.reshape(n_b * h_out * w_out, c_in) @ w_2d).reshape(n_b, h_out, w_out, c_out)
+                else:
+                    if pt or pb or pl or pr:
+                        x_pad = _np.pad(x_4d, ((0, 0), (pt, pb), (pl, pr), (0, 0)), mode="constant", constant_values=0.0)
+                    else:
+                        x_pad = x_4d
+                    row_elems = max(1, n_b * w_out * k_eff)
+                    strip_h = max(1, min(h_out, max_col_elems // row_elems))
+                    out = _np.empty((n_b, h_out, w_out, c_out), dtype=_np.float64)
+                    for oh0 in range(0, h_out, strip_h):
+                        oh1 = min(h_out, oh0 + strip_h)
+                        cur_h = oh1 - oh0
+                        col = _np.empty((n_b, cur_h, w_out, kh, kw, c_in), dtype=_np.float64)
+                        for r in range(kh):
+                            ih_start = oh0 * sh + r * dh
+                            ih_stop = (oh1 - 1) * sh + r * dh + 1
+                            for s in range(kw):
+                                iw_start = s * dw
+                                iw_stop = (w_out - 1) * sw + s * dw + 1
+                                col[:, :, :, r, s, :] = x_pad[:, ih_start:ih_stop:sh, iw_start:iw_stop:sw, :]
+                        out[:, oh0:oh1, :, :] = (col.reshape(n_b * cur_h * w_out, k_eff) @ w_2d).reshape(
+                            n_b, cur_h, w_out, c_out
+                        )
+
+                if b is not None:
+                    out += b.reshape(1, 1, 1, c_out)
+                if act_type == "RELU":
+                    _np.maximum(out, 0.0, out=out)
+                elif act_type in ("CLAMP", "RELU6"):
+                    cmin = float(node.attrs.get("clamp_min", -1e30))
+                    cmax = float(node.attrs.get("clamp_max", 1e30))
+                    _np.clip(out, cmin, cmax, out=out)
+                if res is not None:
+                    out += res.reshape(n_b, h_out, w_out, c_out)
+                arr_env[node.outputs[0]] = out.ravel()
+
+            elif op == "DWConv":
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                kh, kw, _ = graph.tensors[node.inputs[1]].shape
+                _, h_out, w_out, _ = graph.tensors[node.outputs[0]].shape
+                sh, sw = (int(node.attrs["strides"][0]), int(node.attrs["strides"][1]))
+                pt, pb, pl, pr = (int(p) for p in node.attrs["pads"])
+                dh, dw = (int(d) for d in node.attrs.get("dilations", (1, 1)))
+                bias_en = bool(node.attrs.get("bias_en", False))
+                b = _get(node.inputs[2]) if bias_en else None
+
+                x_4d = _get(node.inputs[0]).reshape(n_b, h_in, w_in, c_in)
+                w_3d = _get(node.inputs[1]).reshape(kh, kw, c_in)
+                if pt or pb or pl or pr:
+                    x_pad = _np.pad(x_4d, ((0, 0), (pt, pb), (pl, pr), (0, 0)), mode="constant", constant_values=0.0)
+                else:
+                    x_pad = x_4d
+                out = _np.zeros((n_b, h_out, w_out, c_in), dtype=_np.float64)
+                for r in range(kh):
+                    ih_start = r * dh
+                    ih_stop = (h_out - 1) * sh + r * dh + 1
+                    for s in range(kw):
+                        iw_start = s * dw
+                        iw_stop = (w_out - 1) * sw + s * dw + 1
+                        out += x_pad[:, ih_start:ih_stop:sh, iw_start:iw_stop:sw, :] * w_3d[r, s, :]
+                if b is not None:
+                    out += b.reshape(1, 1, 1, c_in)
+                arr_env[node.outputs[0]] = out.ravel()
+
+            elif op == "MaxPool2d":
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                _, h_out, w_out, _ = graph.tensors[node.outputs[0]].shape
+                kh, kw = (int(node.attrs["kernel_hw"][0]), int(node.attrs["kernel_hw"][1]))
+                sh, sw = (int(node.attrs["strides"][0]), int(node.attrs["strides"][1]))
+                pt, pb, pl, pr = (int(p) for p in node.attrs["pads"])
+                x_4d = _get(node.inputs[0]).reshape(n_b, h_in, w_in, c_in)
+                if pt or pb or pl or pr:
+                    x_pad = _np.pad(x_4d, ((0, 0), (pt, pb), (pl, pr), (0, 0)), mode="constant", constant_values=-_np.inf)
+                else:
+                    x_pad = x_4d
+                out = _np.full((n_b, h_out, w_out, c_in), -_np.inf, dtype=_np.float64)
+                for r in range(kh):
+                    ih_stop = (h_out - 1) * sh + r + 1
+                    for s in range(kw):
+                        iw_stop = (w_out - 1) * sw + s + 1
+                        _np.maximum(out, x_pad[:, r:ih_stop:sh, s:iw_stop:sw, :], out=out)
+                if _np.any(_np.isneginf(out)):
+                    out = _np.where(_np.isneginf(out), 0.0, out)
+                arr_env[node.outputs[0]] = out.ravel()
+
+            elif op == "Resize":
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                _, h_out, w_out, _ = graph.tensors[node.outputs[0]].shape
+                mode = str(node.attrs.get("mode", "nearest")).lower()
+                coord_mode = str(node.attrs.get("coord_mode", "asymmetric")).lower()
+                align_corners = int(node.attrs.get("align_corners", 0))
+                scale_h, scale_w = (float(node.attrs["scales"][0]), float(node.attrs["scales"][1]))
+                x_4d = _get(node.inputs[0]).reshape(n_b, h_in, w_in, c_in)
+
+                oh_v = _np.arange(h_out, dtype=_np.float64)
+                ow_v = _np.arange(w_out, dtype=_np.float64)
+                if align_corners == 1:
+                    fy = _np.zeros_like(oh_v) if h_out <= 1 else oh_v * float(h_in - 1) / float(h_out - 1)
+                    fx = _np.zeros_like(ow_v) if w_out <= 1 else ow_v * float(w_in - 1) / float(w_out - 1)
+                elif coord_mode == "half_pixel":
+                    fy = (oh_v + 0.5) / scale_h - 0.5
+                    fx = (ow_v + 0.5) / scale_w - 0.5
+                else:
+                    fy = oh_v / scale_h
+                    fx = ow_v / scale_w
+
+                if mode == "nearest":
+                    off = 0.5 if coord_mode == "half_pixel" else 0.0
+                    iy = _np.clip(_np.floor(fy + off).astype(_np.int64), 0, h_in - 1)
+                    ix = _np.clip(_np.floor(fx + off).astype(_np.int64), 0, w_in - 1)
+                    out = x_4d[:, iy[:, None], ix[None, :], :]
+                else:
+                    fy_c = _np.clip(fy, 0.0, float(h_in - 1))
+                    fx_c = _np.clip(fx, 0.0, float(w_in - 1))
+                    y0 = _np.floor(fy_c).astype(_np.int64)
+                    x0 = _np.floor(fx_c).astype(_np.int64)
+                    y1 = _np.minimum(h_in - 1, y0 + 1)
+                    x1 = _np.minimum(w_in - 1, x0 + 1)
+                    wy = (fy_c - y0).reshape(1, h_out, 1, 1)
+                    wx = (fx_c - x0).reshape(1, 1, w_out, 1)
+                    v00 = x_4d[:, y0[:, None], x0[None, :], :]
+                    v01 = x_4d[:, y0[:, None], x1[None, :], :]
+                    v10 = x_4d[:, y1[:, None], x0[None, :], :]
+                    v11 = x_4d[:, y1[:, None], x1[None, :], :]
+                    out = (v00 * (1.0 - wx) + v01 * wx) * (1.0 - wy) + (v10 * (1.0 - wx) + v11 * wx) * wy
+                arr_env[node.outputs[0]] = out.ravel()
+
+            elif op == "Concat":
+                axis = int(node.attrs.get("axis", 3))
+                parts = [_get(t).reshape(graph.tensors[t].shape) for t in node.inputs]
+                arr_env[node.outputs[0]] = _np.concatenate(parts, axis=axis).ravel()
+
+            elif op == "Split":
+                axis = int(node.attrs.get("axis", 3))
+                splits = [int(s) for s in node.attrs["split"]]
+                src = _get(node.inputs[0]).reshape(graph.tensors[node.inputs[0]].shape)
+                indices = _np.cumsum(splits)[:-1]
+                for o_name, chunk in zip(node.outputs, _np.split(src, indices, axis=axis)):
+                    arr_env[o_name] = _np.ascontiguousarray(chunk).ravel()
+
+            elif op == "GlobalAveragePool":
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                x_4d = _get(node.inputs[0]).reshape(n_b, h_in, w_in, c_in)
+                arr_env[node.outputs[0]] = x_4d.mean(axis=(1, 2), dtype=_np.float64).ravel()
+
+            elif op == "Flatten":
+                arr_env[node.outputs[0]] = _get(node.inputs[0]).copy()
+
+            elif op == "Sigmoid":
+                arr_env[node.outputs[0]] = eval_unary_lut_fp64_np("sigmoid", _get(node.inputs[0]))
+
+            elif op == "Mul":
+                arr_env[node.outputs[0]] = _get(node.inputs[0]) * _get(node.inputs[1])
+
+            elif op == "VecSfuLut":
+                fid = str(node.attrs.get("func_id", "silu"))
+                arr_env[node.outputs[0]] = eval_unary_lut_fp64_np(fid, _get(node.inputs[0]))
+
+            elif op == "BatchNormalization":
+                x = _get(node.inputs[0])
+                c_dim = graph.tensors[node.inputs[0]].shape[-1]
+                gamma = _get(node.inputs[1]).reshape(1, c_dim)
+                beta = _get(node.inputs[2]).reshape(1, c_dim)
+                mean = _get(node.inputs[3]).reshape(1, c_dim)
+                var = _get(node.inputs[4]).reshape(1, c_dim)
+                eps = float(node.attrs.get("epsilon", 1e-5))
+                inv_std = 1.0 / _np.sqrt(_np.maximum(var + eps, 1e-12))
+                arr_env[node.outputs[0]] = ((x.reshape(-1, c_dim) - mean) * inv_std * gamma + beta).ravel()
+
+            elif op == "BiasAdd":
+                x = _get(node.inputs[0])
+                b = _get(node.inputs[1])
+                c_dim = graph.tensors[node.inputs[0]].shape[-1]
+                arr_env[node.outputs[0]] = (x.reshape(-1, c_dim) + b.reshape(1, c_dim)).ravel()
+
+            elif op == "Relu":
+                arr_env[node.outputs[0]] = _np.maximum(_get(node.inputs[0]), 0.0)
+
+            elif op == "Clip":
+                cmin = float(node.attrs.get("clamp_min", -128.0))
+                cmax = float(node.attrs.get("clamp_max", 127.0))
+                arr_env[node.outputs[0]] = _np.clip(_get(node.inputs[0]), cmin, cmax)
+
+            elif op == "ResidualAdd":
+                arr_env[node.outputs[0]] = _get(node.inputs[0]) + _get(node.inputs[1])
+
+            else:
+                raise CompilerError("E_FE_UNSUPPORTED_OP", "midend", f"FP64 interpreter unsupported op {op!r}")
+
+    return arr_env
+
+
 def eval_graph_fp64(
     graph: GraphIR,
     data: TensorDataStore,
@@ -159,8 +461,19 @@ def eval_graph_fp64(
     *,
     skip_cpu_subgraphs: bool = False,
 ) -> Dict[str, List[float]]:
-    """Execute GraphIR in IEEE-754 FP64; returns dict of all tensor values for calibration/QA."""
-    env: Dict[str, List[float]] = {}
+    """Execute GraphIR in IEEE-754 FP64; returns dict of all tensor values for calibration/QA.
+
+    Uses optional NumPy vectorized float64 fast path when available, falling back to pure Python.
+    """
+    if _np is not None:
+        arr_env = _eval_graph_fp64_np(graph, data, inputs, skip_cpu_subgraphs=skip_cpu_subgraphs)
+        env: Dict[str, List[float]] = {k: list(vals) for k, vals in data.float_tensors.items()}
+        for k, arr in arr_env.items():
+            if k not in data.float_tensors:
+                env[k] = arr.tolist()
+        return env
+
+    env = {}
     for k, vals in data.float_tensors.items():
         env[k] = [float(v) for v in vals]
     for k, vals in inputs.items():

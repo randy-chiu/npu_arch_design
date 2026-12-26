@@ -2649,6 +2649,202 @@ class TestPhase2A2VisionAndAutoTune(unittest.TestCase):
         self.assertEqual(zp_1x1, -128)
         self.assertGreater(cos_1x1, 0.999, f"DWConv 1x1 asymmetric (zp=-128) cosine={cos_1x1:.6f} <= 0.999")
 
+    # ── Regression: YOLOv8n/s SPPF MaxPool2d 5x5 (10x10x128 / 20x20x128 / 10x10x256 / 20x20x256) BG<=2048 & 0-ULP ──
+    def test_ut_krn_21_maxpool2d_sppf_yolov8_shapes_bg_budget_and_e2e_0ulp(self) -> None:
+        from sw.compiler.backend.codegen import optimize_csrs
+        from sw.compiler.backend.loop_agu_lower import lower_to_schedule_ir
+        from sw.compiler.backend.pipe_scheduler import schedule_tiles
+        from sw.compiler.frontend.onnx_importer import TensorDataStore
+        from sw.compiler.ir.graph_ir import GraphIR, OpNode, Subgraph, TensorDesc
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+
+        bg_lines = (int(self.sku["l1_kb"]) * 1024 // 32) // 4
+        self.assertEqual(bg_lines, 2048)
+
+        # 1. Verify BOTH Tier-1 & Tier-2 SPPF proposals fit within bg_lines=2048 across all YOLOv8n/s SPPF shapes
+        for h_in, w_in, c_in in ((10, 10, 128), (20, 20, 128), (10, 10, 256), (20, 20, 256)):
+            env = TacticEnv(
+                sku_name="GEN1_4T",
+                sku_params=self.sku,
+                tensor_shapes={"a": TensorShapeSpec.nhwc("a", 1, h_in, w_in, c_in)},
+                op_attrs={"kernel_hw": (5, 5), "strides": (1, 1), "pads": (2, 2, 2, 2)},
+                m_total=h_in * w_in,
+                k_total=25,
+                n_total=c_in,
+            )
+            props = query_op_tactics("maxpool2d_int8", env)
+            by_id = {p.tactic_id: p for p in props}
+            self.assertIn("tier1_maxpool2d_im2col_tree", by_id)
+            self.assertIn("maxpool2d_sppf_5x5_sep", by_id)
+            for tid, prop in by_id.items():
+                bg_used = [0, 0, 0, 0]
+                for bd in prop.resources.l1_buffers.values():
+                    bg_used[bd.bank_group % 4] += bd.lines
+                self.assertTrue(
+                    all(u <= bg_lines for u in bg_used),
+                    f"MaxPool2d {h_in}x{w_in}x{c_in} {tid} overflowed BG budget: {bg_used} > {bg_lines}",
+                )
+
+        # 2. Verify DWConv 7x7x512 (ResNet-18 GAP) fits BG budget cleanly
+        dw_env = TacticEnv(
+            sku_name="GEN1_4T",
+            sku_params=self.sku,
+            tensor_shapes={"a": TensorShapeSpec.nhwc("a", 1, 7, 7, 512)},
+            op_attrs={"kernel_hw": (7, 7), "strides": (1, 1), "pads": (0, 0, 0, 0)},
+            bias_en=True,
+            per_channel=True,
+            out_dtype="INT8",
+            m_total=1,
+            k_total=49,
+            n_total=512,
+        )
+        dw_props = query_op_tactics("dwconv_int8", dw_env)
+        self.assertGreaterEqual(len(dw_props), 1)
+        for prop in dw_props:
+            bg_used = [0, 0, 0, 0]
+            for bd in prop.resources.l1_buffers.values():
+                bg_used[bd.bank_group % 4] += bd.lines
+            self.assertTrue(all(u <= bg_lines for u in bg_used), f"DWConv 7x7x512 overflowed BG: {bg_used}")
+
+        # 3. Full compiler backend + StaticGate + PVModel 0-ULP on 10x10x128 (non-divisible h_tile tail) & 20x20x256
+        rng = random.Random(2028)
+        for h_in, w_in, c_in in ((10, 10, 128), (20, 20, 256)):
+            x_vals = [rng.randint(-120, 120) for _ in range(h_in * w_in * c_in)]
+            tensors = {
+                "x": TensorDesc("x", (1, h_in, w_in, c_in), "INT8", "NHWC"),
+                "y": TensorDesc("y", (1, h_in, w_in, c_in), "INT8", "NHWC"),
+            }
+            node = OpNode("mp_sppf", "MaxPool2d", ("x",), ("y",), {"kernel_hw": (5, 5), "strides": (1, 1), "pads": (2, 2, 2, 2)})
+            sg = Subgraph(subgraph_id="sg_sppf", target="NPU", nodes=[node], inputs=["x"], outputs=["y"])
+            g = GraphIR(model_name="sppf_test", tensors=tensors, subgraphs=[sg])
+            data = TensorDataStore()
+
+            sched, _wgt, _arena = lower_to_schedule_ir(sg, tensors, data, sku_name="GEN1_4T", isa=self.isa)
+            segs = [emit_kernel_segment(t) for t in sched.tiles]
+            ops = optimize_csrs(schedule_tiles(segs, sched.tiles), self.isa)
+            verify_static_gates(ops, self.isa, sku_name="GEN1_4T")
+            prog = assemble_ops(ops, self.isa, subgraph_id="sg_sppf")
+
+            ref = eval_graph_int8(g, data, {"x": x_vals})["y"]
+            pv = PVModel()
+            ddr = PvMemoryModel()
+            cmd_addr, in_addr, out_addr = 0x1000, 0x200000, 0x400000
+            cmd_bytes = prog.to_bytes()
+            ddr.write(cmd_addr, cmd_bytes)
+            ddr.write(in_addr, bytes(v & 0xFF for v in x_vals))
+            ddr.write(out_addr, b"\xde" * (len(ref) + 64))
+            res = pv.run_job(ddr, cmd_addr, len(cmd_bytes), [0x10000, 0x100000, 0, 0, in_addr, out_addr, 0, 0])
+            self.assertEqual(res.status, 0, f"SPPF {h_in}x{w_in}x{c_in} PV fault: {res}")
+            got = [b - 256 if b >= 128 else b for b in ddr.read_bytes(out_addr, len(ref))]
+            self.assertEqual(got, ref, f"SPPF {h_in}x{w_in}x{c_in} PV output != 0-ULP oracle")
+            self.assertEqual(ddr.read_bytes(out_addr + len(ref), 64), b"\xde" * 64)
+
+    # ── Regression: 4-branch Concat (l1_copy_2d) with DDR inputs (YOLOv8n /model.4/Concat) 0-ULP ──
+    def test_ut_krn_22_concat_l1_copy_2d_ddr_inputs_4branch_pv_0ulp(self) -> None:
+        rng = random.Random(2029)
+        rows = 64  # e.g. 8x8 spatial, 4 branches x 32 ch = 128 ch (8192 bytes)
+        channels = (32, 32, 32, 32)
+        c_total = sum(channels)
+        branches = [[rng.randint(-120, 120) for _ in range(rows * ch)] for ch in channels]
+        ref_out = bytearray()
+        for r in range(rows):
+            for b_idx, ch in enumerate(channels):
+                off = r * ch
+                ref_out.extend(v & 0xFF for v in branches[b_idx][off : off + ch])
+
+        # 1. Direct TileSpec: out_to_ddr=True and out_to_ddr=False (L1-cascaded consumer)
+        for out_to_ddr in (True, False):
+            spec = TileSpec(
+                op_kind="concat_int8",
+                m_tile=rows,
+                n_tile=c_total,
+                k_tile=1,
+                k_chunks=1,
+                act_dtype="INT8",
+                wgt_dtype="INT8",
+                out_dtype="INT8",
+                l1_bufs={
+                    "in_0": L1Slice(0x0000, rows * 1, bank_group=0),
+                    "in_1": L1Slice(0x0800, rows * 1, bank_group=1),
+                    "in_2": L1Slice(0x0040, rows * 1, bank_group=0),
+                    "in_3": L1Slice(0x0840, rows * 1, bank_group=1),
+                    "out": L1Slice(0x1000, rows * 4, bank_group=2),
+                },
+                acc_bank_id=0,
+                ext_base_ids={"in_0": 1, "in_1": 1, "in_2": 1, "in_3": 1, "out": 5} if out_to_ddr else {"in_0": 1, "in_1": 1, "in_2": 1, "in_3": 1},
+                tensor_bindings=tuple(
+                    TensorBinding(f"in_{i}", loc="DDR", already_loaded=False, bank_group=i % 2)
+                    for i in range(4)
+                ),
+                extra={
+                    "virtual_events": True,
+                    "out_to_ddr": out_to_ddr,
+                    "ext_offsets": {f"in_{i}": i * rows * 32 for i in range(4)} | ({"out": 0} if out_to_ddr else {}),
+                    "concat_cfg": {"axis": 3, "channels": channels, "rows": rows, "mode": "l1_copy_2d"},
+                },
+            )
+            seg = emit_kernel_segment(spec)
+            loads = [o for o in seg.ops if o.mnemonic == "TMA_LOAD_2D"]
+            copies = [o for o in seg.ops if o.mnemonic == "TMA_COPY_L1"]
+            stores = [o for o in seg.ops if o.mnemonic == "TMA_STORE_2D"]
+            sets = [o for o in seg.ops if o.mnemonic == "SET_EVENT"]
+            waits = [o for o in seg.ops if o.mnemonic == "WAIT_EVENT"]
+            self.assertEqual(len(loads), 4, "Must emit 4 TMA_LOAD_2D for 4 non-L1-resident DDR branches")
+            self.assertEqual(len(copies), 4, "Must emit 4 TMA_COPY_L1(mode_2d=1)")
+            self.assertEqual(len(sets), 1)
+            self.assertEqual(len(waits), 1)
+            self.assertEqual(len(stores), 1 if out_to_ddr else 0)
+            self.assertGreaterEqual(seg.intra_event_count, 1)
+            # Verify SyncAnchors record TMA_LD write for every DDR branch
+            for i in range(4):
+                self.assertTrue(any(a.pipe == "TMA_LD" and a.role == f"in_{i}" and a.kind == "l1_write_start" for a in seg.anchors))
+
+            ops = list(seg.ops)
+            if not out_to_ddr:
+                # Append standalone readout store (outside concat seg) to verify L1 out[0x1000] is 0-ULP bit-exact
+                from sw.kernels.base import cfg_seti, pack_csr_tma_shape, pack_csr_tma_st_attr, pack_csr_tma_stride, tma_store_2d_lit
+
+                ops.extend(
+                    [
+                        cfg_seti(CsrId.CSR_TMA_ST_ATTR, pack_csr_tma_st_attr(DType.INT8), "readout L1 out"),
+                        cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(rows, c_total, 0), "readout shape"),
+                        cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(c_total, c_total // 32), "readout stride"),
+                        tma_store_2d_lit(5, 0, 0x1000, comment="readout L1 out -> DDR"),
+                    ]
+                )
+            ops.append(halt_op())
+            verify_static_gates(ops, self.isa, sku_name="GEN1_4T")
+            prog = _encode_phase2a2_program(ops, self.isa, sg_id=f"concat_l1_ddr_{out_to_ddr}")
+
+            pv = PVModel()
+            ddr = PvMemoryModel()
+            cmd_addr, arena_addr, out_addr = 0x1000, 0x100000, 0x300000
+            cmd_bytes = prog.to_bytes()
+            ddr.write(cmd_addr, cmd_bytes)
+            for i in range(4):
+                ddr.write(arena_addr + i * rows * 32, bytes(v & 0xFF for v in branches[i]))
+            ddr.write(out_addr, b"\xde" * (len(ref_out) + 64))
+            res = pv.run_job(ddr, cmd_addr, len(cmd_bytes), [0, arena_addr, 0, 0, 0, out_addr, 0, 0])
+            self.assertEqual(res.status, 0, f"Concat l1_copy_2d out_to_ddr={out_to_ddr} PV fault: {res}")
+            got = ddr.read_bytes(out_addr, len(ref_out))
+            self.assertEqual(got, bytes(ref_out), f"Concat 4-branch DDR->l1_copy_2d (out_to_ddr={out_to_ddr}) must be 0-ULP")
+            self.assertEqual(ddr.read_bytes(out_addr + len(ref_out), 64), b"\xde" * 64)
+
+        # 2. Verify YOLOv8s 4x256=1024ch tactic fits within BG=2048 lines and sets accurate ddr_read_bytes
+        env_s = TacticEnv(
+            sku_name="GEN1_4T",
+            sku_params=self.sku,
+            op_attrs={"H": 20, "W": 20, "channels": (256, 256, 256, 256)},
+            cascade_in_l1=False,
+        )
+        props = query_op_tactics("concat_int8", env_s)
+        l1_prop = next(p for p in props if p.tactic_id == "tier2_concat_l1_copy_2d")
+        self.assertGreater(l1_prop.ddr_read_bytes, 0)
+        bg_used = [0, 0, 0, 0]
+        for bd in l1_prop.resources.l1_buffers.values():
+            bg_used[bd.bank_group % 4] += bd.lines
+        self.assertTrue(all(u <= 2048 for u in bg_used), f"Concat 4x256 overflowed BG: {bg_used}")
+
 
 if __name__ == "__main__":
     unittest.main()

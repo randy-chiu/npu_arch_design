@@ -2115,6 +2115,90 @@ class Test32aVisionFrontendAndQuantWhitebox(unittest.TestCase):
         self.assertEqual(out_env["Y1"][:5], [-117, -128, -117, -49, 127])
         self.assertEqual(out_env["Y1"], out_env["Y2"])
 
+    def test_numpy_fast_path_parity_with_pure_python_fallback(self) -> None:
+        """Verify optional NumPy FP64 fast path matches pure-Python fallback to < 1e-12 across vision ops & quantizer."""
+        import sw.compiler.frontend.onnx_importer as oi
+        import sw.compiler.midend.graph_interpreter as gi
+        import sw.compiler.midend.quantizer as qm
+
+        if gi._np is None:
+            self.skipTest("NumPy not installed in this Python environment")
+
+        # Multi-op vision graph: Conv2D -> DWConv -> MaxPool2d -> Resize(linear) -> Sigmoid+Mul(SiLU) -> GAP -> Flatten -> Linear
+        c = 4
+        g_ops = OnnxGraph(
+            name="np_parity_vision",
+            nodes=[
+                OnnxNode("Conv", ["X", "Wc", "Bc"], ["c_out"], name="c0", attributes=self._conv_attrs(3, 3, 1, 1, (1, 1, 1, 1))),
+                OnnxNode("Conv", ["c_out", "Wdw", "Bdw"], ["dw_out"], name="dw0", attributes=self._conv_attrs(3, 3, 1, 1, (1, 1, 1, 1), group=c)),
+                OnnxNode(
+                    "MaxPool",
+                    ["dw_out"],
+                    ["mp_out"],
+                    name="mp0",
+                    attributes={
+                        "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[2, 2]),
+                        "strides": OnnxAttribute("strides", ATTR_INTS, ints=[2, 2]),
+                    },
+                ),
+                OnnxNode(
+                    "Resize",
+                    ["mp_out", "", "up_sc"],
+                    ["rs_out"],
+                    name="rs0",
+                    attributes={
+                        "mode": OnnxAttribute("mode", ATTR_STRING, s=b"linear"),
+                        "coordinate_transformation_mode": OnnxAttribute("coordinate_transformation_mode", ATTR_STRING, s=b"half_pixel"),
+                    },
+                ),
+                OnnxNode("Sigmoid", ["rs_out"], ["sig_out"], name="sig0"),
+                OnnxNode("Mul", ["rs_out", "sig_out"], ["silu_out"], name="mul0"),
+                OnnxNode("GlobalAveragePool", ["silu_out"], ["gap_out"], name="gap0"),
+                OnnxNode("Flatten", ["gap_out"], ["fl_out"], name="fl0", attributes={"axis": OnnxAttribute("axis", ATTR_INT, i=1)}),
+                OnnxNode("Gemm", ["fl_out", "Wfc", "Bfc"], ["Y"], name="fc0", attributes={"transB": OnnxAttribute("transB", ATTR_INT, i=1)}),
+            ],
+            initializers=[
+                OnnxTensor("Wc", [c, 3, 3, 3], ONNX_DTYPE_FLOAT, _det_vals(c * 3 * 9, 701, 0.3)),
+                OnnxTensor("Bc", [c], ONNX_DTYPE_FLOAT, [0.1, -0.2, 0.05, 0.15]),
+                OnnxTensor("Wdw", [c, 1, 3, 3], ONNX_DTYPE_FLOAT, _det_vals(c * 9, 702, 0.3)),
+                OnnxTensor("Bdw", [c], ONNX_DTYPE_FLOAT, [-0.05, 0.1, -0.1, 0.02]),
+                OnnxTensor("up_sc", [4], ONNX_DTYPE_FLOAT, [1.0, 1.0, 2.0, 2.0]),
+                OnnxTensor("Wfc", [5, c], ONNX_DTYPE_FLOAT, _det_vals(5 * c, 703, 0.4)),
+                OnnxTensor("Bfc", [5], ONNX_DTYPE_FLOAT, [0.02] * 5),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 3, 4, 4])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 5])],
+        )
+        blob = encode_onnx_model(OnnxModel(graph=g_ops))
+        x_in = _det_vals(1 * 4 * 4 * 3, 704, 1.2)
+
+        gir_np, ds_np = import_onnx(blob)
+        fg_np, fds_np = fuse_graph(partition_graph_acyclic(gir_np, self.cap_vision), ds_np)
+        env_np = eval_graph_fp64(fg_np, fds_np, {"X": x_in})
+        qg_np, qd_np = quantize_graph(fg_np, fds_np, [{"X": x_in}], QuantConfig(calib_method="mse", act_symmetric=False))
+
+        orig_gi, orig_qm, orig_oi = gi._np, qm._np, oi._np
+        try:
+            gi._np = qm._np = oi._np = None
+            gir_py, ds_py = import_onnx(blob)
+            fg_py, fds_py = fuse_graph(partition_graph_acyclic(gir_py, self.cap_vision), ds_py)
+            env_py = eval_graph_fp64(fg_py, fds_py, {"X": x_in})
+            qg_py, qd_py = quantize_graph(fg_py, fds_py, [{"X": x_in}], QuantConfig(calib_method="mse", act_symmetric=False))
+        finally:
+            gi._np, qm._np, oi._np = orig_gi, orig_qm, orig_oi
+
+        for tname in ("c_out", "dw_out", "mp_out", "rs_out", "silu_out", "gap_out", "Y"):
+            self.assertIsInstance(env_np[tname], list)
+            max_err = max(abs(a - b) for a, b in zip(env_np[tname], env_py[tname]))
+            self.assertLess(max_err, 1e-12, f"NumPy vs PurePy mismatch on {tname}: {max_err}")
+        for tname, td in qg_np.tensors.items():
+            if td.quant is not None:
+                self.assertEqual(td.quant.zero_point, qg_py.tensors[tname].quant.zero_point)
+                for s_a, s_b in zip(td.quant.scale, qg_py.tensors[tname].quant.scale):
+                    self.assertAlmostEqual(s_a, s_b, places=12)
+        for k, vals in qd_np.int_tensors.items():
+            self.assertEqual(vals, qd_py.int_tensors[k])
+
 
 if __name__ == "__main__":
     unittest.main()

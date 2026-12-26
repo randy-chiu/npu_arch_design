@@ -636,10 +636,36 @@ class L1ArenaAllocator:
         self._ephemeral.clear()
 
 
+def group_execution_nodes(plans: Sequence[TilePlan]) -> List[Tuple[bool, List[int]]]:
+    """Partition node indices into (is_strip_cascade_group, [node_indices]) execution groups (M or H strip)."""
+    groups: List[Tuple[bool, List[int]]] = []
+    n = len(plans)
+    i = 0
+    while i < n:
+        axis = plans[i].cascade_strip_axis
+        if axis in ("M", "H") and plans[i].cascade_out_l1:
+            grp = [i]
+            while grp[-1] + 1 < n:
+                u = grp[-1]
+                v = u + 1
+                if plans[u].cascade_out_l1 and plans[v].cascade_in_l1 and plans[v].cascade_strip_axis == axis:
+                    grp.append(v)
+                else:
+                    break
+            groups.append((len(grp) >= 2, grp))
+            i = grp[-1] + 1
+        else:
+            groups.append((False, [i]))
+            i += 1
+    return groups
+
+
 def allocate_ddr_arena(
     subgraph: Subgraph,
     tensors: Dict[str, TensorDesc],
     plans: List[TilePlan],
+    *,
+    execution_groups: Optional[Sequence[Tuple[bool, Sequence[int]]]] = None,
 ) -> Tuple[List[BufferAlloc], int]:
     """Allocate 64B-aligned EXT_BASE[1] Activation Arena & multi-output EXT_BASE[5] concatenation (§6.3)."""
     sg_in_nonconst = {t for t in subgraph.inputs if not tensors[t].is_const}
@@ -648,17 +674,39 @@ def allocate_ddr_arena(
         subgraph.nodes[i].outputs[0] for i, p in enumerate(plans) if p.cascade_out_l1
     }
 
+    n_nodes = len(subgraph.nodes)
+    if execution_groups is not None:
+        groups = [(bool(is_strip), list(grp)) for is_strip, grp in execution_groups]
+    elif len(plans) == n_nodes:
+        groups = group_execution_nodes(plans)
+    else:
+        groups = [(False, [i]) for i in range(n_nodes)]
+
+    # Map each node to its execution-group span [g_min, g_max].
+    # Under strip-cascading (interleaved tiles u_s0, v_s0, u_s1, v_s1, ...), every DDR
+    # tensor read or written by any node in the group is live across the entire group
+    # [g_min, g_max], preventing earlier strip outputs from overwriting later strip inputs/halos.
+    node_group_span: Dict[int, Tuple[int, int]] = {}
+    for _is_strip, grp in groups:
+        if not grp:
+            continue
+        g_min = min(grp)
+        g_max = max(grp)
+        for idx in grp:
+            node_group_span[idx] = (g_min, g_max)
+
     # Compute live intervals [birth_op, last_use_op] for intermediate activation tensors
     birth: Dict[str, int] = {}
     last_use: Dict[str, int] = {}
     for idx, node in enumerate(subgraph.nodes):
+        g_min, g_max = node_group_span.get(idx, (idx, idx))
         for o in node.outputs:
             if o not in sg_outs and o not in cascaded_out_tensors:
-                birth[o] = idx
-                last_use[o] = idx
+                birth[o] = min(birth[o], g_min) if o in birth else g_min
+                last_use[o] = max(last_use.get(o, g_max), g_max)
         for inp in node.inputs:
             if inp in birth:
-                last_use[inp] = idx
+                last_use[inp] = max(last_use[inp], g_max)
 
     # Greedy interval coloring on EXT_BASE_1 (64B aligned)
     assigned: List[Tuple[int, int, int, int, str]] = []  # (off, end, b, e, name)

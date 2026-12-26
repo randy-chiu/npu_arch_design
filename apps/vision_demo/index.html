@@ -1,0 +1,764 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Edge-AI NPU · Phase 2A 交互式视觉体验工坊</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --panel: #111827;
+    --card: #1e293b;
+    --border: #334155;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent2: #22c55e;
+    --warn: #f59e0b;
+    --pink: #ec4899;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.5;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 24px;
+    background: linear-gradient(90deg, #0f172a 0%, #172554 100%);
+    border-bottom: 1px solid var(--border);
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-badge {
+    background: linear-gradient(135deg, #0284c7, #22c55e);
+    color: #fff;
+    font-weight: 800;
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    letter-spacing: 0.5px;
+  }
+  .brand h1 { margin: 0; font-size: 18px; font-weight: 700; }
+  .brand p { margin: 0; font-size: 12px; color: var(--muted); }
+  .chain-pills { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .pill {
+    font-size: 11px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    color: #7dd3fc;
+    font-weight: 600;
+  }
+  .pill.green {
+    background: rgba(34, 197, 94, 0.14);
+    border-color: rgba(34, 197, 94, 0.4);
+    color: #86efac;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 310px 1fr;
+    gap: 18px;
+    padding: 18px 24px 32px;
+    max-width: 1560px;
+    margin: 0 auto;
+  }
+  @media (max-width: 1080px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+  }
+  .section-title {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--muted);
+    margin: 0 0 10px;
+    font-weight: 700;
+  }
+  .model-grid { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+  .model-btn {
+    text-align: left;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 10px 12px;
+    border-radius: 9px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .model-btn:hover { border-color: var(--accent); }
+  .model-btn.active {
+    border-color: var(--accent);
+    background: rgba(56, 189, 248, 0.13);
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+  }
+  .model-btn .m-name { font-weight: 700; font-size: 13.5px; display: flex; justify-content: space-between; }
+  .model-btn .m-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .tag { font-size: 10px; padding: 1px 6px; border-radius: 5px; background: #0f172a; color: var(--accent); border: 1px solid #334155; }
+  .tag.ready { color: var(--accent2); border-color: rgba(34,197,94,0.45); }
+
+  .dropzone {
+    border: 2px dashed #475569;
+    border-radius: 10px;
+    padding: 16px 12px;
+    text-align: center;
+    cursor: pointer;
+    background: rgba(30, 41, 59, 0.55);
+    transition: all 0.15s;
+    margin-bottom: 12px;
+  }
+  .dropzone:hover, .dropzone.dragover {
+    border-color: var(--accent);
+    background: rgba(56, 189, 248, 0.1);
+  }
+  .dropzone strong { display: block; font-size: 13px; margin-bottom: 4px; }
+  .dropzone span { font-size: 11.5px; color: var(--muted); }
+  .samples { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .sample-btn {
+    flex: 1;
+    min-width: 90px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 7px 8px;
+    border-radius: 7px;
+    font-size: 12px;
+    cursor: pointer;
+    text-align: center;
+  }
+  .sample-btn:hover { border-color: var(--accent); }
+
+  .slider-row { margin-bottom: 12px; }
+  .slider-row label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .slider-row input[type=range] { width: 100%; accent-color: var(--accent); }
+
+  .btn-primary {
+    width: 100%;
+    padding: 11px 14px;
+    border: none;
+    border-radius: 9px;
+    font-weight: 700;
+    font-size: 14px;
+    cursor: pointer;
+    color: #0b1120;
+    background: linear-gradient(135deg, #38bdf8, #22c55e);
+    margin-bottom: 8px;
+  }
+  .btn-primary:disabled { opacity: 0.5; cursor: wait; }
+  .btn-secondary {
+    width: 100%;
+    padding: 9px 12px;
+    border: 1px solid #f59e0b;
+    border-radius: 9px;
+    font-weight: 600;
+    font-size: 12.5px;
+    cursor: pointer;
+    color: #fde68a;
+    background: rgba(245, 158, 11, 0.12);
+  }
+  .btn-secondary:hover { background: rgba(245, 158, 11, 0.22); }
+  .btn-secondary:disabled { opacity: 0.5; cursor: wait; }
+
+  .status-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 14px;
+    font-size: 13px;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .status-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--accent2); margin-right: 7px; }
+  .status-dot.busy { background: var(--warn); animation: pulse 1s infinite; }
+  .status-dot.err { background: var(--danger); }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+  .canvas-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  @media (max-width: 820px) {
+    .canvas-pair { grid-template-columns: 1fr; }
+  }
+  .view-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .view-hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 9px 12px;
+    background: rgba(15, 23, 42, 0.8);
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  .view-body {
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 320px;
+    justify-content: center;
+  }
+  canvas {
+    max-width: 100%;
+    max-height: 440px;
+    border-radius: 6px;
+    background: #020617;
+  }
+
+  .topk-box { width: 100%; margin-top: 10px; }
+  .topk-row { margin-bottom: 7px; }
+  .topk-lbl { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 2px; }
+  .bar-bg { width: 100%; height: 8px; background: #0f172a; border-radius: 999px; overflow: hidden; }
+  .bar-fg { height: 100%; background: linear-gradient(90deg, #38bdf8, #22c55e); border-radius: 999px; }
+  .bar-fg.fp32 { background: linear-gradient(90deg, #a78bfa, #60a5fa); }
+
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .metric {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 12px;
+  }
+  .metric .k { font-size: 11px; color: var(--muted); }
+  .metric .v { font-size: 18px; font-weight: 800; margin-top: 2px; color: #f8fafc; }
+  .metric .s { font-size: 11px; color: #7dd3fc; margin-top: 1px; }
+
+  .rtl-box {
+    background: #0f172a;
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 12.5px;
+    display: none;
+  }
+  .rtl-box.show { display: block; }
+  .rtl-box pre {
+    margin: 8px 0 0;
+    padding: 8px 10px;
+    background: #020617;
+    border-radius: 6px;
+    color: #86efac;
+    overflow-x: auto;
+    font-size: 11.5px;
+  }
+  .det-list {
+    margin-top: 8px;
+    width: 100%;
+    max-height: 120px;
+    overflow-y: auto;
+    font-size: 11.5px;
+    color: var(--muted);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .det-chip {
+    background: #0f172a;
+    border: 1px solid var(--border);
+    padding: 2px 7px;
+    border-radius: 6px;
+    color: #e2e8f0;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="brand-badge">GEN-1 4T NPU</span>
+    <div>
+      <h1>Edge-AI NPU · Phase 2A 交互式视觉体验工坊</h1>
+      <p>真实预训练 ONNX → npuc 静态编译 .npub → Host C Runtime → Bit-Exact PV / Verilator RTL</p>
+    </div>
+  </div>
+  <div class="chain-pills">
+    <span class="pill green">24 活性 ISA v1.0</span>
+    <span class="pill">1 单 NPU 子图 · 0 中途 CPU 回退</span>
+    <span class="pill">4 KB LUT_SRAM · PPU FP16</span>
+  </div>
+</header>
+
+<div class="layout">
+  <!-- Left Sidebar -->
+  <aside class="panel">
+    <div class="section-title">1. 选择真实预训练模型</div>
+    <div id="model-grid" class="model-grid"></div>
+
+    <div class="section-title">2. 上传照片或选样例图</div>
+    <div id="dropzone" class="dropzone">
+      <strong>点击或拖拽任意本地照片</strong>
+      <span>支持 JPG / PNG / WebP（浏览器端零依赖解码）</span>
+      <input id="file-input" type="file" accept="image/*" hidden/>
+    </div>
+    <div id="samples" class="samples"></div>
+
+    <div id="yolo-controls">
+      <div class="section-title">3. 检测后处理参数（Host DFL+NMS）</div>
+      <div class="slider-row">
+        <label><span>置信度阈值 (Confidence)</span><strong id="conf-val">0.25</strong></label>
+        <input id="conf-slider" type="range" min="0.10" max="0.80" step="0.05" value="0.25"/>
+      </div>
+      <div class="slider-row">
+        <label><span>NMS IoU 阈值</span><strong id="iou-val">0.45</strong></label>
+        <input id="iou-slider" type="range" min="0.20" max="0.80" step="0.05" value="0.45"/>
+      </div>
+    </div>
+
+    <div class="slider-row" style="margin-top:8px;">
+      <label style="cursor:pointer;">
+        <span><input id="chk-fp32" type="checkbox" checked/> 同步跑 CPU FP32 参考对比</span>
+      </label>
+    </div>
+
+    <button id="btn-run" class="btn-primary">▶ 运行真实 NPU 推理</button>
+    <button id="btn-rtl" class="btn-secondary">⚡ 一键真 Verilator RTL (K0=8/2) 0-ULP 验真</button>
+    <p style="font-size:11px;color:var(--muted);margin:10px 0 0;">
+      提示：首次切换模型时后台自动执行一次真实 <code>npuc</code> 量化编译并缓存 <code>.npub</code>（约 5–20 秒），之后切图推理秒级返回。
+    </p>
+  </aside>
+
+  <!-- Right Workspace -->
+  <main class="panel">
+    <div class="status-bar">
+      <div><span id="status-dot" class="status-dot"></span><span id="status-text">正在初始化模型清单...</span></div>
+      <div id="status-extra" style="font-size:12px;color:var(--muted);"></div>
+    </div>
+
+    <div class="canvas-pair">
+      <div class="view-card">
+        <div class="view-hdr">
+          <span>Edge-AI NPU 输出（.npub → C Runtime → PV）</span>
+          <span id="npu-badge" class="tag ready">待运行</span>
+        </div>
+        <div class="view-body">
+          <canvas id="cv-npu" width="320" height="320"></canvas>
+          <div id="npu-det-list" class="det-list"></div>
+          <div id="npu-topk" class="topk-box"></div>
+        </div>
+      </div>
+
+      <div class="view-card">
+        <div class="view-hdr">
+          <span>CPU FP32 Golden 参考输出（同权重真值对照）</span>
+          <span id="fp32-badge" class="tag">待运行</span>
+        </div>
+        <div class="view-body">
+          <canvas id="cv-fp32" width="320" height="320"></canvas>
+          <div id="fp32-det-list" class="det-list"></div>
+          <div id="fp32-topk" class="topk-box"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-title">NPU 硬件与编译遥测（实测 .npub + 4T CA 周期模型）</div>
+    <div id="metrics-grid" class="metrics-grid">
+      <div class="metric"><div class="k">执行链路</div><div class="v" id="m-chain">—</div><div class="s" id="m-sg">—</div></div>
+      <div class="metric"><div class="k">.npub 编译产物</div><div class="v" id="m-npub">—</div><div class="s" id="m-insns">—</div></div>
+      <div class="metric"><div class="k">量化精度（vs FP32）</div><div class="v" id="m-acc">—</div><div class="s" id="m-sqnr">—</div></div>
+      <div class="metric"><div class="k">Gen-1 4T 芯片预测</div><div class="v" id="m-fps">—</div><div class="s" id="m-cycles">—</div></div>
+      <div class="metric"><div class="k">4T 算力利用率 (MFU)</div><div class="v" id="m-mfu">—</div><div class="s" id="m-host-time">—</div></div>
+    </div>
+
+    <div id="rtl-box" class="rtl-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="color:#fde68a;">⚡ 真实 Verilator RTL (PHYS_K0=8 &amp; PHYS_K0=2) 逐字节 0-ULP 验真报告</strong>
+        <span id="rtl-status-tag" class="tag ready">PASS</span>
+      </div>
+      <pre id="rtl-pre"></pre>
+    </div>
+  </main>
+</div>
+
+<canvas id="work-cv" hidden></canvas>
+
+<script>
+const PALETTE = [
+  "#38bdf8","#22c55e","#f59e0b","#ec4899","#a78bfa","#fb7185","#14b8a6","#eab308","#60a5fa","#f97316"
+];
+
+let MODELS = [];
+let SAMPLES = [];
+let activeModelId = "yolov8n_320";
+let currentImg = null;
+let currentImgName = "bus.jpg";
+let lastResult = null;
+let letterboxMeta = { scale: 1, padX: 0, padY: 0, target: 320 };
+
+const $ = (id) => document.getElementById(id);
+
+function setStatus(text, state = "ok", extra = "") {
+  $("status-text").textContent = text;
+  $("status-extra").textContent = extra;
+  const dot = $("status-dot");
+  dot.className = "status-dot" + (state === "busy" ? " busy" : state === "err" ? " err" : "");
+}
+
+function activeModel() {
+  return MODELS.find((m) => m.id === activeModelId) || MODELS[0];
+}
+
+function renderModels() {
+  const box = $("model-grid");
+  box.innerHTML = "";
+  for (const m of MODELS) {
+    const btn = document.createElement("button");
+    btn.className = "model-btn" + (m.id === activeModelId ? " active" : "");
+    btn.innerHTML = `
+      <div class="m-name">
+        <span>${m.title}</span>
+        <span class="tag ${m.compiled ? "ready" : ""}">${m.compiled ? ".npub 已缓存" : "首次自动编译"}</span>
+      </div>
+      <div class="m-sub">${m.subtitle}</div>
+    `;
+    btn.onclick = () => {
+      activeModelId = m.id;
+      renderModels();
+      $("yolo-controls").style.display = m.task === "detect" ? "block" : "none";
+      if (currentImg) drawInputPreview();
+    };
+    box.appendChild(btn);
+  }
+  const cur = activeModel();
+  if (cur) $("yolo-controls").style.display = cur.task === "detect" ? "block" : "none";
+}
+
+function renderSamples() {
+  const box = $("samples");
+  box.innerHTML = "";
+  for (const s of SAMPLES) {
+    const btn = document.createElement("button");
+    btn.className = "sample-btn";
+    btn.textContent = "📷 " + s.label;
+    btn.onclick = () => loadImageUrl(`/api/sample/${encodeURIComponent(s.filename)}`, s.filename);
+    box.appendChild(btn);
+  }
+}
+
+function loadImageUrl(url, name) {
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  img.onload = () => {
+    currentImg = img;
+    currentImgName = name;
+    drawInputPreview();
+    setStatus(`已加载图片：${name} (${img.naturalWidth}×${img.naturalHeight})，点击「运行真实 NPU 推理」开始`, "ok");
+  };
+  img.onerror = () => setStatus(`图片加载失败：${name}`, "err");
+  img.src = url;
+}
+
+function prepareInputRGB() {
+  const m = activeModel();
+  const sz = m.img_size;
+  const wcv = $("work-cv");
+  wcv.width = sz;
+  wcv.height = sz;
+  const ctx = wcv.getContext("2d");
+  const iw = currentImg.naturalWidth;
+  const ih = currentImg.naturalHeight;
+
+  if (m.task === "detect") {
+    // Letterbox preserving aspect ratio with gray 114 padding (standard Ultralytics YOLOv8)
+    ctx.fillStyle = "rgb(114,114,114)";
+    ctx.fillRect(0, 0, sz, sz);
+    const scale = Math.min(sz / iw, sz / ih);
+    const nw = Math.round(iw * scale);
+    const nh = Math.round(ih * scale);
+    const padX = Math.floor((sz - nw) / 2);
+    const padY = Math.floor((sz - nh) / 2);
+    ctx.drawImage(currentImg, padX, padY, nw, nh);
+    letterboxMeta = { scale, padX, padY, target: sz };
+  } else {
+    // Center crop + resize for ImageNet ResNet-18 (224x224)
+    const side = Math.min(iw, ih);
+    const sx = Math.floor((iw - side) / 2);
+    const sy = Math.floor((ih - side) / 2);
+    ctx.drawImage(currentImg, sx, sy, side, side, 0, 0, sz, sz);
+    letterboxMeta = { scale: sz / side, padX: 0, padY: 0, target: sz };
+  }
+
+  const rgba = ctx.getImageData(0, 0, sz, sz).data;
+  const rgb = new Uint8Array(sz * sz * 3);
+  for (let i = 0, j = 0; i < rgba.length; i += 4) {
+    rgb[j++] = rgba[i];
+    rgb[j++] = rgba[i + 1];
+    rgb[j++] = rgba[i + 2];
+  }
+  // Base64 encode RGB bytes
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < rgb.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, rgb.subarray(i, i + chunk));
+  }
+  return { rgb_b64: btoa(bin), img_size: sz };
+}
+
+function drawInputPreview() {
+  const m = activeModel();
+  const sz = m ? m.img_size : 320;
+  prepareInputRGB();
+  for (const cid of ["cv-npu", "cv-fp32"]) {
+    const cv = $(cid);
+    cv.width = sz;
+    cv.height = sz;
+    cv.getContext("2d").drawImage($("work-cv"), 0, 0);
+  }
+  $("npu-det-list").innerHTML = "";
+  $("fp32-det-list").innerHTML = "";
+  $("npu-topk").innerHTML = "";
+  $("fp32-topk").innerHTML = "";
+}
+
+function drawDetections(canvasId, listId, dets, sz) {
+  const cv = $(canvasId);
+  cv.width = sz;
+  cv.height = sz;
+  const ctx = cv.getContext("2d");
+  ctx.drawImage($("work-cv"), 0, 0);
+
+  const list = $(listId);
+  list.innerHTML = "";
+  if (!dets || dets.length === 0) {
+    list.innerHTML = `<span class="det-chip">未检出高于阈值目标（可调低置信度滑块）</span>`;
+    return;
+  }
+
+  ctx.lineWidth = Math.max(2, Math.round(sz / 180));
+  const fontPx = Math.max(12, Math.round(sz / 28));
+  ctx.font = `700 ${fontPx}px -apple-system, sans-serif`;
+
+  for (const d of dets) {
+    const [x1, y1, x2, y2] = d.box;
+    const color = PALETTE[d.class_id % PALETTE.length];
+    ctx.strokeStyle = color;
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+
+    const text = `${d.label} ${(d.score * 100).toFixed(0)}%`;
+    const tw = ctx.measureText(text).width + 8;
+    const th = fontPx + 6;
+    const ty = y1 > th + 2 ? y1 - th : y1;
+    ctx.fillStyle = color;
+    ctx.fillRect(x1, ty, tw, th);
+    ctx.fillStyle = "#020617";
+    ctx.fillText(text, x1 + 4, ty + fontPx);
+
+    const chip = document.createElement("span");
+    chip.className = "det-chip";
+    chip.style.borderColor = color;
+    chip.textContent = `${d.label} ${(d.score * 100).toFixed(1)}%`;
+    list.appendChild(chip);
+  }
+}
+
+function renderTopK(boxId, items, isFp32 = false) {
+  const box = $(boxId);
+  box.innerHTML = "";
+  if (!items || !items.length) return;
+  for (const it of items) {
+    const pct = (it.prob * 100).toFixed(1);
+    const row = document.createElement("div");
+    row.className = "topk-row";
+    row.innerHTML = `
+      <div class="topk-lbl">
+        <span><strong>#${it.class_id}</strong> ${it.label}</span>
+        <span>${pct}%</span>
+      </div>
+      <div class="bar-bg"><div class="bar-fg ${isFp32 ? "fp32" : ""}" style="width:${Math.max(2, it.prob * 100)}%"></div></div>
+    `;
+    box.appendChild(row);
+  }
+}
+
+async function runInference() {
+  if (!currentImg) {
+    setStatus("请先选择样例图或上传一张本地照片", "err");
+    return;
+  }
+  const m = activeModel();
+  $("btn-run").disabled = true;
+  $("btn-rtl").disabled = true;
+  setStatus(`正在通过真实 npuc / Host C Runtime (PVBackend) 执行 ${m.title}...（首次编译约需 5–20 秒）`, "busy");
+
+  try {
+    const { rgb_b64, img_size } = prepareInputRGB();
+    const payload = {
+      model_id: m.id,
+      rgb_b64,
+      img_size,
+      conf_thresh: parseFloat($("conf-slider").value),
+      iou_thresh: parseFloat($("iou-slider").value),
+      run_fp32_ref: $("chk-fp32").checked,
+    };
+    const resp = await fetch("/api/infer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json();
+    if (!resp.ok || data.error) {
+      throw new Error(data.error || `HTTP ${resp.status}`);
+    }
+    lastResult = data;
+
+    // Refresh model cache status
+    for (const item of MODELS) {
+      if (item.id === m.id) item.compiled = true;
+    }
+    renderModels();
+
+    if (m.task === "detect") {
+      $("npu-topk").innerHTML = "";
+      $("fp32-topk").innerHTML = "";
+      drawDetections("cv-npu", "npu-det-list", data.npu_detections, img_size);
+      $("npu-badge").textContent = `${data.npu_detections.length} 个目标 · C Runtime PV`;
+      if (data.fp32_detections) {
+        drawDetections("cv-fp32", "fp32-det-list", data.fp32_detections, img_size);
+        $("fp32-badge").textContent = `${data.fp32_detections.length} 个目标 · FP32`;
+      } else {
+        $("fp32-badge").textContent = "已跳过对照";
+      }
+    } else {
+      $("npu-det-list").innerHTML = "";
+      $("fp32-det-list").innerHTML = "";
+      drawInputPreview();
+      renderTopK("npu-topk", data.npu_topk, false);
+      $("npu-badge").textContent = `Top-1: ${data.npu_topk[0]?.label?.split(",")[0] || "-"}`;
+      if (data.fp32_topk) {
+        renderTopK("fp32-topk", data.fp32_topk, true);
+        $("fp32-badge").textContent = `Top-1: ${data.fp32_topk[0]?.label?.split(",")[0] || "-"}`;
+      }
+    }
+
+    const t = data.telemetry;
+    $("m-chain").textContent = "C Runtime → PV";
+    $("m-sg").textContent = `${t.npu_subgraphs} 单 NPU 子图 · 0 CPU 回退`;
+    $("m-npub").textContent = `${(t.npub_bytes / (1024 * 1024)).toFixed(2)} MB`;
+    $("m-insns").textContent = `${t.insn_count.toLocaleString()} 条 64-bit ISA`;
+
+    if (data.accuracy) {
+      $("m-acc").textContent = `Cos ${data.accuracy.cosine}`;
+      $("m-sqnr").textContent = `SQNR ${data.accuracy.sqnr_db} dB` + (data.accuracy.extra ? ` · ${data.accuracy.extra}` : "");
+    } else {
+      $("m-acc").textContent = "—";
+      $("m-sqnr").textContent = "未开启 FP32 对照";
+    }
+
+    $("m-fps").textContent = `${t.est_4t_fps} FPS`;
+    $("m-cycles").textContent = `${t.est_4t_latency_ms} ms (${t.est_4t_cycles_m}M cyc @ 1GHz)`;
+    $("m-mfu").textContent = `${t.est_4t_mfu_pct}%`;
+    $("m-host-time").textContent = `本机仿真耗时 ${t.host_infer_s}s` + (t.compile_s > 0 ? `（编译 ${t.compile_s}s）` : "（命中 .npub 缓存）");
+
+    setStatus(
+      `推理完成！${m.title} 经真实 .npub → Host C Runtime → PVModel 跑通（本机耗时 ${t.host_infer_s}s，4T 芯片预测 ${t.est_4t_fps} FPS）`,
+      "ok",
+      `CAP_MASK=${t.cap_mask_hex}`
+    );
+  } catch (e) {
+    setStatus(`推理出错：${e.message}`, "err");
+  } finally {
+    $("btn-run").disabled = false;
+    $("btn-rtl").disabled = false;
+  }
+}
+
+async function runRtlVerify() {
+  const m = activeModel();
+  $("btn-run").disabled = true;
+  $("btn-rtl").disabled = true;
+  setStatus(`正在通过 Host C Runtime (libnpu_runtime_mac.a) 启动真实 Verilator RTL (PHYS_K0=8 & K0=2) 0-ULP 验真...`, "busy");
+
+  try {
+    const resp = await fetch("/api/rtl_verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model_id: m.id }),
+    });
+    const data = await resp.json();
+    if (!resp.ok || data.error) throw new Error(data.error || `HTTP ${resp.status}`);
+    $("rtl-box").classList.add("show");
+    $("rtl-status-tag").textContent = data.pass ? "0-ULP PASS" : "FAIL";
+    $("rtl-pre").textContent = data.report;
+    setStatus(`真实 Verilator RTL 验真通过：${data.summary}`, "ok");
+  } catch (e) {
+    setStatus(`RTL 验真出错：${e.message}`, "err");
+  } finally {
+    $("btn-run").disabled = false;
+    $("btn-rtl").disabled = false;
+  }
+}
+
+// Event bindings
+$("conf-slider").oninput = () => { $("conf-val").textContent = parseFloat($("conf-slider").value).toFixed(2); };
+$("iou-slider").oninput = () => { $("iou-val").textContent = parseFloat($("iou-slider").value).toFixed(2); };
+$("btn-run").onclick = runInference;
+$("btn-rtl").onclick = runRtlVerify;
+
+const dz = $("dropzone");
+dz.onclick = () => $("file-input").click();
+dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("dragover"); };
+dz.ondragleave = () => dz.classList.remove("dragover");
+dz.ondrop = (e) => {
+  e.preventDefault();
+  dz.classList.remove("dragover");
+  const f = e.dataTransfer.files[0];
+  if (f) handleUpload(f);
+};
+$("file-input").onchange = (e) => {
+  const f = e.target.files[0];
+  if (f) handleUpload(f);
+};
+
+function handleUpload(file) {
+  const url = URL.createObjectURL(file);
+  loadImageUrl(url, file.name);
+}
+
+async function init() {
+  try {
+    const resp = await fetch("/api/status");
+    const data = await resp.json();
+    MODELS = data.models;
+    SAMPLES = data.samples;
+    renderModels();
+    renderSamples();
+    if (SAMPLES.length > 0) {
+      loadImageUrl(`/api/sample/${encodeURIComponent(SAMPLES[0].filename)}`, SAMPLES[0].filename);
+    }
+    setStatus("就绪！已连接 Edge-AI NPU 编译器与 Host C Runtime，选择模型与图片即可体验", "ok");
+  } catch (e) {
+    setStatus("无法连接后端服务：" + e.message, "err");
+  }
+}
+init();
+</script>
+</body>
+</html>

@@ -102,7 +102,7 @@ Master Navigation: **0. 项目管理（本页）** · [0.1 工程历史台账](e
 
 ![图 4-1：Edge-AI NPU 四团队协同、当前里程碑红旗进度与分阶段端到端闭环甘特图](assets/npu_project_roadmap_gantt.svg)
 
-> **双阶门禁与近期战线收敛**：① 硬件采购与本地仿真解耦为 **`G2-Sim`**（已完成）与 **`G2-Board`**（KV260 到货异步核销）；② 签核门禁实事求是拆分为 **`G3-RTL`**（开源工具链 100% 实测闭环）与 **`G3-Tapeout`**（接入 Foundry PDK 与商业 EDA 后端）；③ **收敛近期战线**：在 `G2-Board` 实板闭环与 `Phase 2A-1` 硬件底座全流水化（`OPT-I2-01..05`）清零前，**冻结外围生态与 Demo 工作包**（YOLOv8s/Qwen Web App、`llama.cpp / ONNX Runtime EP / vLLM`、Linux `drivers/accel/` DRM），统一归入 **`Post-G2-Board / Iter-3+` 生态扩展池**。
+> **双阶门禁与近期战线收敛**：① 硬件采购与本地仿真解耦为 **`G2-Sim`**（已完成）与 **`G2-Board`**（KV260 到货异步核销）；② 签核门禁实事求是拆分为 **`G3-RTL`**（开源工具链 100% 实测闭环）与 **`G3-Tapeout`**（接入 Foundry PDK 与商业 EDA 后端）；③ **收敛近期战线**：视觉体验 Web App（`apps/vision_demo/`）已随 `Iter-2A` 同步交付，其余外围生态工作包（Qwen 对话 Web App、`llama.cpp / ONNX Runtime EP / vLLM`、Linux `drivers/accel/` DRM）统一归入 **`Post-G2-Board / Iter-3+` 生态扩展池**。
 
 **表 4-1：全周期迭代阶段、验证锚点与门禁定义总表（`G0..G4`）**
 
@@ -114,7 +114,7 @@ Master Navigation: **0. 项目管理（本页）** · [0.1 工程历史台账](e
 | **`Iter-2B`** | **2B-1**：`Qwen2.5-0.5B` 同构闭环；**2B-2**：`Qwen2.5-3B` 切片 + 4T PPA | Gen-1 全量 35 条（+W4A8 / FP16 / BF16 / SFU / `KV_APPEND`） | `3.1` 拆 `3.1a/3.1b`；2B-1 先在 `0.5B` 上分钟级跑通 Prefill+Decode RTL 0-ULP；2B-2 补齐 FlashAttention-2、长上下文 KV-Cache 与 4T 全覆盖收敛 | **`G3-RTL`（开源闭环）**：Line `≥ 95%` / Toggle `≥ 90%` / FSM `100%`、多 Seed X-prop + 互质 CDC + `Axi4ProtocolChecker` 0 违例、Yosys 0 Latch、PPL `< 0.3`；**`G3-Tapeout`（流片后端）**：接入 PDK 后过 MMMC STA / UPF / DFT / SDF GLS / 100% LEC | 待启动 |
 | **`Iter-3A`** | YOLOv8s + `0.5B` 主力 / `3B` 切片实板 | Gen-1 全量 35 条 | KV260 `PHYS_K0=4 @ 150–200 MHz` 时序收敛（`WNS ≥ 0`）与真实 PS–PL 双模态 0-ULP 验机 | **`G4`**：Vivado 4 项物理断言全绿 + 实板与仿真逐字节一致 | 待启动 |
 | **`Iter-3B`** | 10B LLM (TP4) + 4 路视觉 (DP4) | 激活 P3（+4 条 `BARRIER` 等） | 4× 同构 `NPU Core` + Shared L2 (2–4 MB) + 广播 NoC + TP4/DP4 切分 | **Gen-2 签核**：4 核线性扩展与跨核一致性 0 死锁 | 待启动 |
-| **`Post-G2-Board / Iter-3+`** | 外围生态扩展池（当前冻结） | — | YOLOv8s / Qwen 本地 Web App Demo、`llama.cpp / ONNX Runtime EP / vLLM` 推理框架适配层、Linux 主线 `drivers/accel/` DRM + IOMMU 内核驱动 | `G2-Board` 与 `Phase 2A-1` 闭环后按需立项解冻 | **冻结（待主线收口）** |
+| **`Post-G2-Board / Iter-3+`** | 外围生态扩展池（当前冻结） | — | Qwen 本地对话 Web App Demo、`llama.cpp / ONNX Runtime EP / vLLM` 推理框架适配层、Linux 主线 `drivers/accel/` DRM + IOMMU 内核驱动 | `Iter-2B` 与 `G2-Board` 闭环后按需立项解冻 | **冻结（待主线收口）** |
 
 ---
 
@@ -145,7 +145,8 @@ Master Navigation: **0. 项目管理（本页）** · [0.1 工程历史台账](e
 | **`WAVE-3R-V38-READABILITY`** | 人类可读性升级 · **P1** | `3.2b`（样板）+ 批次 1（`1.3 / 3.2a / 3.2c`）+ 批次 2（`1.4 / 2.1b / 2.1c`）+ 批次 3（`4.1 / 4.2 / 4.3`）+ `5.1` | 按人类签核的 `npu-design-doc v3.9`（递归“目标 → 分析 → 结论”、一页摘要、附录分层、零裸下划线、禁用内部口语）与 `npu-pm-governance v2.5`（模型分级 + Track A/B 双轨隔离），完成全仓全部 10 篇高/中密核心详设可读性升级与 2 张新增机理 SVG，技术结论与白盒/盲测用例表 100% 零漂移 | `Wave 4` 前置收口 | **已闭环（100% PASS）** |
 | **`WAVE-4-CODE-SYNC`** | 代码单向同步 · **P0** | 全研发/验证席位（见下表 5-4 分步拆解） | 按已冻结设计文档单向落地：`Phase 2A-1` 硬件全流水化（`OPT-I2-01..05` + `ECO-21C-04` 4 KB `IBUF_A`）+ 软件跨栈契约（`SW-ECO-01..03` + `OPT-I2-06`）+ 24 点周期模型重校准与独立盲测闭环（`243/243 PASS`、`mlp_64x192x192 = 6,346 < 6,500` 拍、`CA MAE 0.60%`、`4T Yosys 1,618.9 kGE / ltp 120 / 0 Latch`） | **`Wave 4 / Phase 2A-1`** | **已闭环（`5.1` 终审代码 0 P0/P1 + 文档口径刷新）** |
 | **`P2-W4-GEN2-CLEANUP`** | 红队 P2 后续跟踪 · **P2** | `2.1c / 3.2c / 3.3` | 登记 Wave 4 盲测与 `5.1` 红队非阻塞 P2 项：① `ppu_top.sv` 在 `Gen-2 L1_KB=512` 下 `eff_stride==16384` 的 `mul8x14` 14-bit 截断收口；② `static_gate.py` 与 RTL/Runtime 对 `ext_stride_b==0` 行广播跨度口径统一；③ `3.3` `npu_runtime.c` 超时单向 `POISONED` 态锁存（`W4-E2E-POISON`）；④ `vector_top.sv` `VEC_CAST` 输入输出宽度不等时的 RTL 防御性 overlap 边界对齐（`Phase 2A-2 5.1 [P2-1]`） | `Iter-2B / Iter-3B` | **已登记跟踪** |
-| **`ECO-POOL-POST-G2B`** | 生态扩展池 · **冻结** | `3.3` + `4.4` | YOLOv8s / Qwen Web App、`llama.cpp / ONNX Runtime EP / vLLM` 适配与 Linux `drivers/accel/` DRM 驱动 | `Post-G2-Board / Iter-3+` | **冻结** |
+| **`DEMO-2A-VISION-APP`** | 可玩视觉 App · **P1** | `3.3 / 4.4 / 3.1 / 3.2 / 4.1` | 落地 [apps/vision_demo/](../apps/vision_demo/README.md) 本地零依赖 Web App，直跑真实官方预训练 `ResNet-18 (224×224)` 与 `YOLOv8n / YOLOv8s (320/640)`（真图 `npuc → .npub → C Runtime → PVModel` + CPU FP32 并排对照 + 4T CA 遥测 + 一键真 Verilator RTL `K0=8/2` 0-ULP 验真） | `Iter-2A` | **已闭环（`YOLOv8n` `Cos 0.9996 / 30+ dB` 0-ULP）** |
+| **`ECO-POOL-POST-G2B`** | 生态扩展池 · **冻结** | `3.3` + `4.4` | Qwen 本地对话 Web App、`llama.cpp / ONNX Runtime EP / vLLM` 适配与 Linux `drivers/accel/` DRM 驱动 | `Post-G2-Board / Iter-3+` | **冻结** |
 
 ### 5.1 各团队设计文档目标任务分解与三道防线验收规约（`WAVE-2A-SW-PILOT` → `WAVE-2B-HW-VERIF`）
 

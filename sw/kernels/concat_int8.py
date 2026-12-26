@@ -93,18 +93,18 @@ def _extract_concat_cfg(spec: TileSpec, cfg: KernelExtraConfig) -> Dict[str, Any
     }
 
 
+def _is_branch_in_l1(spec: TileSpec, cfg: KernelExtraConfig, role: str) -> bool:
+    return (role in cfg.tensor_bindings and cfg.tensor_bindings[role].already_loaded) or bool(
+        (spec.extra or {}).get("inputs_in_l1", False)
+    )
+
+
 def _resolve_concat_mode(spec: TileSpec, cfg: KernelExtraConfig, cc: Dict[str, Any]) -> str:
     elem_b = dtype_bytes(spec.act_dtype)
     all_line_aligned = all((c * elem_b) % L1_LINE_BYTES == 0 for c in cc["channels"])
     num_branches = len(cc["channels"])
     all_branches_in_l1 = all(
-        (
-            f"in_{i}" in spec.l1_bufs
-            and (
-                (f"in_{i}" in cfg.tensor_bindings and cfg.tensor_bindings[f"in_{i}"].already_loaded)
-                or bool((spec.extra or {}).get("inputs_in_l1", False))
-            )
-        )
+        f"in_{i}" in spec.l1_bufs and _is_branch_in_l1(spec, cfg, f"in_{i}")
         for i in range(num_branches)
     )
     req = cc["mode_req"]
@@ -133,6 +133,14 @@ class ConcatInt8Kernel(MicroKernelTemplate):
     op_kind = "concat_int8"
 
     def get_trait(self, op_attrs: Optional[Dict[str, Any]] = None) -> OpTrait:
+        attrs = op_attrs or {}
+        ch_attr = attrs.get("channels")
+        num_in = len(ch_attr) if isinstance(ch_attr, (tuple, list)) and len(ch_attr) >= 2 else 4
+        role_list: List[TensorRoleSpec] = [
+            TensorRoleSpec(f"in_{i}", "in", input_index=i, optional=(i >= 2), l1_bg=i % 2)
+            for i in range(max(4, num_in))
+        ]
+        role_list.append(TensorRoleSpec("out", "out", input_index=0, l1_bg=2))
         return OpTrait(
             op_kind=self.op_kind,
             axis_dependencies={"N": "elementwise", "H": "elementwise", "W": "elementwise", "C": "concat"},
@@ -143,13 +151,7 @@ class ConcatInt8Kernel(MicroKernelTemplate):
             supported_ranks=(4,),
             cascadable_in=True,
             cascadable_out=True,
-            role_specs=(
-                TensorRoleSpec("in_0", "in", input_index=0, l1_bg=0),
-                TensorRoleSpec("in_1", "in", input_index=1, l1_bg=1),
-                TensorRoleSpec("in_2", "in", input_index=2, optional=True, l1_bg=0),
-                TensorRoleSpec("in_3", "in", input_index=3, optional=True, l1_bg=1),
-                TensorRoleSpec("out", "out", input_index=0, l1_bg=2),
-            ),
+            role_specs=tuple(role_list),
             cascadable_strip_axes=("H",),
         )
 
@@ -184,6 +186,7 @@ class ConcatInt8Kernel(MicroKernelTemplate):
         channels: Sequence[int] = (256, 256),
         mode: str = "l1_copy_2d",
         dtype: str = "INT8",
+        inputs_in_l1: bool = False,
     ) -> ResourceDemand:
         if mode == "zero_copy":
             return make_resource_demand(
@@ -206,7 +209,7 @@ class ConcatInt8Kernel(MicroKernelTemplate):
             for idx, ch in enumerate(channels):
                 bufs[f"in_{idx}"] = BufferDemand(lines=rows * ceil_div(ch * elem_b, L1_LINE_BYTES), bank_group=idx % 2)
             bufs["out"] = BufferDemand(lines=rows * c_tot_lines, bank_group=2)
-            evts: Tuple[int, ...] = ()
+            evts: Tuple[int, ...] = () if inputs_in_l1 else (0,)
         else:
             max_ch_lines = max(ceil_div(ch * elem_b, L1_LINE_BYTES) for ch in channels)
             bufs["in_0"] = BufferDemand(lines=rows * max_ch_lines, bank_group=0)
@@ -264,9 +267,12 @@ class ConcatInt8Kernel(MicroKernelTemplate):
         if mode == "l1_copy_2d":
             if "out" not in spec.l1_bufs:
                 raise KernelValidationError("E_KRN_BUF_MISSING", "concat l1_copy_2d requires l1_bufs['out']")
+            if cfg.out_to_ddr and "out" not in spec.ext_base_ids:
+                raise KernelValidationError("E_KRN_EXT_BASE_INVALID", "concat l1_copy_2d with out_to_ddr=True requires ext_base_ids['out']")
             c_tot_lines = sum(c * elem_b // L1_LINE_BYTES for c in cc["channels"])
             if spec.l1_bufs["out"].line_count < rows * c_tot_lines:
                 raise KernelValidationError("E_KRN_L1_SIZE_SHORT", "l1_bufs['out'] too small for l1_copy_2d concat")
+            needs_ddr_load = False
             for idx, ch in enumerate(cc["channels"]):
                 role = f"in_{idx}"
                 if role not in spec.l1_bufs:
@@ -274,6 +280,12 @@ class ConcatInt8Kernel(MicroKernelTemplate):
                 need = rows * (ch * elem_b // L1_LINE_BYTES)
                 if spec.l1_bufs[role].line_count < need:
                     raise KernelValidationError("E_KRN_L1_SIZE_SHORT", f"l1_bufs[{role!r}] too small")
+                if not _is_branch_in_l1(spec, cfg, role):
+                    needs_ddr_load = True
+                    if role not in spec.ext_base_ids and "a" not in spec.ext_base_ids:
+                        raise KernelValidationError("E_KRN_EXT_BASE_INVALID", f"Missing ext_base_ids for DDR branch {role!r}")
+            if needs_ddr_load and "tma_ld_to_st" not in cfg.events:
+                raise KernelValidationError("E_KRN_EVENT_INVALID", "concat l1_copy_2d with DDR inputs requires event 'tma_ld_to_st'")
         else:  # ddr_strided
             if "out" not in spec.ext_base_ids:
                 raise KernelValidationError("E_KRN_EXT_BASE_INVALID", "concat ddr_strided requires ext_base_ids['out']")
@@ -281,9 +293,7 @@ class ConcatInt8Kernel(MicroKernelTemplate):
                 raise KernelValidationError("E_KRN_EVENT_INVALID", "concat ddr_strided requires event 'tma_ld_to_st'")
             for idx in range(len(cc["channels"])):
                 role = f"in_{idx}"
-                in_l1 = (role in cfg.tensor_bindings and cfg.tensor_bindings[role].already_loaded) or bool(
-                    (spec.extra or {}).get("inputs_in_l1", False)
-                )
+                in_l1 = _is_branch_in_l1(spec, cfg, role)
                 if not in_l1 and role not in spec.ext_base_ids and "a" not in spec.ext_base_ids:
                     raise KernelValidationError("E_KRN_EXT_BASE_INVALID", f"Missing ext_base_ids for branch {role!r}")
                 if role not in spec.l1_bufs and "scratch" not in spec.l1_bufs and "in_0" not in spec.l1_bufs:
@@ -312,9 +322,35 @@ class ConcatInt8Kernel(MicroKernelTemplate):
         c_total_bytes = sum(channels) * elem_b
 
         if mode == "l1_copy_2d":
-            # Mode B: On-chip L1 2D copy via TMA_COPY_L1(mode_2d=1) (Pipe 1 TMA_ST)
+            # Mode B: Load any non-L1-resident DDR branches via TMA_LOAD_2D, then on-chip TMA_COPY_L1(mode_2d=1)
             out_base = spec.l1_bufs["out"].base_line
             c_total_lines = c_total_bytes // L1_LINE_BYTES
+            loaded_any = False
+
+            for idx, ch in enumerate(channels):
+                role = f"in_{idx}"
+                if _is_branch_in_l1(spec, cfg, role):
+                    continue
+                in_base = spec.l1_bufs[role].base_line
+                c_i_bytes = ch * elem_b
+                c_i_lines = c_i_bytes // L1_LINE_BYTES
+                in_bid = spec.ext_base_ids.get(role, spec.ext_base_ids.get("a", 4))
+                in_ext_off = cfg.ext_offsets.get(role, 0)
+                in_ext_stride = cfg.ext_strides_b.get(role, c_i_bytes)
+                ops.append(cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(int(act_dt)), f"Concat L1-copy LD {role}"))
+                ops.append(cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(rows, c_i_bytes, 0), f"Concat L1-copy LD shape {role}"))
+                ops.append(cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(in_ext_stride, c_i_lines), f"Concat L1-copy LD stride {role}"))
+                ld_idx = len(ops)
+                ops.append(tma_load_2d_lit(in_bid, in_base, in_ext_off, zero_pad_en=0, comment=f"Concat L1-copy load {role}"))
+                anchors.append(SyncAnchor("l1_write_start", "TMA_LD", role, ld_idx, loop_depth=0))
+                anchors.append(SyncAnchor("l1_write_end", "TMA_LD", role, ld_idx, loop_depth=0))
+                loaded_any = True
+
+            if loaded_any:
+                e_l2s = cfg.events.get("tma_ld_to_st", 0)
+                ops.append(set_event(PipeId.TMA_LD, 1 << e_l2s, "Concat L1-copy DDR inputs loaded"))
+                ops.append(wait_event(PipeId.TMA_ST, 1 << e_l2s, consume=1, comment="TMA_ST wait Concat L1-copy loads"))
+
             dst_line_off = 0
             copy_first: Optional[int] = None
             copy_last: Optional[int] = None
@@ -435,6 +471,20 @@ class ConcatInt8Kernel(MicroKernelTemplate):
         return seg
 
 
+def _resolve_bg_limits(env: TacticEnv) -> Tuple[int, int, int, int]:
+    l1_kb = int(env.sku_params.get("l1_kb", 256))
+    num_bgs = max(1, int(env.sku_params.get("l1_bank_groups", 4)))
+    bg_default = (l1_kb * 1024 // L1_LINE_BYTES) // num_bgs
+    if env.budget is not None and env.budget.avail_l1_bg_lines and len(env.budget.avail_l1_bg_lines) >= 4:
+        return (
+            min(bg_default, max(1, int(env.budget.avail_l1_bg_lines[0]))),
+            min(bg_default, max(1, int(env.budget.avail_l1_bg_lines[1]))),
+            min(bg_default, max(1, int(env.budget.avail_l1_bg_lines[2]))),
+            min(bg_default, max(1, int(env.budget.avail_l1_bg_lines[3]))),
+        )
+    return (bg_default, bg_default, bg_default, bg_default)
+
+
 def _extract_concat_env(env: TacticEnv) -> Dict[str, Any]:
     attrs = env.op_attrs or {}
     h = int(attrs.get("H", 20))
@@ -449,8 +499,13 @@ def _tactic_concat_ddr_strided(env: TacticEnv, cost_cache: Optional[TacticCostCa
     rows = info["rows"]
     c_total = info["c_total"]
     channels = info["channels"]
-    m_tile = min(32, rows)
     elem_b = dtype_bytes(env.act_dtype)
+    bg0_lim, _bg1_lim, _bg2_lim, _bg3_lim = _resolve_bg_limits(env)
+    max_ch_lines = max(ceil_div(ch * elem_b, L1_LINE_BYTES) for ch in channels)
+    max_rows = min(32, rows, bg0_lim // max(1, max_ch_lines))
+    if max_rows < 1:
+        return []
+    m_tile = max_rows
     fam = ConcatInt8Kernel()
     res = fam.resources(m_tile, 1, c_total, channels=channels, mode="ddr_strided", dtype=env.act_dtype)
     axi_bpc = int(env.sku_params.get("axi_data_bits", 256)) // 8
@@ -497,11 +552,34 @@ def _tactic_concat_l1_copy(env: TacticEnv, cost_cache: Optional[TacticCostCache]
         return []
     rows = info["rows"]
     c_total = info["c_total"]
-    m_tile = min(32, rows)
+    bg0_lim, bg1_lim, bg2_lim, _bg3_lim = _resolve_bg_limits(env)
+    bg0_per_row = sum((ch * elem_b) // L1_LINE_BYTES for i, ch in enumerate(channels) if i % 2 == 0)
+    bg1_per_row = sum((ch * elem_b) // L1_LINE_BYTES for i, ch in enumerate(channels) if i % 2 == 1)
+    bg2_per_row = (c_total * elem_b) // L1_LINE_BYTES
+    max_rows_bg0 = bg0_lim // max(1, bg0_per_row)
+    max_rows_bg1 = (bg1_lim // bg1_per_row) if bg1_per_row > 0 else rows
+    max_rows_bg2 = bg2_lim // max(1, bg2_per_row)
+    max_rows = min(32, rows, max_rows_bg0, max_rows_bg1, max_rows_bg2)
+    if max_rows < 1:
+        return []
+    m_tile = max_rows
     fam = ConcatInt8Kernel()
-    res = fam.resources(m_tile, 1, c_total, channels=channels, mode="l1_copy_2d", dtype=env.act_dtype)
-    t_copy = rows * (c_total * elem_b // L1_LINE_BYTES)
-    total = t_copy + 8
+    res = fam.resources(
+        m_tile,
+        1,
+        c_total,
+        channels=channels,
+        mode="l1_copy_2d",
+        dtype=env.act_dtype,
+        inputs_in_l1=env.cascade_in_l1,
+    )
+    axi_bpc = int(env.sku_params.get("axi_data_bits", 256)) // 8
+    ddr_read_bytes = 0 if env.cascade_in_l1 else rows * c_total * elem_b
+    t_ld = estimate_t_tma_ld(ddr_read_bytes, axi_bpc)
+    t_copy = rows * bg2_per_row
+    t_st_ddr = 0 if env.cascade_out_l1 else estimate_t_tma_st(rows * c_total * elem_b, axi_bpc)
+    t_st = t_copy + t_st_ddr
+    total = max(t_ld, t_st) + TILE_CTRL_OVERHEAD_CYC
     return [
         TacticProposal(
             op_kind="concat_int8",
@@ -517,13 +595,18 @@ def _tactic_concat_l1_copy(env: TacticEnv, cost_cache: Optional[TacticCostCache]
             inter_tile_pp=False,
             resources=res,
             expected_bindings=(
-                TensorBinding("in_0", loc="L1", already_loaded=True, bank_group=0),
+                TensorBinding(
+                    "in_0",
+                    loc="L1" if env.cascade_in_l1 else "DDR",
+                    already_loaded=env.cascade_in_l1,
+                    bank_group=0,
+                ),
                 TensorBinding("out", loc="L1", keep_in_l1=env.cascade_out_l1, bank_group=2),
             ),
-            pipe_cycles=PipeCycleBreakdown(0, 0, 0, 0, t_copy, total, "analytical"),
-            ddr_read_bytes=0,
+            pipe_cycles=PipeCycleBreakdown(t_ld, 0, 0, 0, t_st, total, "analytical"),
+            ddr_read_bytes=ddr_read_bytes,
             est_mfu=0.0,
-            notes="Tier-2 zero-compute L1 TMA_COPY_L1(mode_2d=1) (32B aligned SPPF)",
+            notes="Tier-2 zero-compute L1 TMA_COPY_L1(mode_2d=1) (32B aligned SPPF/C2f, auto DDR load when not L1-resident)",
             tile_axes={"M": m_tile, "C": c_total, "N": c_total},
             chunk_axes={"M": ceil_div(rows, m_tile), "K": 1, "N": 1},
             strip_axis="H",

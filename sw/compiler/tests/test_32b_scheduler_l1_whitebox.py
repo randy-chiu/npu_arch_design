@@ -2516,6 +2516,138 @@ class Test32bPhase2A2VisionLutAndCostCacheWhitebox(unittest.TestCase):
                         pos = chunk_tail_base + (((k_sub * n_sub_cnt + n_sub) * K0 + k0) * N0 + n0)
                         self.assertEqual(layout.wgt_bytes[pos], 0, f"Non-zero tail pad at kr={kr_pad}, o={o}")
 
+    def test_strip_cascade_conv2d_halo_lut_no_ddr_arena_aliasing(self) -> None:
+        """Regression for P0 YOLOv8n DDR Arena aliasing across strip-cascaded Conv2D 3x3 (halo) -> VecSfuLut."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.backend.csr_optimizer import optimize_csrs
+        from sw.compiler.backend.pipe_scheduler import schedule_tiles
+        from sw.compiler.ir.graph_ir import GraphIR
+        from sw.compiler.ir.npu_isa_v1 import CSU_CAP_BITS
+        from sw.compiler.ir.npub_format import pack_npub, unpack_npub
+        from sw.compiler.midend.graph_interpreter import eval_graph_int8
+        from sw.kernels.registry import emit_kernel
+        from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
+
+        # Chain: X_in (1,16,16,16) --[Conv0 3x3]--> T_in (EXT_BASE[1])
+        #   --[Conv1 3x3 s=1 p=1 (halo)]==L1 H-strip==>[SiLU1]--> T_out (EXT_BASE[1])
+        #   --[Conv2 3x3]--> Y_out (EXT_BASE[5])
+        h, w, c = 16, 16, 16
+        q_sym = QuantParam("per_tensor", (0.05,), (0,))
+        lut_bytes = bytes(((i * 3 + 7) % 127) for i in range(256))
+        w0 = [((i * 5 + 1) % 9) - 4 for i in range(3 * 3 * c * c)]
+        w1 = [((i * 7 + 3) % 9) - 4 for i in range(3 * 3 * c * c)]
+        w2 = [((i * 11 + 2) % 9) - 4 for i in range(3 * 3 * c * c)]
+        x_q = [((i * 13 + 5) % 21) - 10 for i in range(h * w * c)]
+
+        conv_attrs = {
+            "kernel_hw": (3, 3),
+            "strides": (1, 1),
+            "pads": (1, 1, 1, 1),
+            "dilations": (1, 1),
+            "bias_en": False,
+            "act_type": "NONE",
+            "res_add_en": False,
+            "quant_gran": 0,
+            "quant_shift": 10,
+            "quant_scale_u16": 200,
+            "quant_zp_i16": 0,
+            "round_mode": 0,
+            "clamp_min_i16": -128,
+            "clamp_max_i16": 127,
+        }
+        sg = Subgraph(
+            "sg_yolo_strip_ddr",
+            "NPU",
+            ["X_in"],
+            ["Y_out"],
+            [
+                OpNode("conv0", "Conv2D", ("X_in", "W0"), ("T_in",), attrs=dict(conv_attrs)),
+                OpNode("conv1", "Conv2D", ("T_in", "W1"), ("T_mid",), attrs=dict(conv_attrs)),
+                OpNode("silu1", "VecSfuLut", ("T_mid",), ("T_out",), attrs={"lut_const_id": "lut_silu_0", "lut_table_bytes": lut_bytes}),
+                OpNode("conv2", "Conv2D", ("T_out", "W2"), ("Y_out",), attrs=dict(conv_attrs)),
+            ],
+        )
+        ts = {
+            "X_in": TensorDesc("X_in", (1, h, w, c), "INT8", layout="NHWC", quant=q_sym),
+            "W0": TensorDesc("W0", (3, 3, c, c), "INT8", layout="HWIO", is_const=True, quant=q_sym),
+            "T_in": TensorDesc("T_in", (1, h, w, c), "INT8", layout="NHWC", quant=q_sym),
+            "W1": TensorDesc("W1", (3, 3, c, c), "INT8", layout="HWIO", is_const=True, quant=q_sym),
+            "T_mid": TensorDesc("T_mid", (1, h, w, c), "INT8", layout="NHWC", quant=q_sym),
+            "T_out": TensorDesc("T_out", (1, h, w, c), "INT8", layout="NHWC", quant=q_sym),
+            "W2": TensorDesc("W2", (3, 3, c, c), "INT8", layout="HWIO", is_const=True, quant=q_sym),
+            "Y_out": TensorDesc("Y_out", (1, h, w, c), "INT8", layout="NHWC", quant=q_sym),
+        }
+        gir = GraphIR("yolo_strip_ddr_no_alias", ts, [sg])
+        gir.validate()
+        ds = TensorDataStore(int_tensors={"W0": w0, "W1": w1, "W2": w2}, raw_bytes={"lut_silu_0": lut_bytes})
+
+        plans = plan_tiling(sg, ts, self.sku_4t, sku_name="GEN1_4T")
+        self.assertTrue(plans[1].cascade_out_l1)
+        self.assertTrue(plans[2].cascade_in_l1)
+        self.assertIn(plans[1].cascade_strip_axis, ("H", "M"))
+        self.assertGreaterEqual(plans[1].m_chunks, 2)
+
+        # Direct allocate_ddr_arena check: T_in and T_out MUST have disjoint EXT_BASE[1] ranges
+        allocs, arena_sz = allocate_ddr_arena(sg, ts, plans)
+        by_name = {ba.tensor_name: ba for ba in allocs}
+        self.assertIn("T_in", by_name)
+        self.assertIn("T_out", by_name)
+        self.assertNotIn("T_mid", by_name)
+        tin_lo, tin_hi = by_name["T_in"].ext_offset_bytes, by_name["T_in"].ext_offset_bytes + by_name["T_in"].size_bytes
+        tout_lo, tout_hi = by_name["T_out"].ext_offset_bytes, by_name["T_out"].ext_offset_bytes + by_name["T_out"].size_bytes
+        self.assertTrue(
+            tin_hi <= tout_lo or tout_hi <= tin_lo,
+            f"DDR Arena aliasing across strip cascade! T_in=[{tin_lo},{tin_hi}) overlaps T_out=[{tout_lo},{tout_hi})",
+        )
+        self.assertGreaterEqual(arena_sz, by_name["T_in"].size_bytes + by_name["T_out"].size_bytes)
+
+        # Full lower + interleaved tile check + PVModel 0-ULP end-to-end check
+        sched, wgt_layout, sched_arena = lower_to_schedule_ir(sg, ts, ds, sku_name="GEN1_4T", isa=self.isa)
+        self.assertEqual(sched_arena, arena_sz)
+        cascade_seq = [t.extra["node_idx"] for t in sched.tiles if t.extra["node_idx"] in (1, 2)]
+        self.assertEqual(cascade_seq, [1, 2] * plans[1].m_chunks)
+        for t in sched.tiles:
+            if t.extra["node_idx"] == 2:
+                out_off = t.extra["ext_offsets"]["out"]
+                self.assertFalse(
+                    tin_lo <= out_off < tin_hi,
+                    f"SiLU strip write offset {out_off} aliases Conv2D input T_in=[{tin_lo},{tin_hi})!",
+                )
+
+        tile_op_lists = [emit_kernel(t) for t in sched.tiles]
+        spliced = schedule_tiles(tile_op_lists, sched.tiles, append_halt=True)
+        opt_ops = optimize_csrs(spliced, self.isa)
+        prog = assemble_ops(opt_ops, self.isa, subgraph_id=sg.subgraph_id, iter1_p1_only=False)
+        npub_blob = pack_npub(
+            prog.to_bytes(),
+            wgt_bytes=wgt_layout.wgt_bytes,
+            const_bytes=wgt_layout.const_bytes,
+            isa_major=self.isa.isa_version["major"],
+            isa_minor=self.isa.isa_version["minor"],
+            req_cap_mask=(1 << CSU_CAP_BITS["INT8"]),
+            arena_size=sched_arena,
+            kv_size=0,
+        )
+        _, cmd, wgt, const_b = unpack_npub(npub_blob)
+        y_ref = eval_graph_int8(gir, ds, {"X_in": x_q})["Y_out"]
+
+        base = 0x0001_0000_0000
+        mem = PvMemoryModel()
+        mem.write_bytes(base, cmd)
+        mem.write_bytes(base + 0x10_0000, wgt)
+        mem.write_bytes(base + 0x20_0000, bytes(max(64, sched_arena)))
+        mem.write_bytes(base + 0x40_0000, bytes(v & 0xFF for v in x_q))
+        mem.write_bytes(base + 0x50_0000, bytes([0xEE] * (h * w * c)))
+        mem.write_bytes(base + 0x60_0000, const_b if const_b else bytes(64))
+        res = PVModel().run_job(
+            mem,
+            base,
+            len(cmd),
+            [base + 0x10_0000, base + 0x20_0000, 0, 0, base + 0x40_0000, base + 0x50_0000, base + 0x60_0000, 0],
+        )
+        self.assertEqual(res.status, NPU_OK)
+        self.assertEqual(mem.read_bytes(base + 0x50_0000, h * w * c), bytes(v & 0xFF for v in y_ref))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -867,18 +867,46 @@ def _tactic_dwconv_tier1(env: TacticEnv, cost_cache: Optional[TacticCostCache]) 
     kh, kw = (int(kh_kw[0]), int(kh_kw[1])) if isinstance(kh_kw, (tuple, list)) else (int(kh_kw), int(kh_kw))
     taps = kh * kw
     out_pix_total = in_h * in_w
-    out_pix_tile = min(16, out_pix_total)
-    c_tile = min(32, c_total)
+
+    l1_kb = int(env.sku_params.get("l1_kb", 256))
+    num_bgs = max(1, int(env.sku_params.get("l1_bank_groups", 4)))
+    bg_default = (l1_kb * 1024 // L1_LINE_BYTES) // num_bgs
+    if env.budget is not None and env.budget.avail_l1_bg_lines and len(env.budget.avail_l1_bg_lines) >= 4:
+        bg_lims = tuple(min(bg_default, max(1, int(env.budget.avail_l1_bg_lines[i]))) for i in range(4))
+    else:
+        bg_lims = (bg_default, bg_default, bg_default, bg_default)
+
+    c_cap = min(32, max(1, c_total))
+    c_cands = [c_cap]
+    for step in (32, 16, 8):
+        if step < c_cap and step not in c_cands:
+            c_cands.append(step)
+
     fam = DwConvInt8Kernel()
-    res = fam.resources(
-        out_pix_tile,
-        taps,
-        c_tile,
-        bias_en=env.bias_en,
-        per_channel=env.per_channel,
-        taps=taps,
-        out_dtype=env.out_dtype,
-    )
+    best: Optional[tuple] = None
+    for c_cand in c_cands:
+        max_pix = min(16, 128, out_pix_total)
+        for pix_cand in range(max_pix, 0, -1):
+            res_cand = fam.resources(
+                pix_cand,
+                taps,
+                c_cand,
+                bias_en=env.bias_en,
+                per_channel=env.per_channel,
+                taps=taps,
+                out_dtype=env.out_dtype,
+            )
+            bg_used = [0, 0, 0, 0]
+            for bd in res_cand.l1_buffers.values():
+                bg_used[bd.bank_group % 4] += bd.lines
+            if all(bg_used[i] <= bg_lims[i] for i in range(4)):
+                score = (pix_cand * c_cand, c_cand, pix_cand)
+                if best is None or score > best[0]:
+                    best = (score, pix_cand, c_cand, res_cand)
+                break
+    if best is None:
+        return []
+    _, out_pix_tile, c_tile, res = best
 
     axi_bpc = int(env.sku_params.get("axi_data_bits", 256)) // 8
     m_chunks = ceil_div(out_pix_total, out_pix_tile)

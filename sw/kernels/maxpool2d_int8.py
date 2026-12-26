@@ -6,7 +6,7 @@ Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, sw/comm
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sw.common.hw_cost_primitives import (
     TILE_CTRL_OVERHEAD_CYC,
@@ -376,13 +376,17 @@ class MaxPool2dInt8Kernel(MicroKernelTemplate):
             # Tier-2 SPPF 5x5 separable:
             #   Pass 1: TMA_LOAD_IM2COL(kh=1, kw=5, pad=(0,0,2,2), out_layout=1, pad_val=q_min)
             #           + 4 horizontal VEC_MAX -> BG3 tmp[src_h, w_out, c_t] (exact per-row q_min halo)
-            #   Pass 2: Vertical 5x1 VEC_MAX (4 ops on interior strips / 5 slice ops on boundary/full-frame)
-            #           -> BG2 out[h_tile, w_out, c_t] (0-ULP identical to 2D 5x5, >= 3x fewer VEC compares)
-            h_tile = pool["h_tile"]
+            # Pass 2: Vertical 5x1 VEC_MAX (4 ops on interior strips / 5 slice ops on boundary/full-frame)
+            #         -> BG2 out[h_tile, w_out, c_t] (0-ULP identical to 2D 5x5, >= 3x fewer VEC compares)
             w_out = pool["out_w"]
             in_h = pool["in_h"]
             oh_start = pool["oh_start"]
             ow_start = pool["ow_start"]
+            h_tile = min(
+                pool["h_tile"],
+                max(1, in_h - oh_start),
+                max(1, ceil_div(pool["out_pix_cnt"], max(1, w_out))),
+            )
             tmp_base = spec.l1_bufs["tmp"].base_line
             row_pix_lines = w_out * c_lines
 
@@ -752,15 +756,54 @@ def _extract_pool_env(env: TacticEnv) -> Dict[str, int]:
     return {"H": in_h, "W": in_w, "C": c, "KH": kh, "KW": kw, "SH": sh, "SW": sw, "PT": pt, "PB": pb, "PL": pl, "PR": pr, "OH": max(1, oh), "OW": max(1, ow)}
 
 
+def _resolve_bg_limits(env: TacticEnv) -> Tuple[int, int, int, int]:
+    l1_kb = int(env.sku_params.get("l1_kb", 256))
+    num_bgs = max(1, int(env.sku_params.get("l1_bank_groups", 4)))
+    bg_default = (l1_kb * 1024 // L1_LINE_BYTES) // num_bgs
+    if env.budget is not None and env.budget.avail_l1_bg_lines and len(env.budget.avail_l1_bg_lines) >= 4:
+        return (
+            min(bg_default, max(1, int(env.budget.avail_l1_bg_lines[0]))),
+            min(bg_default, max(1, int(env.budget.avail_l1_bg_lines[1]))),
+            min(bg_default, max(1, int(env.budget.avail_l1_bg_lines[2]))),
+            min(bg_default, max(1, int(env.budget.avail_l1_bg_lines[3]))),
+        )
+    return (bg_default, bg_default, bg_default, bg_default)
+
+
+def _channel_tile_candidates(c_total: int, max_c: int = 256) -> List[int]:
+    c_cap = min(max_c, max(1, c_total))
+    cands: List[int] = [c_cap]
+    for step in (256, 128, 64, 32, 16):
+        if step < c_cap and step not in cands:
+            cands.append(step)
+    return cands
+
+
 @register_tactic("maxpool2d_int8", "tier1_maxpool2d_im2col_tree", tier=1)
 def _tactic_maxpool_tier1(env: TacticEnv, cost_cache: Optional[TacticCostCache]) -> List[TacticProposal]:
     p = _extract_pool_env(env)
     taps = p["KH"] * p["KW"]
     out_pix_total = p["OH"] * p["OW"]
-    out_pix_tile = min(32, out_pix_total)
-    c_tile = min(256, p["C"])
+    bg0_lim, _bg1_lim, bg2_lim, _bg3_lim = _resolve_bg_limits(env)
+
     fam = MaxPool2dInt8Kernel()
-    res = fam.resources(out_pix_tile, taps, c_tile, taps=taps, separable_5x5=False)
+    best: Optional[Tuple[Tuple[int, int, int], int, int, ResourceDemand]] = None
+    for c_cand in _channel_tile_candidates(p["C"], max_c=256):
+        c_lines = ceil_div(c_cand, L1_LINE_BYTES)
+        max_pix_bg0 = bg0_lim // max(1, taps * c_lines)
+        max_pix_bg2 = bg2_lim // max(1, c_lines)
+        max_pix = min(32, 128, out_pix_total, max_pix_bg0, max_pix_bg2)
+        if max_pix < 1:
+            continue
+        res_cand = fam.resources(max_pix, taps, c_cand, taps=taps, separable_5x5=False)
+        if res_cand.l1_buffers["a"].lines <= bg0_lim and res_cand.l1_buffers["out"].lines <= bg2_lim:
+            score = (max_pix * c_cand, c_cand, max_pix)
+            if best is None or score > best[0]:
+                best = (score, max_pix, c_cand, res_cand)
+
+    if best is None:
+        return []
+    _, out_pix_tile, c_tile, res = best
     axi_bpc = int(env.sku_params.get("axi_data_bits", 256)) // 8
     ddr_read_bytes = 0 if env.cascade_in_l1 else out_pix_total * taps * p["C"]
     t_ld = estimate_t_tma_ld(ddr_read_bytes, axi_bpc)
@@ -814,15 +857,32 @@ def _tactic_maxpool_sppf_5x5_sep(env: TacticEnv, cost_cache: Optional[TacticCost
         return []
     w_tile = p["OW"]
     if p["H"] * w_tile <= 128:
-        h_tile = p["OH"]
+        max_h_im2col = p["OH"]
     else:
         max_src_h = max(1, 128 // max(1, w_tile))
         if max_src_h <= 4:
             return []
-        h_tile = max(1, min(p["OH"], max_src_h - 4))
-    c_tile = min(256, p["C"])
+        max_h_im2col = max(1, min(p["OH"], max_src_h - 4))
+
+    bg0_lim, _bg1_lim, bg2_lim, bg3_lim = _resolve_bg_limits(env)
     fam = MaxPool2dInt8Kernel()
-    res = fam.resources(h_tile * w_tile, 25, c_tile, taps=25, separable_5x5=True, w_tile=w_tile)
+    best: Optional[Tuple[Tuple[int, int, int], int, int, ResourceDemand]] = None
+    for c_cand in _channel_tile_candidates(p["C"], max_c=256):
+        for h_cand in range(max_h_im2col, 0, -1):
+            res_cand = fam.resources(h_cand * w_tile, 25, c_cand, taps=25, separable_5x5=True, w_tile=w_tile)
+            if (
+                res_cand.l1_buffers["a"].lines <= bg0_lim
+                and res_cand.l1_buffers["tmp"].lines <= bg3_lim
+                and res_cand.l1_buffers["out"].lines <= bg2_lim
+            ):
+                score = (h_cand * c_cand, c_cand, h_cand)
+                if best is None or score > best[0]:
+                    best = (score, h_cand, c_cand, res_cand)
+                break  # Largest feasible h_cand for this c_cand found
+
+    if best is None:
+        return []
+    _, h_tile, c_tile, res = best
     axi_bpc = int(env.sku_params.get("axi_data_bits", 256)) // 8
     out_pix_total = p["OH"] * p["OW"]
     # 1x5 Im2Col reads 5x instead of 25x (5x DDR reduction over Tier-1)
@@ -847,7 +907,7 @@ def _tactic_maxpool_sppf_5x5_sep(env: TacticEnv, cost_cache: Optional[TacticCost
             resources=res,
             expected_bindings=(
                 TensorBinding("a", loc="L1" if env.cascade_in_l1 else "DDR", already_loaded=env.cascade_in_l1, bank_group=0),
-                TensorBinding("out", loc="L1" if env.cascade_out_l1 else "DDR", keep_in_l1=env.cascade_out_l1, bank_group=3),
+                TensorBinding("out", loc="L1" if env.cascade_out_l1 else "DDR", keep_in_l1=env.cascade_out_l1, bank_group=2),
             ),
             pipe_cycles=PipeCycleBreakdown(t_ld, 0, 0, t_vec, t_st, total, "analytical"),
             ddr_read_bytes=ddr_read_bytes,

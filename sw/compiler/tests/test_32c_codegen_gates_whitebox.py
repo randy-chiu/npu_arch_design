@@ -2366,6 +2366,223 @@ class Test32cPhase2A2VisionLutAndCostCacheWhitebox(unittest.TestCase):
             self.assertEqual(by_name["conv_cls"]["out_dtype"], "INT8")
             self.assertFalse(by_name["conv_cls"]["scale_is_fp16"])
 
+    def test_phase2a2_l1_cascaded_concat_tma_copy_l1_to_conv1x1_raw_and_war_sync(self) -> None:
+        """Regression for YOLOv8n L1-cascaded Concat (TMA_COPY_L1 on TMA_ST) -> 1x1 Conv2D (MXU) RAW/WAR."""
+        from sw.kernels.concat_int8 import ConcatInt8Kernel
+        from sw.kernels.conv2d_int8 import Conv2dInt8Kernel
+        from sw.kernels.resize_int8 import ResizeInt8Kernel
+
+        concat_krn = ConcatInt8Kernel()
+        conv_krn = Conv2dInt8Kernel()
+        resize_krn = ResizeInt8Kernel()
+
+        # Layout (all disjoint non-overlapping L1 slices, 16 rows x 32 B / 64 B):
+        #   - in_up_src: BG0 0x0000 (4 lines = 2x2x32B) -> Resize 2x -> in_0 (BG0 0x0010, 16 lines = 4x4x32B)
+        #   - in_1:      BG1 0x0800 (16 lines = 4x4x32B, preloaded)
+        #   - concat out: BG2 0x1000 (32 lines = 16 rows x 64B = 64 ch) -> consumed directly by 1x1 Conv2D MXU
+        #   - conv wgt:  BG1 0x0900 (64 lines = 64x32B), conv out: BG2 0x1100 (16 lines)
+        spec_resize = TileSpec(
+            op_kind="resize_int8",
+            m_tile=16,
+            n_tile=32,
+            k_tile=1,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={
+                "a": L1Slice(0x0000, 4, bank_group=0),
+                "out": L1Slice(0x0010, 16, bank_group=0),
+            },
+            acc_bank_id=0,
+            ext_base_ids={"a": 4, "out": 5},
+            tensor_bindings=(
+                TensorBinding("a", loc="DDR", already_loaded=False, bank_group=0),
+                TensorBinding("out", loc="L1", keep_in_l1=True, bank_group=0),
+            ),
+            extra={
+                "a_in_l1": False,
+                "out_to_ddr": False,
+                "m_valid": 16,
+                "n_valid": 32,
+                "resize_cfg": {
+                    "in_h": 2,
+                    "in_w": 2,
+                    "out_h": 4,
+                    "out_w": 4,
+                    "channels": 32,
+                    "mode": 0,
+                    "coord_mode": 0,
+                    "align_corners": 0,
+                },
+            },
+        )
+        spec_concat_0 = TileSpec(
+            op_kind="concat_int8",
+            m_tile=16,
+            n_tile=64,
+            k_tile=1,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={
+                "in_0": L1Slice(0x0010, 16, bank_group=0),
+                "in_1": L1Slice(0x0800, 16, bank_group=1),
+                "out": L1Slice(0x1000, 32, bank_group=2),
+            },
+            acc_bank_id=0,
+            ext_base_ids={"out": 5},
+            tensor_bindings=(
+                TensorBinding("in_0", loc="L1", already_loaded=True, bank_group=0),
+                TensorBinding("in_1", loc="L1", already_loaded=True, bank_group=1),
+                TensorBinding("out", loc="L1", keep_in_l1=True, bank_group=2),
+            ),
+            extra={
+                "inputs_in_l1": True,
+                "out_to_ddr": False,
+                "m_valid": 16,
+                "n_valid": 64,
+                "concat_cfg": {
+                    "axis": 3,
+                    "channels": (32, 32),
+                    "rows": 16,
+                    "mode": "l1_copy_2d",
+                },
+            },
+        )
+        spec_conv1x1 = TileSpec(
+            op_kind="conv2d_int8",
+            m_tile=16,
+            n_tile=32,
+            k_tile=64,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={
+                "a": L1Slice(0x1000, 32, bank_group=2),
+                "b": L1Slice(0x0900, 64, bank_group=1),
+                "out": L1Slice(0x1100, 16, bank_group=2),
+            },
+            acc_bank_id=0,
+            ext_base_ids={"a": 4, "b": 2, "out": 5},
+            tensor_bindings=(
+                TensorBinding("a", loc="L1", already_loaded=True, bank_group=2),
+                TensorBinding("b", loc="DDR", already_loaded=False, bank_group=1),
+                TensorBinding("out", loc="DDR", keep_in_l1=False, bank_group=2),
+            ),
+            extra={
+                "a_in_l1": True,
+                "b_in_l1": False,
+                "out_to_ddr": True,
+                "m_valid": 16,
+                "n_valid": 32,
+                "conv_cfg": {
+                    "in_h": 4,
+                    "in_w": 4,
+                    "in_c": 64,
+                    "out_h": 4,
+                    "out_w": 4,
+                    "out_c": 32,
+                    "kh": 1,
+                    "kw": 1,
+                    "sh": 1,
+                    "sw": 1,
+                    "dh": 1,
+                    "dw": 1,
+                    "pt": 0,
+                    "pb": 0,
+                    "pl": 0,
+                    "pr": 0,
+                    "oh_start": 0,
+                    "ow_start": 0,
+                    "out_pix_cnt": 16,
+                    "ic_tile_bytes": 64,
+                },
+            },
+        )
+        # Second Concat tile reusing L1 out 0x1000 -> requires MXU -> TMA_ST WAR barrier!
+        spec_concat_1 = TileSpec(
+            op_kind="concat_int8",
+            m_tile=16,
+            n_tile=64,
+            k_tile=1,
+            k_chunks=1,
+            act_dtype="INT8",
+            wgt_dtype="INT8",
+            out_dtype="INT8",
+            l1_bufs={
+                "in_0": L1Slice(0x0010, 16, bank_group=0),
+                "in_1": L1Slice(0x0800, 16, bank_group=1),
+                "out": L1Slice(0x1000, 32, bank_group=2),
+            },
+            acc_bank_id=0,
+            ext_base_ids={"out": 5},
+            tensor_bindings=(
+                TensorBinding("in_0", loc="L1", already_loaded=True, bank_group=0),
+                TensorBinding("in_1", loc="L1", already_loaded=True, bank_group=1),
+                TensorBinding("out", loc="L1", keep_in_l1=True, bank_group=2),
+            ),
+            extra={
+                "inputs_in_l1": True,
+                "out_to_ddr": False,
+                "m_valid": 16,
+                "n_valid": 64,
+                "concat_cfg": {
+                    "axis": 3,
+                    "channels": (32, 32),
+                    "rows": 16,
+                    "mode": "l1_copy_2d",
+                },
+            },
+        )
+
+        # 1) Explicit SyncAnchor path: Resize(TMA_LD) -> Concat(TMA_ST) -> 1x1 Conv2D(MXU) -> Concat(TMA_ST)
+        seg_resize = resize_krn.emit_segment(spec_resize)
+        seg_cat0 = concat_krn.emit_segment(spec_concat_0)
+        seg_conv = conv_krn.emit_segment(spec_conv1x1)
+        seg_cat1 = concat_krn.emit_segment(spec_concat_1)
+
+        spliced = schedule_tiles(
+            [seg_resize, seg_cat0, seg_conv, seg_cat1],
+            [spec_resize, spec_concat_0, spec_conv1x1, spec_concat_1],
+            append_halt=True,
+        )
+        rep = verify_static_gates(spliced, self.isa)
+        self.assertTrue(rep.passed)
+        self.assertTrue(all(v == 0 for v in rep.final_events.values()))
+
+        # Verify all 3 cross-pipe barriers exist:
+        # (a) TMA_LD -> TMA_ST RAW (Resize out -> Concat in_0)
+        # (b) TMA_ST -> MXU RAW (Concat out -> 1x1 Conv2D a)
+        # (c) MXU -> TMA_ST WAR (1x1 Conv2D a -> next Concat out reuse)
+        def _has_pipe_edge(ops_seq: List[KernelOp], sp: int, dp: int) -> bool:
+            set_masks: Dict[int, int] = {}
+            for op in ops_seq:
+                if op.mnemonic == "SET_EVENT" and op.flags.get("src_pipe_id") == sp:
+                    set_masks[op.dst] = set_masks.get(op.dst, 0) + 1
+                elif op.mnemonic == "WAIT_EVENT" and op.flags.get("dst_pipe_id") == dp:
+                    if set_masks.get(op.dst, 0) > 0:
+                        return True
+            return False
+
+        self.assertTrue(_has_pipe_edge(spliced, PipeId.TMA_LD, PipeId.TMA_ST))
+        self.assertTrue(_has_pipe_edge(spliced, PipeId.TMA_ST, PipeId.MXU))
+        self.assertTrue(_has_pipe_edge(spliced, PipeId.MXU, PipeId.TMA_ST))
+
+        # 2) Legacy anchorless emit() fallback path for Concat(TMA_COPY_L1) -> 1x1 Conv2D(MXU) -> Concat(TMA_COPY_L1)
+        spliced_fallback = schedule_tiles(
+            [list(seg_resize.ops), list(seg_cat0.ops), list(seg_conv.ops), list(seg_cat1.ops)],
+            [spec_resize, spec_concat_0, spec_conv1x1, spec_concat_1],
+            append_halt=True,
+        )
+        rep_fb = verify_static_gates(spliced_fallback, self.isa)
+        self.assertTrue(rep_fb.passed)
+        self.assertTrue(all(v == 0 for v in rep_fb.final_events.values()))
+        self.assertTrue(_has_pipe_edge(spliced_fallback, PipeId.TMA_ST, PipeId.MXU))
+        self.assertTrue(_has_pipe_edge(spliced_fallback, PipeId.MXU, PipeId.TMA_ST))
+
 
 if __name__ == "__main__":
     unittest.main()
