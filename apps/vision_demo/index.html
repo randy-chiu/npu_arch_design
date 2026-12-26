@@ -272,6 +272,115 @@
     overflow-x: auto;
     font-size: 11.5px;
   }
+  .analysis-card {
+    background: #0f172a;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 12.5px;
+  }
+  .analysis-card .diag-banner {
+    background: rgba(56, 189, 248, 0.08);
+    border-left: 3px solid var(--accent);
+    padding: 8px 10px;
+    border-radius: 0 6px 6px 0;
+    color: #e2e8f0;
+    line-height: 1.5;
+    margin-bottom: 10px;
+  }
+  .analysis-card .diag-banner.warn {
+    background: rgba(245, 158, 11, 0.09);
+    border-left-color: var(--amber);
+  }
+  .pipe-bars {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .pipe-item {
+    background: #0b1220;
+    border: 1px solid #1e293b;
+    border-radius: 8px;
+    padding: 7px 9px;
+  }
+  .pipe-item .p-top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 700;
+    color: #cbd5e1;
+  }
+  .pipe-item .p-sub {
+    font-size: 10.5px;
+    color: var(--muted);
+    margin-top: 3px;
+  }
+  .pipe-track {
+    height: 6px;
+    background: #1e293b;
+    border-radius: 999px;
+    overflow: hidden;
+    margin-top: 5px;
+  }
+  .pipe-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #38bdf8, #818cf8);
+  }
+  .pipe-fill.hot {
+    background: linear-gradient(90deg, #f59e0b, #ef4444);
+  }
+  .pipe-fill.mxu {
+    background: linear-gradient(90deg, #22c55e, #10b981);
+  }
+  .tbl-wrap {
+    width: 100%;
+    overflow-x: auto;
+  }
+  .cmp-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .cmp-table th {
+    text-align: left;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    padding: 7px 8px;
+    border-bottom: 1px solid #334155;
+    background: #0b1220;
+  }
+  .cmp-table td {
+    padding: 7px 8px;
+    border-bottom: 1px solid #1e293b;
+    color: #e2e8f0;
+  }
+  .cmp-table tr.active-row {
+    background: rgba(56, 189, 248, 0.12);
+  }
+  .cmp-table tr.active-row td:first-child {
+    color: #38bdf8;
+    font-weight: 700;
+  }
+  .cmp-table .num { font-variant-numeric: tabular-nums; }
+  .cmp-table .hot-txt { color: #fbbf24; font-weight: 700; }
+  .cmp-table .ok-txt { color: #4ade80; font-weight: 700; }
+  .rtl-note {
+    font-size: 11.5px;
+    color: #cbd5e1;
+    margin: 6px 0 8px;
+    line-height: 1.45;
+  }
+  details.rtl-raw { margin-top: 8px; }
+  details.rtl-raw summary {
+    cursor: pointer;
+    font-size: 11.5px;
+    color: var(--muted);
+    user-select: none;
+  }
   .det-list {
     margin-top: 8px;
     width: 100%;
@@ -389,12 +498,58 @@
       <div class="metric"><div class="k">4T 算力利用率 (MFU)</div><div class="v" id="m-mfu">—</div><div class="s" id="m-host-time">—</div></div>
     </div>
 
+    <div class="section-title">整网 CA Model 五管道剖析与多模型性能瓶颈对比（GEN1_4T ASIC @ 1 GHz · 32 GB/s LPDDR5）</div>
+    <div id="ca-analysis-card" class="analysis-card">
+      <div id="ca-diag-banner" class="diag-banner">点击「运行真实 NPU 推理」查看当前模型的五管道耗时拆解；下方表格实时汇总全部已缓存模型的整网 CA 周期与瓶颈对比。</div>
+      <div id="pipe-bars" class="pipe-bars" style="display:none;"></div>
+      <div class="tbl-wrap">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th>模型（整网 CA 仿真）</th>
+              <th>整网周期 / 延迟</th>
+              <th>预测 FPS</th>
+              <th>整网 MFU</th>
+              <th>MXU 忙拍占比</th>
+              <th>TMA_LD 忙拍占比</th>
+              <th>DDR 读流量 / Burst 次数</th>
+              <th>平均 Burst 大小</th>
+              <th>实测读带宽 (峰 32)</th>
+              <th>主瓶颈归因</th>
+            </tr>
+          </thead>
+          <tbody id="cmp-tbody">
+            <tr><td colspan="10" style="color:var(--muted);text-align:center;">正在加载已缓存模型的 CA 性能对比表...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <div id="rtl-box" class="rtl-box">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <strong style="color:#fde68a;">⚡ 真实 Verilator RTL (PHYS_K0=8 &amp; PHYS_K0=2) 逐字节 0-ULP 验真报告</strong>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong style="color:#fde68a;">⚡ 真实 Verilator RTL 0-ULP 硬件验真（仅首层 16×16 真实权重切片 · 非整网周期）</strong>
         <span id="rtl-status-tag" class="tag ready">PASS</span>
       </div>
-      <pre id="rtl-pre"></pre>
+      <div id="rtl-note" class="rtl-note"></div>
+      <div id="rtl-tbl-wrap" class="tbl-wrap" style="display:none;">
+        <table class="cmp-table">
+          <thead>
+            <tr>
+              <th>目标硬件 SKU 折叠档位</th>
+              <th>物理并行度 / AXI 位宽</th>
+              <th>切片指令数 / .npub</th>
+              <th>首层切片实测 RTL 拍数</th>
+              <th>逐字节校验体积</th>
+              <th>PV == RTL 验真结论</th>
+            </tr>
+          </thead>
+          <tbody id="rtl-tbody"></tbody>
+        </table>
+      </div>
+      <details class="rtl-raw">
+        <summary>展开查看原始 Verilator 仿真终端输出</summary>
+        <pre id="rtl-pre"></pre>
+      </details>
     </div>
   </main>
 </div>
@@ -408,6 +563,7 @@ const PALETTE = [
 
 let MODELS = [];
 let SAMPLES = [];
+let COMPARISON_ROWS = [];
 let activeModelId = "yolov8n_320";
 let currentImg = null;
 let currentImgName = "bus.jpg";
@@ -447,11 +603,72 @@ function clearResultDisplays(badgeText = "待运行", { clearRtl = false } = {})
   $("m-cycles").textContent = sub;
   $("m-mfu").textContent = "—";
   $("m-host-time").textContent = sub;
+  $("pipe-bars").style.display = "none";
+  $("pipe-bars").innerHTML = "";
+  $("ca-diag-banner").className = "diag-banner";
+  $("ca-diag-banner").textContent =
+    badgeText === "待运行"
+      ? "等待当前模型运行以显示五管道拆解；下方表格已汇总全部已缓存模型的整网 CA 周期与瓶颈对比。"
+      : "正在编译 / 推理当前模型，完成后刷新五管道剖析与对比高亮...";
+  renderComparisonTable(COMPARISON_ROWS);
 
   if (clearRtl) {
     $("rtl-box").classList.remove("show");
     $("rtl-pre").textContent = "";
+    $("rtl-note").textContent = "";
+    $("rtl-tbody").innerHTML = "";
+    $("rtl-tbl-wrap").style.display = "none";
     $("rtl-status-tag").textContent = "待验真";
+  }
+}
+
+function renderComparisonTable(rows) {
+  const tbody = $("cmp-tbody");
+  if (!tbody) return;
+  if (!rows || !rows.length) {
+    tbody.innerHTML = `<tr><td colspan="10" style="color:var(--muted);text-align:center;">暂无已缓存模型的 CA 性能明细，运行任意模型后自动填充。</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = "";
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    if (r.model_id === activeModelId) tr.className = "active-row";
+    const burstStr = `${r.read_mb.toFixed(1)} MB / ${(r.read_bursts / 1e4).toFixed(1)}万次`;
+    tr.innerHTML = `
+      <td>${r.title}${r.model_id === activeModelId ? " ◀" : ""}</td>
+      <td class="num"><strong>${r.cycles_m.toFixed(2)}M</strong> (${r.latency_ms.toFixed(2)} ms)</td>
+      <td class="num">${r.fps.toFixed(1)}</td>
+      <td class="num ${r.mfu_pct < 20 ? "hot-txt" : "ok-txt"}">${r.mfu_pct.toFixed(1)}%</td>
+      <td class="num">${r.mxu_util_pct.toFixed(1)}% (${r.mxu_busy_m.toFixed(2)}M)</td>
+      <td class="num ${r.tma_ld_util_pct >= 70 ? "hot-txt" : ""}">${r.tma_ld_util_pct.toFixed(1)}% (${r.tma_ld_busy_m.toFixed(2)}M)</td>
+      <td class="num">${burstStr}</td>
+      <td class="num ${r.avg_rd_burst_bytes < 128 ? "hot-txt" : ""}">${r.avg_rd_burst_bytes.toFixed(0)} B (${r.avg_rd_burst_beats.toFixed(1)} beat)</td>
+      <td class="num">${r.achieved_rd_bw_gbps.toFixed(1)} GB/s</td>
+      <td><span class="tag">${r.bottleneck_cn}</span></td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+function renderCaDetail(caDetail) {
+  if (!caDetail) return;
+  const banner = $("ca-diag-banner");
+  banner.className = "diag-banner" + (caDetail.bottleneck_class === "AXI_LATENCY_BOUND" ? " warn" : "");
+  banner.textContent = `🔍 当前模型瓶颈归因：${caDetail.diagnosis}`;
+
+  const bars = $("pipe-bars");
+  bars.style.display = "grid";
+  bars.innerHTML = "";
+  for (const p of caDetail.pipes || []) {
+    const cls = p.util_pct >= 70 ? "hot" : p.name === "MXU" ? "mxu" : "";
+    const el = document.createElement("div");
+    el.className = "pipe-item";
+    el.innerHTML = `
+      <div class="p-top"><span>${p.name}</span><span>${p.util_pct.toFixed(1)}%</span></div>
+      <div class="pipe-track"><div class="pipe-fill ${cls}" style="width:${Math.min(100, Math.max(2, p.util_pct))}%"></div></div>
+      <div class="p-sub">忙 ${p.busy_m.toFixed(2)}M · 等 ${p.wait_pct.toFixed(0)}% · ${p.issued_cmds.toLocaleString()} 指令</div>
+    `;
+    bars.appendChild(el);
   }
 }
 
@@ -714,6 +931,12 @@ async function runInference() {
     $("m-mfu").textContent = `${t.est_4t_mfu_pct}%`;
     $("m-host-time").textContent = `本机仿真耗时 ${t.host_infer_s}s` + (t.compile_s > 0 ? `（编译 ${t.compile_s}s）` : "（命中 .npub 缓存）");
 
+    if (t.ca_detail) renderCaDetail(t.ca_detail);
+    if (data.comparison_rows) {
+      COMPARISON_ROWS = data.comparison_rows;
+      renderComparisonTable(COMPARISON_ROWS);
+    }
+
     setStatus(
       `推理完成！${m.title} 经真实 .npub → Host C Runtime → PVModel 跑通（本机耗时 ${t.host_infer_s}s，4T 芯片预测 ${t.est_4t_fps} FPS）`,
       "ok",
@@ -733,8 +956,11 @@ async function runRtlVerify() {
   $("btn-rtl").disabled = true;
   $("rtl-box").classList.add("show");
   $("rtl-status-tag").textContent = "验真中...";
-  $("rtl-pre").textContent = `正在为 ${m.title} 编译预训练首层并运行 Verilator RTL (PHYS_K0=8 & PHYS_K0=2)...`;
-  setStatus(`正在通过 Host C Runtime (libnpu_runtime_mac.a) 启动真实 Verilator RTL (PHYS_K0=8 & K0=2) 0-ULP 验真...`, "busy");
+  $("rtl-note").textContent = `正在为 ${m.title} 抽取首层真实权重 16×16 切片并运行 Verilator RTL (PHYS_K0=8 & PHYS_K0=2)...`;
+  $("rtl-tbl-wrap").style.display = "none";
+  $("rtl-tbody").innerHTML = "";
+  $("rtl-pre").textContent = "Verilator 仿真运行中...";
+  setStatus(`正在通过 Host C Runtime (libnpu_runtime_mac.a) 启动真实 Verilator RTL (PHYS_K0=8 & K0=2) 首层切片 0-ULP 验真...`, "busy");
 
   try {
     const resp = await fetch("/api/rtl_verify", {
@@ -746,6 +972,23 @@ async function runRtlVerify() {
     if (!resp.ok || data.error) throw new Error(data.error || `HTTP ${resp.status}`);
     $("rtl-box").classList.add("show");
     $("rtl-status-tag").textContent = data.pass ? "0-ULP PASS" : "FAIL";
+    $("rtl-note").textContent = data.slice_desc || "";
+    if (data.rows && data.rows.length) {
+      $("rtl-tbl-wrap").style.display = "block";
+      $("rtl-tbody").innerHTML = data.rows
+        .map(
+          (r) => `
+          <tr>
+            <td><strong>${r.sku}</strong></td>
+            <td class="num">PHYS_K0=${r.phys_k0} · ${r.axi_bits}-bit AXI</td>
+            <td class="num">${r.insns} 条 / ${(r.npub_bytes / 1024).toFixed(1)} KB</td>
+            <td class="num"><strong>${r.sim_cycles.toLocaleString()} cycles</strong></td>
+            <td class="num">${r.bytes_checked.toLocaleString()} B</td>
+            <td class="ok-txt">✓ ${r.verdict}</td>
+          </tr>`
+        )
+        .join("");
+    }
     $("rtl-pre").textContent = data.report;
     setStatus(`真实 Verilator RTL 验真通过：${data.summary}`, "ok");
   } catch (e) {
@@ -788,8 +1031,10 @@ async function init() {
     const data = await resp.json();
     MODELS = data.models;
     SAMPLES = data.samples;
+    COMPARISON_ROWS = data.comparison_rows || [];
     renderModels();
     renderSamples();
+    renderComparisonTable(COMPARISON_ROWS);
     if (SAMPLES.length > 0) {
       loadImageUrl(`/api/sample/${encodeURIComponent(SAMPLES[0].filename)}`, SAMPLES[0].filename);
     }

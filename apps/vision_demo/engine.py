@@ -195,6 +195,129 @@ def _quantize_input_bytes(x_nhwc: np.ndarray, scale: float, zp: int, dtype: str)
     return np.clip(q, -128, 127).astype(np.int8).tobytes()
 
 
+_BOTTLENECK_CN = {
+    "AXI_LATENCY_BOUND": "AXI 读延迟受限",
+    "AXI_BW_BOUND": "AXI 总线带宽受限",
+    "COMPUTE_BOUND": "MXU 算力受限",
+    "L1_CONFLICT_BOUND": "L1 存储体冲突受限",
+    "PPU_VEC_BOUND": "PPU/VEC 后处理受限",
+    "SYNC_BUBBLE_BOUND": "同步等待气泡受限",
+    "FRONTEND_ISSUE_BOUND": "前端发射受限",
+}
+
+
+def _extract_ca_telemetry(npub_bytes: bytes, spec: ModelSpec) -> Dict[str, Any]:
+    """Run 4T ASIC CA Model and extract structured 5-pipe, AXI burst & bottleneck telemetry."""
+    ca = CaModel.from_sku("GEN1_4T", ca_preset="asic")
+    ca_res = ca.simulate_npub(npub_bytes)
+    total_cycles = max(1, int(ca_res.total_cycles))
+    est_ms = total_cycles / 1e6  # 1.0 GHz = 1e6 cycles/ms
+    est_fps = 1000.0 / est_ms
+    # 4T peak = 4096 GOP/s = 4096 ops/cycle
+    est_mfu = min(99.0, (spec.approx_gops * 1e9) / (total_cycles * 4096.0) * 100.0)
+    hw_gops = round((ca_res.hw_macs * 2) / 1e9, 2)
+
+    axi = ca_res.axi
+    rd_bursts = max(1, int(axi.read_bursts))
+    avg_rd_bytes = axi.read_bytes / rd_bursts
+    avg_rd_beats = avg_rd_bytes / 32.0  # 256-bit AXI = 32 B/beat
+    peak_bw = 32.0  # GEN1_4T LPDDR5 effective peak
+
+    pipes_list = []
+    pipe_map: Dict[str, Dict[str, Any]] = {}
+    for pid, pm in ca_res.pipes.items():
+        row = {
+            "name": pid.name,
+            "busy_cycles": int(pm.busy_cycles),
+            "busy_m": round(pm.busy_cycles / 1e6, 2),
+            "util_pct": round(pm.utilization * 100.0, 1),
+            "wait_cycles": int(pm.wait_event_stall_cycles),
+            "wait_pct": round(pm.wait_event_stall_cycles / total_cycles * 100.0, 1),
+            "axi_stall_cycles": int(pm.axi_stall_cycles),
+            "axi_stall_pct": round(pm.axi_stall_cycles / total_cycles * 100.0, 1),
+            "l1_conflict_cycles": int(pm.l1_conflict_stall_cycles),
+            "issued_cmds": int(pm.issued_cmds),
+        }
+        pipes_list.append(row)
+        pipe_map[pid.name] = row
+
+    b_code = ca_res.bottleneck_class.name
+    b_cn = _BOTTLENECK_CN.get(b_code, b_code)
+    mxu_u = pipe_map["MXU"]["util_pct"]
+    tma_u = pipe_map["TMA_LD"]["util_pct"]
+    if b_code == "AXI_LATENCY_BOUND":
+        diag = (
+            f"{b_cn}：TMA_LD 占总周期 {tma_u:.1f}%（发出 {axi.read_bursts / 1e4:.1f} 万次、平均仅 "
+            f"{avg_rd_bytes:.0f} B / {avg_rd_beats:.1f} beat 的短读 Burst），实测读带宽仅 "
+            f"{axi.achieved_rd_bw_gbps:.1f} / {peak_bw:.0f} GB/s，MXU 实际忙拍仅 {mxu_u:.1f}% —— "
+            f"整网 MFU {est_mfu:.1f}% 与此物理瓶颈严格吻合。"
+        )
+    else:
+        diag = (
+            f"{b_cn}：MXU 忙拍占比 {mxu_u:.1f}%，TMA_LD 占比 {tma_u:.1f}%，"
+            f"实测总带宽 {axi.achieved_total_bw_gbps:.1f} / {peak_bw:.0f} GB/s，整网 MFU {est_mfu:.1f}%。"
+        )
+
+    return {
+        "est_4t_cycles": total_cycles,
+        "est_4t_cycles_m": round(total_cycles / 1e6, 2),
+        "est_4t_latency_ms": round(est_ms, 2),
+        "est_4t_fps": round(est_fps, 1),
+        "est_4t_mfu_pct": round(est_mfu, 1),
+        "ca_detail": {
+            "bottleneck_class": b_code,
+            "bottleneck_cn": b_cn,
+            "diagnosis": diag,
+            "hw_gops": hw_gops,
+            "approx_gops": spec.approx_gops,
+            "axi": {
+                "read_mb": round(axi.read_bytes / 1e6, 1),
+                "write_mb": round(axi.write_bytes / 1e6, 1),
+                "read_bursts": int(axi.read_bursts),
+                "write_bursts": int(axi.write_bursts),
+                "avg_rd_burst_bytes": round(avg_rd_bytes, 1),
+                "avg_rd_burst_beats": round(avg_rd_beats, 2),
+                "avg_rd_latency_cyc": round(axi.avg_rd_burst_latency, 1),
+                "achieved_rd_bw_gbps": round(axi.achieved_rd_bw_gbps, 1),
+                "achieved_total_bw_gbps": round(axi.achieved_total_bw_gbps, 1),
+                "peak_bw_gbps": peak_bw,
+                "bw_util_pct": round(axi.axi_bw_utilization * 100.0, 1),
+                "peak_rd_outstanding": int(axi.peak_rd_outstanding),
+            },
+            "pipes": pipes_list,
+        },
+    }
+
+
+def _build_comparison_row(spec: ModelSpec, meta: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    cd = meta.get("ca_detail")
+    if not cd:
+        return None
+    pmap = {p["name"]: p for p in cd["pipes"]}
+    axi = cd["axi"]
+    return {
+        "model_id": spec.model_id,
+        "title": spec.title,
+        "insn_count": meta.get("insn_count", 0),
+        "npub_mb": round(meta.get("npub_bytes", 0) / (1024 * 1024), 2),
+        "cycles_m": meta.get("est_4t_cycles_m", 0),
+        "latency_ms": meta.get("est_4t_latency_ms", 0),
+        "fps": meta.get("est_4t_fps", 0),
+        "mfu_pct": meta.get("est_4t_mfu_pct", 0),
+        "mxu_util_pct": pmap.get("MXU", {}).get("util_pct", 0),
+        "mxu_busy_m": pmap.get("MXU", {}).get("busy_m", 0),
+        "tma_ld_util_pct": pmap.get("TMA_LD", {}).get("util_pct", 0),
+        "tma_ld_busy_m": pmap.get("TMA_LD", {}).get("busy_m", 0),
+        "read_mb": axi["read_mb"],
+        "read_bursts": axi["read_bursts"],
+        "avg_rd_burst_bytes": axi["avg_rd_burst_bytes"],
+        "avg_rd_burst_beats": axi["avg_rd_burst_beats"],
+        "achieved_rd_bw_gbps": axi["achieved_rd_bw_gbps"],
+        "peak_bw_gbps": axi["peak_bw_gbps"],
+        "bottleneck_cn": cd["bottleneck_cn"],
+    }
+
+
 class VisionDemoEngine:
     def __init__(self) -> None:
         CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -214,6 +337,20 @@ class VisionDemoEngine:
             CACHE_DIR / f"{model_id}.meta.json",
         )
 
+    def _collect_comparison_rows(self) -> List[Dict[str, Any]]:
+        rows: List[Dict[str, Any]] = []
+        for spec in MODEL_SPECS:
+            _, npub_p, meta_p = self._cache_paths(spec.model_id)
+            if npub_p.is_file() and meta_p.is_file():
+                try:
+                    meta = json.loads(meta_p.read_text(encoding="utf-8"))
+                    row = _build_comparison_row(spec, meta)
+                    if row is not None:
+                        rows.append(row)
+                except Exception:
+                    pass
+        return rows
+
     def status_payload(self) -> Dict[str, Any]:
         models = []
         for spec in MODEL_SPECS:
@@ -229,7 +366,7 @@ class VisionDemoEngine:
                 }
             )
         samples = [s for s in SAMPLE_PHOTOS if (MODELS_DIR / s["filename"]).is_file()]
-        return {"models": models, "samples": samples}
+        return {"models": models, "samples": samples, "comparison_rows": self._collect_comparison_rows()}
 
     def _build_calib_inputs(self, spec: ModelSpec, input_name: str) -> List[Dict[str, List[float]]]:
         samples: List[Dict[str, List[float]]] = []
@@ -259,6 +396,11 @@ class VisionDemoEngine:
         with self._lock:
             if onnx_p.is_file() and npub_p.is_file() and meta_p.is_file():
                 meta = json.loads(meta_p.read_text(encoding="utf-8"))
+                if "ca_detail" not in meta:
+                    meta.update(_extract_ca_telemetry(npub_p.read_bytes(), spec))
+                    tmp_meta = meta_p.with_suffix(".meta.json.tmp")
+                    tmp_meta.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+                    tmp_meta.replace(meta_p)
                 return npub_p, meta, 0.0
 
             src_onnx = MODELS_DIR / spec.src_filename
@@ -297,14 +439,8 @@ class VisionDemoEngine:
                 model_name=spec.model_id,
             )
 
-            # Run 4T ASIC CA Model once and cache telemetry
-            ca = CaModel.from_sku("GEN1_4T", ca_preset="asic")
-            ca_res = ca.simulate_npub(npub_bytes)
-            total_cycles = max(1, int(ca_res.total_cycles))
-            est_ms = total_cycles / 1e6  # 1.0 GHz = 1e6 cycles/ms
-            est_fps = 1000.0 / est_ms
-            # 4T peak = 4096 GOP/s = 4096 ops/cycle
-            est_mfu = min(99.0, (spec.approx_gops * 1e9) / (total_cycles * 4096.0) * 100.0)
+            # Run 4T ASIC CA Model once and cache telemetry + 5-pipe/AXI breakdown
+            ca_info = _extract_ca_telemetry(npub_bytes, spec)
 
             in_td = art.graph_ir.tensors[in_name]
             offsets = art.schedule_ir.ext_base5_output_offsets()
@@ -341,18 +477,14 @@ class VisionDemoEngine:
                 "npu_subgraphs": len(art.graph_ir.subgraphs),
                 "arena_size": int(art.arena_size),
                 "cap_mask_hex": hex(int(art.npub_header.req_cap_mask)),
-                "est_4t_cycles": total_cycles,
-                "est_4t_cycles_m": round(total_cycles / 1e6, 2),
-                "est_4t_latency_ms": round(est_ms, 2),
-                "est_4t_fps": round(est_fps, 1),
-                "est_4t_mfu_pct": round(est_mfu, 1),
+                **ca_info,
             }
 
             tmp_npub = npub_p.with_suffix(".npub.tmp")
             tmp_npub.write_bytes(npub_bytes)
             tmp_npub.replace(npub_p)
             tmp_meta = meta_p.with_suffix(".meta.json.tmp")
-            tmp_meta.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+            tmp_meta.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
             tmp_meta.replace(meta_p)
 
             compile_s = round(time.perf_counter() - t0, 2)
@@ -472,9 +604,11 @@ class VisionDemoEngine:
                 "est_4t_latency_ms": meta["est_4t_latency_ms"],
                 "est_4t_fps": meta["est_4t_fps"],
                 "est_4t_mfu_pct": meta["est_4t_mfu_pct"],
+                "ca_detail": meta.get("ca_detail"),
                 "host_infer_s": host_infer_s,
                 "compile_s": compile_s,
             },
+            "comparison_rows": self._collect_comparison_rows(),
         }
 
         if spec.task == "classify":
@@ -598,6 +732,7 @@ class VisionDemoEngine:
             "------------------------------------------------------------------------",
         ]
         summary_parts = []
+        rtl_rows = []
         with tempfile.TemporaryDirectory() as td:
             npub_p = pathlib.Path(td) / "slice.npub"
             in_p = pathlib.Path(td) / "in.bin"
@@ -606,7 +741,7 @@ class VisionDemoEngine:
             in_p.write_bytes(x_q_bytes)
             exp_p.write_bytes(exp_bytes)
 
-            for k0, exe in ((8, exe_k8), (2, exe_k2)):
+            for k0, axi_w, exe in ((8, 256, exe_k8), (2, 128, exe_k2)):
                 out_sim = pathlib.Path(td) / f"sim_k{k0}.bin"
                 proc = subprocess.run(
                     [str(exe), str(npub_p), str(in_p), str(exp_p), str(PV_WORKER_PY), str(k0), str(out_sim)],
@@ -619,15 +754,35 @@ class VisionDemoEngine:
                     raise RuntimeError(f"Verilator RTL K0={k0} failed:\n{proc.stdout}\n{proc.stderr}")
                 sim_line = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
                 cyc_m = re.search(r"sim_cycles=(\d+)", proc.stdout)
-                cyc_str = f"{int(cyc_m.group(1)):,} cycles" if cyc_m else "OK"
-                sku_lbl = "Gen-1 4T ASIC (K0=8, 256b AXI)" if k0 == 8 else "KV260 FPGA Fold (K0=2, 128b AXI)"
-                lines.append(f"[PASS] {sku_lbl}: PV == Verilator RTL 逐字节 0-ULP 一致 ({len(exp_bytes):,} B) | {cyc_str}")
+                cyc_val = int(cyc_m.group(1)) if cyc_m else 0
+                cyc_str = f"{cyc_val:,} cycles" if cyc_val else "OK"
+                sku_lbl = "Gen-1 4T ASIC" if k0 == 8 else "KV260 FPGA Fold"
+                lines.append(f"[PASS] {sku_lbl} (K0={k0}, {axi_w}b AXI): PV == Verilator RTL 逐字节 0-ULP 一致 ({len(exp_bytes):,} B) | {cyc_str}")
                 if sim_line:
                     lines.append(f"       {sim_line[-1]}")
                 summary_parts.append(f"K0={k0}: {cyc_str}")
+                rtl_rows.append(
+                    {
+                        "sku": sku_lbl,
+                        "phys_k0": k0,
+                        "axi_bits": axi_w,
+                        "sim_cycles": cyc_val,
+                        "bytes_checked": len(exp_bytes),
+                        "npub_bytes": len(npub_bytes),
+                        "insns": len(art.program.insns),
+                        "verdict": "0-ULP 逐字节一致",
+                    }
+                )
 
+        slice_desc = (
+            f"仅抽取 {spec.title} 第 1 层真实预训练权重（Conv {kh}×{kw}, s={strides[0]}, C={ic}→{oc} + "
+            f"{'SiLU LUT' if spec.task == 'detect' else 'ReLU'}，裁切为 {h_in}×{w_in}→{h_out}×{w_out} 小切片）"
+            "在 Verilator 中跑真 Verilog RTL 验真，非整网周期。"
+        )
         return {
             "pass": True,
-            "summary": " · ".join(summary_parts) + " · 0-ULP 逐字节一致",
+            "slice_desc": slice_desc,
+            "rows": rtl_rows,
+            "summary": "首层 16×16 切片 · " + " · ".join(summary_parts) + " · 0-ULP 逐字节一致",
             "report": "\n".join(lines),
         }
