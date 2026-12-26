@@ -1,7 +1,7 @@
 """Edge-AI NPU Cycle-Accurate Performance Model (CA Model) package.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §1.2, §1.3, 附录 A
+Sections: §1.2, §1.3, §4.2.3, §5.2.2, §5.2.3, §6.2.3, 附录 A
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 """
 from .npu_ca_model import (
@@ -9,6 +9,7 @@ from .npu_ca_model import (
     AxiMetrics,
     AxiSubsystemModel,
     BottleneckClass,
+    CA_PRESETS,
     CaDeadlockError,
     CaEventOverflowError,
     CaIllegalInsnError,
@@ -18,6 +19,7 @@ from .npu_ca_model import (
     CaModelError,
     CaNpubFormatError,
     CaSimResult,
+    CaTelemetrySnapshot,
     CaWatchdogTimeoutError,
     CalibrationReport,
     DecodedInsn,
@@ -26,6 +28,7 @@ from .npu_ca_model import (
     L1Metrics,
     MicroarchTimingProfile,
     P1_FULL_MNEMONICS,
+    PHASE2A_24_MNEMONICS,
     PRESET_ASIC_GEN1_4T,
     PRESET_ITER1_RTL_CALIBRATED,
     PRESET_ITER1_RTL_LEGACY,
@@ -38,11 +41,14 @@ from .npu_ca_model import (
     WorkloadMeta,
     bank_of,
     build_axi_bursts,
+    build_axi_bursts_from_spans,
     calibrate_against_rtl,
     compute_l1_arb_rates,
+    compute_l1_arb_rates_detailed,
     decode_cmd_bytes,
     decode_u64,
     export_chrome_trace,
+    get_timing_profile,
     run_simulation,
     unpack_npub_cmd,
     verify_dual_config_invariants,
@@ -53,6 +59,7 @@ __all__ = [
     "AxiMetrics",
     "AxiSubsystemModel",
     "BottleneckClass",
+    "CA_PRESETS",
     "CaDeadlockError",
     "CaEventOverflowError",
     "CaIllegalInsnError",
@@ -62,6 +69,7 @@ __all__ = [
     "CaModelError",
     "CaNpubFormatError",
     "CaSimResult",
+    "CaTelemetrySnapshot",
     "CaWatchdogTimeoutError",
     "CalibrationReport",
     "DecodedInsn",
@@ -70,6 +78,7 @@ __all__ = [
     "L1Metrics",
     "MicroarchTimingProfile",
     "P1_FULL_MNEMONICS",
+    "PHASE2A_24_MNEMONICS",
     "PRESET_ASIC_GEN1_4T",
     "PRESET_ITER1_RTL_CALIBRATED",
     "PRESET_ITER1_RTL_LEGACY",
@@ -82,11 +91,14 @@ __all__ = [
     "WorkloadMeta",
     "bank_of",
     "build_axi_bursts",
+    "build_axi_bursts_from_spans",
     "calibrate_against_rtl",
     "compute_l1_arb_rates",
+    "compute_l1_arb_rates_detailed",
     "decode_cmd_bytes",
     "decode_u64",
     "export_chrome_trace",
+    "get_timing_profile",
     "run_simulation",
     "unpack_npub_cmd",
     "verify_dual_config_invariants",

@@ -1,5 +1,5 @@
 # Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
-# Sections: §3.3, §4.3, §5.4, §6.2.2, §6.2.5, §6.3, §8.3, §8.4, 附录 B
+# Sections: §3.2.4, §3.3, §4.2.4, §4.3, §5.3.1, §5.4, §6.2.2, §6.2.3, §6.2.5, §6.2.6, §6.3, §8.3, §8.4, 附录 B
 # Contracts: sw/compiler/ir/graph_ir.py
 """White-box unit tests for 3.2a Frontend & Quantization (onnx_proto, onnx_importer, partitioner, graph_fusion, quantizer)."""
 from __future__ import annotations
@@ -43,22 +43,26 @@ from sw.compiler.frontend.onnx_proto import (
     ONNX_DTYPE_INT8,
     ONNX_DTYPE_INT32,
     ONNX_DTYPE_INT64,
+    ONNX_DTYPE_UINT8,
     _encode_len_delim,
     _encode_tag,
     _encode_varint,
 )
 from sw.compiler.ir.graph_ir import GraphIR, OpNode, Subgraph, TensorDesc
-from sw.compiler.ir.npu_isa_v1 import ENUMS
+from sw.compiler.ir.npu_isa_v1 import CSU_CAP_BITS, ENUMS, DType
 from sw.compiler.isa_spec import CompilerError, IsaSpec
 from sw.compiler.midend import (
     PPU_EPILOGUE_CAPABILITIES,
+    LutDedupPool,
     MacroFusionRegistry,
     PpuEpilogueCapability,
     QuantConfig,
     derive_fixed_point_scale,
     eval_graph_fp64,
     eval_graph_int8,
+    eval_unary_lut_fp64,
     fuse_graph,
+    generate_lut_256,
     quantize_graph,
 )
 from sw.compiler.midend.graph_fusion import _fuse_subgraph
@@ -1382,6 +1386,734 @@ class Test32aQdqAndCliWhitebox(unittest.TestCase):
             with contextlib.redirect_stdout(qdq_ins):
                 self.assertEqual(cli_main(["inspect", str(qdq_npub), "--json"]), 0)
             self.assertEqual(json.loads(qdq_ins.getvalue())["crc_status"], "VALID")
+
+
+class Test32aVisionFrontendAndQuantWhitebox(unittest.TestCase):
+    """Phase 2A-2 W4-2B Vision CNN frontend import, Conv+BN FP64 folding, Option A split, YOLOv8s partition, & 256-LUT."""
+
+    def setUp(self) -> None:
+        self.isa = IsaSpec.load_default()
+        self.cap_vision = CapabilityTable(self.isa, sku_name="GEN1_4T")
+        self.cap_int8_only = CapabilityTable(
+            self.isa, sku_name="GEN1_4T", cap_mask=(1 << CSU_CAP_BITS["INT8"])
+        )
+
+    @staticmethod
+    def _conv_attrs(
+        kh: int, kw: int, sh: int = 1, sw: int = 1, pads_onnx: Tuple[int, int, int, int] = (0, 0, 0, 0), group: int = 1
+    ) -> Dict[str, OnnxAttribute]:
+        return {
+            "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[kh, kw]),
+            "strides": OnnxAttribute("strides", ATTR_INTS, ints=[sh, sw]),
+            "pads": OnnxAttribute("pads", ATTR_INTS, ints=list(pads_onnx)),
+            "group": OnnxAttribute("group", ATTR_INT, i=group),
+        }
+
+    def test_vision_onnx_import_nhwc_pads_reorder_dwconv_and_conv_bn_fp64_folding(self) -> None:
+        # 1) Exact §3.3 Step 4 numerical check: Conv2D + BN FP64 fold with asymmetric ONNX pads [1,2,0,3] & dead channel var=0, eps=0
+        w_oihw = [0.25, 0.10]  # (C_out=2, C_in=1, K_h=1, K_w=1)
+        g_bn = OnnxGraph(
+            name="conv_bn_exact",
+            nodes=[
+                OnnxNode(
+                    "Conv",
+                    ["X", "W"],
+                    ["c_out"],
+                    name="conv0",
+                    attributes=self._conv_attrs(1, 1, pads_onnx=(1, 2, 0, 3)),
+                ),
+                OnnxNode(
+                    "BatchNormalization",
+                    ["c_out", "gamma", "beta", "mean", "var"],
+                    ["Y"],
+                    name="bn0",
+                    attributes={"epsilon": OnnxAttribute("epsilon", ATTR_FLOAT, f=0.0)},
+                ),
+            ],
+            initializers=[
+                OnnxTensor("W", [2, 1, 1, 1], ONNX_DTYPE_FLOAT, w_oihw),
+                OnnxTensor("gamma", [2], ONNX_DTYPE_FLOAT, [1.2, 0.0]),
+                OnnxTensor("beta", [2], ONNX_DTYPE_FLOAT, [-0.1, 0.3]),
+                OnnxTensor("mean", [2], ONNX_DTYPE_FLOAT, [0.5, 0.2]),
+                OnnxTensor("var", [2], ONNX_DTYPE_FLOAT, [0.09, 0.0]),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 1, 4, 4])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 2, 5, 9])],
+        )
+        gir, ds = import_onnx(encode_onnx_model(OnnxModel(graph=g_bn)))
+        self.assertEqual(gir.tensors["X"].shape, (1, 4, 4, 1))
+        self.assertEqual(gir.tensors["X"].layout, "NHWC")
+        self.assertEqual(len(gir.subgraphs[0].nodes), 1)
+        cn = gir.subgraphs[0].nodes[0]
+        self.assertEqual(cn.op_type, "Conv2D")
+        # ONNX [pt=1, pl=2, pb=0, pr=3] -> GraphIR (pt=1, pb=0, pl=2, pr=3)
+        self.assertEqual(cn.attrs["pads"], (1, 0, 2, 3))
+        self.assertEqual(gir.tensors["Y"].shape, (1, 5, 9, 2))
+        self.assertTrue(cn.attrs["bias_en"])
+        w_folded = ds.float_tensors[cn.inputs[1]]
+        b_folded = ds.float_tensors[cn.inputs[2]]
+        # Channel 0: alpha=1.2/0.3=4.0, w'=1.0, b'=-2.10; Channel 1: dead var=0 protected by 1e-12 -> w'=0.0, b'=0.3
+        self.assertAlmostEqual(w_folded[0], 1.0, places=6)
+        self.assertAlmostEqual(b_folded[0], -2.1, places=6)
+        self.assertAlmostEqual(w_folded[1], 0.0, places=6)
+        self.assertAlmostEqual(b_folded[1], 0.3, places=6)
+
+        # 2) DWConv + BN folding + FP64 exact equivalence vs unfolded Conv + BN
+        c_ch = 4
+        w_dw = _det_vals(c_ch * 1 * 3 * 3, seed=301, scale=0.4)
+        gamma = [0.8, 1.1, 0.9, 1.3]
+        beta = [0.1, -0.2, 0.05, 0.3]
+        mean = [0.2, -0.1, 0.0, 0.4]
+        var = [0.25, 0.49, 0.16, 0.64]
+        g_dw = OnnxGraph(
+            name="dwconv_bn",
+            nodes=[
+                OnnxNode(
+                    "Conv",
+                    ["X", "W_dw"],
+                    ["dw_out"],
+                    name="dw0",
+                    attributes=self._conv_attrs(3, 3, pads_onnx=(1, 1, 1, 1), group=c_ch),
+                ),
+                OnnxNode(
+                    "BatchNormalization",
+                    ["dw_out", "g", "b", "m", "v"],
+                    ["Y"],
+                    name="bn_dw",
+                    attributes={"epsilon": OnnxAttribute("epsilon", ATTR_FLOAT, f=1e-5)},
+                ),
+            ],
+            initializers=[
+                OnnxTensor("W_dw", [c_ch, 1, 3, 3], ONNX_DTYPE_FLOAT, w_dw),
+                OnnxTensor("g", [c_ch], ONNX_DTYPE_FLOAT, gamma),
+                OnnxTensor("b", [c_ch], ONNX_DTYPE_FLOAT, beta),
+                OnnxTensor("m", [c_ch], ONNX_DTYPE_FLOAT, mean),
+                OnnxTensor("v", [c_ch], ONNX_DTYPE_FLOAT, var),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, c_ch, 6, 6])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, c_ch, 6, 6])],
+        )
+        gir_dw, ds_dw = import_onnx(encode_onnx_model(OnnxModel(graph=g_dw)))
+        self.assertEqual(len(gir_dw.subgraphs[0].nodes), 1)
+        dwn = gir_dw.subgraphs[0].nodes[0]
+        self.assertEqual(dwn.op_type, "DWConv")
+        self.assertEqual(dwn.attrs["groups"], c_ch)
+        self.assertEqual(dwn.attrs["acc_dtype"], "INT32")
+        self.assertEqual(gir_dw.tensors[dwn.inputs[1]].shape, (3, 3, c_ch))
+        # Compare FP64 folded output against manual unfolded DWConv + BN
+        x_nhwc = _det_vals(1 * 6 * 6 * c_ch, seed=302, scale=1.0)
+        y_folded = eval_graph_fp64(gir_dw, ds_dw, {"X": x_nhwc})["Y"]
+        g_dw_unfolded = OnnxGraph(
+            name="dw_only",
+            nodes=[
+                OnnxNode(
+                    "Conv",
+                    ["X", "W_dw"],
+                    ["Y"],
+                    name="dw0",
+                    attributes=self._conv_attrs(3, 3, pads_onnx=(1, 1, 1, 1), group=c_ch),
+                )
+            ],
+            initializers=[OnnxTensor("W_dw", [c_ch, 1, 3, 3], ONNX_DTYPE_FLOAT, w_dw)],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, c_ch, 6, 6])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, c_ch, 6, 6])],
+        )
+        gir_u, ds_u = import_onnx(encode_onnx_model(OnnxModel(graph=g_dw_unfolded)))
+        y_raw_dw = eval_graph_fp64(gir_u, ds_u, {"X": x_nhwc})["Y"]
+        y_ref = [
+            gamma[i % c_ch] * (v - mean[i % c_ch]) / math.sqrt(var[i % c_ch] + 1e-5) + beta[i % c_ch]
+            for i, v in enumerate(y_raw_dw)
+        ]
+        self.assertLess(max(abs(a - b) for a, b in zip(y_folded, y_ref)), 1e-6)
+
+        # 3) Negative variance and NaN in BN MUST raise E_MID_QUANT_OVERFLOW
+        for bad_var in ([-0.01, 0.1], [float("nan"), 0.1]):
+            g_bad_bn = OnnxGraph(
+                name="bad_bn",
+                nodes=[
+                    OnnxNode("Conv", ["X", "W"], ["c"], name="c0", attributes=self._conv_attrs(1, 1)),
+                    OnnxNode("BatchNormalization", ["c", "g", "b", "m", "v"], ["Y"], name="bn_bad"),
+                ],
+                initializers=[
+                    OnnxTensor("W", [2, 1, 1, 1], ONNX_DTYPE_FLOAT, [0.5, 0.5]),
+                    OnnxTensor("g", [2], ONNX_DTYPE_FLOAT, [1.0, 1.0]),
+                    OnnxTensor("b", [2], ONNX_DTYPE_FLOAT, [0.0, 0.0]),
+                    OnnxTensor("m", [2], ONNX_DTYPE_FLOAT, [0.0, 0.0]),
+                    OnnxTensor("v", [2], ONNX_DTYPE_FLOAT, bad_var),
+                ],
+                inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 1, 2, 2])],
+                outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 2, 2, 2])],
+            )
+            with self.assertRaises(CompilerError) as ctx:
+                import_onnx(encode_onnx_model(OnnxModel(graph=g_bad_bn)))
+            self.assertEqual(ctx.exception.code, "E_MID_QUANT_OVERFLOW")
+
+        # 4) Concat/Split axis=1 and axis=-3 map to NHWC axis=3
+        g_cs = OnnxGraph(
+            name="split_concat_ax",
+            nodes=[
+                OnnxNode("Split", ["X"], ["s0", "s1"], name="sp", attributes={"axis": OnnxAttribute("axis", ATTR_INT, i=-3)}),
+                OnnxNode("Concat", ["s0", "s1"], ["Y"], name="cat", attributes={"axis": OnnxAttribute("axis", ATTR_INT, i=1)}),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 8, 4, 4])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 8, 4, 4])],
+        )
+        gir_cs, ds_cs = import_onnx(encode_onnx_model(OnnxModel(graph=g_cs)))
+        self.assertEqual(gir_cs.subgraphs[0].nodes[0].attrs["axis"], 3)
+        self.assertEqual(gir_cs.subgraphs[0].nodes[1].attrs["axis"], 3)
+        self.assertEqual(gir_cs.tensors["s0"].shape, (1, 4, 4, 4))
+        x_cs = _det_vals(1 * 4 * 4 * 8, seed=303)
+        y_cs = eval_graph_fp64(gir_cs, ds_cs, {"X": x_cs})["Y"]
+        self.assertEqual(y_cs, x_cs)
+
+    def test_resnet18_option_a_split_guard_and_counterexample_q_neg10_x_pos3(self) -> None:
+        # 1) Mini ResNet-18: Stem Conv+BN+ReLU -> MaxPool -> BasicBlock(Conv1+BN+ReLU -> Conv2+BN -> Add(skip) -> ReLU) -> GAP -> Flatten -> FC
+        c = 4
+        w_stem = _det_vals(c * 3 * 3 * 3, seed=401, scale=0.3)
+        w1 = _det_vals(c * c * 3 * 3, seed=402, scale=0.25)
+        w2 = _det_vals(c * c * 3 * 3, seed=403, scale=0.25)
+        w_fc = _det_vals(6 * c, seed=404, scale=0.3)
+        g_res = OnnxGraph(
+            name="mini_resnet18",
+            nodes=[
+                OnnxNode("Conv", ["X", "W_s"], ["s_c"], name="stem_conv", attributes=self._conv_attrs(3, 3, 2, 2, (1, 1, 1, 1))),
+                OnnxNode("BatchNormalization", ["s_c", "g_s", "b_s", "m_s", "v_s"], ["s_bn"], name="stem_bn"),
+                OnnxNode("Relu", ["s_bn"], ["s_r"], name="stem_relu"),
+                OnnxNode(
+                    "MaxPool",
+                    ["s_r"],
+                    ["mp_out"],
+                    name="stem_mp",
+                    attributes={
+                        "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[3, 3]),
+                        "strides": OnnxAttribute("strides", ATTR_INTS, ints=[2, 2]),
+                        "pads": OnnxAttribute("pads", ATTR_INTS, ints=[1, 1, 1, 1]),
+                    },
+                ),
+                OnnxNode("Conv", ["mp_out", "W1"], ["b1_c1"], name="bb_conv1", attributes=self._conv_attrs(3, 3, 1, 1, (1, 1, 1, 1))),
+                OnnxNode("BatchNormalization", ["b1_c1", "g1", "b1", "m1", "v1"], ["b1_bn1"], name="bb_bn1"),
+                OnnxNode("Relu", ["b1_bn1"], ["b1_r1"], name="bb_relu1"),
+                OnnxNode("Conv", ["b1_r1", "W2"], ["b1_c2"], name="bb_conv2", attributes=self._conv_attrs(3, 3, 1, 1, (1, 1, 1, 1))),
+                OnnxNode("BatchNormalization", ["b1_c2", "g2", "b2", "m2", "v2"], ["b1_bn2"], name="bb_bn2"),
+                OnnxNode("Add", ["b1_bn2", "mp_out"], ["b1_add"], name="bb_add"),
+                OnnxNode("Relu", ["b1_add"], ["b1_out"], name="bb_post_relu"),
+                OnnxNode("GlobalAveragePool", ["b1_out"], ["gap_out"], name="gap"),
+                OnnxNode("Flatten", ["gap_out"], ["flat_out"], name="flat", attributes={"axis": OnnxAttribute("axis", ATTR_INT, i=1)}),
+                OnnxNode("Gemm", ["flat_out", "W_fc", "B_fc"], ["Y"], name="fc", attributes={"transB": OnnxAttribute("transB", ATTR_INT, i=1)}),
+            ],
+            initializers=[
+                OnnxTensor("W_s", [c, 3, 3, 3], ONNX_DTYPE_FLOAT, w_stem),
+                OnnxTensor("g_s", [c], ONNX_DTYPE_FLOAT, [1.0] * c),
+                OnnxTensor("b_s", [c], ONNX_DTYPE_FLOAT, [0.0] * c),
+                OnnxTensor("m_s", [c], ONNX_DTYPE_FLOAT, [0.0] * c),
+                OnnxTensor("v_s", [c], ONNX_DTYPE_FLOAT, [1.0] * c),
+                OnnxTensor("W1", [c, c, 3, 3], ONNX_DTYPE_FLOAT, w1),
+                OnnxTensor("g1", [c], ONNX_DTYPE_FLOAT, [1.0] * c),
+                OnnxTensor("b1", [c], ONNX_DTYPE_FLOAT, [0.0] * c),
+                OnnxTensor("m1", [c], ONNX_DTYPE_FLOAT, [0.0] * c),
+                OnnxTensor("v1", [c], ONNX_DTYPE_FLOAT, [1.0] * c),
+                OnnxTensor("W2", [c, c, 3, 3], ONNX_DTYPE_FLOAT, w2),
+                OnnxTensor("g2", [c], ONNX_DTYPE_FLOAT, [1.0] * c),
+                OnnxTensor("b2", [c], ONNX_DTYPE_FLOAT, [0.0] * c),
+                OnnxTensor("m2", [c], ONNX_DTYPE_FLOAT, [0.0] * c),
+                OnnxTensor("v2", [c], ONNX_DTYPE_FLOAT, [1.0] * c),
+                OnnxTensor("W_fc", [6, c], ONNX_DTYPE_FLOAT, w_fc),
+                OnnxTensor("B_fc", [6], ONNX_DTYPE_FLOAT, [0.05] * 6),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 3, 8, 8])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 6])],
+        )
+        gir, ds = import_onnx(encode_onnx_model(OnnxModel(graph=g_res)))
+        part = partition_graph_acyclic(gir, self.cap_vision)
+        # 100% single NPU subgraph (0 CPU fallback)
+        self.assertEqual([sg.target for sg in part.subgraphs], ["NPU"])
+        self.assertEqual(part.subgraphs[0].subgraph_id, "sg0_npu")
+
+        fg, fds = fuse_graph(part, ds)
+        nodes_by_out = {n.outputs[0]: n for n in fg.subgraphs[0].nodes}
+        # bb_conv2 + bb_add fused with act_type="NONE" and res_add_en=True; bb_post_relu MUST stay separate!
+        conv2_fused = nodes_by_out["b1_add"]
+        post_relu = nodes_by_out["b1_out"]
+        self.assertEqual(conv2_fused.op_type, "Conv2D")
+        self.assertTrue(conv2_fused.attrs["res_add_en"])
+        self.assertEqual(conv2_fused.attrs["act_type"], "NONE")
+        self.assertEqual(post_relu.op_type, "Relu")
+        self.assertEqual(post_relu.inputs, ("b1_add",))
+        # FP64 equivalence before vs after fusion
+        x_in = _det_vals(1 * 8 * 8 * 3, seed=405, scale=1.0)
+        y_pre = eval_graph_fp64(part, ds, {"X": x_in})["Y"]
+        y_post = eval_graph_fp64(fg, fds, {"X": x_in})["Y"]
+        self.assertLess(max(abs(a - b) for a, b in zip(y_pre, y_post)), 1e-12)
+
+        # 2) Exact Option A counterexample (q = -10, x = +3, zp = 0):
+        #    True ReLU(-10 + 3) = 0; illegal Option A PPU(res=1, act=RELU) would compute ReLU(-10) + 3 = +3!
+        g_ce = OnnxGraph(
+            name="resnet_option_a_counterexample",
+            nodes=[
+                OnnxNode("Conv", ["X", "W", "B"], ["conv_out"], name="conv2", attributes=self._conv_attrs(1, 1)),
+                OnnxNode("Add", ["conv_out", "X"], ["add_out"], name="res_add"),
+                OnnxNode("Relu", ["add_out"], ["Y"], name="post_relu"),
+            ],
+            initializers=[
+                OnnxTensor("W", [1, 1, 1, 1], ONNX_DTYPE_FLOAT, [-2.0]),
+                OnnxTensor("B", [1], ONNX_DTYPE_FLOAT, [-4.0]),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 1, 1, 1])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 1, 1, 1])],
+        )
+        gir_ce, ds_ce = import_onnx(encode_onnx_model(OnnxModel(graph=g_ce)))
+        fg_ce, fds_ce = fuse_graph(partition_graph_acyclic(gir_ce, self.cap_vision), ds_ce)
+        self.assertEqual([n.op_type for n in fg_ce.subgraphs[0].nodes], ["Conv2D", "Relu"])
+        self.assertEqual(fg_ce.subgraphs[0].nodes[0].attrs["act_type"], "NONE")
+        self.assertTrue(fg_ce.subgraphs[0].nodes[0].attrs["res_add_en"])
+        # Calibrate with [-127, +127] so s_X = s_Y = 1.0, z_C = 0 -> x=+3 gives q_conv = -2*3 - 4 = -10!
+        qg_ce, qd_ce = quantize_graph(
+            fg_ce,
+            fds_ce,
+            [{"X": [127.0]}, {"X": [-127.0]}, {"X": [3.0]}],
+            QuantConfig(weight_granularity="per_tensor", act_symmetric=True, calib_method="minmax"),
+        )
+        res_ce = eval_graph_int8(qg_ce, qd_ce, {"X": [3]})
+        self.assertEqual(res_ce["add_out"], [-7])  # q=-10 + x=+3 = -7 in L1
+        self.assertEqual(res_ce["Y"], [0])         # VEC_MAX(-7, 0) = 0 (NOT +3!)
+
+        # 3) Contrast: pre-residual ReLU(Conv(x)) + x legally fuses into single Conv2D(act=RELU, res=True)
+        g_pre = OnnxGraph(
+            name="pre_res_relu",
+            nodes=[
+                OnnxNode("Conv", ["X", "W", "B"], ["conv_out"], name="conv2", attributes=self._conv_attrs(1, 1)),
+                OnnxNode("Relu", ["conv_out"], ["relu_out"], name="pre_relu"),
+                OnnxNode("Add", ["relu_out", "X"], ["Y"], name="res_add"),
+            ],
+            initializers=[
+                OnnxTensor("W", [1, 1, 1, 1], ONNX_DTYPE_FLOAT, [-2.0]),
+                OnnxTensor("B", [1], ONNX_DTYPE_FLOAT, [-4.0]),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 1, 1, 1])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 1, 1, 1])],
+        )
+        fg_pre, fds_pre = fuse_graph(*import_onnx(encode_onnx_model(OnnxModel(graph=g_pre))))
+        self.assertEqual(len(fg_pre.subgraphs[0].nodes), 1)
+        self.assertEqual(fg_pre.subgraphs[0].nodes[0].attrs["act_type"], "RELU")
+        self.assertTrue(fg_pre.subgraphs[0].nodes[0].attrs["res_add_en"])
+        qg_pre, qd_pre = quantize_graph(
+            fg_pre,
+            fds_pre,
+            [{"X": [127.0]}, {"X": [-127.0]}, {"X": [3.0]}],
+            QuantConfig(weight_granularity="per_tensor", act_symmetric=True, calib_method="minmax"),
+        )
+        self.assertEqual(eval_graph_int8(qg_pre, qd_pre, {"X": [3]})["Y"], [3])  # ReLU(-10) + 3 = +3
+
+    def test_yolov8s_backbone_sppf_panfpn_detect_head_partition_and_silu_residual(self) -> None:
+        # Mini YOLOv8s: Stem -> C2f(Split + Bottleneck(Conv+BN+SiLU -> Conv+BN+SiLU -> Add) + Concat) ->
+        #               SPPF(3x MaxPool5x5 + 4-way Concat) -> PAN-FPN(Resize 2x + Concat) ->
+        #               Detect Head Conv1x1(bbox & cls) -> CPU Tail(Reshape -> Softmax -> Decode -> Sigmoid(3D) -> NMS)
+        nodes: List[OnnxNode] = []
+        inits: List[OnnxTensor] = []
+
+        def _add_cbs(prefix: str, x: str, c_in: int, c_out: int, k: int, s: int, p: int, seed: int) -> str:
+            w_name = f"{prefix}_w"
+            inits.extend(
+                [
+                    OnnxTensor(w_name, [c_out, c_in, k, k], ONNX_DTYPE_FLOAT, _det_vals(c_out * c_in * k * k, seed, 0.25)),
+                    OnnxTensor(f"{prefix}_g", [c_out], ONNX_DTYPE_FLOAT, [1.0] * c_out),
+                    OnnxTensor(f"{prefix}_b", [c_out], ONNX_DTYPE_FLOAT, [0.02] * c_out),
+                    OnnxTensor(f"{prefix}_m", [c_out], ONNX_DTYPE_FLOAT, [0.0] * c_out),
+                    OnnxTensor(f"{prefix}_v", [c_out], ONNX_DTYPE_FLOAT, [1.0] * c_out),
+                ]
+            )
+            nodes.extend(
+                [
+                    OnnxNode("Conv", [x, w_name], [f"{prefix}_c"], name=f"{prefix}_conv", attributes=self._conv_attrs(k, k, s, s, (p, p, p, p))),
+                    OnnxNode("BatchNormalization", [f"{prefix}_c", f"{prefix}_g", f"{prefix}_b", f"{prefix}_m", f"{prefix}_v"], [f"{prefix}_bn"], name=f"{prefix}_bn"),
+                    OnnxNode("Sigmoid", [f"{prefix}_bn"], [f"{prefix}_sig"], name=f"{prefix}_sig"),
+                    OnnxNode("Mul", [f"{prefix}_bn", f"{prefix}_sig"], [f"{prefix}_out"], name=f"{prefix}_mul"),
+                ]
+            )
+            return f"{prefix}_out"
+
+        # Stem: (1, 3, 8, 8) -> (1, 8, 4, 4)
+        p3_feat = _add_cbs("stem", "X", 3, 8, 3, 2, 1, 501)
+        # C2f: Split(8->4+4) -> Bottleneck(Conv3x3+SiLU -> Conv3x3+SiLU -> Add) -> Concat(4+4+4=12) -> Conv1x1(12->8)
+        nodes.append(OnnxNode("Split", [p3_feat], ["c2f_s0", "c2f_s1"], name="c2f_split", attributes={"axis": OnnxAttribute("axis", ATTR_INT, i=1)}))
+        bn1 = _add_cbs("bn_cv1", "c2f_s1", 4, 4, 3, 1, 1, 502)
+        bn2 = _add_cbs("bn_cv2", bn1, 4, 4, 3, 1, 1, 503)
+        nodes.append(OnnxNode("Add", [bn2, "c2f_s1"], ["bn_add"], name="bn_shortcut"))
+        nodes.append(OnnxNode("Concat", ["c2f_s0", "c2f_s1", "bn_add"], ["c2f_cat"], name="c2f_concat", attributes={"axis": OnnxAttribute("axis", ATTR_INT, i=1)}))
+        c2f_out = _add_cbs("c2f_cv2", "c2f_cat", 12, 8, 1, 1, 0, 504)
+        # Downsample to P5 (1, 8, 2, 2) + SPPF (3x MaxPool5x5 s=1 p=2 + 4-way Concat)
+        p5_in = _add_cbs("down", c2f_out, 8, 4, 3, 2, 1, 505)
+        mp_attrs = {
+            "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[5, 5]),
+            "strides": OnnxAttribute("strides", ATTR_INTS, ints=[1, 1]),
+            "pads": OnnxAttribute("pads", ATTR_INTS, ints=[2, 2, 2, 2]),
+        }
+        nodes.extend(
+            [
+                OnnxNode("MaxPool", [p5_in], ["sppf_m1"], name="sppf_mp1", attributes=dict(mp_attrs)),
+                OnnxNode("MaxPool", ["sppf_m1"], ["sppf_m2"], name="sppf_mp2", attributes=dict(mp_attrs)),
+                OnnxNode("MaxPool", ["sppf_m2"], ["sppf_m3"], name="sppf_mp3", attributes=dict(mp_attrs)),
+                OnnxNode("Concat", [p5_in, "sppf_m1", "sppf_m2", "sppf_m3"], ["sppf_cat"], name="sppf_concat", attributes={"axis": OnnxAttribute("axis", ATTR_INT, i=1)}),
+            ]
+        )
+        sppf_out = _add_cbs("sppf_cv2", "sppf_cat", 16, 8, 1, 1, 0, 506)
+        # PAN-FPN: Resize Nearest 2x (2x2 -> 4x4) + Concat with c2f_out (8+8=16)
+        inits.append(OnnxTensor("up_scales", [4], ONNX_DTYPE_FLOAT, [1.0, 1.0, 2.0, 2.0]))
+        nodes.extend(
+            [
+                OnnxNode(
+                    "Resize",
+                    [sppf_out, "", "up_scales"],
+                    ["pan_up"],
+                    name="pan_resize",
+                    attributes={
+                        "mode": OnnxAttribute("mode", ATTR_STRING, s=b"nearest"),
+                        "coordinate_transformation_mode": OnnxAttribute("coordinate_transformation_mode", ATTR_STRING, s=b"asymmetric"),
+                    },
+                ),
+                OnnxNode("Concat", ["pan_up", c2f_out], ["pan_cat"], name="pan_concat", attributes={"axis": OnnxAttribute("axis", ATTR_INT, i=1)}),
+            ]
+        )
+        head_feat = _add_cbs("head_cv", "pan_cat", 16, 8, 3, 1, 1, 507)
+        # Detect Head final Conv1x1 (bbox=16ch, cls=4ch, NO SiLU)
+        inits.extend(
+            [
+                OnnxTensor("head_box_w", [16, 8, 1, 1], ONNX_DTYPE_FLOAT, _det_vals(16 * 8, 508, 0.2)),
+                OnnxTensor("head_box_b", [16], ONNX_DTYPE_FLOAT, [0.01] * 16),
+                OnnxTensor("head_cls_w", [4, 8, 1, 1], ONNX_DTYPE_FLOAT, _det_vals(4 * 8, 509, 0.2)),
+                OnnxTensor("head_cls_b", [4], ONNX_DTYPE_FLOAT, [-0.05] * 4),
+                OnnxTensor("box_shape", [3], ONNX_DTYPE_INT64, [1, 16, 16]),
+                OnnxTensor("cls_shape", [3], ONNX_DTYPE_INT64, [1, 4, 16]),
+            ]
+        )
+        nodes.extend(
+            [
+                OnnxNode("Conv", [head_feat, "head_box_w", "head_box_b"], ["p3_bbox"], name="detect_bbox", attributes=self._conv_attrs(1, 1)),
+                OnnxNode("Conv", [head_feat, "head_cls_w", "head_cls_b"], ["p3_cls"], name="detect_cls", attributes=self._conv_attrs(1, 1)),
+                # Tail CPU post-processing: DFL Reshape + Softmax + Decode + 3D Sigmoid(cls) + NMS
+                OnnxNode("Reshape", ["p3_bbox", "box_shape"], ["box_3d"], name="dfl_reshape"),
+                OnnxNode("Softmax", ["box_3d"], ["box_dfl"], name="dfl_softmax"),
+                OnnxNode("Decode", ["box_dfl"], ["boxes"], name="dfl_decode"),
+                OnnxNode("Reshape", ["p3_cls", "cls_shape"], ["cls_3d"], name="cls_reshape"),
+                OnnxNode("Sigmoid", ["cls_3d"], ["cls_prob"], name="cls_sigmoid"),
+                OnnxNode("NonMaxSuppression", ["boxes", "cls_prob"], ["dets"], name="nms"),
+            ]
+        )
+
+        g_yolo = OnnxGraph(
+            name="mini_yolov8s",
+            nodes=nodes,
+            initializers=inits,
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 3, 8, 8])],
+            outputs=[OnnxValueInfo("dets", ONNX_DTYPE_FLOAT, [1, 4, 16])],
+        )
+        gir, ds = import_onnx(encode_onnx_model(OnnxModel(graph=g_yolo)))
+        part = partition_graph_acyclic(gir, self.cap_vision)
+        # Strictly 2 acyclic subgraphs: sg0_npu (100% Backbone+SPPF+PAN-FPN+Detect Conv) -> sg1_cpu (DFL+Decode+NMS)
+        self.assertEqual([sg.target for sg in part.subgraphs], ["NPU", "CPU"])
+        self.assertEqual(part.subgraphs[0].subgraph_id, "sg0_npu")
+        self.assertEqual(part.subgraphs[1].subgraph_id, "sg1_cpu")
+        self.assertEqual(set(part.subgraphs[0].outputs), {"p3_bbox", "p3_cls"})
+        self.assertEqual(
+            {n.op_type for n in part.subgraphs[1].nodes},
+            {"Reshape", "Softmax", "Decode", "Sigmoid", "NonMaxSuppression"},
+        )
+
+        # Without CAP_IM2COL (bit 5), vision ops MUST NOT enter NPU
+        part_no_im2col = partition_graph_acyclic(gir, self.cap_int8_only)
+        self.assertTrue(all(n.op_type != "Conv2D" for sg in part_no_im2col.subgraphs if sg.target == "NPU" for n in sg.nodes))
+
+        # Fuse Layer B SiLU & verify YOLOv8s Bottleneck safe 3-stage mapping: Conv2(act=NONE,res=False) -> VecSfuLut(silu) -> ResidualAdd
+        fg, fds = fuse_graph(part, ds)
+        npu_nodes = fg.subgraphs[0].nodes
+        self.assertFalse(any(n.op_type == "Sigmoid" for n in npu_nodes))
+        self.assertFalse(any(n.op_type == "Mul" for n in npu_nodes))
+        by_out = {n.outputs[0]: n for n in npu_nodes}
+        bn_cv2_node = by_out["bn_cv2_bn"]
+        bn_silu_node = by_out["bn_cv2_out"]
+        bn_add_node = by_out["bn_add"]
+        self.assertEqual(bn_cv2_node.op_type, "Conv2D")
+        self.assertEqual(bn_cv2_node.attrs["act_type"], "NONE")
+        self.assertFalse(bn_cv2_node.attrs["res_add_en"])
+        self.assertEqual(bn_silu_node.op_type, "VecSfuLut")
+        self.assertEqual(bn_silu_node.attrs["func_id"], "silu")
+        self.assertEqual(bn_add_node.op_type, "ResidualAdd")
+
+        # FP64 equivalence on NPU subgraph before vs after SiLU fusion
+        x_in = _det_vals(1 * 8 * 8 * 3, seed=510, scale=1.0)
+        pre_env = eval_graph_fp64(part, ds, {"X": x_in}, skip_cpu_subgraphs=True)
+        post_env = eval_graph_fp64(fg, fds, {"X": x_in}, skip_cpu_subgraphs=True)
+        for out_k in ("p3_bbox", "p3_cls"):
+            self.assertLess(max(abs(a - b) for a, b in zip(pre_env[out_k], post_env[out_k])), 1e-12)
+
+        # Quantize YOLOv8s with optional FP16 (0x8) Detect Head export & verify SPPF 0-requant Concat vs PAN-FPN requant Concat
+        qg, qd = quantize_graph(
+            fg,
+            fds,
+            [{"X": x_in}],
+            QuantConfig(
+                weight_granularity="per_channel",
+                act_symmetric=False,
+                calib_method="mse",
+                fp16_output_nodes=("detect_bbox", "detect_cls"),
+            ),
+        )
+        q_by_out = {n.outputs[0]: n for n in qg.subgraphs[0].nodes}
+        # SPPF 4-way Concat shares exact (scale, zp) -> ZERO VecSfuLut(affine_requant) inserted & no requant_lut_ids!
+        sppf_cat_node = q_by_out["sppf_cat"]
+        self.assertNotIn("requant_lut_ids", sppf_cat_node.attrs)
+        self.assertEqual(sppf_cat_node.inputs, ("down_out", "sppf_m1", "sppf_m2", "sppf_m3"))
+
+        # Bug #6 regression: PAN-FPN cross-scale Concat([pan_up, c2f_out]) MUST materialize explicit VecSfuLut(affine_requant)
+        # nodes before zero-compute Concat so every Concat input shares exact (dtype, scale, zp) with pan_cat!
+        pan_cat_node = q_by_out["pan_concat" if "pan_concat" in q_by_out else "pan_cat"]
+        self.assertNotIn("requant_lut_ids", pan_cat_node.attrs)
+        pan_out_td = qg.tensors["pan_cat"]
+        req_nodes_pan = [
+            n for n in qg.subgraphs[0].nodes
+            if n.op_type == "VecSfuLut" and n.attrs.get("func_id") == "affine_requant" and n.outputs[0] in pan_cat_node.inputs
+        ]
+        self.assertGreaterEqual(len(req_nodes_pan), 1)
+        for rn in req_nodes_pan:
+            self.assertEqual(rn.attrs["lut_table_bytes"], 256)
+            self.assertIn(rn.attrs["lut_const_id"], qd.raw_bytes)
+            self.assertEqual(len(qd.raw_bytes[rn.attrs["lut_const_id"]]), 256)
+        for inp_t in pan_cat_node.inputs:
+            self.assertEqual(qg.tensors[inp_t].dtype, pan_out_td.dtype)
+            self.assertEqual(qg.tensors[inp_t].quant, pan_out_td.quant)
+        # Verify eval_graph_int8 runs cleanly through materialized VecSfuLut(affine_requant) -> Concat & matches FP64
+        sx_y = qg.tensors["X"].quant.scale[0]
+        zx_y = qg.tensors["X"].quant.zero_point[0]
+        x_q_y = [max(-128, min(127, int(round(v / sx_y)) + zx_y)) for v in x_in]
+        q_env_y = eval_graph_int8(qg, qd, {"X": x_q_y}, skip_cpu_subgraphs=True)
+        pan_deq = [(v - pan_out_td.quant.zero_point[0]) * pan_out_td.quant.scale[0] for v in q_env_y["pan_cat"]]
+        pan_ref = post_env["pan_cat"]
+        pan_cos = sum(a * b for a, b in zip(pan_ref, pan_deq)) / math.sqrt(
+            sum(a * a for a in pan_ref) * sum(b * b for b in pan_deq)
+        )
+        self.assertGreater(pan_cos, 0.995)
+
+        # Detect Head Conv1x1 exports FP16 (0x8), scale_is_fp16=True, quant_shift=0, quant=None
+        for head_out in ("p3_bbox", "p3_cls"):
+            hn = q_by_out[head_out]
+            self.assertEqual(hn.attrs["out_dtype"], "FP16")
+            self.assertEqual(hn.attrs["out_dtype_code"], int(DType.FP16))
+            self.assertEqual(hn.attrs["out_dtype_code"], 0x8)
+            self.assertNotEqual(hn.attrs["out_dtype_code"], int(DType.Q15))
+            self.assertTrue(hn.attrs["scale_is_fp16"])
+            self.assertEqual(hn.attrs["quant_shift"], 0)
+            self.assertEqual(qg.tensors[head_out].dtype, "FP16")
+            self.assertIsNone(qg.tensors[head_out].quant)
+        # Verify multi-fanout Sigmoid stays VecSfuLut(sigmoid) + Mul (Guard G1)
+        g_mf_sig = OnnxGraph(
+            name="multi_fanout_sigmoid",
+            nodes=[
+                OnnxNode("Sigmoid", ["X"], ["s"], name="sig0"),
+                OnnxNode("Mul", ["X", "s"], ["m"], name="mul0"),
+                OnnxNode("Add", ["m", "s"], ["Y"], name="add0"),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 4, 2, 2])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 4, 2, 2])],
+        )
+        fg_mf, _ = fuse_graph(partition_graph_acyclic(*import_onnx(encode_onnx_model(OnnxModel(graph=g_mf_sig)))[:1], self.cap_vision), TensorDataStore())
+        self.assertEqual([n.op_type for n in fg_mf.subgraphs[0].nodes], ["VecSfuLut", "Mul", "ResidualAdd"])
+        self.assertEqual(fg_mf.subgraphs[0].nodes[0].attrs["func_id"], "sigmoid")
+
+    def test_vision_quant_pad_val_isolation_dwconv_int32_uint8_and_fp16_tail(self) -> None:
+        # Verify Conv2D/DWConv pad_val == act_zp & 0xFF vs MaxPool2d pad_val == q_min (INT8: 0x80 / UINT8: 0x00)
+        c = 4
+        w_conv = _det_vals(c * c * 3 * 3, seed=601, scale=0.25)
+        w_dw = _det_vals(c * 1 * 3 * 3, seed=602, scale=0.25)
+        g_iso = OnnxGraph(
+            name="pad_isolation",
+            nodes=[
+                OnnxNode("Conv", ["X", "Wc"], ["c_out"], name="conv0", attributes=self._conv_attrs(3, 3, 1, 1, (1, 1, 1, 1))),
+                OnnxNode("Conv", ["c_out", "Wdw"], ["dw_out"], name="dw0", attributes=self._conv_attrs(3, 3, 1, 1, (1, 1, 1, 1), group=c)),
+                OnnxNode(
+                    "MaxPool",
+                    ["dw_out"],
+                    ["Y"],
+                    name="mp0",
+                    attributes={
+                        "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[3, 3]),
+                        "strides": OnnxAttribute("strides", ATTR_INTS, ints=[1, 1]),
+                        "pads": OnnxAttribute("pads", ATTR_INTS, ints=[1, 1, 1, 1]),
+                    },
+                ),
+            ],
+            initializers=[
+                OnnxTensor("Wc", [c, c, 3, 3], ONNX_DTYPE_FLOAT, w_conv),
+                OnnxTensor("Wdw", [c, 1, 3, 3], ONNX_DTYPE_FLOAT, w_dw),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, c, 4, 4])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, c, 4, 4])],
+        )
+        gir, ds = import_onnx(encode_onnx_model(OnnxModel(graph=g_iso)))
+        fg, fds = fuse_graph(partition_graph_acyclic(gir, self.cap_vision), ds)
+        # Strictly positive input -> asymmetric INT8 z_x == -128 (0x80), UINT8 z_x == 0
+        x_pos = [0.5 + (i % 16) * 0.1 for i in range(1 * 4 * 4 * c)]
+        # Also test strictly negative input so MaxPool2d boundary padding MUST NOT inject 0 or act_zp (+127)!
+        x_neg = [-2.0 - (i % 10) * 0.2 for i in range(1 * 4 * 4 * c)]
+
+        for act_dt, exp_mp_pad in (("INT8", 0x80), ("UINT8", 0x00)):
+            qg, qd = quantize_graph(
+                fg,
+                fds,
+                [{"X": x_pos}, {"X": x_neg}],
+                QuantConfig(act_symmetric=False, act_dtype=act_dt, calib_method="minmax"),
+            )
+            conv_n, dw_n, mp_n = qg.subgraphs[0].nodes
+            self.assertEqual(conv_n.attrs["pad_val"], conv_n.attrs["act_zp"] & 0xFF)
+            self.assertEqual(dw_n.attrs["pad_val"], dw_n.attrs["act_zp"] & 0xFF)
+            self.assertEqual(dw_n.attrs["acc_dtype"], "INT32")
+            self.assertEqual(mp_n.attrs["pad_val_policy"], "q_min")
+            self.assertEqual(mp_n.attrs["pad_val"], exp_mp_pad)
+            self.assertEqual(mp_n.attrs["pad_val_override"], exp_mp_pad)
+
+        # Standalone MaxPool2d on strictly negative tensor: act_zp = +127 (0x7F) for INT8, yet pad_val MUST be 0x80!
+        g_mp_neg = OnnxGraph(
+            name="mp_all_neg",
+            nodes=[
+                OnnxNode(
+                    "MaxPool",
+                    ["X"],
+                    ["Y"],
+                    name="mp_neg",
+                    attributes={
+                        "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[3, 3]),
+                        "strides": OnnxAttribute("strides", ATTR_INTS, ints=[1, 1]),
+                        "pads": OnnxAttribute("pads", ATTR_INTS, ints=[1, 1, 1, 1]),
+                    },
+                )
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 1, 3, 3])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 1, 3, 3])],
+        )
+        gir_mp, ds_mp = import_onnx(encode_onnx_model(OnnxModel(graph=g_mp_neg)))
+        qg_mp, qd_mp = quantize_graph(
+            gir_mp,
+            ds_mp,
+            [{"X": [-3.0, -2.5, -2.0, -4.0, -3.5, -1.5, -5.0, -4.5, -1.0]}],
+            QuantConfig(act_symmetric=False, act_dtype="INT8", calib_method="minmax"),
+        )
+        mp_node = qg_mp.subgraphs[0].nodes[0]
+        self.assertEqual(mp_node.attrs["act_zp"], 127)
+        self.assertEqual(mp_node.attrs["pad_val"], 0x80)  # Strictly q_min, NOT 0x7F!
+        sx = qg_mp.tensors["X"].quant.scale[0]
+        zx = qg_mp.tensors["X"].quant.zero_point[0]
+        x_vals = [-3.0, -2.5, -2.0, -4.0, -3.5, -1.5, -5.0, -4.5, -1.0]
+        x_q = [max(-128, min(127, int(round(v / sx)) + zx)) for v in x_vals]
+        y_q = eval_graph_int8(qg_mp, qd_mp, {"X": x_q})["Y"]
+        # Top-left corner window has {-3.0, -2.5, -4.0, -3.5}; max must be -2.5 (< 0), NOT 0.0 (q=127)!
+        self.assertLess((y_q[0] - zx) * sx, -2.4)
+
+        # FP16 (0x8) tail numerical fidelity check vs FP64 reference
+        g_fp16 = OnnxGraph(
+            name="conv_fp16_tail",
+            nodes=[OnnxNode("Conv", ["X", "W", "B"], ["Y"], name="head_conv", attributes=self._conv_attrs(1, 1))],
+            initializers=[
+                OnnxTensor("W", [4, 4, 1, 1], ONNX_DTYPE_FLOAT, _det_vals(16, 603, 0.5)),
+                OnnxTensor("B", [4], ONNX_DTYPE_FLOAT, [0.2, -0.3, 0.5, -0.1]),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 4, 2, 2])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 4, 2, 2])],
+        )
+        gir_f16, ds_f16 = import_onnx(encode_onnx_model(OnnxModel(graph=g_fp16)))
+        x_f16 = _det_vals(16, 604, 1.5)
+        qg_f16, qd_f16 = quantize_graph(
+            gir_f16,
+            ds_f16,
+            [{"X": x_f16}],
+            QuantConfig(act_symmetric=False, calib_method="minmax", fp16_output_nodes=("head_conv",)),
+        )
+        sx16 = qg_f16.tensors["X"].quant.scale[0]
+        zx16 = qg_f16.tensors["X"].quant.zero_point[0]
+        x_q16 = [max(-128, min(127, int(round(v / sx16)) + zx16)) for v in x_f16]
+        y_ref_f64 = eval_graph_fp64(gir_f16, ds_f16, {"X": x_f16})["Y"]
+        y_out_f16 = eval_graph_int8(qg_f16, qd_f16, {"X": x_q16})["Y"]
+        dot = sum(a * b for a, b in zip(y_ref_f64, y_out_f16))
+        cos = dot / math.sqrt(sum(a * a for a in y_ref_f64) * sum(b * b for b in y_out_f16))
+        self.assertGreater(cos, 0.999)
+
+    def test_lut_256_entry_zero_ulp_table_6_5_and_two_level_constblob_dedup(self) -> None:
+        # 1) Exact LLD Table 6-5 byte-for-byte check: SiLU INT8->INT8 (s_in=0.05, z_in=0 -> s_out=0.026, z_out=-117)
+        lut_silu = generate_lut_256("silu", "INT8", 0.05, 0, 0.026, -117)
+        self.assertEqual(len(lut_silu), 256)
+        self.assertEqual(lut_silu[0x80], 0x8B)  # q_in=-128 -> -117
+        self.assertEqual(lut_silu[0xE6], 0x80)  # q_in=-26  -> -128 (SiLU valley)
+        self.assertEqual(lut_silu[0x00], 0x8B)  # q_in=0    -> -117
+        self.assertEqual(lut_silu[0x28], 0xCF)  # q_in=+40  -> -49
+        self.assertEqual(lut_silu[0x7F], 0x7F)  # q_in=+127 -> +127
+
+        # 2) Exhaustive 256-codeword 0-ULP verification for INT8 and UINT8 across unary functions
+        for dt, q_lo, q_hi, z_in, z_out in (("INT8", -128, 127, -15, -117), ("UINT8", 0, 255, 42, 12)):
+            for fid in ("silu", "sigmoid", "relu", "hardswish", "gelu", "mish", "affine_requant"):
+                lut = generate_lut_256(fid, dt, 0.04, z_in, 0.03, z_out)
+                self.assertEqual(len(lut), 256)
+                for q_in in range(q_lo, q_hi + 1):
+                    idx = q_in & 0xFF
+                    raw_out = lut[idx]
+                    q_hw = raw_out if dt == "UINT8" else (raw_out - 256 if raw_out >= 128 else raw_out)
+                    x_real = 0.04 * (q_in - z_in)
+                    y_real = eval_unary_lut_fp64(fid, x_real)
+                    q_ref = max(q_lo, min(q_hi, int(round(y_real / 0.03 + z_out))))
+                    self.assertEqual(q_hw, q_ref, f"ULP mismatch on {fid}/{dt} q_in={q_in}")
+
+        # 3) Two-level ConstBlob dedup: Level-1 param key (-0.0 == +0.0) & Level-2 SHA-256 content-hash merge
+        pool = LutDedupPool()
+        id1, b1 = pool.get_or_create("silu", "INT8", 0.05, 0, 0.026, -117)
+        id2, b2 = pool.get_or_create("silu", "INT8", 0.05, 0, 0.026, -117)
+        # Perturb s_out by 1e-13 -> distinct f64_bits (misses Level-1) but identical 256 B -> merges at Level-2 SHA-256!
+        id3, b3 = pool.get_or_create("silu", "INT8", 0.05, 0, 0.026 + 1e-13, -117)
+        self.assertEqual(id1, id2)
+        self.assertEqual(id1, id3)
+        self.assertEqual(b1, b2)
+        self.assertEqual(b1, b3)
+        self.assertTrue(id1.startswith("lut_"))
+        self.assertEqual(pool.unique_count, 1)
+        self.assertEqual(pool.total_requests, 3)
+
+        # 4) End-to-end graph dedup: two identical QAT SiLU branches share 1 single 256 B ConstBlob entry & 0-ULP eval
+        g_dup_silu = OnnxGraph(
+            name="dup_silu_graph",
+            nodes=[
+                OnnxNode("QuantizeLinear", ["X", "s_in", "z_in"], ["xq"], name="q_x"),
+                OnnxNode("DequantizeLinear", ["xq", "s_in", "z_in"], ["xdq"], name="dq_x"),
+                OnnxNode("Sigmoid", ["xdq"], ["s1"], name="sig1"),
+                OnnxNode("Mul", ["xdq", "s1"], ["y1_raw"], name="mul1"),
+                OnnxNode("QuantizeLinear", ["y1_raw", "s_out", "z_out"], ["y1q"], name="q_y1"),
+                OnnxNode("DequantizeLinear", ["y1q", "s_out", "z_out"], ["Y1"], name="dq_y1"),
+                OnnxNode("Sigmoid", ["xdq"], ["s2"], name="sig2"),
+                OnnxNode("Mul", ["s2", "xdq"], ["y2_raw"], name="mul2"),
+                OnnxNode("QuantizeLinear", ["y2_raw", "s_out", "z_out"], ["y2q"], name="q_y2"),
+                OnnxNode("DequantizeLinear", ["y2q", "s_out", "z_out"], ["Y2"], name="dq_y2"),
+            ],
+            initializers=[
+                OnnxTensor("s_in", [], ONNX_DTYPE_FLOAT, [0.05]),
+                OnnxTensor("z_in", [], ONNX_DTYPE_INT8, [0]),
+                OnnxTensor("s_out", [], ONNX_DTYPE_FLOAT, [0.026]),
+                OnnxTensor("z_out", [], ONNX_DTYPE_INT8, [-117]),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 4, 2, 2])],
+            outputs=[
+                OnnxValueInfo("Y1", ONNX_DTYPE_FLOAT, [1, 4, 2, 2]),
+                OnnxValueInfo("Y2", ONNX_DTYPE_FLOAT, [1, 4, 2, 2]),
+            ],
+        )
+        gir_ds, ds_ds = import_onnx(encode_onnx_model(OnnxModel(graph=g_dup_silu)))
+        fg_ds, fds_ds = fuse_graph(partition_graph_acyclic(gir_ds, self.cap_vision), ds_ds)
+        self.assertEqual([n.op_type for n in fg_ds.subgraphs[0].nodes], ["VecSfuLut", "VecSfuLut"])
+        qg_ds, qd_ds = quantize_graph(fg_ds, fds_ds, [])
+        n_a, n_b = qg_ds.subgraphs[0].nodes
+        self.assertEqual(n_a.attrs["lut_const_id"], n_b.attrs["lut_const_id"])
+        lut_keys = [k for k in qd_ds.raw_bytes if k.startswith("lut_")]
+        self.assertEqual(len(lut_keys), 1)
+        self.assertEqual(len(qd_ds.raw_bytes[lut_keys[0]]), 256)
+        # Verify 0-ULP execution via eval_graph_int8
+        q_in_vec = [-128, -26, 0, 40, 127] + [0] * 11
+        out_env = eval_graph_int8(qg_ds, qd_ds, {"X": q_in_vec})
+        self.assertEqual(out_env["Y1"][:5], [-117, -128, -117, -49, 127])
+        self.assertEqual(out_env["Y1"], out_env["Y2"])
 
 
 if __name__ == "__main__":

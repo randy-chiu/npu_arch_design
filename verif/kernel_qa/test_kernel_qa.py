@@ -2,38 +2,58 @@
 """4.2 Kernel QA: Dual-track cross-check (PV == Independent FP64/Fraction == SimBackend K0=8/K0=2).
 
 Design-Doc: verif/docs/4.2_kernel_qa_lld.md
-Sections: §2.2, §3.2, §4.2, §4.3, §4.4, §5.2, §5.3
+Sections: §2.2, §3.2, §3.4, §4.2, §4.3, §4.4, §5.2, §5.3, §6.2, §6.3, §6.4, 附录 B
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc
 """
 from __future__ import annotations
 
+import hashlib
+import io
+import json
 import math
+import os
 import pathlib
 import random
 import struct
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from typing import Any, Dict, List, Set, Tuple
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from sw.compiler.ir.npu_isa_v1 import CsrId, DType, INSTRUCTIONS, ONCHIP_ADDR_MAP, PipeId
+from sw.compiler.ir.npu_isa_v1 import CSU_IRQ_BITS, CsrId, DType, INSTRUCTIONS, ONCHIP_ADDR_MAP, PipeId
 from verif.kernel_qa.fp64_golden import (
+    build_lut256_table_fp64,
     cosine_similarity_fp64,
+    float_to_fp16_bits_exact,
+    fold_conv_bn_fp64,
     ref_bias_add_int8,
+    ref_conv2d_bn_int8_fp64,
+    ref_dwconv_int8_fp64,
     ref_gemm_int8_fp64,
     ref_gemm_real_fp64,
+    ref_lut256_silu_fp64,
+    ref_maxpool2d_exact,
+    ref_ppu_uint8_fp16_oracle,
     ref_relu_int8,
     ref_residual_add_int8,
+    ref_resize_q16_exact,
+    ref_resize_step_q16_exact,
+    ref_resnet18_option_a_pair,
+    ref_vec_fma_exact,
 )
 from verif.kernel_qa.op_stress_vectors import (
     GemmKernelRtlCase,
     GemmStressCase,
+    VisionOpOracleCase,
     build_gemm_kernel_rtl_cases,
     build_gemm_stress_cases,
+    build_vision_op_oracle_cases,
 )
 from verif.pv_model.npu_pv_model import NPU_OK, PVModel, PvMemoryModel
 
@@ -843,11 +863,23 @@ class TestKernelQa(unittest.TestCase):
         from sw.kernels.registry import get_op_family, list_supported_kernels, query_op_tactics
         from sw.kernels.tactic_cost_cache import CalibratedTacticCost, TacticCostCache
 
-        expected_ops = ("bias_add_int8", "gemm_int8", "relu_int8", "residual_add_int8")
-        self.assertEqual(list_supported_kernels(), expected_ops)
+        expected_p1_ops = ("bias_add_int8", "gemm_int8", "relu_int8", "residual_add_int8")
+        expected_all_ops = (
+            "bias_add_int8",
+            "concat_int8",
+            "conv2d_int8",
+            "dwconv_int8",
+            "gemm_int8",
+            "maxpool2d_int8",
+            "relu_int8",
+            "residual_add_int8",
+            "resize_int8",
+            "silu_lut_int8",
+        )
+        self.assertEqual(list_supported_kernels(), expected_all_ops)
 
         sku_params = SKUS["GEN1_4T"]
-        for op_kind in expected_ops:
+        for op_kind in expected_p1_ops:
             with self.subTest(op_kind=op_kind):
                 fam = get_op_family(op_kind)
                 trait = fam.get_trait()
@@ -2444,6 +2476,1510 @@ class TestKernelQa(unittest.TestCase):
             rec = _execute_gemm_kernel_case(rtl_case, isa, pv, exe_k8, exe_k2)
             self.assertTrue(rec["bit_exact_fp64_pv_k8_k2"])
             self.assertGreater(rec["cycles_k2"], rec["cycles_k8"])
+
+    # =========================================================================
+    # Phase 2A-2 Vision CNN 6-Op Independent Blind Tests (TC-KRN-V01 .. V08)
+    # =========================================================================
+
+    def _run_pv_and_optional_rtl(
+        self,
+        cmd_bytes: bytes,
+        bases: List[int],
+        mem_inits: List[Tuple[int, bytes]],
+        out_paddr: int,
+        out_len: int,
+        expected_bytes: bytes,
+        label: str,
+        *,
+        run_rtl: bool = True,
+    ) -> None:
+        sentinel = bytes([0xDE] * 64)
+        ddr = PvMemoryModel()
+        cmd_p = 0x0001_0000_0000
+        ddr.write_bytes(cmd_p, cmd_bytes)
+        for addr, blob in mem_inits:
+            ddr.write_bytes(addr, blob)
+        ddr.write_bytes(out_paddr, bytes([0xDE] * (out_len + 64)))
+        pv = PVModel()
+        pv_res = pv.run_job(ddr, cmd_p, len(cmd_bytes), bases)
+        self.assertEqual(pv_res.status, NPU_OK, msg=f"{label}: PV status={pv_res.status} irq={pv_res.irq_status:#x}")
+        raw_pv = ddr.read_bytes(out_paddr, out_len + 64)
+        self.assertEqual(raw_pv[out_len:], sentinel, msg=f"{label}: PV 64B 0xDE tail sentinel corrupted")
+        self.assertEqual(raw_pv[:out_len], expected_bytes, msg=f"{label}: PV != independent FP64/Fraction oracle")
+
+        if run_rtl and NPU_TOP_SV.exists():
+            from verif.core_isg.npu_isg import IsgTestCase
+            from verif.core_isg.test_l2_core_isg import build_l2_runner, run_case_on_verilator
+
+            exe_k8 = build_l2_runner(phys_k0=8, axi_data_w=256)
+            exe_k2 = build_l2_runner(phys_k0=2, axi_data_w=128)
+            tc = IsgTestCase(
+                0,
+                label,
+                cmd_p,
+                cmd_bytes,
+                bases,
+                list(mem_inits) + [(out_paddr, bytes([0xDE] * (out_len + 64)))],
+                [(out_paddr, out_len + 64)],
+            )
+            for k_lbl, exe, cfg in (
+                ("K0=8", exe_k8, "phys_k0=8,seed=9,max_stall=4,axi_check=1"),
+                ("K0=2", exe_k2, "phys_k0=2,seed=9,max_stall=4,axi_check=1"),
+            ):
+                sim = run_case_on_verilator(exe, tc, cfg)
+                self.assertEqual(sim["rc"], 0, msg=f"{label} {k_lbl}: rc={sim['rc']}")
+                self.assertEqual(sim["axi_violations"], 0, msg=f"{label} {k_lbl}: AXI violations={sim['axi_violations']}")
+                self.assertEqual(sim["irq_status"], 1, msg=f"{label} {k_lbl}: irq={sim['irq_status']:#x}")
+                self.assertEqual(sim["out_blobs"][0][out_len:], sentinel, msg=f"{label} {k_lbl}: 0xDE corrupted")
+                self.assertEqual(sim["out_blobs"][0][:out_len], expected_bytes, msg=f"{label} {k_lbl}: RTL != FP64")
+
+    def test_vision_conv2d_bn_fold_and_act_zp_padding(self) -> None:
+        """TC-KRN-V01: Conv2D+BN fold, asymmetric act_zp=-117 4-side padding (s=1/2) & 1x1 TMA_LOAD_2D fastpath == 0-ULP."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.backend.weight_packer import pack_fractal_weight_int8
+        from sw.compiler.ir.schedule_ir import L1Slice, TileSpec
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import halt_op
+        from sw.kernels.registry import emit_kernel
+
+        isa = IsaSpec.load_default()
+        cases = {c.case_id: c for c in build_vision_op_oracle_cases()}
+        c3 = cases["vision_conv2d_bn_asym_actzp_neg117_s1_p1"]
+        p = c3.params
+
+        # 1. Independent FP64 BN folding (zero shared code with 3.2a/3.1)
+        folded = fold_conv_bn_fp64(
+            p["w_f64"],
+            p["bias_f64"],
+            p["gamma"],
+            p["beta"],
+            p["mean"],
+            p["var"],
+            p["eps"],
+            s_in=p["s_in"],
+            z_in=p["z_in"],
+            s_out=p["s_out"],
+            z_out=p["z_out"],
+        )
+        x_nhwc = p["x_nhwc"]
+        w_q = folded["w_q_i8"]  # [OC][KH][KW][IC]
+        in_h, in_w, in_c = len(x_nhwc[0]), len(x_nhwc[0][0]), len(x_nhwc[0][0][0])
+        oc, kh, kw = len(w_q), len(w_q[0]), len(w_q[0][0])
+
+        for stride in (1, 2):
+            with self.subTest(conv_stride=stride):
+                oh = (in_h + 2 - kh) // stride + 1
+                ow = (in_w + 2 - kw) // stride + 1
+                # Independent logical oracle skipping OOB completely (subtract_act_zp=True, bias_raw_i32)
+                ref_unpadded = ref_conv2d_bn_int8_fp64(
+                    x_nhwc,
+                    w_q,
+                    bias_eff_i32=folded["bias_raw_i32"],
+                    scale_u16=folded["scale_u16"],
+                    shift_u8=folded["shift_u8"],
+                    zp_i16=folded["zp_i16"],
+                    strides=(stride, stride),
+                    pads=(1, 1, 1, 1),
+                    act_zp=p["z_in"],
+                    subtract_act_zp=True,
+                )
+                # Hardware-equivalent pad_val=act_zp + bias_eff_i32 must match 0-ULP
+                ref_hw_equiv = ref_conv2d_bn_int8_fp64(
+                    x_nhwc,
+                    w_q,
+                    bias_eff_i32=folded["bias_eff_i32"],
+                    scale_u16=folded["scale_u16"],
+                    shift_u8=folded["shift_u8"],
+                    zp_i16=folded["zp_i16"],
+                    strides=(stride, stride),
+                    pads=(1, 1, 1, 1),
+                    act_zp=p["z_in"],
+                    subtract_act_zp=False,
+                )
+                self.assertEqual(ref_unpadded, ref_hw_equiv)
+                # Non-vacuous check: naive pad_val=0 produces border bias
+                ref_wrong_zero_pad = ref_conv2d_bn_int8_fp64(
+                    x_nhwc,
+                    w_q,
+                    bias_eff_i32=folded["bias_eff_i32"],
+                    scale_u16=folded["scale_u16"],
+                    shift_u8=folded["shift_u8"],
+                    zp_i16=folded["zp_i16"],
+                    strides=(stride, stride),
+                    pads=(1, 1, 1, 1),
+                    act_zp=0,
+                    subtract_act_zp=False,
+                )
+                self.assertNotEqual(ref_unpadded, ref_wrong_zero_pad)
+
+                # Emit real Conv2dInt8Kernel
+                m_pix = oh * ow
+                k_eff = kh * kw * in_c  # 3*3*8 = 72
+                w_flat = [w_q[o][r][s][c] for r in range(kh) for s in range(kw) for c in range(in_c) for o in range(oc)]
+                w_packed = pack_fractal_weight_int8(w_flat, k_eff, oc, k_tile=k_eff, n_tile=oc, k_chunks=1, n_chunks=1)
+                off_b = (len(w_packed) + 63) & ~63
+                bias_b = b"".join(struct.pack("<i", v) for v in folded["bias_eff_i32"])
+                off_sc = (off_b + len(bias_b) + 63) & ~63
+                sc_b = b"".join(struct.pack("<H", v) for v in folded["scale_u16"])
+                off_zp = (off_sc + len(sc_b) + 63) & ~63
+                zp_b = b"".join(struct.pack("<h", v) for v in folded["zp_i16"])
+                wgt_blob = bytearray(off_zp + len(zp_b))
+                wgt_blob[0 : len(w_packed)] = w_packed
+                wgt_blob[off_b : off_b + len(bias_b)] = bias_b
+                wgt_blob[off_sc : off_sc + len(sc_b)] = sc_b
+                wgt_blob[off_zp : off_zp + len(zp_b)] = zp_b
+
+                m_tile = math.ceil(m_pix / 16) * 16
+                a_lines = m_tile * math.ceil(k_eff / 32)
+                b_lines = (k_eff // 8) * (oc // 16) * 4
+                out_lines = m_tile * math.ceil(oc / 32)
+                spec = TileSpec(
+                    op_kind="conv2d_int8",
+                    m_tile=m_tile,
+                    n_tile=oc,
+                    k_tile=k_eff,
+                    k_chunks=1,
+                    act_dtype="INT8",
+                    wgt_dtype="INT8",
+                    out_dtype="INT8",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, a_lines, bank_group=0),
+                        "b": L1Slice(0x0800, b_lines, bank_group=1),
+                        "out": L1Slice(0x1000, out_lines, bank_group=2),
+                        "bias": L1Slice(0x1800, 2 * (oc // 16), bank_group=3),
+                        "scale": L1Slice(0x1810, oc // 16, bank_group=3),
+                        "zp": L1Slice(0x1820, oc // 16, bank_group=3),
+                    },
+                    acc_bank_id=0,
+                    ext_base_ids={"a": 4, "b": 0, "out": 5, "bias": 0, "scale": 0, "zp": 0},
+                    bias_en=True,
+                    act_zp=p["z_in"],
+                    extra={
+                        "m_valid": m_pix,
+                        "n_valid": oc,
+                        "ext_offsets": {"a": 0, "b": 0, "out": 0, "bias": off_b, "scale": off_sc, "zp": off_zp},
+                        "ext_strides_b": {"a": in_c, "out": oc},
+                        "im2col_cfg": {
+                            "in_h": in_h, "in_w": in_w, "in_c": in_c,
+                            "kh": kh, "kw": kw, "stride_h": stride, "stride_w": stride,
+                            "pad_top": 1, "pad_bottom": 1, "pad_left": 1, "pad_right": 1,
+                            "out_w": ow, "oh_start": 0, "ow_start": 0,
+                            "out_pix_cnt": m_pix, "ic_tile_bytes": in_c,
+                        },
+                        "quant_cfg": {"scale_is_fp16": 0, "gran": 1, "shift_amt": folded["shift_u8"], "scale_or_l1": 0x1810, "zp_or_l1": 0x1820},
+                        "postop_cfg": {"res_add_en": 0, "round_mode": 0, "act_type": 0, "clamp_max": 127, "clamp_min": -128},
+                    },
+                )
+                ops = emit_kernel(spec)
+                self.assertTrue(any(o.mnemonic == "TMA_LOAD_IM2COL" for o in ops))
+                cmd = assemble_ops(ops + [halt_op()], isa).to_bytes()
+                base = 0x0001_0000_0000
+                bw, binp, bout = base + 0x10_0000, base + 0x20_0000, base + 0x30_0000
+                in_b = bytes(v & 0xFF for nb in x_nhwc for row in nb for pix in row for v in pix)
+                exp_b = bytes(v & 0xFF for nb in ref_unpadded for row in nb for pix in row for v in pix)
+                self._run_pv_and_optional_rtl(
+                    cmd, [bw, 0, 0, 0, binp, bout, 0, 0], [(bw, bytes(wgt_blob)), (binp, in_b)],
+                    bout, len(exp_b), exp_b, f"v01_conv2d_bn_s{stride}", run_rtl=(stride == 1),
+                )
+
+        # 2. Verify 1x1 s=1 p=0 fastpath emits TMA_LOAD_2D (zero TMA_LOAD_IM2COL) & matches FP64 0-ULP
+        c1 = cases["vision_conv2d_1x1_fastpath_s1_p0"]
+        p1 = c1.params
+        ref_1x1 = ref_conv2d_bn_int8_fp64(
+            p1["x_nhwc"], p1["w_q_i8"], scale_u16=p1["scale_u16"], shift_u8=p1["shift_u8"],
+            zp_i16=p1["zp_i16"], strides=(1, 1), pads=(0, 0, 0, 0), act_zp=p1["act_zp"],
+        )
+        w1_flat = [p1["w_q_i8"][o][0][0][c] for c in range(16) for o in range(16)]
+        w1_packed = pack_fractal_weight_int8(w1_flat, 16, 16, k_tile=16, n_tile=16, k_chunks=1, n_chunks=1)
+        spec_1x1 = TileSpec(
+            op_kind="conv2d_int8", m_tile=16, n_tile=16, k_tile=16, k_chunks=1,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0x0000, 16, bank_group=0), "b": L1Slice(0x0800, 8, bank_group=1), "out": L1Slice(0x1000, 16, bank_group=2)},
+            acc_bank_id=0, ext_base_ids={"a": 4, "b": 0, "out": 5}, act_zp=p1["act_zp"],
+            extra={
+                "m_valid": 16, "n_valid": 16, "ext_offsets": {"a": 0, "b": 0, "out": 0}, "ext_strides_b": {"a": 16, "out": 16},
+                "im2col_cfg": {"in_h": 4, "in_w": 4, "in_c": 16, "kh": 1, "kw": 1, "stride_h": 1, "stride_w": 1, "pad_top": 0, "pad_bottom": 0, "pad_left": 0, "pad_right": 0, "out_w": 4, "out_pix_cnt": 16, "ic_tile_bytes": 16},
+                "quant_cfg": {"scale_is_fp16": 0, "gran": 0, "shift_amt": p1["shift_u8"], "scale_or_l1": p1["scale_u16"][0], "zp_or_l1": p1["zp_i16"][0] & 0xFFFF},
+                "postop_cfg": {"res_add_en": 0, "round_mode": 0, "act_type": 0, "clamp_max": 127, "clamp_min": -128},
+            },
+        )
+        ops_1x1 = emit_kernel(spec_1x1)
+        self.assertFalse(any(o.mnemonic == "TMA_LOAD_IM2COL" for o in ops_1x1))
+        self.assertTrue(any(o.mnemonic == "TMA_LOAD_2D" for o in ops_1x1))
+        cmd_1x1 = assemble_ops(ops_1x1 + [halt_op()], isa).to_bytes()
+        base = 0x0001_0000_0000
+        bw, binp, bout = base + 0x10_0000, base + 0x20_0000, base + 0x30_0000
+        in1_b = bytes(v & 0xFF for nb in p1["x_nhwc"] for row in nb for pix in row for v in pix)
+        exp1_b = bytes(v & 0xFF for nb in ref_1x1 for row in nb for pix in row for v in pix)
+        self._run_pv_and_optional_rtl(cmd_1x1, [bw, 0, 0, 0, binp, bout, 0, 0], [(bw, w1_packed), (binp, in1_b)], bout, len(exp1_b), exp1_b, "v01_conv2d_1x1", run_rtl=False)
+
+    def test_vision_dwconv_int64_fma_and_large_channel_no_overflow(self) -> None:
+        """TC-KRN-V02: DWConv 3x3 (+/-147,456), 5x5 (+409,600), large/tail channels & VEC_FMA(INT32) INT64 fused == 0-ULP."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.ir.schedule_ir import L1Slice, TileSpec
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import cfg_seti, halt_op, pack_csr_tma_shape, pack_csr_tma_stride, pack_csr_vec_shape, set_event, tma_load_2d_lit, tma_store_2d_lit, vec_fma, wait_event
+        from sw.kernels.registry import emit_kernel
+
+        isa = IsaSpec.load_default()
+        cases = {c.case_id: c for c in build_vision_op_oracle_cases()}
+        rng = random.Random(2026122602)
+
+        dw_runs = [
+            ("dw_3x3_ext147456", cases["vision_dwconv_3x3_extreme_147456"].params, True),
+            ("dw_5x5_ext409600", cases["vision_dwconv_5x5_extreme_409600"].params, False),
+            (
+                "dw_large_c128_tail",
+                {
+                    "x_nhwc": [[[[rng.randint(-128, 127) for _ in range(128)] for _ in range(3)] for _ in range(3)]],
+                    "w_kh_kw_c": [[[rng.randint(-128, 127) for _ in range(128)] for _ in range(3)] for _ in range(3)],
+                    "strides": (1, 1),
+                    "pads": (1, 1, 1, 1),
+                    "act_zp": -17,
+                },
+                False,
+            ),
+            (
+                "dw_unaligned_c19",
+                {
+                    "x_nhwc": [[[[rng.randint(-100, 100) for _ in range(19)] for _ in range(3)] for _ in range(3)]],
+                    "w_kh_kw_c": [[[rng.randint(-100, 100) for _ in range(19)] for _ in range(3)] for _ in range(3)],
+                    "strides": (1, 1),
+                    "pads": (1, 1, 1, 1),
+                    "act_zp": -9,
+                },
+                False,
+            ),
+        ]
+        for lbl, dp, do_rtl in dw_runs:
+            with self.subTest(dw_case=lbl):
+                x = dp["x_nhwc"]
+                w = dp["w_kh_kw_c"]
+                in_h, in_w, c_dim = len(x[0]), len(x[0][0]), len(x[0][0][0])
+                kh, kw = len(w), len(w[0])
+                pt, pb, pl, pr = dp["pads"]
+                oh = in_h + pt + pb - kh + 1
+                ow = in_w + pl + pr - kw + 1
+                m_pix = oh * ow
+                ref = ref_dwconv_int8_fp64(x, w, strides=dp["strides"], pads=dp["pads"], act_zp=dp["act_zp"], out_dtype="INT32")
+                if lbl == "dw_3x3_ext147456":
+                    self.assertEqual(ref[0][0][0][0], 147456)  # > INT16_MAX (32767)
+                    self.assertEqual(ref[0][0][0][1], -146304)
+                elif lbl == "dw_5x5_ext409600":
+                    self.assertEqual(ref[0][0][0][0], 409600)
+
+                flat_s = math.ceil(c_dim / 32)
+                i32_s = math.ceil(c_dim * 4 / 32)
+                spec = TileSpec(
+                    op_kind="dwconv_int8", m_tile=m_pix, n_tile=c_dim, k_tile=kh * kw, k_chunks=1,
+                    act_dtype="INT8", wgt_dtype="INT32", out_dtype="INT32",
+                    l1_bufs={
+                        "a": L1Slice(0x0000, kh * kw * m_pix * flat_s, bank_group=0),
+                        "b": L1Slice(0x0800, kh * kw * i32_s, bank_group=1),
+                        "acc_i32": L1Slice(0x1000, m_pix * i32_s, bank_group=2),
+                        "x_i32": L1Slice(0x1800, m_pix * i32_s, bank_group=3),
+                    },
+                    acc_bank_id=0, ext_base_ids={"a": 4, "b": 0, "out": 5}, agu_slots=(0, 1, 2, 3), act_zp=dp["act_zp"],
+                    extra={
+                        "uses_acc": False, "m_valid": m_pix, "n_valid": c_dim,
+                        "ext_offsets": {"a": 0, "b": 0, "out": 0}, "ext_strides_b": {"out": c_dim * 4},
+                        "im2col_cfg": {
+                            "in_h": in_h, "in_w": in_w, "in_c": c_dim, "out_c": c_dim, "groups": c_dim,
+                            "kh": kh, "kw": kw, "stride_h": 1, "stride_w": 1,
+                            "pad_top": pt, "pad_bottom": pb, "pad_left": pl, "pad_right": pr,
+                            "out_w": ow, "oh_start": 0, "ow_start": 0, "out_pix_cnt": m_pix, "ic_tile_bytes": c_dim,
+                        },
+                    },
+                )
+                ops = emit_kernel(spec) + [halt_op()]
+                cmd = assemble_ops(ops, isa).to_bytes()
+                w_blob = b"".join(struct.pack("<i", w[r][s][c]) for r in range(kh) for s in range(kw) for c in range(c_dim))
+                in_b = bytes(v & 0xFF for nb in x for row in nb for pix in row for v in pix)
+                exp_b = b"".join(struct.pack("<i", v) for nb in ref for row in nb for pix in row for v in pix)
+                base = 0x0001_0000_0000
+                bw, binp, bout = base + 0x10_0000, base + 0x20_0000, base + 0x30_0000
+                self._run_pv_and_optional_rtl(cmd, [bw, 0, 0, 0, binp, bout, 0, 0], [(bw, w_blob), (binp, in_b)], bout, len(exp_b), exp_b, f"v02_{lbl}", run_rtl=do_rtl)
+
+        # Direct VEC_FMA(INT32, sat_en=1) INT64-fused intermediate proof: a*b overflows INT32, a*b+c fits in INT32!
+        a_vec = [50000, -50000, 65536, -65536, 100000, -100000, 2147483647, -2147483648]
+        b_vec = [50000, 50000, 65536, 65536, 30000, 30000, 1, -1]
+        c_vec = [-1000000000, 1000000000, -2147483648, 2147483647, -1500000000, 1500000000, 10, 0]
+        exp_fma = [ref_vec_fma_exact(a, b, c, dtype="INT32", sat_en=True) for a, b, c in zip(a_vec, b_vec, c_vec)]
+        self.assertEqual(exp_fma[0], 1500000000)   # 50000^2 - 1e9 = 1.5e9 (premature INT32 sat would give 1,147,483,647!)
+        self.assertEqual(exp_fma[1], -1500000000)
+        self.assertEqual(exp_fma[2], 2147483647)   # 65536^2 - 2^31 = +2^31 -> sat INT32_MAX
+        fma_ops = [
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(1, 32, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+            tma_load_2d_lit(4, 0x0000, 0),
+            tma_load_2d_lit(4, 0x0800, 64),
+            tma_load_2d_lit(4, 0x1000, 128),
+            set_event(PipeId.TMA_LD, 1 << 0),
+            wait_event(PipeId.VEC, 1 << 0, consume=1),
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(1, 8, 1, 0)),
+            vec_fma(0x1000, 0x0000, 0x0800, dtype=int(DType.INT32), src1_scalar=0, sat_en=1),
+            set_event(PipeId.VEC, 1 << 1),
+            wait_event(PipeId.TMA_ST, 1 << 1, consume=1),
+            cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(1, 32, 0)),
+            cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(32, 1)),
+            tma_store_2d_lit(5, 0, 0x1000),
+            halt_op(),
+        ]
+        in_fma = bytearray(192)
+        in_fma[0:32] = b"".join(struct.pack("<i", v) for v in a_vec)
+        in_fma[64:96] = b"".join(struct.pack("<i", v) for v in b_vec)
+        in_fma[128:160] = b"".join(struct.pack("<i", v) for v in c_vec)
+        exp_fma_b = b"".join(struct.pack("<i", v) for v in exp_fma)
+        base = 0x0001_0000_0000
+        binp, bout = base + 0x20_0000, base + 0x30_0000
+        self._run_pv_and_optional_rtl(
+            assemble_ops(fma_ops, isa).to_bytes(),
+            [0, 0, 0, 0, binp, bout, 0, 0],
+            [(binp, bytes(in_fma))],
+            bout,
+            32,
+            exp_fma_b,
+            "v02_vec_fma_int64_fused",
+            run_rtl=True,
+        )
+
+    def test_vision_maxpool2d_qmin_negative_boundary_and_separable_equiv(self) -> None:
+        """TC-KRN-V03: MaxPool2d all-negative pad_val=q_min (INT8 0x80 / UINT8 0x00) & 5x5 Tier-1 vs separable 1x5+5x1 == 0-ULP."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.ir.op_contract import KernelValidationError
+        from sw.compiler.ir.schedule_ir import L1Slice, TileSpec
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import cfg_seti, halt_op, pack_csr_tma_ld_attr, pack_csr_tma_shape, pack_csr_tma_st_attr, pack_csr_tma_stride, pack_csr_vec_shape, set_event, tma_load_2d_lit, tma_store_2d_lit, vec_max, wait_event
+        from sw.kernels.registry import emit_kernel
+
+        isa = IsaSpec.load_default()
+        cases = {c.case_id: c for c in build_vision_op_oracle_cases()}
+        mp_case = cases["vision_maxpool2d_all_neg_qmin_worked_example"]
+        x_neg = mp_case.params["x_nhwc"]
+
+        # 1. Worked Example A (INT8 all-negative [-90..-40] with act_zp=-10 -> corner must be -40, NEVER -10!)
+        ref_i8 = ref_maxpool2d_exact(x_neg, kernel_hw=(3, 3), strides=(1, 1), pads=(1, 1, 1, 1), dtype="INT8")
+        self.assertEqual(ref_i8[0][0][0][0], -40)
+        self.assertNotEqual(ref_i8[0][0][0][0], -10)
+
+        spec_i8 = TileSpec(
+            op_kind="maxpool2d_int8", m_tile=16, n_tile=16, k_tile=9, k_chunks=1,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0x0000, 9 * 16, bank_group=0), "out": L1Slice(0x1000, 16, bank_group=2)},
+            acc_bank_id=0, ext_base_ids={"a": 4, "out": 5}, act_zp=-10,
+            extra={
+                "uses_acc": False, "m_valid": 16, "n_valid": 16, "pad_val_override": 0x80,
+                "ext_offsets": {"a": 0, "out": 0}, "ext_strides_b": {"out": 16},
+                "im2col_cfg": {"in_h": 4, "in_w": 4, "in_c": 16, "kh": 3, "kw": 3, "stride_h": 1, "stride_w": 1, "pad_top": 1, "pad_bottom": 1, "pad_left": 1, "pad_right": 1, "out_w": 4, "out_pix_cnt": 16, "ic_tile_bytes": 16},
+            },
+        )
+        # Verify kernel rejects wrong pad_val_override=act_zp
+        bad_spec = TileSpec(
+            op_kind="maxpool2d_int8", m_tile=16, n_tile=16, k_tile=9, k_chunks=1,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs=spec_i8.l1_bufs, acc_bank_id=0, ext_base_ids={"a": 4, "out": 5},
+            extra={**spec_i8.extra, "pad_val_override": (-10) & 0xFF},
+        )
+        with self.assertRaises(KernelValidationError) as ctx:
+            emit_kernel(bad_spec)
+        self.assertEqual(ctx.exception.code, "E_KRN_CSR_RANGE_ERR")
+
+        cmd_i8 = assemble_ops(emit_kernel(spec_i8) + [halt_op()], isa).to_bytes()
+        in_i8 = bytes(v & 0xFF for nb in x_neg for row in nb for pix in row for v in pix)
+        exp_i8 = bytes(v & 0xFF for nb in ref_i8 for row in nb for pix in row for v in pix)
+        base = 0x0001_0000_0000
+        binp, bout = base + 0x20_0000, base + 0x30_0000
+        self._run_pv_and_optional_rtl(cmd_i8, [0, 0, 0, 0, binp, bout, 0, 0], [(binp, in_i8)], bout, len(exp_i8), exp_i8, "v03_maxpool_i8_qmin", run_rtl=True)
+
+        # 2. UINT8 MaxPool2d (pad_val = q_min = 0x00, unsigned compare 250 > 10)
+        x_u8 = [[[[250 if (r + c) % 2 == 0 else 10] * 16 for c in range(4)] for r in range(4)]]
+        ref_u8 = ref_maxpool2d_exact(x_u8, kernel_hw=(3, 3), strides=(1, 1), pads=(1, 1, 1, 1), dtype="UINT8")
+        spec_u8 = TileSpec(
+            op_kind="maxpool2d_int8", m_tile=16, n_tile=16, k_tile=9, k_chunks=1,
+            act_dtype="UINT8", wgt_dtype="UINT8", out_dtype="UINT8",
+            l1_bufs={"a": L1Slice(0x0000, 9 * 16, bank_group=0), "out": L1Slice(0x1000, 16, bank_group=2)},
+            acc_bank_id=0, ext_base_ids={"a": 4, "out": 5},
+            extra={
+                "uses_acc": False, "m_valid": 16, "n_valid": 16, "pad_val_override": 0x00,
+                "ext_offsets": {"a": 0, "out": 0}, "ext_strides_b": {"out": 16},
+                "im2col_cfg": {"in_h": 4, "in_w": 4, "in_c": 16, "kh": 3, "kw": 3, "stride_h": 1, "stride_w": 1, "pad_top": 1, "pad_bottom": 1, "pad_left": 1, "pad_right": 1, "out_w": 4, "out_pix_cnt": 16, "ic_tile_bytes": 16},
+            },
+        )
+        cmd_u8 = assemble_ops(emit_kernel(spec_u8) + [halt_op()], isa).to_bytes()
+        in_u8 = bytes(v & 0xFF for nb in x_u8 for row in nb for pix in row for v in pix)
+        exp_u8 = bytes(v & 0xFF for nb in ref_u8 for row in nb for pix in row for v in pix)
+        self._run_pv_and_optional_rtl(cmd_u8, [0, 0, 0, 0, binp, bout, 0, 0], [(binp, in_u8)], bout, len(exp_u8), exp_u8, "v03_maxpool_u8_qmin", run_rtl=False)
+
+        # 3. 5x5 SPPF Tier-1 (Im2Col 25-tap VEC_MAX tree) vs Separable 1x5 + 5x1 VEC_MAX bitwise 0-ULP equivalence
+        rng = random.Random(2026122603)
+        h5, w5, c5 = 6, 6, 16
+        x5 = [[[[rng.randint(-120, -5) for _ in range(c5)] for _ in range(w5)] for _ in range(h5)]]
+        ref_5x5 = ref_maxpool2d_exact(x5, kernel_hw=(5, 5), strides=(1, 1), pads=(2, 2, 2, 2), dtype="INT8")
+        exp_5x5 = bytes(v & 0xFF for nb in ref_5x5 for row in nb for pix in row for v in pix)
+        in_5x5 = bytes(v & 0xFF for nb in x5 for row in nb for pix in row for v in pix)
+        spec_t1 = TileSpec(
+            op_kind="maxpool2d_int8", m_tile=36, n_tile=16, k_tile=25, k_chunks=1,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0x0000, 25 * 36, bank_group=0), "out": L1Slice(0x1000, 36, bank_group=2)},
+            acc_bank_id=0, ext_base_ids={"a": 4, "out": 5},
+            extra={
+                "uses_acc": False, "m_valid": 36, "n_valid": 16, "pad_val_override": 0x80,
+                "ext_offsets": {"a": 0, "out": 0}, "ext_strides_b": {"out": 16},
+                "im2col_cfg": {"in_h": h5, "in_w": w5, "in_c": c5, "kh": 5, "kw": 5, "stride_h": 1, "stride_w": 1, "pad_top": 2, "pad_bottom": 2, "pad_left": 2, "pad_right": 2, "out_w": w5, "out_pix_cnt": 36, "ic_tile_bytes": c5},
+            },
+        )
+        cmd_t1 = assemble_ops(emit_kernel(spec_t1) + [halt_op()], isa).to_bytes()
+        self._run_pv_and_optional_rtl(cmd_t1, [0, 0, 0, 0, binp, bout, 0, 0], [(binp, in_5x5)], bout, len(exp_5x5), exp_5x5, "v03_maxpool_5x5_tier1", run_rtl=False)
+
+        # Separable 1x5 horizontal + 5x1 vertical VEC_MAX on q_min-padded (h5+4)x(w5+4) strip
+        pad_h, pad_w = h5 + 4, w5 + 4
+        padded_strip = bytearray()
+        for r in range(pad_h):
+            for c_idx in range(pad_w):
+                if 2 <= r < 2 + h5 and 2 <= c_idx < 2 + w5:
+                    padded_strip.extend(v & 0xFF for v in x5[0][r - 2][c_idx - 2])
+                else:
+                    padded_strip.extend([0x80] * c5)
+        sep_ops = [
+            cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(int(DType.INT8))),
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(pad_h * pad_w, c5, 0x80)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(c5, 1)),
+            tma_load_2d_lit(4, 0x0000, 0),
+            set_event(PipeId.TMA_LD, 1 << 0),
+            wait_event(PipeId.VEC, 1 << 0, consume=1),
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(w5, c5, 1, 0)),
+        ]
+        # Pass 1: 1x5 horizontal max per row r in [0..pad_h-1] -> tmp at 0x1800 + r*w5
+        for r in range(pad_h):
+            src_r = 0x0000 + r * pad_w
+            dst_r = 0x1800 + r * w5
+            sep_ops.append(vec_max(dst_r, src_r, src_r + 1, dtype=int(DType.INT8), src1_scalar=0))
+            for dx in (2, 3, 4):
+                sep_ops.append(vec_max(dst_r, dst_r, src_r + dx, dtype=int(DType.INT8), src1_scalar=0))
+        # Pass 2: 5x1 vertical max across all h5*w5 pixels -> out at 0x1000
+        sep_ops.append(cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(h5 * w5, c5, 1, 0)))
+        sep_ops.append(vec_max(0x1000, 0x1800, 0x1800 + w5, dtype=int(DType.INT8), src1_scalar=0))
+        for dy in (2, 3, 4):
+            sep_ops.append(vec_max(0x1000, 0x1000, 0x1800 + dy * w5, dtype=int(DType.INT8), src1_scalar=0))
+        sep_ops += [
+            set_event(PipeId.VEC, 1 << 1),
+            wait_event(PipeId.TMA_ST, 1 << 1, consume=1),
+            cfg_seti(CsrId.CSR_TMA_ST_ATTR, pack_csr_tma_st_attr(int(DType.INT8))),
+            cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(h5 * w5, c5, 0)),
+            cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(c5, 1)),
+            tma_store_2d_lit(5, 0, 0x1000),
+            halt_op(),
+        ]
+        cmd_sep = assemble_ops(sep_ops, isa).to_bytes()
+        self._run_pv_and_optional_rtl(cmd_sep, [0, 0, 0, 0, binp, bout, 0, 0], [(binp, bytes(padded_strip))], bout, len(exp_5x5), exp_5x5, "v03_maxpool_5x5_sep", run_rtl=False)
+
+    def test_vision_resize_nearest_and_bilinear_q16_exact_rne(self) -> None:
+        """TC-KRN-V04: TMA_RESIZE Nearest & Bilinear Q16.16 (scale=2.0 & non-pow2 3.0->21846, all coord modes) == 0-ULP."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.ir.schedule_ir import L1Slice, TileSpec
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import halt_op
+        from sw.kernels.registry import emit_kernel
+
+        isa = IsaSpec.load_default()
+        # Verify Worked Example B closed-form anchors
+        self.assertEqual(ref_resize_step_q16_exact(0x4200), 21846)  # scale=3.0 exact ceiling
+        self.assertEqual((3 * 21846) >> 16, 1)  # zero 1-pixel drift at x_g=3
+
+        cases = {c.case_id: c for c in build_vision_op_oracle_cases()}
+        wb = cases["vision_resize_bilinear_worked_example_b"].params
+        ref_wb = ref_resize_q16_exact(
+            wb["x_nhwc"], wb["out_h"], wb["out_w"],
+            scale_h=2.0, scale_w=2.0, mode="bilinear", coord_mode="half_pixel", align_corners=0, dtype="INT8",
+        )
+        self.assertEqual(ref_wb[0][1][1][0], -2)  # exact Fraction RNE (-1.625 -> -2, NOT -1 RTZ)
+
+        rng = random.Random(2026122604)
+        x_3x = [[[[rng.randint(-80, 80) for _ in range(16)] for _ in range(3)] for _ in range(3)]]
+        resize_matrix = [
+            ("nearest_2x_asym", wb["x_nhwc"], 4, 4, 2.0, 2.0, "nearest", "asymmetric", 0, True),
+            ("bilinear_2x_halfpix", wb["x_nhwc"], 4, 4, 2.0, 2.0, "bilinear", "half_pixel", 0, True),
+            ("nearest_3x_nonpow2", x_3x, 9, 9, 3.0, 3.0, "nearest", "asymmetric", 0, False),
+            ("nearest_align_corners", x_3x, 5, 5, 2.0, 2.0, "nearest", "asymmetric", 1, False),
+        ]
+        base = 0x0001_0000_0000
+        binp, bout = base + 0x20_0000, base + 0x30_0000
+        for lbl, x_in, oh, ow, sh, sw, mode, cm, ac, do_rtl in resize_matrix:
+            with self.subTest(resize_case=lbl):
+                ih, iw, c_dim = len(x_in[0]), len(x_in[0][0]), len(x_in[0][0][0])
+                ref = ref_resize_q16_exact(x_in, oh, ow, scale_h=sh, scale_w=sw, mode=mode, coord_mode=cm, align_corners=ac, dtype="INT8")
+                c_lines = math.ceil(c_dim / 32)
+                spec = TileSpec(
+                    op_kind="resize_int8", m_tile=oh * ow, n_tile=c_dim, k_tile=1, k_chunks=1,
+                    act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+                    l1_bufs={"a": L1Slice(0x0000, ih * iw * c_lines, bank_group=0), "out": L1Slice(0x1000, oh * ow * c_lines, bank_group=2)},
+                    acc_bank_id=0, ext_base_ids={"a": 4, "out": 5},
+                    extra={
+                        "uses_acc": False, "m_valid": oh * ow, "n_valid": c_dim,
+                        "ext_offsets": {"a": 0, "out": 0}, "ext_strides_b": {"a": c_dim, "out": c_dim},
+                        "resize_cfg": {
+                            "in_h": ih, "in_w": iw, "out_h": oh, "out_w": ow, "in_c": c_dim, "c_lines": c_lines,
+                            "mode": mode, "coord_mode": cm, "align_corners": ac,
+                            "scale_h": sh, "scale_w": sw, "l1_src": 0x0000, "l1_dst": 0x1000,
+                        },
+                    },
+                )
+                cmd = assemble_ops(emit_kernel(spec) + [halt_op()], isa).to_bytes()
+                in_b = bytes(v & 0xFF for nb in x_in for row in nb for pix in row for v in pix)
+                exp_b = bytes(v & 0xFF for nb in ref for row in nb for pix in row for v in pix)
+                self._run_pv_and_optional_rtl(cmd, [0, 0, 0, 0, binp, bout, 0, 0], [(binp, in_b)], bout, len(exp_b), exp_b, f"v04_{lbl}", run_rtl=do_rtl)
+
+    def test_vision_resize_negative_overlap_and_illegal_scale(self) -> None:
+        """TC-KRN-V05: TMA_RESIZE negative boundaries: l1_src/l1_dst overlap, align_corners+half_pixel & illegal scales."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.ir.schedule_ir import L1Slice, TileSpec
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import cfg_seti, halt_op, movi, pack_csr_resize_ctrl, pack_csr_resize_shape, tma_resize
+
+        isa = IsaSpec.load_default()
+        illegal_bit = 1 << CSU_IRQ_BITS["ILLEGAL_INSN"]
+
+        # 1. Contract-level TileSpec.validate() rejects l1_src/l1_dst overlap AND align_corners=1 + half_pixel
+        with self.assertRaises(ValueError):
+            TileSpec(
+                op_kind="resize_int8", m_tile=64, n_tile=16, k_tile=1, k_chunks=1,
+                act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+                l1_bufs={"a": L1Slice(0x0100, 16, bank_group=0), "out": L1Slice(0x0108, 64, bank_group=0)},
+                acc_bank_id=0, ext_base_ids={"a": 4, "out": 5},
+                extra={"uses_acc": False, "resize_cfg": {"in_h": 4, "in_w": 4, "out_h": 8, "out_w": 8, "c_lines": 1, "l1_src": 0x0100, "l1_dst": 0x0108}},
+            ).validate()
+        with self.assertRaises(ValueError):
+            TileSpec(
+                op_kind="resize_int8", m_tile=64, n_tile=16, k_tile=1, k_chunks=1,
+                act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+                l1_bufs={"a": L1Slice(0x0000, 16, bank_group=0), "out": L1Slice(0x1000, 64, bank_group=2)},
+                acc_bank_id=0, ext_base_ids={"a": 4, "out": 5},
+                extra={"uses_acc": False, "resize_cfg": {"in_h": 4, "in_w": 4, "out_h": 8, "out_w": 8, "c_lines": 1, "align_corners": 1, "coord_mode": "half_pixel"}},
+            ).validate()
+
+        # 2. Hardware/PVModel level: overlapping src/dst, align_corners+half_pixel, and illegal FP16 scales -> IRQ_ILLEGAL_INSN
+        def _run_illegal_resize(l1_src: int, l1_dst: int, coord_mode: int, align_corners: int, scale_bits: int) -> int:
+            sreg = ONCHIP_ADDR_MAP["SCALAR_BASE"] + 4
+            ops = [
+                movi(sreg, (scale_bits << 16) | scale_bits),
+                cfg_seti(CsrId.CSR_RESIZE_SHAPE, pack_csr_resize_shape(4, 4, 8, 8)),
+                cfg_seti(CsrId.CSR_RESIZE_CTRL, pack_csr_resize_ctrl(0, 0, 1, coord_mode, layout=0)),
+                tma_resize(l1_dst, l1_src, sreg, dtype=int(DType.INT8), mode=0, align_corners=align_corners),
+                halt_op(),
+            ]
+            cmd = assemble_ops(ops, isa).to_bytes()
+            ddr = PvMemoryModel()
+            ddr.write_bytes(0x1000, cmd)
+            res = PVModel().run_job(ddr, 0x1000, len(cmd), [0] * 8)
+            return int(res.irq_status)
+
+        self.assertTrue(_run_illegal_resize(0x0100, 0x0108, 0, 0, 0x4000) & illegal_bit)  # src/dst overlap
+        self.assertTrue(_run_illegal_resize(0x0000, 0x1000, 1, 1, 0x4000) & illegal_bit)  # align_corners + half_pixel
+        for bad_lbl, bad_fp16 in (
+            ("zero", 0x0000),
+            ("neg", 0xC000),
+            ("nan", 0x7E00),
+            ("inf", 0x7C00),
+            ("step_overflow_subnormal", 0x0001),
+        ):
+            with self.subTest(illegal_scale=bad_lbl):
+                with self.assertRaises(ValueError):
+                    ref_resize_step_q16_exact(bad_fp16)
+                self.assertTrue(_run_illegal_resize(0x0000, 0x1000, 0, 0, bad_fp16) & illegal_bit)
+
+    def test_vision_lut256_silu_0ulp_and_same_bank_reload_invalidation(self) -> None:
+        """TC-KRN-V06: 256-entry LUT SiLU all 256 codewords (INT8/UINT8) == 0-ULP + same-Bank reload cache invalidation."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.ir.schedule_ir import L1Slice, TileSpec, lut_bank_base_line
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import cfg_seti, halt_op, pack_csr_tma_ld_attr, pack_csr_tma_shape, pack_csr_tma_st_attr, pack_csr_tma_stride, pack_csr_vec_shape, set_event, tma_load_2d_lit, tma_store_2d_lit, vec_sfu, wait_event
+        from sw.kernels.registry import emit_kernel
+
+        isa = IsaSpec.load_default()
+        lut_i8 = build_lut256_table_fp64(0.05, 0, 0.026, -117, func="silu", dtype="INT8")
+        # Worked Example C valley check: q_in=-26 (idx=0xE6=230) -> -128 (0x80)
+        self.assertEqual(lut_i8[0xE6], 0x80)
+        self.assertEqual(lut_i8[0x00], (-117) & 0xFF)
+        self.assertEqual(lut_i8[0x7F], 127)
+
+        # 1. Exhaustive 256-codeword INT8 & UINT8 verification
+        all_256_bytes = bytes(range(256))
+        base = 0x0001_0000_0000
+        binp, bout, blut = base + 0x20_0000, base + 0x30_0000, base + 0x40_0000
+        for dt_name, s_in, z_in, s_out, z_out, do_rtl in (
+            ("INT8", 0.05, 0, 0.026, -117, True),
+            ("UINT8", 0.05, 128, 0.026, 11, False),
+        ):
+            with self.subTest(lut_dtype=dt_name):
+                lut_tbl = build_lut256_table_fp64(s_in, z_in, s_out, z_out, func="silu", dtype=dt_name)
+                ref_vals = ref_lut256_silu_fp64(all_256_bytes, s_in, z_in, s_out, z_out, func="silu", dtype=dt_name)
+                exp_b = bytes(v & 0xFF for v in ref_vals)
+                spec = TileSpec(
+                    op_kind="silu_lut_int8", m_tile=8, n_tile=32, k_tile=1, k_chunks=1,
+                    act_dtype=dt_name, wgt_dtype=dt_name, out_dtype=dt_name,
+                    l1_bufs={"a": L1Slice(0x0000, 8, bank_group=0), "out": L1Slice(0x1000, 8, bank_group=2)},
+                    acc_bank_id=0, ext_base_ids={"a": 4, "out": 5, "lut": 6},
+                    lut_const_id=f"silu_{dt_name.lower()}", lut_bank_id=3, lut_already_loaded=False,
+                    extra={"uses_acc": False, "m_valid": 8, "n_valid": 32, "ext_offsets": {"a": 0, "out": 0, "lut": 0}, "ext_strides_b": {"a": 32, "out": 32}},
+                )
+                cmd = assemble_ops(emit_kernel(spec) + [halt_op()], isa).to_bytes()
+                self._run_pv_and_optional_rtl(
+                    cmd, [0, 0, 0, 0, binp, bout, blut, 0], [(binp, all_256_bytes), (blut, lut_tbl)],
+                    bout, 256, exp_b, f"v06_lut256_{dt_name.lower()}", run_rtl=do_rtl,
+                )
+
+        # 2. Same-Bank dynamic reload cache invalidation (Bank b=2: Table A -> VEC_SFU -> overwrite Bank 2 Table B -> VEC_SFU)
+        bank_id = 2
+        lut_base = lut_bank_base_line(bank_id)
+        sfu_id = 8 + bank_id
+        tbl_a = lut_i8
+        tbl_b = bytes((b ^ 0x5A) for b in tbl_a)
+        self.assertNotEqual(tbl_a, tbl_b)
+        lut_blob = tbl_a + tbl_b  # offset 0 = tbl_a, offset 256 = tbl_b
+        reload_ops = [
+            # Load input 256B -> L1 0x0000 and Table A -> LUT Bank 2
+            cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(int(DType.INT8))),
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(8, 32, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+            tma_load_2d_lit(4, 0x0000, 0),
+            tma_load_2d_lit(6, lut_base, 0),
+            set_event(PipeId.TMA_LD, 1 << 0),
+            wait_event(PipeId.VEC, 1 << 0, consume=1),
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(8, 32, 1, 0)),
+            vec_sfu(0x1000, 0x0000, sfu_id, dtype=int(DType.INT8)),
+            set_event(PipeId.VEC, 1 << 1),
+            # Store pass 1 (Table A) to bout+0, and concurrently wait VEC done before overwriting SAME LUT Bank 2 with Table B
+            wait_event(PipeId.TMA_LD, 1 << 1, consume=1),
+            tma_load_2d_lit(6, lut_base, 256),
+            set_event(PipeId.TMA_LD, 1 << 2),
+            wait_event(PipeId.VEC, 1 << 2, consume=1),
+            vec_sfu(0x1008, 0x0000, sfu_id, dtype=int(DType.INT8)),
+            set_event(PipeId.VEC, 1 << 3),
+            wait_event(PipeId.TMA_ST, 1 << 3, consume=1),
+            cfg_seti(CsrId.CSR_TMA_ST_ATTR, pack_csr_tma_st_attr(int(DType.INT8))),
+            cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(16, 32, 0)),
+            cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(32, 1)),
+            tma_store_2d_lit(5, 0, 0x1000),
+            halt_op(),
+        ]
+        exp_reload = bytes(v & 0xFF for v in ref_lut256_silu_fp64(all_256_bytes, lut_bytes=tbl_a)) + bytes(
+            v & 0xFF for v in ref_lut256_silu_fp64(all_256_bytes, lut_bytes=tbl_b)
+        )
+        self._run_pv_and_optional_rtl(
+            assemble_ops(reload_ops, isa).to_bytes(),
+            [0, 0, 0, 0, binp, bout, blut, 0],
+            [(binp, all_256_bytes), (blut, lut_blob)],
+            bout,
+            512,
+            exp_reload,
+            "v06_lut_same_bank_reload",
+            run_rtl=True,
+        )
+
+    def test_vision_ppu_uint8_and_fp16_exact_writeback(self) -> None:
+        """TC-KRN-V07: PPU_STORE UINT8 (0x1) & FP16 (0x8) 5-step FP32 RNE/RTZ 32B full-line writeback == 0-ULP + 0x4 Q15 illegal."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.backend.weight_packer import pack_fractal_weight_int8
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import (
+            PostOpCsrParams,
+            QuantCsrParams,
+            cfg_seti,
+            halt_op,
+            mxu_gemm,
+            pack_csr_mxu_shape,
+            pack_csr_postop,
+            pack_csr_ppu_attr,
+            pack_csr_quant,
+            pack_csr_tma_ld_attr,
+            pack_csr_tma_shape,
+            pack_csr_tma_st_attr,
+            pack_csr_tma_stride,
+            ppu_store,
+            set_event,
+            tma_load_2d_lit,
+            tma_store_2d_lit,
+            wait_event,
+        )
+
+        isa = IsaSpec.load_default()
+        acc0 = ONCHIP_ADDR_MAP["ACC_BANK0_BASE"]
+        base = 0x0001_0000_0000
+        bw, binp, bout = base + 0x10_0000, base + 0x20_0000, base + 0x30_0000
+
+        # Build 16x8x16 identity-like GEMM producing exact chosen acc_i32 values per channel
+        a_mat = [[1 if k == 0 else 0 for k in range(8)] for _ in range(16)]
+        b_cols = [-120, -10, 0, 10, 50, 100, 127, -128, 33, -33, 64, -64, 1, -1, 120, -120]
+        b_mat = [b_cols if k == 0 else [0] * 16 for k in range(8)]
+        acc_mat = [[b_cols[n] for n in range(16)] for _ in range(16)]
+        w_packed = pack_fractal_weight_int8([b_mat[k][n] for k in range(8) for n in range(16)], 8, 16, k_tile=8, n_tile=16, k_chunks=1, n_chunks=1)
+        a_bytes = bytes(v & 0xFF for row in a_mat for v in row)
+
+        # 1. PPU UINT8 (0x1) with res_dtype=UINT8 (zero-extended) & [0, 255] saturation
+        res_u8 = [[200 if (m + n) % 2 == 0 else 15 for n in range(16)] for m in range(16)]
+        ref_u8 = ref_ppu_uint8_fp16_oracle(
+            acc_mat, scale_vals=[2], shift_u8=0, zp_vals=[128], out_dtype="UINT8",
+            round_mode="RNE", act_type="NONE", res_vals=res_u8, res_dtype="UINT8",
+        )
+        exp_u8 = bytes(v & 0xFF for row in ref_u8 for v in row)
+        in_u8 = bytearray(0x1000)
+        in_u8[0 : len(a_bytes)] = a_bytes
+        in_u8[0x0400 : 0x0400 + 256] = bytes(v & 0xFF for row in res_u8 for v in row)
+        ops_u8 = [
+            cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(int(DType.INT8))),
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 8, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(8, 1)),
+            tma_load_2d_lit(4, 0x0000, 0),
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(1, 128, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(128, 4)),
+            tma_load_2d_lit(0, 0x0800, 0),
+            cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(int(DType.UINT8))),
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 16, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(16, 1)),
+            tma_load_2d_lit(4, 0x1800, 0x0400),
+            set_event(PipeId.TMA_LD, 1 << 0),
+            wait_event(PipeId.MXU, 1 << 0, consume=1),
+            cfg_seti(CsrId.CSR_MXU_SHAPE, pack_csr_mxu_shape(1, 1, 1, int(DType.INT8))),
+            mxu_gemm(acc0, 0x0000, 0x0800, act_dtype=int(DType.INT8), acc_en=0, wgt_same_as_act=1),
+            set_event(PipeId.MXU, 1 << 1),
+            wait_event(PipeId.PPU, 1 << 1, consume=1),
+            cfg_seti(CsrId.CSR_QUANT_0, pack_csr_quant(QuantCsrParams(scale_is_fp16=0, gran=0, shift_amt=0, scale_or_l1=2, zp_or_l1=128))),
+            cfg_seti(CsrId.CSR_POSTOP_0, pack_csr_postop(PostOpCsrParams(res_add_en=1, round_mode=0, act_type=0, clamp_max=255, clamp_min=0))),
+            cfg_seti(CsrId.CSR_PPU_ATTR, pack_csr_ppu_attr(0x1800, 1, int(DType.UINT8), 0, 0)),
+            ppu_store(0x1000, acc0, 0, out_dtype=int(DType.UINT8), bias_en=0),
+            set_event(PipeId.PPU, 1 << 2),
+            wait_event(PipeId.TMA_ST, 1 << 2, consume=1),
+            cfg_seti(CsrId.CSR_TMA_ST_ATTR, pack_csr_tma_st_attr(int(DType.UINT8))),
+            cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(16, 16, 0)),
+            cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(16, 1)),
+            tma_store_2d_lit(5, 0, 0x1000),
+            halt_op(),
+        ]
+        self._run_pv_and_optional_rtl(
+            assemble_ops(ops_u8, isa).to_bytes(),
+            [bw, 0, 0, 0, binp, bout, 0, 0],
+            [(bw, w_packed), (binp, bytes(in_u8))],
+            bout, 256, exp_u8, "v07_ppu_uint8", run_rtl=True,
+        )
+
+        # 2. PPU FP16 (0x8) five-step non-fused FP32 RNE/RTZ including +/-65520 overflow & NaN -> 0x7E00
+        # Use bias_i32 to drive exact edge values: 65520, -65520, 65504, -65504, 0, etc. with scale_fp16=1.0 (0x3C00)
+        bias_edges = [65520, -65520, 65504, -65504, 100, -100, 0, 1, -1, 1025, -1025, 32768, -32768, 500, -500, 2048]
+        # Subtract b_cols so acc + bias hits exact bias_edges!
+        bias_fp16_in = [bias_edges[n] - b_cols[n] for n in range(16)]
+        scale_1_0 = float_to_fp16_bits_exact(1.0)
+        zp_0_5 = float_to_fp16_bits_exact(0.5)
+        res_fp16 = [[0x7E00 if n == 6 else float_to_fp16_bits_exact(0.0) for n in range(16)] for _ in range(16)]
+        for rmode_str, rmode_id, do_rtl in (("RNE", 0, True), ("RTZ", 1, False)):
+            with self.subTest(ppu_fp16_rmode=rmode_str):
+                ref_f16 = ref_ppu_uint8_fp16_oracle(
+                    acc_mat, bias_i32=bias_fp16_in, scale_vals=[scale_1_0], shift_u8=0, zp_vals=[0x0000 if rmode_id == 0 else zp_0_5],
+                    out_dtype="FP16", round_mode=rmode_str, act_type="NONE", res_vals=res_fp16, res_dtype="FP16",
+                )
+                # Edge assertions: RNE |65520| -> +/-Inf, RTZ |65520.5| -> +/-65504, NaN -> 0x7E00
+                if rmode_str == "RNE":
+                    self.assertEqual(ref_f16[0][0], 0x7C00)  # +Inf
+                    self.assertEqual(ref_f16[0][1], 0xFC00)  # -Inf
+                else:
+                    self.assertEqual(ref_f16[0][0], 0x7BFF)  # +65504
+                    self.assertEqual(ref_f16[0][1], 0xFBFF)  # -65504
+                self.assertEqual(ref_f16[0][6], 0x7E00)  # Canonical qNaN
+
+                exp_f16 = b"".join(struct.pack("<H", v) for row in ref_f16 for v in row)
+                w_ext = bytearray(0x1000)
+                w_ext[0 : len(w_packed)] = w_packed
+                w_ext[0x0400 : 0x0400 + 64] = b"".join(struct.pack("<i", v) for v in bias_fp16_in)
+                in_f16 = bytearray(0x1000)
+                in_f16[0 : len(a_bytes)] = a_bytes
+                in_f16[0x0400 : 0x0400 + 512] = b"".join(struct.pack("<H", v) for row in res_fp16 for v in row)
+                zp_bits = 0x0000 if rmode_id == 0 else zp_0_5
+                ops_f16 = [
+                    cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(int(DType.INT8))),
+                    cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 8, 0)),
+                    cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(8, 1)),
+                    tma_load_2d_lit(4, 0x0000, 0),
+                    cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(1, 128, 0)),
+                    cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(128, 4)),
+                    tma_load_2d_lit(0, 0x0800, 0),
+                    cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(1, 64, 0)),
+                    cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(64, 2)),
+                    tma_load_2d_lit(0, 0x1800, 0x0400),
+                    cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(int(DType.FP16))),
+                    cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 32, 0)),
+                    cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+                    tma_load_2d_lit(4, 0x1810, 0x0400),
+                    set_event(PipeId.TMA_LD, 1 << 0),
+                    wait_event(PipeId.MXU, 1 << 0, consume=1),
+                    cfg_seti(CsrId.CSR_MXU_SHAPE, pack_csr_mxu_shape(1, 1, 1, int(DType.INT8))),
+                    mxu_gemm(acc0, 0x0000, 0x0800, act_dtype=int(DType.INT8), acc_en=0, wgt_same_as_act=1),
+                    set_event(PipeId.MXU, 1 << 1),
+                    wait_event(PipeId.PPU, 1 << 1, consume=1),
+                    cfg_seti(CsrId.CSR_QUANT_0, pack_csr_quant(QuantCsrParams(scale_is_fp16=1, gran=0, shift_amt=0, scale_or_l1=scale_1_0, zp_or_l1=zp_bits))),
+                    cfg_seti(CsrId.CSR_POSTOP_0, pack_csr_postop(PostOpCsrParams(res_add_en=1, round_mode=rmode_id, act_type=0, clamp_max=0x7BFF, clamp_min=0xFBFF))),
+                    cfg_seti(CsrId.CSR_PPU_ATTR, pack_csr_ppu_attr(0x1810, 1, int(DType.FP16), 0, 0)),
+                    ppu_store(0x1000, acc0, 0x1800, out_dtype=int(DType.FP16), bias_en=1),
+                    set_event(PipeId.PPU, 1 << 2),
+                    wait_event(PipeId.TMA_ST, 1 << 2, consume=1),
+                    cfg_seti(CsrId.CSR_TMA_ST_ATTR, pack_csr_tma_st_attr(int(DType.FP16))),
+                    cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(16, 32, 0)),
+                    cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(32, 1)),
+                    tma_store_2d_lit(5, 0, 0x1000),
+                    halt_op(),
+                ]
+                self._run_pv_and_optional_rtl(
+                    assemble_ops(ops_f16, isa).to_bytes(),
+                    [bw, 0, 0, 0, binp, bout, 0, 0],
+                    [(bw, bytes(w_ext)), (binp, bytes(in_f16))],
+                    bout, 512, exp_f16, f"v07_ppu_fp16_{rmode_str.lower()}", run_rtl=do_rtl,
+                )
+
+        # 3. Negative: out_dtype=0x4 (Q15) misconfigured with scale_is_fp16=1 -> IRQ_ILLEGAL_INSN
+        bad_q15 = [
+            cfg_seti(CsrId.CSR_MXU_SHAPE, pack_csr_mxu_shape(1, 1, 1, int(DType.INT8))),
+            cfg_seti(CsrId.CSR_QUANT_0, pack_csr_quant(QuantCsrParams(scale_is_fp16=1, gran=0, shift_amt=0, scale_or_l1=scale_1_0, zp_or_l1=0))),
+            cfg_seti(CsrId.CSR_POSTOP_0, pack_csr_postop(PostOpCsrParams(res_add_en=0, round_mode=0, act_type=0, clamp_max=0x7BFF, clamp_min=0xFBFF))),
+            cfg_seti(CsrId.CSR_PPU_ATTR, pack_csr_ppu_attr(0, 1, int(DType.INT8), 0, 0)),
+            ppu_store(0x1000, acc0, 0, out_dtype=int(DType.Q15), bias_en=0),
+            halt_op(),
+        ]
+        ddr_neg = PvMemoryModel()
+        cmd_neg = assemble_ops(bad_q15, isa).to_bytes()
+        ddr_neg.write_bytes(0x1000, cmd_neg)
+        res_neg = PVModel().run_job(ddr_neg, 0x1000, len(cmd_neg), [0] * 8)
+        self.assertTrue(res_neg.irq_status & (1 << CSU_IRQ_BITS["ILLEGAL_INSN"]))
+
+    def test_vision_resnet18_option_a_split_order_discrimination(self) -> None:
+        """TC-KRN-V08: ResNet-18 Option A discrimination (q=-10, x=+3, zp=0): split ReLU(Conv+x)==0 vs single-pass==+3."""
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.backend.weight_packer import pack_fractal_weight_int8
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import (
+            PostOpCsrParams,
+            QuantCsrParams,
+            cfg_seti,
+            halt_op,
+            movi,
+            mxu_gemm,
+            pack_csr_mxu_shape,
+            pack_csr_postop,
+            pack_csr_ppu_attr,
+            pack_csr_quant,
+            pack_csr_tma_ld_attr,
+            pack_csr_tma_shape,
+            pack_csr_tma_st_attr,
+            pack_csr_tma_stride,
+            pack_csr_vec_shape,
+            ppu_store,
+            set_event,
+            tma_load_2d_lit,
+            tma_store_2d_lit,
+            vec_max,
+            wait_event,
+        )
+
+        isa = IsaSpec.load_default()
+        exp_split, exp_opt_a = ref_resnet18_option_a_pair(-10, 3, 0, dtype="INT8")
+        self.assertEqual(exp_split, 0)
+        self.assertEqual(exp_opt_a, 3)
+        self.assertNotEqual(exp_split, exp_opt_a)
+
+        acc0 = ONCHIP_ADDR_MAP["ACC_BANK0_BASE"]
+        s_zp = ONCHIP_ADDR_MAP["SCALAR_BASE"] + 4
+        a_mat = [[-10 if k == 0 else 0 for k in range(8)] for _ in range(16)]
+        b_mat = [[1] * 16 if k == 0 else [0] * 16 for k in range(8)]
+        res_mat = [[3] * 16 for _ in range(16)]
+        w_packed = pack_fractal_weight_int8([b_mat[k][n] for k in range(8) for n in range(16)], 8, 16, k_tile=8, n_tile=16, k_chunks=1, n_chunks=1)
+        in_blob = bytearray(0x800)
+        in_blob[0:128] = bytes(v & 0xFF for row in a_mat for v in row)
+        in_blob[0x0400 : 0x0400 + 256] = bytes(v & 0xFF for row in res_mat for v in row)
+
+        common_ld_mxu = [
+            cfg_seti(CsrId.CSR_TMA_LD_ATTR, pack_csr_tma_ld_attr(int(DType.INT8))),
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 8, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(8, 1)),
+            tma_load_2d_lit(4, 0x0000, 0),
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(1, 128, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(128, 4)),
+            tma_load_2d_lit(0, 0x0800, 0),
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(16, 16, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(16, 1)),
+            tma_load_2d_lit(4, 0x1800, 0x0400),
+            set_event(PipeId.TMA_LD, 1 << 0),
+            wait_event(PipeId.MXU, 1 << 0, consume=1),
+            cfg_seti(CsrId.CSR_MXU_SHAPE, pack_csr_mxu_shape(1, 1, 1, int(DType.INT8))),
+            mxu_gemm(acc0, 0x0000, 0x0800, act_dtype=int(DType.INT8), acc_en=0, wgt_same_as_act=1),
+            set_event(PipeId.MXU, 1 << 1),
+            wait_event(PipeId.PPU, 1 << 1, consume=1),
+            cfg_seti(CsrId.CSR_QUANT_0, pack_csr_quant(QuantCsrParams(scale_is_fp16=0, gran=0, shift_amt=0, scale_or_l1=1, zp_or_l1=0))),
+            cfg_seti(CsrId.CSR_PPU_ATTR, pack_csr_ppu_attr(0x1800, 1, int(DType.INT8), 0, 0)),
+        ]
+        # Path 1: Correct ResNet-18 split PPU_STORE(act=NONE, res=1) -> VEC_MAX(src, zp=0) => 0
+        split_ops = common_ld_mxu + [
+            cfg_seti(CsrId.CSR_POSTOP_0, pack_csr_postop(PostOpCsrParams(res_add_en=1, round_mode=0, act_type=0, clamp_max=127, clamp_min=-128))),
+            ppu_store(0x1000, acc0, 0, out_dtype=int(DType.INT8), bias_en=0),
+            set_event(PipeId.PPU, 1 << 2),
+            wait_event(PipeId.VEC, 1 << 2, consume=1),
+            movi(s_zp, 0),
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(16, 16, 1, 0)),
+            vec_max(0x1000, 0x1000, s_zp, dtype=int(DType.INT8), src1_scalar=1),
+            set_event(PipeId.VEC, 1 << 3),
+            wait_event(PipeId.TMA_ST, 1 << 3, consume=1),
+            cfg_seti(CsrId.CSR_TMA_ST_ATTR, pack_csr_tma_st_attr(int(DType.INT8))),
+            cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(16, 16, 0)),
+            cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(16, 1)),
+            tma_store_2d_lit(5, 0, 0x1000),
+            halt_op(),
+        ]
+        # Path 2: Single-pass Option A PPU_STORE(act=RELU, res=1) => +3
+        opt_a_ops = common_ld_mxu + [
+            cfg_seti(CsrId.CSR_POSTOP_0, pack_csr_postop(PostOpCsrParams(res_add_en=1, round_mode=0, act_type=1, clamp_max=127, clamp_min=-128))),
+            ppu_store(0x1000, acc0, 0, out_dtype=int(DType.INT8), bias_en=0),
+            set_event(PipeId.PPU, 1 << 2),
+            wait_event(PipeId.TMA_ST, 1 << 2, consume=1),
+            cfg_seti(CsrId.CSR_TMA_ST_ATTR, pack_csr_tma_st_attr(int(DType.INT8))),
+            cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(16, 16, 0)),
+            cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(16, 1)),
+            tma_store_2d_lit(5, 0, 0x1000),
+            halt_op(),
+        ]
+        base = 0x0001_0000_0000
+        bw, binp, bout = base + 0x10_0000, base + 0x20_0000, base + 0x30_0000
+        self._run_pv_and_optional_rtl(
+            assemble_ops(split_ops, isa).to_bytes(), [bw, 0, 0, 0, binp, bout, 0, 0],
+            [(bw, w_packed), (binp, bytes(in_blob))], bout, 256, bytes([exp_split] * 256),
+            "v08_resnet18_split_zero", run_rtl=True,
+        )
+        self._run_pv_and_optional_rtl(
+            assemble_ops(opt_a_ops, isa).to_bytes(), [bw, 0, 0, 0, binp, bout, 0, 0],
+            [(bw, w_packed), (binp, bytes(in_blob))], bout, 256, bytes([exp_opt_a] * 256),
+            "v08_option_a_single_pos3", run_rtl=True,
+        )
+
+    # =========================================================================
+    # Phase 2A-2 OPT-EVAL-AI-LOOP Harness Blind Tests (TC-TUNE-01 .. 08)
+    # =========================================================================
+
+    def test_eval_single_tactic_presets_and_nullable_pv_pass(self) -> None:
+        """TC-TUNE-01: Single-tactic mode across ca_preset={asic, rtl_cal} & backend={pv, rtl, both} with nullable pv_pass."""
+        from scripts.eval_kernel import evaluate_plugin_tournament
+
+        for preset in ("asic", "rtl_cal"):
+            rep_pv, rc_pv = evaluate_plugin_tournament(
+                op_kind="gemm_int8", shape_arg="16,16,16", ca_preset=preset, backend="pv", tactic_id="tier1_fallback"
+            )
+            self.assertEqual(rc_pv, 0)
+            self.assertEqual(rep_pv["schema_version"], "1.0")
+            self.assertEqual(rep_pv["run_meta"]["ca_preset"], preset)
+            c_pv = rep_pv["candidates"][0]
+            self.assertIs(c_pv["pv_pass"], True)
+            self.assertIsNone(c_pv["rtl_pass"])
+            self.assertTrue(c_pv["overall_pass"])
+
+        # --backend rtl: pv_pass MUST be None (null in JSON), rtl_pass MUST be bool
+        rep_rtl, rc_rtl = evaluate_plugin_tournament(
+            op_kind="gemm_int8", shape_arg="16,16,16", ca_preset="rtl_cal", backend="rtl", tactic_id="tier1_fallback"
+        )
+        self.assertEqual(rc_rtl, 0)
+        c_rtl = rep_rtl["candidates"][0]
+        self.assertIsNone(c_rtl["pv_pass"])
+        self.assertIsInstance(c_rtl["rtl_pass"], bool)
+        self.assertIs(c_rtl["rtl_pass"], True)
+        self.assertTrue(c_rtl["overall_pass"])
+        # Confirm JSON serializes pv_pass as null
+        parsed = json.loads(json.dumps(rep_rtl))
+        self.assertIsNone(parsed["candidates"][0]["pv_pass"])
+
+        # --backend both: both pv_pass and rtl_pass non-null True
+        rep_both, rc_both = evaluate_plugin_tournament(
+            op_kind="gemm_int8", shape_arg="16,16,16", ca_preset="asic", backend="both", tactic_id="tier1_fallback"
+        )
+        self.assertEqual(rc_both, 0)
+        c_both = rep_both["candidates"][0]
+        self.assertIs(c_both["pv_pass"], True)
+        self.assertIs(c_both["rtl_pass"], True)
+        self.assertTrue(c_both["overall_pass"])
+
+    def test_eval_plugin_isolation_tournament_ranking_and_top_k(self) -> None:
+        """TC-TUNE-02: External @register_tactic plugin via --tactic-module/--tactic-file, deterministic ranking & zero pool leakage."""
+        from scripts.eval_kernel import main as eval_main
+        from sw.kernels.registry import TACTIC_REGISTRY
+
+        before_tactics = TACTIC_REGISTRY.list_tactics("gemm_int8")
+        plugin_src = """
+from sw.kernels.base import PipeCycleBreakdown, TacticProposal, register_tactic
+from sw.kernels.registry import get_op_family
+
+@register_tactic("gemm_int8", "ext_gemm_fast_32x32x32", tier=2)
+def _t_fast(env, cost_cache=None):
+    fam = get_op_family("gemm_int8")
+    res = fam.resources(32, 32, 32, k_chunks=1, double_buf=False)
+    return [TacticProposal(
+        op_kind="gemm_int8", tactic_id="ext_gemm_fast_32x32x32", tier=2,
+        m_tile=32, k_tile=32, n_tile=32, m_chunks=1, k_chunks=1, n_chunks=1,
+        loop_order="NM", inter_tile_pp=False, resources=res,
+        expected_bindings=(), pipe_cycles=PipeCycleBreakdown(10, 10, 10, 0, 10, 40),
+        ddr_read_bytes=2048, est_mfu=0.5,
+    )]
+
+@register_tactic("gemm_int8", "ext_gemm_split_16x16x16", tier=2)
+def _t_split(env, cost_cache=None):
+    fam = get_op_family("gemm_int8")
+    res = fam.resources(16, 16, 16, k_chunks=2, double_buf=True)
+    return [TacticProposal(
+        op_kind="gemm_int8", tactic_id="ext_gemm_split_16x16x16", tier=2,
+        m_tile=16, k_tile=16, n_tile=16, m_chunks=2, k_chunks=2, n_chunks=2,
+        loop_order="MN", inter_tile_pp=False, resources=res,
+        expected_bindings=(), pipe_cycles=PipeCycleBreakdown(20, 20, 20, 0, 20, 80),
+        ddr_read_bytes=4096, est_mfu=0.25,
+    )]
+"""
+        with tempfile.TemporaryDirectory() as td:
+            mod_p = pathlib.Path(td) / "ext_tactics.py"
+            mod_p.write_text(plugin_src, encoding="utf-8")
+            for flag in ("--tactic-module", "--tactic-file"):
+                out_buf = io.StringIO()
+                with redirect_stdout(out_buf):
+                    rc = eval_main([
+                        "--op", "gemm", "--shape", "32,32,32",
+                        "--all-tactics", flag, str(mod_p), "--top-k", "2", "--backend", "pv",
+                    ])
+                self.assertEqual(rc, 0)
+                rep = json.loads(out_buf.getvalue())
+                self.assertEqual(rep["run_meta"]["op_kind"], "gemm_int8")
+                self.assertEqual(len(rep["top_k_ranking"]), 2)
+                cands = rep["candidates"]
+                c_ids = [c["tactic_id"] for c in cands]
+                self.assertIn("ext_gemm_fast_32x32x32", c_ids)
+                self.assertIn("ext_gemm_split_16x16x16", c_ids)
+                passing = [c for c in cands if c["overall_pass"]]
+                keys = [(c["ca_cycles"], c["ddr_read_bytes"], c["tactic_id"]) for c in passing]
+                self.assertEqual(keys, sorted(keys))
+                self.assertEqual(rep["winner_tactic_id"], passing[0]["tactic_id"])
+                self.assertEqual(rep["top_k_ranking"][0]["tactic_id"], rep["winner_tactic_id"])
+
+        # Zero pollution of global TACTIC_REGISTRY after isolated_session exit
+        self.assertEqual(TACTIC_REGISTRY.list_tactics("gemm_int8"), before_tactics)
+
+    def test_eval_tournament_single_candidate_fault_isolation(self) -> None:
+        """TC-TUNE-03: Tournament isolates import syntax error, TacticBudget overflow & static gate failure without aborting."""
+        from scripts.eval_kernel import evaluate_plugin_tournament
+
+        broken_syntax = "def oops(:\n    pass\n"
+        mixed_plugin = """
+from sw.compiler.ir.op_contract import BufferDemand, make_resource_demand
+from sw.kernels.base import PipeCycleBreakdown, TacticProposal, register_tactic
+from sw.kernels.registry import get_op_family
+
+@register_tactic("conv2d_int8", "ext_bad_budget_oom", tier=2)
+def _t_oom(env, cost_cache=None):
+    # Exceeds BG0 2048-line limit -> budget stage failure
+    res = make_resource_demand(
+        {"a": BufferDemand(lines=4096, bank_group=0)},
+        uses_acc=True, acc_banks=1, acc_bytes=16384,
+    )
+    return [TacticProposal(
+        op_kind="conv2d_int8", tactic_id="ext_bad_budget_oom", tier=2,
+        m_tile=32, k_tile=144, n_tile=16, m_chunks=1, k_chunks=1, n_chunks=1,
+        loop_order="NM", inter_tile_pp=False, resources=res,
+        expected_bindings=(), pipe_cycles=PipeCycleBreakdown(1, 1, 1, 0, 1, 5),
+        ddr_read_bytes=1024, est_mfu=0.9,
+    )]
+
+@register_tactic("conv2d_int8", "ext_bad_static_kt384", tier=2)
+def _t_bad_kt(env, cost_cache=None):
+    # k_tile=384 > 256 violates Im2Col/IBUF_A 256B slice -> static_gate failure + HINT_IBUF_A_KT_EVICT
+    res = make_resource_demand(
+        {"a": BufferDemand(lines=128, bank_group=0), "b": BufferDemand(lines=64, bank_group=1), "out": BufferDemand(lines=32, bank_group=2)},
+        uses_acc=True, acc_banks=1, acc_bytes=8192,
+    )
+    return [TacticProposal(
+        op_kind="conv2d_int8", tactic_id="ext_bad_static_kt384", tier=2,
+        m_tile=32, k_tile=384, n_tile=16, m_chunks=1, k_chunks=1, n_chunks=1,
+        loop_order="NM", inter_tile_pp=False, resources=res,
+        expected_bindings=(), pipe_cycles=PipeCycleBreakdown(1, 1, 1, 0, 1, 5),
+        ddr_read_bytes=1024, est_mfu=0.9,
+    )]
+
+@register_tactic("conv2d_int8", "ext_good_conv_winner", tier=2)
+def _t_good(env, cost_cache=None):
+    fam = get_op_family("conv2d_int8")
+    res = fam.resources(32, 144, 16, k_chunks=1, double_buf=False)
+    return [TacticProposal(
+        op_kind="conv2d_int8", tactic_id="ext_good_conv_winner", tier=2,
+        m_tile=32, k_tile=144, n_tile=16, m_chunks=8, k_chunks=1, n_chunks=1,
+        loop_order="NM", inter_tile_pp=False, resources=res,
+        expected_bindings=(), pipe_cycles=PipeCycleBreakdown(10, 10, 10, 0, 10, 40),
+        ddr_read_bytes=2048, est_mfu=0.5,
+    )]
+"""
+        with tempfile.TemporaryDirectory() as td:
+            p_bad = pathlib.Path(td) / "bad_syntax_plugin.py"
+            p_mix = pathlib.Path(td) / "mixed_plugin.py"
+            p_bad.write_text(broken_syntax, encoding="utf-8")
+            p_mix.write_text(mixed_plugin, encoding="utf-8")
+
+            rep, rc = evaluate_plugin_tournament(
+                op_kind="conv2d_int8",
+                shape_arg="1x8x8x32_k3x3_oc16_s1_p1",
+                all_tactics=True,
+                tactic_modules=[p_bad, p_mix],
+                backend="pv",
+            )
+            self.assertEqual(rc, 0)
+            by_id = {c["tactic_id"]: c for c in rep["candidates"]}
+            self.assertFalse(by_id["bad_syntax_plugin"]["overall_pass"])
+            self.assertEqual(by_id["bad_syntax_plugin"]["failure_stage"], "import")
+            self.assertFalse(by_id["ext_bad_budget_oom"]["overall_pass"])
+            self.assertEqual(by_id["ext_bad_budget_oom"]["failure_stage"], "budget")
+            self.assertEqual(by_id["ext_bad_budget_oom"]["failure_code"], "E_KRN_BUDGET_EXCEEDED")
+            self.assertFalse(by_id["ext_bad_static_kt384"]["overall_pass"])
+            self.assertEqual(by_id["ext_bad_static_kt384"]["failure_stage"], "static_gate")
+            hint_ids = [h["rule_id"] for h in by_id["ext_bad_static_kt384"]["actionable_hints"]]
+            self.assertIn("HINT_IBUF_A_KT_EVICT", hint_ids)
+            # Valid candidates unaffected and winner selected
+            self.assertTrue(by_id["ext_good_conv_winner"]["overall_pass"])
+            self.assertIsNotNone(rep["winner_tactic_id"])
+
+    def test_eval_admission_gate_rejects_bad_and_preserves_old_cache(self) -> None:
+        """TC-TUNE-04: Flipping each admission-gate clause blocks --write-cache, returns exit 1, and keeps old cache byte-exact."""
+        from scripts.eval_kernel import evaluate_plugin_tournament
+
+        with tempfile.TemporaryDirectory() as td:
+            cache_p = pathlib.Path(td) / "cost_cache.json"
+            # Seed a valid baseline cache entry
+            rep0, rc0 = evaluate_plugin_tournament(
+                op_kind="gemm_int8", shape_arg="16,16,16", tactic_id="tier1_fallback",
+                backend="pv", write_cache=cache_p,
+            )
+            self.assertEqual(rc0, 0)
+            self.assertTrue(rep0["cache_write_status"]["written"])
+            orig_bytes = cache_p.read_bytes()
+            orig_sha = hashlib.sha256(orig_bytes).hexdigest()
+
+            def _flip_static(st: Dict[str, Any]) -> None:
+                st["static_gate_pass"] = False
+
+            def _flip_pv(st: Dict[str, Any]) -> None:
+                st["pv_pass"] = False
+
+            def _flip_rtl(st: Dict[str, Any]) -> None:
+                st["rtl_pass"] = False
+
+            def _flip_sentinel(st: Dict[str, Any]) -> None:
+                st["tail_sentinel_0xde_ok"] = False
+
+            for lbl, backend, hook, exp_stage in (
+                ("static_fail", "pv", _flip_static, "static_gate"),
+                ("pv_fail", "pv", _flip_pv, "pv_numeric"),
+                ("rtl_fail", "rtl", _flip_rtl, "rtl_numeric"),
+                ("sentinel_fail", "pv", _flip_sentinel, "tail_sentinel"),
+            ):
+                with self.subTest(gate_flip=lbl):
+                    rep, rc = evaluate_plugin_tournament(
+                        op_kind="gemm_int8", shape_arg="16,16,16", tactic_id="tier1_fallback",
+                        backend=backend, write_cache=cache_p, post_exec_hook=hook,
+                    )
+                    self.assertEqual(rc, 1)
+                    self.assertIsNone(rep["winner_tactic_id"])
+                    self.assertFalse(rep["candidates"][0]["overall_pass"])
+                    self.assertEqual(rep["candidates"][0]["failure_stage"], exp_stage)
+                    self.assertFalse(rep["cache_write_status"]["written"])
+                    self.assertEqual(hashlib.sha256(cache_p.read_bytes()).hexdigest(), orig_sha)
+
+    def test_eval_npub_and_write_cache_mutual_exclusion(self) -> None:
+        """TC-TUNE-05: Simultaneous --npub and --write-cache exits 2; read-only --npub runs real static gate & never fabricates pv/rtl/0xDE True."""
+        from scripts.eval_kernel import evaluate_npub_artifact, main as eval_main
+        from sw.compiler.backend.codegen import assemble_ops
+        from sw.compiler.ir.npub_format import pack_npub
+        from sw.compiler.isa_spec import IsaSpec
+        from sw.kernels.base import cfg_seti, halt_op, pack_csr_tma_shape, pack_csr_tma_stride, set_event, tma_load_2d_lit, wait_event
+
+        isa = IsaSpec.load_default()
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = pathlib.Path(td)
+            npub_p = td_path / "dummy.npub"
+            npub_p.write_bytes(b"NPUB_DUMMY")
+            new_cache = td_path / "must_not_exist.json"
+            old_cache = td_path / "existing.json"
+            old_cache.write_text('{"schema_version":"1.0","entries":{}}\n', encoding="utf-8")
+            old_sha = hashlib.sha256(old_cache.read_bytes()).hexdigest()
+
+            # 1. Mutual exclusion hard lock (--npub + --write-cache -> exit code 2, zero disk touch)
+            for target_cache in (new_cache, old_cache):
+                err_buf = io.StringIO()
+                with redirect_stderr(err_buf):
+                    rc = eval_main([
+                        "--npub", str(npub_p),
+                        "--write-cache", str(target_cache),
+                        "--op", "gemm_int8",
+                        "--shape", "16,16,16",
+                    ])
+                self.assertEqual(rc, 2)
+                self.assertIn("E_CLI_MUTEX", err_buf.getvalue())
+
+            self.assertFalse(new_cache.exists())
+            self.assertEqual(hashlib.sha256(old_cache.read_bytes()).hexdigest(), old_sha)
+
+            # 2. Valid .npub: real verify_static_gates() passes, unexecuted pv/rtl/0xDE MUST be None (JSON null)
+            valid_ops = [
+                cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(1, 32, 0)),
+                cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+                tma_load_2d_lit(4, 0x0000, 0),
+                set_event(PipeId.TMA_LD, 1 << 0),
+                wait_event(PipeId.TMA_ST, 1 << 0, consume=1),
+                halt_op(),
+            ]
+            valid_cmd = assemble_ops(valid_ops, isa).to_bytes()
+            valid_npub = td_path / "valid_readonly.npub"
+            valid_npub.write_bytes(pack_npub(valid_cmd))
+            rep_ok, rc_ok = evaluate_npub_artifact(valid_npub, "gemm_int8", "16,16,16", sku_name="GEN1_4T", ca_preset="asic", backend="pv")
+            self.assertEqual(rc_ok, 0)
+            c_ok = rep_ok["candidates"][0]
+            self.assertIs(c_ok["static_gate_pass"], True)
+            self.assertIs(c_ok["overall_pass"], True)
+            self.assertIsNone(c_ok["pv_pass"])
+            self.assertIsNone(c_ok["rtl_pass"])
+            self.assertIsNone(c_ok["tail_sentinel_0xde_ok"])
+            self.assertGreater(c_ok["ca_cycles"], 0)
+            # Verify serialized JSON carries explicit nulls
+            parsed_ok = json.loads(json.dumps(rep_ok))
+            self.assertIsNone(parsed_ok["candidates"][0]["pv_pass"])
+            self.assertIsNone(parsed_ok["candidates"][0]["rtl_pass"])
+            self.assertIsNone(parsed_ok["candidates"][0]["tail_sentinel_0xde_ok"])
+
+            # 3. Negative .npub (a): unbalanced / deadlock event -> static_gate_pass=False, overall_pass=False, rc=1
+            bad_evt_ops = [
+                wait_event(PipeId.MXU, 1 << 0, consume=1),  # waiting on never-set event -> deadlock/unbalanced
+                halt_op(),
+            ]
+            bad_evt_npub = td_path / "bad_event.npub"
+            bad_evt_npub.write_bytes(pack_npub(assemble_ops(bad_evt_ops, isa).to_bytes()))
+            rep_evt, rc_evt = evaluate_npub_artifact(bad_evt_npub, "gemm_int8", "16,16,16")
+            self.assertNotEqual(rc_evt, 0)
+            self.assertIsNone(rep_evt["winner_tactic_id"])
+            c_evt = rep_evt["candidates"][0]
+            self.assertIs(c_evt["static_gate_pass"], False)
+            self.assertIs(c_evt["overall_pass"], False)
+            self.assertEqual(c_evt["failure_stage"], "static_gate")
+            self.assertTrue(bool(c_evt["failure_reason"]))
+            self.assertIsNone(c_evt["pv_pass"])
+            self.assertIsNone(c_evt["rtl_pass"])
+            self.assertIsNone(c_evt["tail_sentinel_0xde_ok"])
+
+            # 4. Negative .npub (b): L1 OOB destination (>= 8192 lines on GEN1_4T) -> static_gate_pass=False, overall_pass=False, rc=1
+            bad_oob_ops = [
+                cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(1, 32, 0)),
+                cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+                tma_load_2d_lit(4, 0x2000, 0),  # 0x2000 == 8192 > GEN1_4T L1_MAX_LINES (8192 lines: 0..8191)
+                halt_op(),
+            ]
+            bad_oob_npub = td_path / "bad_l1_oob.npub"
+            bad_oob_npub.write_bytes(pack_npub(assemble_ops(bad_oob_ops, isa).to_bytes()))
+            rep_oob, rc_oob = evaluate_npub_artifact(bad_oob_npub, "gemm_int8", "16,16,16", sku_name="GEN1_4T")
+            self.assertNotEqual(rc_oob, 0)
+            self.assertIsNone(rep_oob["winner_tactic_id"])
+            c_oob = rep_oob["candidates"][0]
+            self.assertIs(c_oob["static_gate_pass"], False)
+            self.assertIs(c_oob["overall_pass"], False)
+            self.assertEqual(c_oob["failure_stage"], "static_gate")
+            self.assertTrue(bool(c_oob["failure_reason"]))
+            self.assertIsNone(c_oob["pv_pass"])
+            self.assertIsNone(c_oob["rtl_pass"])
+            self.assertIsNone(c_oob["tail_sentinel_0xde_ok"])
+
+    def test_eval_actionable_hints_all_7_bottlenecks_and_6_rules(self) -> None:
+        """TC-TUNE-06: All 7 bottleneck_class enums, l1_conflict_pct, 5-key pipe_cycles & all 6 HINT_* rules with 7 fields."""
+        from scripts.eval_kernel import evaluate_plugin_tournament, generate_actionable_hints
+        from sw.kernels.tactic_cost_cache import VALID_BOTTLENECK_CLASSES
+
+        req_hint_keys = {"rule_id", "bottleneck_class", "priority", "evidence", "knob", "suggested_action", "expected_impact"}
+        self.assertEqual(len(VALID_BOTTLENECK_CLASSES), 7)
+
+        scenarios = [
+            (
+                "HINT_L1_XBG_CONFLICT",
+                dict(bottleneck_class="L1_CONFLICT_BOUND", ca_cycles=10000, pipe_cycles={"tma_ld": 4000, "tma_st": 1000, "mxu": 5000, "ppu": 1000, "vec": 0}, l1_conflict_pct=8.32, ddr_read_bytes=100000),
+            ),
+            (
+                "HINT_IBUF_A_KT_EVICT",
+                dict(bottleneck_class="COMPUTE_BOUND", ca_cycles=10000, pipe_cycles={"tma_ld": 2000, "tma_st": 1000, "mxu": 9500, "ppu": 1000, "vec": 0}, l1_conflict_pct=1.0, ddr_read_bytes=50000, k_tile=384),
+            ),
+            (
+                "HINT_ACC_K_SPLIT_FLOOR",
+                dict(bottleneck_class="COMPUTE_BOUND", ca_cycles=10000, pipe_cycles={"tma_ld": 2000, "tma_st": 1000, "mxu": 9000, "ppu": 1000, "vec": 0}, l1_conflict_pct=1.0, ddr_read_bytes=50000, k_tile=64, k_chunks=4),
+            ),
+            (
+                "HINT_AXI_BW_REUSE",
+                dict(bottleneck_class="AXI_BW_BOUND", ca_cycles=10000, pipe_cycles={"tma_ld": 9200, "tma_st": 500, "mxu": 3000, "ppu": 400, "vec": 0}, l1_conflict_pct=2.0, ddr_read_bytes=29642752, m_tile=64, n_tile=32, n_chunks=4),
+            ),
+            (
+                "HINT_AXI_BW_REUSE",
+                dict(bottleneck_class="AXI_LATENCY_BOUND", ca_cycles=10000, pipe_cycles={"tma_ld": 8500, "tma_st": 500, "mxu": 1000, "ppu": 300, "vec": 0}, l1_conflict_pct=0.0, ddr_read_bytes=4096, m_tile=16, n_tile=16),
+            ),
+            (
+                "HINT_PPU_VEC_TAIL",
+                dict(bottleneck_class="PPU_VEC_BOUND", ca_cycles=10000, pipe_cycles={"tma_ld": 1000, "tma_st": 1000, "mxu": 0, "ppu": 500, "vec": 6500}, l1_conflict_pct=0.5, ddr_read_bytes=16384),
+            ),
+            (
+                "HINT_SYNC_BUBBLE_PIPE",
+                dict(bottleneck_class="SYNC_BUBBLE_BOUND", ca_cycles=10000, pipe_cycles={"tma_ld": 2000, "tma_st": 1000, "mxu": 3000, "ppu": 1000, "vec": 0}, l1_conflict_pct=1.5, ddr_read_bytes=16384),
+            ),
+            (
+                "HINT_SYNC_BUBBLE_PIPE",
+                dict(bottleneck_class="FRONTEND_ISSUE_BOUND", ca_cycles=10000, pipe_cycles={"tma_ld": 1000, "tma_st": 1000, "mxu": 1000, "ppu": 500, "vec": 500}, l1_conflict_pct=0.0, ddr_read_bytes=4096),
+            ),
+        ]
+        seen_bns: Set[str] = set()
+        seen_rules: Set[str] = set()
+        for expected_rule, kwargs in scenarios:
+            seen_bns.add(kwargs["bottleneck_class"])
+            hints = generate_actionable_hints(**kwargs)
+            rule_ids = [h["rule_id"] for h in hints]
+            self.assertIn(expected_rule, rule_ids, msg=f"Missing {expected_rule} for {kwargs['bottleneck_class']}")
+            seen_rules.update(rule_ids)
+            for h in hints:
+                self.assertEqual(set(h.keys()), req_hint_keys)
+                self.assertIn(h["bottleneck_class"], VALID_BOTTLENECK_CLASSES)
+                self.assertIn(h["priority"], (1, 2, 3))
+
+        self.assertEqual(seen_bns, set(VALID_BOTTLENECK_CLASSES))
+        self.assertEqual(
+            seen_rules,
+            {
+                "HINT_L1_XBG_CONFLICT",
+                "HINT_IBUF_A_KT_EVICT",
+                "HINT_ACC_K_SPLIT_FLOOR",
+                "HINT_AXI_BW_REUSE",
+                "HINT_PPU_VEC_TAIL",
+                "HINT_SYNC_BUBBLE_PIPE",
+            },
+        )
+
+        # Verify live conv2d telemetry schema matches exact 5-key pipe_cycles & ddr_total_bytes
+        rep, rc = evaluate_plugin_tournament(
+            op_kind="conv2d_int8", shape_arg="1x16x16x16_k3x3_oc16_s1_p1", all_tactics=True, backend="pv"
+        )
+        self.assertEqual(rc, 0)
+        for c in rep["candidates"]:
+            self.assertEqual(set(c["pipe_cycles"].keys()), {"tma_ld", "tma_st", "mxu", "ppu", "vec"})
+            self.assertEqual(c["ddr_total_bytes"], c["ddr_read_bytes"] + c["ddr_write_bytes"])
+            self.assertGreaterEqual(c["l1_conflict_pct"], 0.0)
+            self.assertLessEqual(c["l1_conflict_pct"], 100.0)
+            self.assertIn(c["bottleneck_class"], VALID_BOTTLENECK_CLASSES)
+
+    def test_eval_cache_fingerprint_invalidation_and_corrupt_anti_poison(self) -> None:
+        """TC-TUNE-07: Fingerprint invalidation on sku/isa SHA-256 change + corrupt/poisoned cache anti-overwrite (exit 1)."""
+        from scripts.eval_kernel import evaluate_plugin_tournament
+        from sw.kernels.tactic_cost_cache import TacticCostCache
+
+        with tempfile.TemporaryDirectory() as td:
+            cache_p = pathlib.Path(td) / "valid_cache.json"
+            rep, rc = evaluate_plugin_tournament(
+                op_kind="conv2d", shape_arg="1x16x16x16_k3x3_oc16_s1_p1",
+                all_tactics=True, backend="pv", write_cache=cache_p,
+            )
+            self.assertEqual(rc, 0)
+            self.assertTrue(rep["cache_write_status"]["written"])
+            win_id = rep["winner_tactic_id"]
+
+            # 1. Reload with matching hashes hits; altered sku_sha256 or isa_sha256 invalidates
+            loaded = TacticCostCache.load(cache_p, sku_name="GEN1_4T", ca_preset="asic")
+            self.assertEqual(loaded.stale_hash_count, 0)
+            self.assertIsNotNone(loaded.get("GEN1_4T", "conv2d", win_id, "1x16x16x16_k3x3_oc16_s1_p1", ca_preset="asic"))
+            fake_sha = "0" * 64
+            loaded_stale = TacticCostCache.load(cache_p, sku_name="GEN1_4T", sku_sha256=fake_sha, ca_preset="asic")
+            self.assertEqual(loaded_stale.stale_hash_count, 1)
+            self.assertIsNone(loaded_stale.get("GEN1_4T", "conv2d_int8", win_id, "1x16x16x16_k3x3_oc16_s1_p1", sku_sha256=fake_sha, ca_preset="asic"))
+
+            # 2. Corrupt / wrong-version / poisoned caches must refuse write, preserve original bytes, and return exit 1
+            valid_doc = json.loads(cache_p.read_text(encoding="utf-8"))
+            first_key = next(iter(valid_doc["entries"]))
+
+            bool_poison = json.loads(json.dumps(valid_doc))
+            bool_poison["entries"][first_key]["ca_cycles"] = True
+            neg_poison = json.loads(json.dumps(valid_doc))
+            neg_poison["entries"][first_key]["ca_cycles"] = -5
+            zero_poison = json.loads(json.dumps(valid_doc))
+            zero_poison["entries"][first_key]["ca_cycles"] = 0
+            bad_ver = json.loads(json.dumps(valid_doc))
+            bad_ver["schema_version"] = "0.9"
+
+            corrupt_samples = [
+                ("truncated_json", '{"schema_version": "1.0", "entries": {'),
+                ("wrong_schema_version", json.dumps(bad_ver)),
+                ("bool_ca_cycles_poison", json.dumps(bool_poison)),
+                ("neg_ca_cycles_poison", json.dumps(neg_poison)),
+                ("zero_ca_cycles_poison", json.dumps(zero_poison)),
+            ]
+            for name, raw_text in corrupt_samples:
+                with self.subTest(poison_case=name):
+                    bad_p = pathlib.Path(td) / f"{name}.json"
+                    bad_p.write_text(raw_text, encoding="utf-8")
+                    orig_b = bad_p.read_bytes()
+                    err_buf = io.StringIO()
+                    with redirect_stderr(err_buf):
+                        rep_bad, rc_bad = evaluate_plugin_tournament(
+                            op_kind="gemm_int8", shape_arg="16,16,16",
+                            tactic_id="tier1_fallback", backend="pv", write_cache=bad_p,
+                        )
+                    self.assertEqual(rc_bad, 1)
+                    self.assertFalse(rep_bad["cache_write_status"]["written"])
+                    self.assertEqual(bad_p.read_bytes(), orig_b)
+
+    def test_eval_atomic_write_cache_crash_recovery(self) -> None:
+        """TC-TUNE-08: Simulated crash before os.replace preserves old cache byte-for-byte with zero .tmp residue; normal path merges 7-tuple atomically."""
+        from scripts.eval_kernel import evaluate_plugin_tournament
+        from sw.kernels.tactic_cost_cache import TacticCostCache
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = pathlib.Path(td)
+            cache_p = td_path / "atomic_cache.json"
+
+            # 1. Seed initial valid entry (gemm 16x16x16)
+            rep1, rc1 = evaluate_plugin_tournament(
+                op_kind="gemm_int8", shape_arg="16,16,16", tactic_id="tier1_fallback",
+                backend="pv", write_cache=cache_p,
+            )
+            self.assertEqual(rc1, 0)
+            orig_bytes = cache_p.read_bytes()
+            orig_sha = hashlib.sha256(orig_bytes).hexdigest()
+
+            # 2. Inject simulated crash right at os.replace -> old file untouched & temp file cleaned up
+            with mock.patch("os.replace", side_effect=OSError("simulated power loss")):
+                with self.assertRaises(OSError):
+                    evaluate_plugin_tournament(
+                        op_kind="conv2d_int8", shape_arg="1x16x16x16_k3x3_oc16_s1_p1",
+                        all_tactics=True, backend="pv", write_cache=cache_p,
+                    )
+            self.assertEqual(hashlib.sha256(cache_p.read_bytes()).hexdigest(), orig_sha)
+            leftover_tmps = [p for p in td_path.iterdir() if ".tmp." in p.name]
+            self.assertEqual(leftover_tmps, [])
+
+            # 3. Normal atomic write merges second entry while preserving first sibling entry
+            fsync_calls: List[int] = []
+            real_fsync = os.fsync
+
+            def _spy_fsync(fd: int) -> None:
+                fsync_calls.append(fd)
+                real_fsync(fd)
+
+            with mock.patch("os.fsync", side_effect=_spy_fsync):
+                rep2, rc2 = evaluate_plugin_tournament(
+                    op_kind="conv2d_int8", shape_arg="1x16x16x16_k3x3_oc16_s1_p1",
+                    all_tactics=True, backend="pv", write_cache=cache_p,
+                )
+            self.assertEqual(rc2, 0)
+            self.assertTrue(rep2["cache_write_status"]["written"])
+            self.assertGreaterEqual(len(fsync_calls), 1)
+            self.assertEqual([p for p in td_path.iterdir() if ".tmp." in p.name], [])
+
+            reloaded = TacticCostCache.load(cache_p, sku_name="GEN1_4T", ca_preset="asic")
+            self.assertEqual(len(reloaded), 2)
+            self.assertIsNotNone(reloaded.get("GEN1_4T", "gemm_int8", "tier1_fallback", "16x16x16", ca_preset="asic"))
+            self.assertIsNotNone(
+                reloaded.get("GEN1_4T", "conv2d_int8", rep2["winner_tactic_id"], "1x16x16x16_k3x3_oc16_s1_p1", ca_preset="asic")
+            )
 
 
 if __name__ == "__main__":

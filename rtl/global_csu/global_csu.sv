@@ -1,6 +1,6 @@
-// Seat 1: Global CSU (AXI4-Lite Slave, MMIO, Doorbell, IRQ, WDT, PMU, AXI-Draining Soft-Reset)
+// Seat 1: Global CSU (AXI4-Lite Slave, MMIO, CAP_IM2COL, Doorbell, IRQ, WDT, PMU, AXI-Draining Soft-Reset)
 // Design-Doc: rtl/docs/2.1a_frontend_csu_lld.md, rtl/docs/p1_mas_pinlist.md
-// Sections: §1.3, §2.2, §2.3, §3.1, §3.3, §3.4, §7.3
+// Sections: §1.3, §2.1.1, §2.2, §2.3, §3.1, §3.3, §3.4, §6.5.2, §6.5.3, §7.3, §8.1
 // Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 `include "npu_p1_pkg.sv"
 
@@ -167,8 +167,8 @@ module global_csu #(
     mmio_rd_val = 32'h0;
     case (s_axil_araddr)
       CSU_ISA_VER:                                       mmio_rd_val = NPU_ITER1_ISA_VER;
-      CSU_CAP_MASK_LO:                                   mmio_rd_val = NPU_ITER1_CAP_MASK_LO;
-      CSU_CAP_MASK_HI:                                   mmio_rd_val = NPU_ITER1_CAP_MASK_HI;
+      CSU_CAP_MASK_LO:                                   mmio_rd_val = NPU_PHASE2A2_CAP_MASK_LO;
+      CSU_CAP_MASK_HI:                                   mmio_rd_val = NPU_CAP_MASK_HI_VAL;
       CSU_SKU_GEOM:                                      mmio_rd_val = SKU_GEOM_VAL;
       CSU_IRQ_STATUS:                                    mmio_rd_val = {25'd0, irq_status_q};
       CSU_IRQ_ENABLE:                                    mmio_rd_val = {25'd0, irq_enable_q};

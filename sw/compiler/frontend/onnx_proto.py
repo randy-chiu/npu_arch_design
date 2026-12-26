@@ -194,6 +194,7 @@ def _decode_tensor_proto(buf: bytes) -> OnnxTensor:
     data_type = ONNX_DTYPE_FLOAT
     name = ""
     float_data: List[float] = []
+    double_data: List[float] = []
     int32_data: List[int] = []
     int64_data: List[int] = []
     raw_data = b""
@@ -226,6 +227,12 @@ def _decode_tensor_proto(buf: bytes) -> OnnxTensor:
             name = val.decode("utf-8")  # type: ignore[union-attr]
         elif fno == 9 and wt == 2:  # raw_data
             raw_data = bytes(val)  # type: ignore[arg-type]
+        elif fno == 10:  # double_data
+            if wt == 1:
+                double_data.append(struct.unpack("<d", val)[0])  # type: ignore[arg-type]
+            elif wt == 2:
+                cnt = len(val) // 8  # type: ignore[arg-type]
+                double_data.extend(struct.unpack(f"<{cnt}d", val))  # type: ignore[arg-type]
 
     values: List[Union[float, int]] = []
     if raw_data:
@@ -246,6 +253,8 @@ def _decode_tensor_proto(buf: bytes) -> OnnxTensor:
         values = list(struct.unpack(f"<{len(raw_data) // sz}{ch}", raw_data))
     elif data_type == ONNX_DTYPE_FLOAT:
         values = list(float_data)
+    elif data_type == ONNX_DTYPE_DOUBLE:
+        values = list(double_data)
     elif data_type in (ONNX_DTYPE_INT8, ONNX_DTYPE_UINT8, ONNX_DTYPE_INT16, ONNX_DTYPE_INT32):
         values = list(int32_data)
     elif data_type == ONNX_DTYPE_INT64:
@@ -399,8 +408,14 @@ def _encode_tensor_proto(t: OnnxTensor) -> bytes:
     if t.values:
         if t.data_type == ONNX_DTYPE_FLOAT:
             raw = struct.pack(f"<{len(t.values)}f", *[float(v) for v in t.values])
+        elif t.data_type == ONNX_DTYPE_DOUBLE:
+            raw = struct.pack(f"<{len(t.values)}d", *[float(v) for v in t.values])
         elif t.data_type == ONNX_DTYPE_INT8:
             raw = struct.pack(f"<{len(t.values)}b", *[int(v) for v in t.values])
+        elif t.data_type == ONNX_DTYPE_UINT8:
+            raw = struct.pack(f"<{len(t.values)}B", *[int(v) for v in t.values])
+        elif t.data_type == ONNX_DTYPE_INT16:
+            raw = struct.pack(f"<{len(t.values)}h", *[int(v) for v in t.values])
         elif t.data_type == ONNX_DTYPE_INT32:
             raw = struct.pack(f"<{len(t.values)}i", *[int(v) for v in t.values])
         elif t.data_type == ONNX_DTYPE_INT64:

@@ -847,7 +847,7 @@ flowchart LR
 
 ### 6.4 承接系统验证维度的六大模块边界风险面
 
-承接 [测试总设计](../../docs/test_design_master.md) 的双层隔离验证框架，本模块在第一层白盒回归中覆盖六大可证伪风险面（全量 19 项单测 1:1 双向映射表见附录 B）：
+承接 [测试总设计](../../docs/test_design_master.md) 的双层隔离验证框架，本模块在第一层白盒回归中覆盖七大可证伪风险面（全量 26 项单测 1:1 双向映射表见附录 B）：
 
 1. **物理隔离不变量**：对包内全部源码执行语法树静态导入扫描，零容忍拦截任何对功能真值模型的依赖。
 2. **真源派生与硬件异常等价注入**：校验 4 款 SKU 派生参数与 64 位哈希；覆盖全部 23 条首期指令译码，并对 13 类非法变体、5 级循环溢出、连续 16 次事件溢出、无生产者死锁及片上/累加器越界实施精确异常注入。
@@ -1053,11 +1053,11 @@ python3 -m verif.ca_model.roofline --sku GEN1_4T --op conv2d --shape 1x80x80x128
 
 ---
 
-## 附录 B：白盒单元测试映射总表（`TC-CA-DECOUPLE` + `TC-CA-UT-01..17` + `TC-PERF-CAL-01..06`）
+## 附录 B：白盒单元测试映射总表（`TC-CA-DECOUPLE` + `TC-CA-UT-01..23` + `TC-PERF-CAL-01..12`）
 
-每次变更 `verif/ca_model/`、`sw/common/hw_cost_primitives.py` 或上游 `.jsonc` 真源后，必须运行 `python3 -m unittest discover -s verif/ca_model -p "test_*.py" -v` 确保以下全部 **19 项单测** 100% 通过。表 B-1 完整保留 `verif/ca_model/test_ca_model.py` 中全部测试函数名与 `TC-ID` 的 1:1 双向追溯关系（由 `check_workflow.py --check-tc-tables` 机械守门）。
+每次变更 `verif/ca_model/`、`sw/common/hw_cost_primitives.py` 或上游 `.jsonc` 真源后，必须运行 `python3 -m unittest discover -s verif/ca_model -p "test_*.py" -v` 确保以下全部 **26 项单测** 100% 通过。表 B-1 完整保留 `verif/ca_model/test_ca_model.py` 中全部测试函数名与 `TC-ID` 的 1:1 双向追溯关系（由 `check_workflow.py --check-tc-tables` 机械守门）。
 
-**表 B-1：`verif/ca_model/test_ca_model.py` 全量 1:1 验证矩阵（19 项单测：解耦门禁 + `TC-CA-UT-01..17` + 校准门禁）**
+**表 B-1：`verif/ca_model/test_ca_model.py` 全量 1:1 验证矩阵（26 项单测：解耦门禁 + `TC-CA-UT-01..23` + 校准门禁）**
 
 | 用例编号 | 精确测试函数名 | 覆盖维度与核心激励 / 负面注入构造 | 强制校验通过标准 |
 | :--- | :--- | :--- | :--- |
@@ -1080,6 +1080,13 @@ python3 -m verif.ca_model.roofline --sku GEN1_4T --op conv2d --shape 1x80x80x128
 | **`TC-CA-UT-16`** | `test_tc_ca_ut_16_rtl_calibration_15pct_gate` | 构造 `8%` 误差与 `25%` 误差两组 `RtlPerfSnapshot` 校验 `calibrate_against_rtl` | `8%` 误差 `passed_15pct_gate == True`；`25%` 误差 `passed_15pct_gate == False` |
 | **`TC-PERF-CAL-01..06`** | `test_tc_perf_cal_wave2b_real_onnx_rtl_calibration` | 5 组真实 `.onnx → .npub` 编译整网 × `GEN1_4T / KV260_ITER1_K2` 逐拍校准锁定 Verilator 3 级 `mac_pe` RTL 快照 | `Iter-1` 基线全部 10 组端到端盲测通过 `< 15%` 门禁且 `l1.total_conflict_stall_cycles == 0`；`Phase 2A-1` 收紧至单点 `<= 10%` / 均值 `<= 5%`（4 KB 终态全局 `MAE 0.60% / Max 3.73%`，10 点 ONNX MLP `MAE 1.45%`，`mlp_64x192x192_res` `6,346` 拍 vs CA `6,209` 拍；2 KB 过渡态 `MAE 0.63%`） |
 | **`TC-CA-UT-17`** | `test_tc_ca_ut_17_roofline_and_hw_cost_primitives_parity` | 核验 `hw_cost_primitives.py` 常量与 `estimate_t_mxu` 同源一致；校验 `roofline.py` 多 SKU（`GEN1_4T`、`GEN2_20T`、`W4A8`、`FP16`）理论拐点 | 常量与 `T_mxu` 0 拍偏差；`GEN1_4T (128 Ops/B)`、`GEN2_20T (204.8 Ops/B)`、`W4A8`、`FP16 (2×)` Roofline 上限精确吻合 |
+| **`TC-CA-UT-18`** | `test_tc_ca_ut_18_phase2a_24_decoder_and_tma_im2col` | 核验 24 条视觉活性指令译码、`ca_preset` 与 `sku_name` 正交组合及 `TMA_LOAD_IM2COL` 越界零 AXI 读与 `out_layout=0/1` 写行数对比（含非法与 L1 OOB 注入） | 24 条活性指令全过；越界 `pad_val` 零 AXI 读；`out_layout=0/1` 精确输出 `15 / 23` 拍（`10 / 18` 写行）；非法与越界抛硬件等价异常 |
+| **`TC-CA-UT-19`** | `test_tc_ca_ut_19_tma_resize_divider_and_port_m1_rr_contention` | 核验 `TMA_RESIZE` 恢复除法快慢路径（`m=0`、`3.0×`、次正规）与 `TMA_RESIZE ‖ TMA_ST` `Port M1` 2:1 `RR` 争用折减及 `BRESP`-only 立即退争用 | 独立耗时精确命中 `133 / 533 / 53` 拍；并发 `Port M1` 折减停顿 `> 100` 拍；短写长 `BRESP` 退出争用后耗时 `< 165` 拍；重叠与负比例抛异常 |
+| **`TC-CA-UT-20`** | `test_tc_ca_ut_20_lut_sram_direct_bypass_and_vec_sfu_snoop` | 核验 `TMA_LOAD_2D → LUT_SRAM (0xE000..0xE07F)` 旁路 L1 8 拍直写、异体预载不失效与同体覆写触发 `VEC_SFU` 写监听 `+8` 拍重载 | `LUT_SRAM` 零 L1 写行、单次 `10` 拍直写；`VEC_SFU` 精确命中 `27+19+19+27+27` 拍（冷载/命中/异体保活/同体失效重载/切体）；越界抛 `CaL1OobError` |
+| **`TC-CA-UT-21`** | `test_tc_ca_ut_21_vec_fma_cast_and_ppu_uint8_fp16` | 核验 `VEC_ADD/MAX(UINT8)`、`VEC_FMA(INT32→INT64)` `Port M7` 3 源 `II=3` / 标量 `II=2` 与同 BG 自碰撞、3 级 `VEC_CAST(5×5)` 及 `PPU_STORE UINT8/FP16(0x8)` | `FMA` 精确 `15 / 11` 拍；`CAST` 精确 `7 / 5` 拍且拦截 `row_bcast=1` 与不等宽重叠；`PPU FP16` 5 级 `261` 拍（4 级 `260`）且读写行数翻倍 |
+| **`TC-CA-UT-22`** | `test_tc_ca_ut_22_eval_telemetry_and_7enum_bottleneck_tree` | 穷举验证 §6.2.3 7 枚举 `bottleneck_class` 判别树与 `CaSimResult.to_eval_telemetry()` 机读契约及规范化 JSONC SHA-256 | 7 枚举判别 100% 匹配；遥测 `ca_cycles` 严格 `int > 0`、`pipe_cycles` 5 键齐备、`ddr_total_bytes` 剔除取指、哈希对齐 `shape_key.py` |
+| **`TC-CA-UT-23`** | `test_tc_ca_ut_23_vision_roofline_yolov8s_and_shape_key_reexport` | 核验 `hw_cost_primitives.py` 薄重导出与视觉原语、`roofline.py` 五大视觉 CNN 算子（含短别名）及 `YOLOv8s INT8` 4T 解析投影与 CLI | `Conv2D(1x80x80x128)` 下界精确 `460,800` 拍 / `1,786,880 B`；五算子与 `YOLOv8s` 投影 `MFU 58%–68%` 全过且 CLI 返回 `0` |
+| **`TC-PERF-CAL-07..12`** | `test_tc_perf_cal_phase2a2_vision_rtl_calibration` | 锁定 `Phase 2A-2` 6 类新增视觉指令（`Im2Col`、`Resize + Port M1 RR`、`LUT_SRAM + VEC_SFU`、`VEC_FMA`、`VEC_CAST`、`PPU UINT8/FP16`）× 双配置（`K0=8/2`）共 22 点真实 Verilator RTL 快照 | 全 22 点单点误差 `<= 10%` 且均值 `<= 5%`（实测全局 **`MAE = 0.56%`**、**`Max = 4.08%`**，15/22 点 `+0.00%` 零拍误差） |
 
 ---
 

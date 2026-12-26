@@ -1,5 +1,5 @@
 // Design-Doc: rtl/docs/2.2_soc_integration_ppa_lld.md, rtl/docs/p1_mas_pinlist.md
-// Sections: §1.1, §1.2, §1.3, §1.4, §2.3, §2.4, §3.4, §3.8
+// Sections: §1.1, §1.2, §1.3, §1.4, §2.1.1, §2.3, §2.4, §3.1, §3.2, §3.3.2, §3.4, §3.8
 // Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 // 2.2 SoC Top Integration: Single-Core Edge-AI NPU (Gen-1 4T PHYS_K0=8 & KV260 PHYS_K0=2/4)
 // Integrates all 7 P1 hardware modules + 2-FF async-assert sync-deassert reset + optional CDC bridge.
@@ -334,16 +334,25 @@ module npu_top #(
 
   logic            fe_fault_v, tma_fault_v, mxu_fault_v, ppu_fault_v, vec_fault_v, l1_oob_v;
   logic [6:0]      fe_fault_m, tma_fault_m, mxu_fault_m, ppu_fault_m, vec_fault_m;
+  logic            tma_illegal_insn, tma_l1_oob;
+  logic            ppu_l1_oob;
+  logic            vec_illegal_insn, vec_l1_oob;
+  logic            agg_illegal_insn_v, agg_l1_oob_v;
   logic            agg_fault_valid;
   logic [6:0]      agg_fault_mask;
 
-  assign agg_fault_valid = fe_fault_v || tma_fault_v || mxu_fault_v || ppu_fault_v || vec_fault_v || l1_oob_v;
-  assign agg_fault_mask  = ({7{fe_fault_v}}  & fe_fault_m)  |
-                           ({7{tma_fault_v}} & tma_fault_m) |
-                           ({7{mxu_fault_v}} & mxu_fault_m) |
-                           ({7{ppu_fault_v}} & ppu_fault_m) |
-                           ({7{vec_fault_v}} & vec_fault_m) |
-                           ({7{l1_oob_v}}    & (7'd1 << IRQ_BIT_L1_OOB));
+  assign agg_illegal_insn_v = tma_illegal_insn || vec_illegal_insn;
+  assign agg_l1_oob_v       = l1_oob_v || tma_l1_oob || ppu_l1_oob || vec_l1_oob;
+
+  assign agg_fault_valid = fe_fault_v || tma_fault_v || mxu_fault_v || ppu_fault_v || vec_fault_v ||
+                           agg_illegal_insn_v || agg_l1_oob_v;
+  assign agg_fault_mask  = ({7{fe_fault_v}}         & fe_fault_m)  |
+                           ({7{tma_fault_v}}        & tma_fault_m) |
+                           ({7{mxu_fault_v}}        & mxu_fault_m) |
+                           ({7{ppu_fault_v}}        & ppu_fault_m) |
+                           ({7{vec_fault_v}}        & vec_fault_m) |
+                           ({7{agg_illegal_insn_v}} & (7'd1 << IRQ_BIT_ILLEGAL_INSN)) |
+                           ({7{agg_l1_oob_v}}       & (7'd1 << IRQ_BIT_L1_OOB));
 
   logic [4:0]      pipe_exec_busy;
   logic [4:0]      pipe_idle;
@@ -366,6 +375,11 @@ module npu_top #(
   logic            vec_sreg_we;
   logic [7:0]      vec_sreg_widx, vec_sreg_ridx0, vec_sreg_ridx1;
   logic [31:0]     vec_sreg_wdata, vec_sreg_rdata0, vec_sreg_rdata1;
+
+  // Dedicated 256-bit LUT_SRAM Direct-Write Port: TMA -> Vector (0xE000..0xE07F, p1_mas_pinlist.md §3.3.2)
+  logic                            lut_wr_valid;
+  logic [NPU_LUT_WR_ADDR_W-1:0]    lut_wr_addr;
+  logic [NPU_LUT_WR_DATA_W-1:0]    lut_wr_data;
 
   // ACC Read Port: PPU <-> MXU
   logic            ppu_acc_v, ppu_acc_r, ppu_acc_bank, ppu_acc_rv;
@@ -522,6 +536,9 @@ module npu_top #(
       .l1_cp_wr_addr_o    (m2_a),
       .l1_cp_wr_data_o    (m2_d),
       .l1_cp_wr_strb_o    (m2_s),
+      .lut_wr_valid       (lut_wr_valid),
+      .lut_wr_addr        (lut_wr_addr),
+      .lut_wr_data        (lut_wr_data),
       .m_axi_awid         (c_axi_awid),
       .m_axi_awaddr       (c_axi_awaddr),
       .m_axi_awlen        (c_axi_awlen),
@@ -564,6 +581,8 @@ module npu_top #(
       .pipe_busy_st_o     (pipe_exec_busy[1]),
       .pipe_idle_st_o     (pipe_idle[1]),
       .axi_inflight_any_o (axi_inflight_any),
+      .tma_illegal_insn_o (tma_illegal_insn),
+      .tma_l1_oob_o       (tma_l1_oob),
       .fault_valid_o      (tma_fault_v),
       .fault_irq_mask_o   (tma_fault_m)
   );
@@ -629,6 +648,7 @@ module npu_top #(
       .l1_wr_strb_o     (m6_s),
       .pipe_busy_o      (pipe_exec_busy[3]),
       .pipe_idle_o      (pipe_idle[3]),
+      .ppu_l1_oob_o     (ppu_l1_oob),
       .fault_valid_o    (ppu_fault_v),
       .fault_irq_mask_o (ppu_fault_m)
   );
@@ -653,6 +673,9 @@ module npu_top #(
       .l1_wr_addr_o     (m8_a),
       .l1_wr_data_o     (m8_d),
       .l1_wr_strb_o     (m8_s),
+      .lut_wr_valid     (lut_wr_valid),
+      .lut_wr_addr      (lut_wr_addr),
+      .lut_wr_data      (lut_wr_data),
       .sreg_rd0_idx_o   (vec_sreg_ridx0),
       .sreg_rd0_data_i  (vec_sreg_rdata0),
       .sreg_rd1_idx_o   (vec_sreg_ridx1),
@@ -662,6 +685,8 @@ module npu_top #(
       .sreg_wr_data_o   (vec_sreg_wdata),
       .pipe_busy_o      (pipe_exec_busy[4]),
       .pipe_idle_o      (pipe_idle[4]),
+      .vec_illegal_insn_o (vec_illegal_insn),
+      .vec_l1_oob_o     (vec_l1_oob),
       .fault_valid_o    (vec_fault_v),
       .fault_irq_mask_o (vec_fault_m)
   );

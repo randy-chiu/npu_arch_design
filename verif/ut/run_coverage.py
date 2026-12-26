@@ -2,7 +2,7 @@
 """Verilator RTL Code Coverage Collector & Verification Sufficiency Scorecard.
 
 Design-Doc: verif/docs/4.1_hw_dv_lld.md
-Sections: §1.2, §5.3, §6.1
+Sections: §1.2, §5.3, §6.1, §7.5
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 
 Compiles coverage-instrumented Verilator binaries (--coverage-line --coverage-branch --coverage-toggle),
@@ -39,7 +39,7 @@ from verif.core_isg.test_l2_core_isg import (
     run_fault_injection_dual,
     run_l2_regression,
 )
-from verif.pv_model.isa_decode import ITER1_P1_MNEMONICS
+from verif.pv_model.isa_decode import PHASE2A2_VISION_MNEMONICS
 from verif.ut.run_l1_ut import RTL_SV_FILES, build_l1_verilator
 
 
@@ -289,18 +289,19 @@ def main() -> int:
     )
 
     lines.append("")
-    lines.append("### 2. 19/19 Iter-1 Active ISA Instruction RTL Hit Matrix (L2 Multi-Template ISG)")
+    lines.append("### 2. 24/24 Phase 2A-2 Active ISA Instruction RTL Hit Matrix (L2 Multi-Template ISG)")
     lines.append(
         f"Templates executed: A={l2_stats['template_counts']['A']}, B={l2_stats['template_counts']['B']}, "
-        f"C={l2_stats['template_counts']['C']}, D={l2_stats['template_counts']['D']} "
-        f"(Total RTL seeds={l2_stats['num_seeds']}, K0=2 cross-checked={l2_stats['k2_checked']}, "
+        f"C={l2_stats['template_counts']['C']}, D={l2_stats['template_counts']['D']}, "
+        f"E={l2_stats['template_counts'].get('E', 0)} "
+        f"(Total RTL seeds={l2_stats['num_seeds']}, K0=4={l2_stats.get('k4_checked', 0)}, K0=2={l2_stats['k2_checked']}, "
         f"AXI4 violations={l2_stats['total_axi_violations']})"
     )
     lines.append(f"{'ISA Mnemonic':<18} | {'Class/Op':<10} | {'Pipe':<8} | {'RTL Exec Count':>14} | {'Status':<8}")
     lines.append("-" * 70)
     isa_hits: Dict[str, int] = l2_stats["isa_rtl_hits"]
     hit_mnems = 0
-    for mnem in sorted(ITER1_P1_MNEMONICS):
+    for mnem in sorted(PHASE2A2_VISION_MNEMONICS):
         cls_id, op, _ph, pipe = INSTRUCTIONS[mnem]
         cnt = isa_hits.get(mnem, 0)
         if cnt > 0:
@@ -310,8 +311,8 @@ def main() -> int:
         )
     lines.append("-" * 70)
     lines.append(
-        f"Iter-1 Active ISA RTL Hit Rate: {hit_mnems}/{len(ITER1_P1_MNEMONICS)} "
-        f"({100.0 * hit_mnems / len(ITER1_P1_MNEMONICS):.1f}%)"
+        f"Phase 2A-2 Active ISA RTL Hit Rate: {hit_mnems}/{len(PHASE2A2_VISION_MNEMONICS)} "
+        f"({100.0 * hit_mnems / len(PHASE2A2_VISION_MNEMONICS):.1f}%)"
     )
     lines.append(
         "Note: SSOT 19 Iter-1 active P1 opcodes use CFG_SETI (CSR write) & MOVI; "
@@ -388,7 +389,7 @@ def main() -> int:
         encoding="utf-8",
     )
 
-    if hit_mnems != len(ITER1_P1_MNEMONICS) or fault_hit_cnt != len(ALL_6_FAULTS):
+    if hit_mnems != len(PHASE2A2_VISION_MNEMONICS) or fault_hit_cnt != len(ALL_6_FAULTS):
         return 1
     return 0
 

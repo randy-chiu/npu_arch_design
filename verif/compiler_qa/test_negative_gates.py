@@ -551,16 +551,15 @@ class TestCompilerNegativeGates(unittest.TestCase):
             optimize_csrs([loop_begin(0, 2, end_pc_off=1), halt_op()], isa)
         self.assertEqual(c_unclosed.exception.code, "E_CG_LOOP_ERR")
 
-        # 5. Subgraph with 2 user outputs -> E_SCH_IO_UNSUPPORTED
+        # 5. Subgraph with 0 user outputs -> E_SCH_IO_UNSUPPORTED (Phase 2A-2 supports >=1 outputs on EXT_BASE[5])
         tensors = {
             "x": TensorDesc("x", (16, 16), "INT8"),
             "y0": TensorDesc("y0", (16, 16), "INT8"),
-            "y1": TensorDesc("y1", (16, 16), "INT8"),
         }
-        sg_2out = Subgraph("sg0", "NPU", ["x"], ["y0", "y1"], [OpNode("r0", "Relu", ("x",), ("y0",))])
-        with self.assertRaises(CompilerError) as c_2out:
-            allocate_ddr_arena(sg_2out, tensors, [])
-        self.assertEqual(c_2out.exception.code, "E_SCH_IO_UNSUPPORTED")
+        sg_0out = Subgraph("sg0", "NPU", ["x"], [], [OpNode("r0", "Relu", ("x",), ("y0",))])
+        with self.assertRaises(CompilerError) as c_0out:
+            allocate_ddr_arena(sg_0out, tensors, [])
+        self.assertEqual(c_0out.exception.code, "E_SCH_IO_UNSUPPORTED")
 
     @unittest.skipUnless(
         (REPO_ROOT / "sw" / "compiler" / "backend" / "pipe_scheduler.py").exists(),

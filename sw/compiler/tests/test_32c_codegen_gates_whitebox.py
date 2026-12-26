@@ -1,12 +1,13 @@
 """White-box unit tests for 3.2c Codegen, Pipe Scheduler, CSR Optimizer, 39-ISA Encode/Disasm & .npub Layout.
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
-Sections: §3.2, §3.3, §4.3, §5.3, §6.3, §7.2
-Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/compiler/ir/npub_format.py
+Sections: §3.2, §3.2.4, §3.3, §4.2.2, §4.3, §5.2.2, §5.2.4, §5.3, §6.2.2, §6.3, §7.2, §7.2.2, §7.2.3
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/compiler/ir/npub_format.py, sw/compiler/ir/machine_ir.py
 """
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import pathlib
@@ -16,11 +17,19 @@ import unittest
 import zlib
 from typing import Dict, List, Tuple
 
-from sw.compiler.backend.codegen import assemble_ops, compile_onnx_to_npub, disassemble_u64
+from sw.common.shape_key import compute_canonical_jsonc_sha256
+from sw.compiler.backend.codegen import (
+    assemble_ops,
+    compile_onnx_to_npub,
+    disassemble_u64,
+    pack_program_to_npub,
+)
 from sw.compiler.backend.csr_optimizer import optimize_csrs
 from sw.compiler.backend.pipe_scheduler import (
     EVT_CASC_TO_MXU,
     EVT_CASC_TO_VEC,
+    EVT_LUT_RAW,
+    EVT_LUT_WAR,
     EVT_MXU2LD_TILE,
     EVT_PPU2LD_AUX,
     EVT_PPU2MXU_ACC0,
@@ -33,11 +42,27 @@ from sw.compiler.backend.pipe_scheduler import (
 from sw.compiler.backend.static_gate import GateReport, verify_static_gates
 from sw.compiler.cli import main as cli_main
 from sw.compiler.frontend import build_mlp_2layer_onnx
+from sw.compiler.ir.machine_ir import CAP_FP16, CAP_IM2COL, CAP_INT8, PHASE2A2_HW_CAP_MASK
 from sw.compiler.ir.npu_isa_v1 import CsrId, DType, PipeId
 from sw.compiler.ir.npub_format import NPUB_HEADER_SIZE, NPUB_MAGIC, pack_npub, unpack_npub
 from sw.compiler.ir.op_contract import KernelSegment, SyncAnchor
-from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec
-from sw.compiler.isa_spec import ITER1_P1_ALLOWED_INSNS, CompilerError, IsaSpec
+from sw.compiler.ir.schedule_ir import (
+    LUT_SRAM_BASE,
+    L1Slice,
+    LutSyncEdge,
+    TensorBinding,
+    TileSpec,
+    pack_ext_base5_outputs,
+)
+from sw.compiler.isa_spec import (
+    ISA_JSONC_PATH,
+    ITER1_P1_ALLOWED_INSNS,
+    PHASE2A2_ALLOWED_INSNS,
+    SKU_JSONC_PATH,
+    CompilerError,
+    IsaSpec,
+)
+from sw.kernels.tactic_cost_cache import CalibratedTacticCost, TacticCostCache
 from sw.kernels.base import (
     KernelOp,
     agu_alias,
@@ -838,11 +863,18 @@ class Test32cPipeSchedulerAndVectorClockWhitebox(unittest.TestCase):
             )
         self.assertEqual(c_ro.exception.code, "E_CG_SREG_RO")
 
-        # 6) P0-4 CSR payload gates: shift_amt=48, gran=2, scale_is_fp16=1, sparse_24_en=1, gemv_fold=1 -> E_CG_OPCODE_DISALLOWED
+        # 6) P0-4 / Phase 2A-2 CSR payload gates:
+        #    shift_amt=48, gran=2, scale_is_fp16=1 with shift_amt!=0, sparse_24_en=1, gemv_fold=1 -> E_CG_OPCODE_DISALLOWED
+        #    Phase 2A-2 allows scale_is_fp16=1 && shift_amt==0 at CFG_SETI beat (rejected only under strict iter1_p1_only=True)
+        self.assertTrue(verify_static_gates([cfg_seti(CsrId.CSR_QUANT_0, (1 << 42)), halt_op()], self.isa).passed)
+        with self.assertRaises(CompilerError) as c_iter1_fp16:
+            verify_static_gates([cfg_seti(CsrId.CSR_QUANT_0, (1 << 42)), halt_op()], self.isa, iter1_p1_only=True)
+        self.assertEqual(c_iter1_fp16.exception.code, "E_CG_OPCODE_DISALLOWED")
+
         for bad_csr in (
             cfg_seti(CsrId.CSR_QUANT_0, (48 << 32) | (256 << 16)),  # shift=48 > 47
             cfg_seti(CsrId.CSR_QUANT_0, (2 << 40)),                 # gran=2 (per-group P2)
-            cfg_seti(CsrId.CSR_QUANT_0, (1 << 42)),                 # scale_is_fp16=1 (P2)
+            cfg_seti(CsrId.CSR_QUANT_0, (1 << 42) | (1 << 32)),     # scale_is_fp16=1 with shift_amt=1 != 0
             cfg_seti(CsrId.CSR_TMA_LD_ATTR, 1 << 4),                # sparse_24_en=1
             cfg_seti(CsrId.CSR_MXU_SHAPE, pack_csr_mxu_shape(1, 1, 1, DType.INT8, gemv_fold=1)),
         ):
@@ -1470,6 +1502,869 @@ class Test32cFull39IsaCodegenAndNpubWhitebox(unittest.TestCase):
                 rc_dis = cli_main(["disasm", str(npub_p)])
             self.assertEqual(rc_dis, 0)
             self.assertIn("0065: 0x0fc1000000000000  HALT", buf_dis.getvalue())
+
+
+def _pack_im2col_fmap(in_h: int, in_w: int, in_c: int, *, dtype: int = int(DType.INT8), layout: int = 0, rsvd: int = 0) -> int:
+    return (
+        ((rsvd & 0x1) << 47)
+        | ((layout & 0x1) << 46)
+        | ((dtype & 0xF) << 42)
+        | ((in_h & 0x3FFF) << 28)
+        | ((in_w & 0x3FFF) << 14)
+        | (in_c & 0x3FFF)
+    )
+
+
+def _pack_im2col_kernel(
+    kh: int,
+    kw: int,
+    *,
+    sh: int = 1,
+    sw: int = 1,
+    dh: int = 1,
+    dw: int = 1,
+    pt: int = 0,
+    pb: int = 0,
+    pl: int = 0,
+    pr: int = 0,
+    deconv: int = 0,
+    rsvd: int = 0,
+) -> int:
+    return (
+        ((rsvd & 0x7F) << 41)
+        | ((deconv & 0x1) << 40)
+        | (((dh - 1) & 0xF) << 36)
+        | (((dw - 1) & 0xF) << 32)
+        | (((kh - 1) & 0xF) << 28)
+        | (((kw - 1) & 0xF) << 24)
+        | (((sh - 1) & 0xF) << 20)
+        | (((sw - 1) & 0xF) << 16)
+        | ((pt & 0xF) << 12)
+        | ((pb & 0xF) << 8)
+        | ((pl & 0xF) << 4)
+        | (pr & 0xF)
+    )
+
+
+def _pack_im2col_tile(out_w: int, oh_start: int, ow_start: int, out_pix_cnt: int, ic_tile_bytes: int) -> int:
+    return (
+        ((out_w & 0x7FF) << 37)
+        | ((oh_start & 0x7FF) << 26)
+        | ((ow_start & 0x7FF) << 15)
+        | (((out_pix_cnt - 1) & 0x7F) << 8)
+        | ((ic_tile_bytes - 1) & 0xFF)
+    )
+
+
+def _pack_resize_shape(in_h: int, in_w: int, out_h: int, out_w: int) -> int:
+    return ((in_h & 0xFFF) << 36) | ((in_w & 0xFFF) << 24) | ((out_h & 0xFFF) << 12) | (out_w & 0xFFF)
+
+
+def _pack_resize_ctrl(
+    y_off: int,
+    x_off: int,
+    c_lines: int,
+    *,
+    coord_mode: int = 0,
+    layout: int = 0,
+    rsvd: int = 0,
+) -> int:
+    return (
+        ((y_off & 0xFFF) << 36)
+        | ((x_off & 0xFFF) << 24)
+        | ((c_lines & 0xFFF) << 12)
+        | ((rsvd & 0x3FF) << 2)
+        | ((coord_mode & 0x1) << 1)
+        | (layout & 0x1)
+    )
+
+
+class Test32cPhase2A2VisionLutAndCostCacheWhitebox(unittest.TestCase):
+    def setUp(self) -> None:
+        self.isa = IsaSpec.load_default()
+
+    def test_phase2a2_24_active_insns_encoding_and_csr_aux_optimizer(self) -> None:
+        # 1) Exact 24 active Phase 2A-2 instructions (19 Iter-1 + 5 Vision/LUT), 15 disallowed
+        self.assertEqual(len(PHASE2A2_ALLOWED_INSNS), 24)
+        disallowed_15 = set(self.isa.insns_by_mnemonic.keys()) - set(PHASE2A2_ALLOWED_INSNS)
+        self.assertEqual(len(disallowed_15), 15)
+        for mnem in sorted(disallowed_15):
+            with self.assertRaises(CompilerError) as c_dis:
+                assemble_ops([KernelOp(mnem)], self.isa)
+            self.assertEqual(c_dis.exception.code, "E_CG_OPCODE_DISALLOWED")
+
+        # 2) CSR alias resolution for multiplexed AUX slots 0x1B..0x1D
+        self.assertEqual(self.isa.resolve_csr_id("CSR_IM2COL_FMAP"), 0x1B)
+        self.assertEqual(self.isa.resolve_csr_id("CSR_RESIZE_SHAPE"), 0x1B)
+        self.assertEqual(self.isa.resolve_csr_id("CSR_IM2COL_KERNEL"), 0x1C)
+        self.assertEqual(self.isa.resolve_csr_id("CSR_RESIZE_CTRL"), 0x1C)
+        self.assertEqual(self.isa.resolve_csr_id("CSR_IM2COL_TILE"), 0x1D)
+
+        # 3) Roundtrip encode/disasm of the 5 Phase 2A-2 vision instructions + AUX0..2 full 48-bit CSRs
+        vision_ops = [
+            cfg_seti(CsrId.CSR_TMA_LD_AUX0, 0xFFFF_FFFF_FFFF),
+            cfg_seti(CsrId.CSR_TMA_LD_AUX1, 0xABCD_1234_5678),
+            cfg_seti(CsrId.CSR_TMA_LD_AUX2, 0x1234_5678_9ABC),
+            cfg_seti(CsrId.CSR_QUANT_0, (1 << 42) | (0x3C00 << 16)),  # scale_is_fp16=1, shift=0
+            KernelOp("TMA_LOAD_IM2COL", flags={"base_id": 4, "pad_en": 1, "out_layout": 1}, dst=0x0100, src0=2, src1=64),
+            KernelOp("TMA_RESIZE", flags={"dtype": int(DType.UINT8), "mode": 1, "align_corners": 0}, dst=0x1000, src0=0x0000, src1=0xF004),
+            KernelOp("VEC_FMA", flags={"dtype": int(DType.INT32), "src1_scalar": 0, "sat_en": 1}, dst=0x0400, src0=0x0100, src1=0x0200),
+            KernelOp("VEC_CAST", flags={"dst_dtype": int(DType.FP16), "round_mode": 0}, dst=0x0500, src0=0x0100, src1=(1 << 4) | int(DType.INT8)),
+            KernelOp("VEC_SFU", flags={"dtype": int(DType.INT8)}, dst=0x0600, src0=0x0100, src1=8),
+            halt_op(),
+        ]
+        prog = assemble_ops(vision_ops, self.isa)
+        self.assertEqual(len(prog.insns), len(vision_ops))
+        for orig, mi in zip(vision_ops, prog.insns):
+            dec = disassemble_u64(mi.encode_u64(), self.isa)
+            self.assertEqual(dec.mnemonic, orig.mnemonic)
+            self.assertEqual(dec.flags, orig.flags)
+            self.assertEqual((dec.dst, dec.src0, dec.src1, dec.imm48), (orig.dst, orig.src0, orig.src1, orig.imm48))
+
+        # 4) CSR Optimizer: allows scale_is_fp16=1 && shift_amt==0 & full 48-bit 0x1B..0x1D;
+        #    rejects scale_is_fp16=1 && shift_amt!=0; respects TMA_LOAD_IM2COL as consumer of 0x1B..0x1D (blocks unsafe LICM)
+        with self.assertRaises(CompilerError) as c_badq:
+            optimize_csrs([cfg_seti(CsrId.CSR_QUANT_0, (1 << 42) | (4 << 32)), halt_op()], self.isa)
+        self.assertEqual(c_badq.exception.code, "E_CG_OPCODE_DISALLOWED")
+
+        fmap_0 = cfg_seti(CsrId.CSR_TMA_LD_AUX0, _pack_im2col_fmap(8, 8, 32))
+        fmap_1 = cfg_seti(CsrId.CSR_TMA_LD_AUX0, _pack_im2col_fmap(16, 16, 32))
+        loop_im2col = [
+            fmap_0,
+            loop_begin(0, 2, end_pc_off=3),
+            KernelOp("TMA_LOAD_IM2COL", flags={"base_id": 4, "pad_en": 0, "out_layout": 0}, dst=0x0000, src0=0, src1=0),
+            fmap_1,
+            loop_end(0, 0),
+            halt_op(),
+        ]
+        opt_im = optimize_csrs(loop_im2col, self.isa)
+        lb = next(i for i, o in enumerate(opt_im) if o.mnemonic == "LOOP_BEGIN")
+        # fmap_1 MUST NOT be hoisted before LOOP_BEGIN because TMA_LOAD_IM2COL reads 0x1B before the write
+        pre_vals = [o.imm48 for o in opt_im[:lb] if o.mnemonic == "CFG_SETI" and o.csr_id == CsrId.CSR_TMA_LD_AUX0]
+        self.assertEqual(pre_vals, [fmap_0.imm48])
+
+    def test_phase2a2_lut_sram_bidirectional_sync_coloring_and_race_gates(self) -> None:
+        # 1) LLD §3.2.4 2-Bank concurrent replacement via TileSpec.lut_sync_edges + schedule_tiles 16-Event coloring:
+        #    Tile 0: load Bank 0 (T0) & VEC_SFU(8)
+        #    Tile 1: preload Bank 1 (T1) while Bank 0 finishes
+        #    Tile 2: evict & overwrite Bank 0 (T2) -> needs WAR-LUT (Tile 0 VEC -> Tile 2 TMA_LD)
+        #    Tile 3: consume Bank 1 (T1) -> needs RAW-LUT (Tile 1 TMA_LD -> Tile 3 VEC)
+        #    Tile 4: consume Bank 0 (T2) -> needs RAW-LUT (Tile 2 TMA_LD -> Tile 4 VEC)
+        #    Tile 5: reuse resident Bank 0 (T2, lut_already_loaded=True) -> zero duplicate RAW-LUT!
+        def _lut_tile(
+            in_base: int,
+            out_base: int,
+            *,
+            bank_id: int,
+            lut_id: str,
+            already_loaded: bool = False,
+            sync_edges: Tuple[LutSyncEdge, ...] = (),
+        ) -> TileSpec:
+            return TileSpec(
+                op_kind="silu_lut_int8",
+                m_tile=16,
+                n_tile=32,
+                k_tile=1,
+                k_chunks=1,
+                act_dtype="INT8",
+                wgt_dtype="INT8",
+                out_dtype="INT8",
+                l1_bufs={
+                    "a": L1Slice(in_base, 16, bank_group=in_base // 2048),
+                    "out": L1Slice(out_base, 16, bank_group=out_base // 2048),
+                },
+                acc_bank_id=0,
+                ext_base_ids={"out": 5},
+                lut_const_id=lut_id,
+                lut_bank_id=bank_id,
+                lut_already_loaded=already_loaded,
+                lut_sync_edges=sync_edges,
+                extra={"a_in_l1": True, "out_to_ddr": False},
+            )
+
+        t0 = _lut_tile(
+            0x0000, 0x0100, bank_id=0, lut_id="silu_t0",
+            sync_edges=(LutSyncEdge("RAW_LUT", 0, "silu_t0", "TMA_LD", "VEC", producer_tile_idx=0, consumer_tile_idx=0),),
+        )
+        t1 = _lut_tile(0x0020, 0x0120, bank_id=1, lut_id="silu_t1")
+        t2 = _lut_tile(
+            0x0040, 0x0140, bank_id=0, lut_id="silu_t2",
+            sync_edges=(LutSyncEdge("WAR_LUT", 0, "silu_t2", "VEC", "TMA_LD", producer_tile_idx=0, consumer_tile_idx=2),),
+        )
+        t3 = _lut_tile(
+            0x0060, 0x0160, bank_id=1, lut_id="silu_t1",
+            sync_edges=(LutSyncEdge("RAW_LUT", 1, "silu_t1", "TMA_LD", "VEC", producer_tile_idx=1, consumer_tile_idx=3),),
+        )
+        t4 = _lut_tile(
+            0x0080, 0x0180, bank_id=0, lut_id="silu_t2",
+            sync_edges=(LutSyncEdge("RAW_LUT", 0, "silu_t2", "TMA_LD", "VEC", producer_tile_idx=2, consumer_tile_idx=4),),
+        )
+        t5 = _lut_tile(0x00A0, 0x01A0, bank_id=0, lut_id="silu_t2", already_loaded=True)
+
+        ops_t0 = [
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(8, 32, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(16, 32, 1)),
+            tma_load_2d_lit(6, LUT_SRAM_BASE + 0 * 16, 0),
+            KernelOp("VEC_SFU", flags={"dtype": int(DType.INT8)}, dst=0x0100, src0=0x0000, src1=8),
+        ]
+        ops_t1 = [
+            tma_load_2d_lit(6, LUT_SRAM_BASE + 1 * 16, 256),
+        ]
+        ops_t2 = [
+            tma_load_2d_lit(6, LUT_SRAM_BASE + 0 * 16, 512),
+        ]
+        ops_t3 = [
+            KernelOp("VEC_SFU", flags={"dtype": int(DType.INT8)}, dst=0x0160, src0=0x0060, src1=9),
+        ]
+        ops_t4 = [
+            KernelOp("VEC_SFU", flags={"dtype": int(DType.INT8)}, dst=0x0180, src0=0x0080, src1=8),
+        ]
+        ops_t5 = [
+            KernelOp("VEC_SFU", flags={"dtype": int(DType.INT8)}, dst=0x01A0, src0=0x00A0, src1=8),
+        ]
+
+        spliced = schedule_tiles([ops_t0, ops_t1, ops_t2, ops_t3, ops_t4, ops_t5], [t0, t1, t2, t3, t4, t5], append_halt=True)
+        rep = verify_static_gates(spliced, self.isa, const_size=768)
+        self.assertTrue(rep.passed)
+        self.assertEqual(rep.req_cap_mask, PHASE2A2_HW_CAP_MASK)
+        self.assertTrue(all(v == 0 for v in rep.final_events.values()))
+
+        # Opposite-direction overlapping edges MUST get distinct physical event slots
+        raw_lut_slots = {
+            op.dst for op in spliced
+            if op.mnemonic == "SET_EVENT" and op.flags.get("src_pipe_id") == PipeId.TMA_LD and "RAW-LUT" in op.comment
+        }
+        war_lut_slots = {
+            op.dst for op in spliced
+            if op.mnemonic == "SET_EVENT" and op.flags.get("src_pipe_id") == PipeId.VEC and "WAR-LUT" in op.comment
+        }
+        self.assertTrue(raw_lut_slots and war_lut_slots)
+        self.assertEqual(raw_lut_slots & war_lut_slots, set())
+        # Verify exactly 3 RAW-LUT sets (T0, T1, T2) -> T5 reuse added 0 duplicate barriers!
+        raw_lut_set_ops = [
+            op for op in spliced
+            if op.mnemonic == "SET_EVENT" and op.flags.get("src_pipe_id") == PipeId.TMA_LD and "RAW-LUT" in op.comment
+        ]
+        self.assertEqual(len(raw_lut_set_ops), 3)
+
+        # 2) StaticGate negative tests for LUT_SRAM:
+        base_cfg = [
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(8, 32, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(16, 32, 1)),
+        ]
+        # 2a) Uninitialized LUT_BANK read -> E_CG_DATA_RACE
+        with self.assertRaises(CompilerError) as c_uninit:
+            verify_static_gates(
+                base_cfg + [KernelOp("VEC_SFU", flags={"dtype": int(DType.INT8)}, dst=0x0100, src0=0x0000, src1=8), halt_op()],
+                self.isa,
+            )
+        self.assertEqual(c_uninit.exception.code, "E_CG_DATA_RACE")
+
+        # 2b) Missing RAW-LUT (TMA_LD -> VEC) -> E_CG_DATA_RACE
+        with self.assertRaises(CompilerError) as c_no_raw:
+            verify_static_gates(
+                base_cfg + [
+                    tma_load_2d_lit(6, LUT_SRAM_BASE, 0),
+                    KernelOp("VEC_SFU", flags={"dtype": int(DType.INT8)}, dst=0x0100, src0=0x0000, src1=8),
+                    halt_op(),
+                ],
+                self.isa,
+            )
+        self.assertEqual(c_no_raw.exception.code, "E_CG_DATA_RACE")
+
+        # 2c) Missing WAR-LUT (VEC -> TMA_LD overwrite same bank) -> E_CG_DATA_RACE
+        with self.assertRaises(CompilerError) as c_no_war:
+            verify_static_gates(
+                base_cfg + [
+                    tma_load_2d_lit(6, LUT_SRAM_BASE, 0),
+                    set_event(PipeId.TMA_LD, 1 << EVT_LUT_RAW),
+                    wait_event(PipeId.VEC, 1 << EVT_LUT_RAW, consume=1),
+                    KernelOp("VEC_SFU", flags={"dtype": int(DType.INT8)}, dst=0x0100, src0=0x0000, src1=8),
+                    # Overwrite Bank 0 without WAR-LUT from VEC!
+                    tma_load_2d_lit(6, LUT_SRAM_BASE, 256),
+                    halt_op(),
+                ],
+                self.isa,
+            )
+        self.assertEqual(c_no_war.exception.code, "E_CG_DATA_RACE")
+
+        # 2d) LUT_SRAM OOB (> 0xE07F) and ConstBlob fence overflow -> E_CG_L1_OOB
+        with self.assertRaises(CompilerError) as c_lut_oob:
+            verify_static_gates(base_cfg + [tma_load_2d_lit(6, 0xE07C, 0), halt_op()], self.isa)
+        self.assertEqual(c_lut_oob.exception.code, "E_CG_L1_OOB")
+
+        with self.assertRaises(CompilerError) as c_const_oob:
+            verify_static_gates(base_cfg + [tma_load_2d_lit(6, LUT_SRAM_BASE, 256), halt_op()], self.isa, const_size=256)
+        self.assertEqual(c_const_oob.exception.code, "E_CG_L1_OOB")
+
+    def test_phase2a2_tma_load_im2col_gates_pad_val_and_tight_ext_io_min_bytes(self) -> None:
+        # 1) LLD §5.2.4 Example A: YOLOv8s P3 80x80x128 INT8 3x3 s=1 p=1
+        #    Tile 0 (oh=0, ow=0, out_pix_cnt=32, ic=128) -> 14,464 B;
+        #    Last tile (oh=79, ow=48, out_pix_cnt=32, ic=128) -> 819,200 B (exact unique DDR fmap, NOT 9x = 7,372,800 B!)
+        tile0_ops = [
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(0, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(0, 0, 0x0000)),
+            cfg_seti(CsrId.CSR_TMA_LD_AUX0, _pack_im2col_fmap(80, 80, 128)),
+            cfg_seti(CsrId.CSR_TMA_LD_AUX1, _pack_im2col_kernel(3, 3, sh=1, sw=1, pt=1, pb=1, pl=1, pr=1)),
+            cfg_seti(CsrId.CSR_TMA_LD_AUX2, _pack_im2col_tile(80, 0, 0, 32, 128)),
+            KernelOp("TMA_LOAD_IM2COL", flags={"base_id": 4, "pad_en": 1, "out_layout": 0}, dst=0x0000, src0=0, src1=0),
+            halt_op(),
+        ]
+        rep0 = verify_static_gates(tile0_ops, self.isa)
+        self.assertTrue(rep0.passed)
+        self.assertEqual(rep0.ext_io_min_bytes, (14464, 0, 0))
+        self.assertEqual(rep0.req_cap_mask, PHASE2A2_HW_CAP_MASK)
+
+        full_ops = tile0_ops[:-1] + [
+            cfg_seti(CsrId.CSR_TMA_LD_AUX2, _pack_im2col_tile(80, 79, 48, 32, 128)),
+            KernelOp("TMA_LOAD_IM2COL", flags={"base_id": 4, "pad_en": 1, "out_layout": 0}, dst=0x0000, src0=0, src1=0),
+            halt_op(),
+        ]
+        rep_full = verify_static_gates(full_ops, self.isa)
+        self.assertTrue(rep_full.passed)
+        self.assertEqual(rep_full.ext_io_min_bytes, (819200, 0, 0))
+
+        # 2) Even-size stride=2 downsampling tight bound (80x80x128, 1x1 s=2 p=0, fmap_ext_off32=4096):
+        #    last tile reaches (ih_max, iw_max) = (78, 78) -> 4096 + (78*80 + 78)*128 + 128 = 812,928 B
+        s2_ops = [
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(4096, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(0, 0, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_AUX0, _pack_im2col_fmap(80, 80, 128)),
+            cfg_seti(CsrId.CSR_TMA_LD_AUX1, _pack_im2col_kernel(1, 1, sh=2, sw=2)),
+            cfg_seti(CsrId.CSR_TMA_LD_AUX2, _pack_im2col_tile(40, 39, 0, 40, 128)),
+            KernelOp("TMA_LOAD_IM2COL", flags={"base_id": 4, "pad_en": 0, "out_layout": 0}, dst=0x0000, src0=0, src1=0),
+            halt_op(),
+        ]
+        rep_s2 = verify_static_gates(s2_ops, self.isa)
+        self.assertTrue(rep_s2.passed)
+        self.assertEqual(rep_s2.ext_io_min_bytes, (812928, 0, 0))
+
+        # 3) Flat out_layout=1 + MaxPool2d pad_val q_min enforcement
+        mp_ok = [
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(0, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(0, 0, 0x0080)),  # INT8 q_min=-128 (0x80)
+            cfg_seti(CsrId.CSR_TMA_LD_AUX0, _pack_im2col_fmap(8, 8, 32)),
+            cfg_seti(CsrId.CSR_TMA_LD_AUX1, _pack_im2col_kernel(3, 3, pt=1, pb=1, pl=1, pr=1)),
+            cfg_seti(CsrId.CSR_TMA_LD_AUX2, _pack_im2col_tile(8, 0, 0, 8, 32)),
+            KernelOp("TMA_LOAD_IM2COL", flags={"base_id": 4, "pad_en": 1, "out_layout": 1}, dst=0x0000, src0=0, src1=0, comment="MaxPool2d"),
+            halt_op(),
+        ]
+        self.assertTrue(verify_static_gates(mp_ok, self.isa).passed)
+
+        # MaxPool2d with act_zp=0 instead of q_min=0x80 -> E_CG_OPCODE_DISALLOWED
+        mp_bad = list(mp_ok)
+        mp_bad[1] = cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(0, 0, 0x0000))
+        with self.assertRaises(CompilerError) as c_mp:
+            verify_static_gates(mp_bad, self.isa)
+        self.assertEqual(c_mp.exception.code, "E_CG_OPCODE_DISALLOWED")
+
+        # 4) Reserved bits & illegal params on AUX0/AUX1/AUX2
+        bad_rsvd_aux0 = list(tile0_ops)
+        bad_rsvd_aux0[2] = cfg_seti(CsrId.CSR_TMA_LD_AUX0, _pack_im2col_fmap(80, 80, 128, rsvd=1))
+        with self.assertRaises(CompilerError) as c_r0:
+            verify_static_gates(bad_rsvd_aux0, self.isa)
+        self.assertEqual(c_r0.exception.code, "E_CG_RSVD_NONZERO")
+
+        bad_rsvd_aux1 = list(tile0_ops)
+        bad_rsvd_aux1[3] = cfg_seti(CsrId.CSR_TMA_LD_AUX1, _pack_im2col_kernel(3, 3, rsvd=1))
+        with self.assertRaises(CompilerError) as c_r1:
+            verify_static_gates(bad_rsvd_aux1, self.isa)
+        self.assertEqual(c_r1.exception.code, "E_CG_RSVD_NONZERO")
+
+        bad_ic_oob = list(tile0_ops)
+        bad_ic_oob[5] = KernelOp("TMA_LOAD_IM2COL", flags={"base_id": 4, "pad_en": 1, "out_layout": 0}, dst=0x0000, src0=0, src1=64)
+        with self.assertRaises(CompilerError) as c_ic:
+            verify_static_gates(bad_ic_oob, self.isa)
+        self.assertEqual(c_ic.exception.code, "E_CG_OPCODE_DISALLOWED")
+
+    def test_phase2a2_tma_resize_non_overlap_and_vision_vec_ppu_gates(self) -> None:
+        # 1) TMA_RESIZE (LLD §5.2.4 Example B): 2x nearest 2x20x8 -> 4x40x8, scale=2.0 (0x4000)
+        resize_ok = [
+            movi(0xF004, 0x4000_4000),  # {scale_h=2.0, scale_w=2.0}
+            cfg_seti(CsrId.CSR_TMA_LD_AUX0, _pack_resize_shape(2, 20, 4, 40)),
+            cfg_seti(CsrId.CSR_TMA_LD_AUX1, _pack_resize_ctrl(0, 0, 8, coord_mode=0, layout=0)),
+            KernelOp("TMA_RESIZE", flags={"dtype": int(DType.INT8), "mode": 0, "align_corners": 0}, dst=0x1000, src0=0x0000, src1=0xF004),
+            halt_op(),
+        ]
+        rep_r = verify_static_gates(resize_ok, self.isa)
+        self.assertTrue(rep_r.passed)
+        self.assertEqual(rep_r.req_cap_mask, PHASE2A2_HW_CAP_MASK)
+
+        # Overlap counterexample: l1_dst=0x0100 overlaps src [0x0000, 0x0140) -> E_CG_DATA_RACE!
+        resize_overlap = list(resize_ok)
+        resize_overlap[3] = KernelOp("TMA_RESIZE", flags={"dtype": int(DType.INT8), "mode": 0, "align_corners": 0}, dst=0x0100, src0=0x0000, src1=0xF004)
+        with self.assertRaises(CompilerError) as c_ov:
+            verify_static_gates(resize_overlap, self.isa)
+        self.assertEqual(c_ov.exception.code, "E_CG_DATA_RACE")
+
+        # align_corners=1 && half_pixel (coord_mode=1) -> E_CG_OPCODE_DISALLOWED
+        resize_ac_hp = list(resize_ok)
+        resize_ac_hp[2] = cfg_seti(CsrId.CSR_TMA_LD_AUX1, _pack_resize_ctrl(0, 0, 8, coord_mode=1, layout=0))
+        resize_ac_hp[3] = KernelOp("TMA_RESIZE", flags={"dtype": int(DType.INT8), "mode": 0, "align_corners": 1}, dst=0x1000, src0=0x0000, src1=0xF004)
+        with self.assertRaises(CompilerError) as c_achp:
+            verify_static_gates(resize_ac_hp, self.isa)
+        self.assertEqual(c_achp.exception.code, "E_CG_OPCODE_DISALLOWED")
+
+        # Invalid FP16 scales (0, negative, Inf, NaN, <= 2^-16) -> E_CG_OPCODE_DISALLOWED
+        for bad_scale in (0x0000_4000, 0xC000_4000, 0x7C00_4000, 0x7E00_4000, 0x0100_4000):
+            bad_s = list(resize_ok)
+            bad_s[0] = movi(0xF004, bad_scale)
+            with self.assertRaises(CompilerError) as c_sc:
+                verify_static_gates(bad_s, self.isa)
+            self.assertEqual(c_sc.exception.code, "E_CG_OPCODE_DISALLOWED")
+
+        # 2) VEC_ADD/SUB/MUL/MAX UINT8 (0x1) pass
+        vec_u8 = [
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(4, 32, 1)),
+            vec_add(0x0100, 0x0000, 0x0020, DType.UINT8, src1_scalar=0, sat_en=1),
+            KernelOp("VEC_SUB", flags={"dtype": int(DType.UINT8), "src1_scalar": 0, "sat_en": 1}, dst=0x0100, src0=0x0000, src1=0x0020),
+            KernelOp("VEC_MUL", flags={"dtype": int(DType.UINT8), "src1_scalar": 0, "sat_en": 1}, dst=0x0100, src0=0x0000, src1=0x0020),
+            vec_max(0x0100, 0x0000, 0x0020, DType.UINT8, src1_scalar=0),
+            halt_op(),
+        ]
+        self.assertTrue(verify_static_gates(vec_u8, self.isa).passed)
+
+        # 3) VEC_FMA: DST enters BOTH read and write sets -> missing TMA_LD->VEC sync on DST raises E_CG_DATA_RACE!
+        fma_race = [
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(4, 32, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(4, 8, 1)),
+            tma_load_2d_lit(4, 0x0300, 0),  # initializes accumulator buffer at 0x0300
+            KernelOp("VEC_FMA", flags={"dtype": int(DType.INT32), "src1_scalar": 0, "sat_en": 1}, dst=0x0300, src0=0x0100, src1=0x0200, comment="DWConv tap0"),
+            halt_op(),
+        ]
+        with self.assertRaises(CompilerError) as c_fma_race:
+            verify_static_gates(fma_race, self.isa)
+        self.assertEqual(c_fma_race.exception.code, "E_CG_DATA_RACE")
+
+        fma_synced = fma_race[:4] + [
+            set_event(PipeId.TMA_LD, 1 << 5),
+            wait_event(PipeId.VEC, 1 << 5, consume=1),
+            fma_race[4],
+            halt_op(),
+        ]
+        self.assertTrue(verify_static_gates(fma_synced, self.isa).passed)
+
+        # 4) VEC_CAST: 5x5 pass, unequal-width overlap -> E_CG_DATA_RACE, equal-width in-place pass, scalar FP16 low-16 pass
+        cast_equal_ok = [
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(4, 32, 1)),
+            KernelOp("VEC_CAST", flags={"dst_dtype": int(DType.UINT8), "round_mode": 0}, dst=0x0100, src0=0x0100, src1=(1 << 4) | int(DType.INT8)),
+            KernelOp("VEC_CAST", flags={"dst_dtype": int(DType.FP16), "round_mode": 1}, dst=0xF005, src0=0xF004, src1=(1 << 4) | int(DType.INT32)),
+            halt_op(),
+        ]
+        self.assertTrue(verify_static_gates(cast_equal_ok, self.isa).passed)
+
+        cast_unequal_overlap = [
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(4, 32, 0)),
+            KernelOp("VEC_CAST", flags={"dst_dtype": int(DType.INT32), "round_mode": 0}, dst=0x0102, src0=0x0100, src1=(1 << 4) | int(DType.INT8)),
+            halt_op(),
+        ]
+        with self.assertRaises(CompilerError) as c_cu:
+            verify_static_gates(cast_unequal_overlap, self.isa)
+        self.assertEqual(c_cu.exception.code, "E_CG_DATA_RACE")
+
+        # 5) PPU_STORE: UINT8(0x1) & FP16(0x8) with scale_is_fp16==1 && shift_amt==0 pass; Q15(0x4) & mismatched interlock fail
+        ppu_base = [
+            cfg_seti(CsrId.CSR_MXU_SHAPE, pack_csr_mxu_shape(1, 2, 1, DType.INT8)),
+            cfg_seti(CsrId.CSR_PPU_ATTR, pack_csr_ppu_attr(0, 0, DType.FP16, 0, 0)),
+        ]
+        ppu_fp16_ok = ppu_base + [
+            cfg_seti(CsrId.CSR_QUANT_0, (1 << 42) | (0x3C00 << 16)),  # scale_is_fp16=1, shift=0
+            ppu_store(0x1000, 0xC000, 0, DType.FP16, bias_en=0, acc_is_fp32=0),
+            halt_op(),
+        ]
+        rep_fp16 = verify_static_gates(ppu_fp16_ok, self.isa)
+        self.assertTrue(rep_fp16.passed)
+        self.assertEqual(rep_fp16.req_cap_mask, PHASE2A2_HW_CAP_MASK)
+        self.assertEqual(rep_fp16.req_cap_mask & CAP_FP16, 0)
+
+        # Reject Q15 (0x4)
+        with self.assertRaises(CompilerError) as c_q15:
+            verify_static_gates(
+                ppu_base + [ppu_store(0x1000, 0xC000, 0, DType.Q15, bias_en=0, acc_is_fp32=0), halt_op()],
+                self.isa,
+            )
+        self.assertEqual(c_q15.exception.code, "E_CG_OPCODE_DISALLOWED")
+
+        # Reject FP16(0x8) with scale_is_fp16=0
+        with self.assertRaises(CompilerError) as c_fp16_bad:
+            verify_static_gates(
+                ppu_base + [
+                    cfg_seti(CsrId.CSR_QUANT_0, (8 << 32) | (256 << 16)),
+                    ppu_store(0x1000, 0xC000, 0, DType.FP16, bias_en=0, acc_is_fp32=0),
+                    halt_op(),
+                ],
+                self.isa,
+            )
+        self.assertEqual(c_fp16_bad.exception.code, "E_CG_OPCODE_DISALLOWED")
+
+    def test_phase2a2_cap_im2col_ext_base5_multi_output_and_ext_base6_lut_fence(self) -> None:
+        # Pack a vision program using LUT_SRAM (dedup 256B tables in EXT_BASE[6]) + multi-output EXT_BASE[5]
+        out_allocs, total_out_b = pack_ext_base5_outputs([("P3", 200), ("P4", 128), ("P5", 64)])
+        self.assertEqual([a.ext_offset_bytes for a in out_allocs], [0, 256, 384])
+        self.assertEqual(total_out_b, 448)
+
+        lut_silu = bytes(range(256))
+        ops = [
+            cfg_seti(CsrId.CSR_TMA_LD_SHAPE, pack_csr_tma_shape(8, 32, 0)),
+            cfg_seti(CsrId.CSR_TMA_LD_STRIDE, pack_csr_tma_stride(32, 1)),
+            cfg_seti(CsrId.CSR_VEC_SHAPE, pack_csr_vec_shape(4, 32, 1)),
+            tma_load_2d_lit(6, LUT_SRAM_BASE, 0),
+            set_event(PipeId.TMA_LD, 1 << EVT_LUT_RAW),
+            wait_event(PipeId.VEC, 1 << EVT_LUT_RAW, consume=1),
+            KernelOp("VEC_SFU", flags={"dtype": int(DType.INT8)}, dst=0x0100, src0=0x0000, src1=8),
+            set_event(PipeId.VEC, 1 << 13),
+            wait_event(PipeId.TMA_ST, 1 << 13, consume=1),
+            cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(1, 200, 0)),
+            cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(200, 7)),
+            tma_store_2d_lit(5, out_allocs[0].ext_offset_bytes, 0x0100),
+            cfg_seti(CsrId.CSR_TMA_ST_SHAPE, pack_csr_tma_shape(1, 64, 0)),
+            cfg_seti(CsrId.CSR_TMA_ST_STRIDE, pack_csr_tma_stride(64, 2)),
+            tma_store_2d_lit(5, out_allocs[2].ext_offset_bytes, 0x0100),
+            halt_op(),
+        ]
+        blob, rep, prog, hdr = pack_program_to_npub(
+            ops,
+            self.isa,
+            lut_tables=[("silu_p3", lut_silu), ("silu_p3", lut_silu)],  # deduplicated to 256B!
+            ext_base5_min_bytes=total_out_b,
+        )
+        self.assertTrue(rep.passed)
+        self.assertEqual(hdr.req_cap_mask, 0x21)
+        self.assertEqual(hdr.req_cap_mask & CAP_FP16, 0)
+        self.assertEqual(hdr.const_size, 256)
+        self.assertEqual(hdr.ext_io_min_bytes[1], 448)
+        self.assertEqual(prog.infer_req_cap_mask(), 0x21)
+
+        with tempfile.TemporaryDirectory() as td:
+            npub_p = pathlib.Path(td) / "vision.npub"
+            npub_p.write_bytes(blob)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli_main(["inspect", "--json", str(npub_p)])
+            self.assertEqual(rc, 0)
+            info = json.loads(buf.getvalue())
+            self.assertEqual(info["req_cap_mask"], "0x21")
+            self.assertEqual(info["req_cap_names"], ["INT8", "IM2COL"])
+
+    def test_cli_compile_cost_cache_hit_stale_warning_fallback_and_npub_determinism(self) -> None:
+        fixture = pathlib.Path(__file__).resolve().parents[3] / "verif" / "e2e" / "fixtures" / "mlp2_16x64x64_res.onnx"
+        self.assertTrue(fixture.is_file())
+        sku_sha = compute_canonical_jsonc_sha256(SKU_JSONC_PATH)
+        isa_sha = compute_canonical_jsonc_sha256(ISA_JSONC_PATH)
+        bad_sha = "0" * 64
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+
+            # 1) Default (no --cost-cache): load_status == "disabled", warnings == []
+            npub_def = td_p / "def.npub"
+            rep_def = td_p / "def_rep.json"
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = cli_main(["compile", str(fixture), "-o", str(npub_def), "--report-json", str(rep_def)])
+            self.assertEqual(rc, 0)
+            r_def = json.loads(rep_def.read_text(encoding="utf-8"))
+            self.assertEqual(r_def["cost_cache_summary"]["load_status"], "disabled")
+            self.assertEqual(r_def["cost_cache_summary"]["warnings"], [])
+
+            # 2) Missing file -> graceful fallback, rc == 0, CACHE_FILE_NOT_FOUND
+            npub_miss = td_p / "miss.npub"
+            rep_miss = td_p / "miss_rep.json"
+            err_miss = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err_miss):
+                rc = cli_main([
+                    "compile", str(fixture), "-o", str(npub_miss),
+                    "--cost-cache", str(td_p / "nonexistent.json"),
+                    "--report-json", str(rep_miss),
+                ])
+            self.assertEqual(rc, 0)
+            r_miss = json.loads(rep_miss.read_text(encoding="utf-8"))
+            self.assertEqual(r_miss["cost_cache_summary"]["load_status"], "missing_fallback")
+            self.assertEqual(r_miss["cost_cache_summary"]["warnings"], ["CACHE_FILE_NOT_FOUND"])
+
+            # 3) Corrupt JSON -> graceful fallback, CACHE_JSON_CORRUPT
+            corrupt_p = td_p / "corrupt.json"
+            corrupt_p.write_text("{not valid json", encoding="utf-8")
+            rep_cor = td_p / "cor_rep.json"
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = cli_main([
+                    "compile", str(fixture), "-o", str(td_p / "cor.npub"),
+                    "--cost-cache", str(corrupt_p),
+                    "--report-json", str(rep_cor),
+                ])
+            self.assertEqual(rc, 0)
+            r_cor = json.loads(rep_cor.read_text(encoding="utf-8"))
+            self.assertEqual(r_cor["cost_cache_summary"]["load_status"], "corrupt_fallback")
+            self.assertEqual(r_cor["cost_cache_summary"]["warnings"], ["CACHE_JSON_CORRUPT"])
+
+            # 3b) Corrupt non-UTF-8 raw bytes -> graceful fallback, CACHE_JSON_CORRUPT (zero UnicodeDecodeError)
+            non_utf8_p = td_p / "non_utf8.json"
+            non_utf8_p.write_bytes(b"\xff\xfe\x00\x80not-utf8")
+            rep_nu = td_p / "nu_rep.json"
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc_nu = cli_main([
+                    "compile", str(fixture), "-o", str(td_p / "nu.npub"),
+                    "--cost-cache", str(non_utf8_p),
+                    "--report-json", str(rep_nu),
+                ])
+            self.assertEqual(rc_nu, 0)
+            r_nu = json.loads(rep_nu.read_text(encoding="utf-8"))
+            self.assertEqual(r_nu["cost_cache_summary"]["load_status"], "corrupt_fallback")
+            self.assertEqual(r_nu["cost_cache_summary"]["warnings"], ["CACHE_JSON_CORRUPT"])
+
+            # 4) Wrong schema_version -> CACHE_SCHEMA_MISMATCH
+            bad_ver_p = td_p / "bad_ver.json"
+            bad_ver_p.write_text(json.dumps({"schema_version": "0.9", "entries": {}}), encoding="utf-8")
+            rep_bv = td_p / "bv_rep.json"
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = cli_main([
+                    "compile", str(fixture), "-o", str(td_p / "bv.npub"),
+                    "--cost-cache", str(bad_ver_p),
+                    "--report-json", str(rep_bv),
+                ])
+            self.assertEqual(rc, 0)
+            r_bv = json.loads(rep_bv.read_text(encoding="utf-8"))
+            self.assertEqual(r_bv["cost_cache_summary"]["load_status"], "corrupt_fallback")
+            self.assertEqual(r_bv["cost_cache_summary"]["warnings"], ["CACHE_SCHEMA_MISMATCH"])
+
+            # 5) Valid v1.0 cache with 1 matching entry + 3 stale-hash entries + 1 poisoned bool entry:
+            #    MUST aggregate into ONE CACHE_ENTRY_STALE_HASH in cost_cache_summary.warnings with NO per-entry stderr spam!
+            valid_rec = CalibratedTacticCost(
+                sku_name="GEN1_4T",
+                op_kind="gemm_int8",
+                tactic_id="gemm_tier1_single_macro_16x64x64",
+                shape_key="16x64x64",
+                ca_cycles=280,
+                est_mfu=0.65,
+                pct_of_roofline=88.0,
+                bottleneck_class="COMPUTE_BOUND",
+                sku_sha256=sku_sha,
+                isa_sha256=isa_sha,
+                ca_preset="asic",
+                verified_backends=("pv", "rtl_k8"),
+                tail_sentinel_0xde_ok=True,
+                source_plugin="external:test_plugin_A.py",
+                timestamp_utc="2026-12-26T01:00:00Z",
+            )
+            stale_1 = CalibratedTacticCost(
+                sku_name="GEN1_4T", op_kind="gemm_int8", tactic_id="t_stale1", shape_key="16x64x64",
+                ca_cycles=300, sku_sha256=bad_sha, isa_sha256=isa_sha, ca_preset="asic",
+                timestamp_utc="2026-12-26T01:00:00Z",
+            )
+            stale_2 = CalibratedTacticCost(
+                sku_name="GEN1_4T", op_kind="gemm_int8", tactic_id="t_stale2", shape_key="16x64x64",
+                ca_cycles=310, sku_sha256=sku_sha, isa_sha256=bad_sha, ca_preset="asic",
+                timestamp_utc="2026-12-26T01:00:00Z",
+            )
+            stale_3 = CalibratedTacticCost(
+                sku_name="GEN1_4T", op_kind="gemm_int8", tactic_id="t_stale3", shape_key="16x64x64",
+                ca_cycles=320, sku_sha256=sku_sha, isa_sha256=isa_sha, ca_preset="fpga_kv260",
+                timestamp_utc="2026-12-26T01:00:00Z",
+            )
+            c_obj = TacticCostCache()
+            for r in (valid_rec, stale_1, stale_2, stale_3):
+                c_obj.put(r)
+            payload = c_obj.to_payload()
+            # Inject 1 poisoned entry (bool ca_cycles)
+            poison_dict = valid_rec.to_disk_dict()
+            poison_dict["key"]["tactic_id"] = "t_poison_bool"
+            poison_dict["ca_cycles"] = True
+            payload["entries"][f"GEN1_4T|{sku_sha[:16]}|{isa_sha[:16]}|asic|gemm_int8|16x64x64|t_poison_bool"] = poison_dict
+
+            cache1_p = td_p / "cache_a.json"
+            cache1_p.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            npub_c1 = td_p / "c1.npub"
+            rep_c1 = td_p / "c1_rep.json"
+            err_c1 = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err_c1):
+                rc = cli_main([
+                    "compile", str(fixture), "-o", str(npub_c1),
+                    "--cost-cache", str(cache1_p),
+                    "--ca-preset", "asic",
+                    "--report-json", str(rep_c1),
+                ])
+            self.assertEqual(rc, 0)
+            r_c1 = json.loads(rep_c1.read_text(encoding="utf-8"))
+            ccs = r_c1["cost_cache_summary"]
+            self.assertEqual(ccs["load_status"], "loaded")
+            self.assertEqual(ccs["entries_total"], 5)
+            self.assertEqual(ccs["entries_valid"], 1)
+            self.assertEqual(ccs["entries_skipped"], 4)
+            self.assertEqual(ccs["stale_hash_count"], 3)
+            # Exactly 1 aggregated CACHE_ENTRY_STALE_HASH + 1 CACHE_ENTRY_INVALID_FIELD
+            self.assertEqual(ccs["warnings"].count("CACHE_ENTRY_STALE_HASH"), 1)
+            self.assertEqual(ccs["warnings"].count("CACHE_ENTRY_INVALID_FIELD"), 1)
+            # Zero per-entry spam in stderr: only the single summary line
+            stderr_lines = [ln for ln in err_c1.getvalue().splitlines() if ln.strip()]
+            self.assertEqual(len(stderr_lines), 1)
+            self.assertIn("[npuc] cost_cache status=loaded", stderr_lines[0])
+            self.assertNotIn("t_stale1", err_c1.getvalue())
+
+            # 6) Determinism & zero .npub pollution: change timestamp_utc, source_plugin & cache path -> identical .npub SHA-256!
+            valid_rec_b = CalibratedTacticCost(
+                sku_name="GEN1_4T",
+                op_kind="gemm_int8",
+                tactic_id="gemm_tier1_single_macro_16x64x64",
+                shape_key="16x64x64",
+                ca_cycles=280,
+                est_mfu=0.65,
+                pct_of_roofline=88.0,
+                bottleneck_class="COMPUTE_BOUND",
+                sku_sha256=sku_sha,
+                isa_sha256=isa_sha,
+                ca_preset="asic",
+                verified_backends=("pv", "rtl_k8"),
+                tail_sentinel_0xde_ok=True,
+                source_plugin="external:totally_different_plugin_B.py",
+                timestamp_utc="2099-01-01T23:59:59Z",
+            )
+            c_obj_b = TacticCostCache()
+            c_obj_b.put(valid_rec_b)
+            cache2_p = td_p / "cache_b_different_name.json"
+            c_obj_b.save(cache2_p)
+            npub_c2 = td_p / "c2.npub"
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc2 = cli_main([
+                    "compile", str(fixture), "-o", str(npub_c2),
+                    "--cost-cache", str(cache2_p),
+                    "--ca-preset", "asic",
+                ])
+            self.assertEqual(rc2, 0)
+            b1 = npub_c1.read_bytes()
+            b2 = npub_c2.read_bytes()
+            self.assertEqual(hashlib.sha256(b1).hexdigest(), hashlib.sha256(b2).hexdigest())
+            self.assertNotIn(b"test_plugin_A", b1)
+            self.assertNotIn(b"2026-12-26", b1)
+            self.assertNotIn(b"cache_a.json", b1)
+
+    def test_phase2a2_conv3x3_and_dual_branch_detect_head_ppu_aux_war_and_cli_fp16_output_nodes(self) -> None:
+        # Regression for Bug #2 (PPU -> TMA_LD aux BG3 WAR barrier when partial SyncAnchors omit bias/scale/zp),
+        # CLI --fp16-output-nodes, and 1.3 P2-2 Conv2D/DWConv quantization diagnostics in --report-json.
+        from sw.compiler.frontend.onnx_proto import (
+            ATTR_INTS,
+            ONNX_DTYPE_FLOAT,
+            OnnxAttribute,
+            OnnxGraph,
+            OnnxModel,
+            OnnxNode,
+            OnnxTensor,
+            OnnxValueInfo,
+            encode_onnx_model,
+        )
+
+        # 1) Single-layer 1x16x16x16 Conv3x3 OC=16 s=1 p=1 (multi-M-tile with alternating ACC0/1 & BG3 aux reuse)
+        g_conv = OnnxGraph(
+            name="conv3x3_1x16x16x16",
+            nodes=[
+                OnnxNode(
+                    "Conv",
+                    ["X", "W", "B"],
+                    ["Y"],
+                    name="conv0",
+                    attributes={
+                        "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[3, 3]),
+                        "strides": OnnxAttribute("strides", ATTR_INTS, ints=[1, 1]),
+                        "pads": OnnxAttribute("pads", ATTR_INTS, ints=[1, 1, 1, 1]),
+                    },
+                )
+            ],
+            initializers=[
+                OnnxTensor("W", [16, 16, 3, 3], ONNX_DTYPE_FLOAT, _det_vals(16 * 16 * 3 * 3, seed=11)),
+                OnnxTensor("B", [16], ONNX_DTYPE_FLOAT, _det_vals(16, seed=12)),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 16, 16, 16])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [1, 16, 16, 16])],
+        )
+        npub_conv, art_conv = compile_onnx_to_npub(
+            encode_onnx_model(OnnxModel(graph=g_conv)),
+            [{"X": _det_vals(16 * 16 * 16, seed=13, scale=1.0)}],
+        )
+        self.assertTrue(art_conv.gate_report.passed)
+        self.assertEqual(art_conv.npub_header.req_cap_mask, 0x21)
+        self.assertTrue(len(npub_conv) > NPUB_HEADER_SIZE)
+
+        # 2) Dual-branch Detect Head (conv_bbox FP16 + conv_cls INT8) sharing BG3 aux slot 0x1800 (line 6144)
+        #    via npuc compile --fp16-output-nodes conv_bbox --report-json
+        g_dh = OnnxGraph(
+            name="detect_head_fp16_int8",
+            nodes=[
+                OnnxNode(
+                    "Conv",
+                    ["X", "W_bbox", "B_bbox"],
+                    ["Y_bbox"],
+                    name="conv_bbox",
+                    attributes={
+                        "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[1, 1]),
+                        "strides": OnnxAttribute("strides", ATTR_INTS, ints=[1, 1]),
+                        "pads": OnnxAttribute("pads", ATTR_INTS, ints=[0, 0, 0, 0]),
+                    },
+                ),
+                OnnxNode(
+                    "Conv",
+                    ["X", "W_cls", "B_cls"],
+                    ["Y_cls"],
+                    name="conv_cls",
+                    attributes={
+                        "kernel_shape": OnnxAttribute("kernel_shape", ATTR_INTS, ints=[1, 1]),
+                        "strides": OnnxAttribute("strides", ATTR_INTS, ints=[1, 1]),
+                        "pads": OnnxAttribute("pads", ATTR_INTS, ints=[0, 0, 0, 0]),
+                    },
+                ),
+            ],
+            initializers=[
+                OnnxTensor("W_bbox", [16, 16, 1, 1], ONNX_DTYPE_FLOAT, _det_vals(16 * 16, seed=21)),
+                OnnxTensor("B_bbox", [16], ONNX_DTYPE_FLOAT, _det_vals(16, seed=22)),
+                OnnxTensor("W_cls", [16, 16, 1, 1], ONNX_DTYPE_FLOAT, _det_vals(16 * 16, seed=23)),
+                OnnxTensor("B_cls", [16], ONNX_DTYPE_FLOAT, _det_vals(16, seed=24)),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [1, 16, 8, 8])],
+            outputs=[
+                OnnxValueInfo("Y_bbox", ONNX_DTYPE_FLOAT, [1, 16, 8, 8]),
+                OnnxValueInfo("Y_cls", ONNX_DTYPE_FLOAT, [1, 16, 8, 8]),
+            ],
+        )
+        with tempfile.TemporaryDirectory() as td:
+            td_p = pathlib.Path(td)
+            dh_onnx = td_p / "detect_head.onnx"
+            dh_npub = td_p / "detect_head.npub"
+            dh_rep = td_p / "detect_head_rep.json"
+            dh_onnx.write_bytes(encode_onnx_model(OnnxModel(graph=g_dh)))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                rc = cli_main([
+                    "compile", str(dh_onnx), "-o", str(dh_npub),
+                    "--fp16-output-nodes", "conv_bbox",
+                    "--report-json", str(dh_rep),
+                ])
+            self.assertEqual(rc, 0)
+            hdr, cmd_b, _, _ = unpack_npub(dh_npub.read_bytes())
+            self.assertEqual(hdr.req_cap_mask, 0x21)
+            self.assertEqual(hdr.req_cap_mask & CAP_FP16, 0)
+            # Confirm PPU -> TMA_LD WAR barrier was injected before reusing BG3 aux
+            ops_dec = [
+                disassemble_u64(int.from_bytes(cmd_b[i : i + 8], "little"), self.isa)
+                for i in range(0, len(cmd_b), 8)
+            ]
+            self.assertTrue(verify_static_gates(ops_dec, self.isa).passed)
+            self.assertTrue(
+                any(
+                    op.mnemonic == "SET_EVENT"
+                    and op.flags.get("src_pipe_id") == PipeId.PPU
+                    and (op.dst & (1 << EVT_PPU2LD_AUX))
+                    for op in ops_dec
+                )
+            )
+            rep = json.loads(dh_rep.read_text(encoding="utf-8"))
+            self.assertEqual(rep["quant_config"]["fp16_output_nodes"], ["conv_bbox"])
+            by_name = {ly["name"]: ly for ly in rep["layers"]}
+            self.assertEqual(by_name["conv_bbox"]["op_type"], "Conv2D")
+            self.assertEqual(by_name["conv_bbox"]["out_dtype"], "FP16")
+            self.assertTrue(by_name["conv_bbox"]["scale_is_fp16"])
+            self.assertIn("quant_granularity", by_name["conv_bbox"])
+            self.assertEqual(by_name["conv_cls"]["op_type"], "Conv2D")
+            self.assertEqual(by_name["conv_cls"]["out_dtype"], "INT8")
+            self.assertFalse(by_name["conv_cls"]["scale_is_fp16"])
 
 
 if __name__ == "__main__":

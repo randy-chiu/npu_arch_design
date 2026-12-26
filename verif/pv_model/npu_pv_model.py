@@ -1,19 +1,39 @@
-"""Public entry-point module for Bit-Exact P1 PV Model (verif/pv_model/npu_pv_model.py).
+"""Public entry-point module for Bit-Exact PV Model (verif/pv_model/npu_pv_model.py).
 
 Design-Doc: verif/pv_model/p1_pv_model_lld.md, arch/specs/npu_isa_v1.md
-Sections: §1.1, §1.2, §2.3, 附录 A
+Sections: §1.1, §1.2, §2.3, §3.2.4, §4.2.3, §4.2.8, 附录 A
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
 
-from .isa_decode import ITER1_P1_MNEMONICS, decode_u64
-from .ppu_math import ppu_elem_int8, shift_round_signed
+from .isa_decode import (
+    ITER1_P1_MNEMONICS,
+    PHASE2A2_VISION_MNEMONICS,
+    decode_u64,
+)
+from .ppu_math import (
+    fp16_scale_to_step_q16,
+    fp16_to_fp32_bits,
+    fp16_to_int,
+    fp32_add_rne_bits,
+    fp32_mul_rne_bits,
+    fp32_to_fp16_bits,
+    int33_to_fp32_rne_bits,
+    int_to_fp16_bits,
+    ppu_elem_fixed,
+    ppu_elem_fp16,
+    ppu_elem_int8,
+    ppu_elem_uint8,
+    round_rne_u16,
+    shift_round_signed,
+)
 from .pv_core import PVModel
 from .state import (
     AXI_RESP_DECERR,
     AXI_RESP_OKAY,
     AXI_RESP_SLVERR,
     CSU_CAP_MASK_HI_VAL,
+    CSU_CAP_MASK_LO_ITER1_VAL,
     CSU_CAP_MASK_LO_VAL,
     CSU_ISA_VER_VAL,
     CSU_SKU_GEOM_VAL,
@@ -38,6 +58,7 @@ __all__ = [
     "AXI_RESP_OKAY",
     "AXI_RESP_SLVERR",
     "CSU_CAP_MASK_HI_VAL",
+    "CSU_CAP_MASK_LO_ITER1_VAL",
     "CSU_CAP_MASK_LO_VAL",
     "CSU_ISA_VER_VAL",
     "CSU_SKU_GEOM_VAL",
@@ -50,6 +71,7 @@ __all__ = [
     "NPU_ERR_NO_MEM",
     "NPU_ERR_TIMEOUT",
     "NPU_OK",
+    "PHASE2A2_VISION_MNEMONICS",
     "PVModel",
     "PvConfig",
     "PvCoreState",
@@ -58,6 +80,18 @@ __all__ = [
     "PvRunResult",
     "ShmMappedMemoryModel",
     "decode_u64",
+    "fp16_scale_to_step_q16",
+    "fp16_to_fp32_bits",
+    "fp16_to_int",
+    "fp32_add_rne_bits",
+    "fp32_mul_rne_bits",
+    "fp32_to_fp16_bits",
+    "int33_to_fp32_rne_bits",
+    "int_to_fp16_bits",
+    "ppu_elem_fixed",
+    "ppu_elem_fp16",
     "ppu_elem_int8",
+    "ppu_elem_uint8",
+    "round_rne_u16",
     "shift_round_signed",
 ]

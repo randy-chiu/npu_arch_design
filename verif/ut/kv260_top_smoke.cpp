@@ -509,7 +509,7 @@ int main(int argc, char **argv) {
     CHECK_TRUE(sim.mmio_read32(CSU_ISA_VER, &v), "read CSU_ISA_VER");
     CHECK_EQ(v, 0x01010000u, "CSU_ISA_VER");
     CHECK_TRUE(sim.mmio_read32(CSU_CAP_MASK_LO, &v), "read CSU_CAP_MASK_LO");
-    CHECK_EQ(v, 0x00000001u, "CSU_CAP_MASK_LO");
+    CHECK_EQ(v, 0x00000021u, "CSU_CAP_MASK_LO (CAP_INT8 | CAP_IM2COL)");
     CHECK_TRUE(sim.mmio_read32(CSU_CAP_MASK_HI, &v), "read CSU_CAP_MASK_HI");
     CHECK_EQ(v, 0x00000000u, "CSU_CAP_MASK_HI");
     CHECK_TRUE(sim.mmio_read32(CSU_SKU_GEOM, &v), "read CSU_SKU_GEOM");

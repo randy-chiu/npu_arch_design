@@ -1,7 +1,7 @@
 """PV Model architectural state, 48-bit sparse DDR memory model, and SHM mapper.
 
 Design-Doc: verif/pv_model/p1_pv_model_lld.md, arch/specs/npu_isa_v1.md
-Sections: §2.3, §3.2.2, §4.2.1, §5.2.1, 附录 A.2
+Sections: §2.3, §3.2.2, §3.2.4, §4.2.1, §4.2.7, §5.2.1, 附录 A.2
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
@@ -13,9 +13,10 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from sw.compiler.ir.npu_isa_v1 import CSU_IRQ_BITS, CsrId
 
-# Frozen Iter-1 hardware identity constants (Board #14/#15/#23)
+# Frozen hardware identity constants (Phase 2A-2: bit 0 CAP_INT8 | bit 5 CAP_IM2COL, bit 1 CAP_FP16 = 0)
 CSU_ISA_VER_VAL = 0x0101_0000
-CSU_CAP_MASK_LO_VAL = 0x0000_0001  # Bit 0: INT8
+CSU_CAP_MASK_LO_ITER1_VAL = 0x0000_0001  # Iter-1 compat: Bit 0 INT8 only
+CSU_CAP_MASK_LO_VAL = 0x0000_0021        # Phase 2A-2: Bit 0 INT8 | Bit 5 IM2COL
 CSU_CAP_MASK_HI_VAL = 0x0000_0000
 CSU_SKU_GEOM_VAL = 0x1040_0448  # NUM_CORES=1, L1=4*64KB, L2=0, MXU={M0/4=4,N0/4=4,K0=8}
 
@@ -61,10 +62,44 @@ class PvConfig:
     sku_name: str = "GEN1_4T"
     num_cores: int = 1
     l1_kb: int = 256
-    iter1_p1_profile: bool = True
-    cap_mask: int = CSU_CAP_MASK_LO_VAL
+    iter1_p1_profile: Optional[bool] = None
+    phase2a2_vision_profile: Optional[bool] = None
+    strict_resize_non_overlap: bool = True
+    cap_mask: Optional[int] = None
     strict_rsvd_zero: bool = True
     max_steps: int = 2_000_000
+
+    def __post_init__(self) -> None:
+        if self.iter1_p1_profile is None and self.phase2a2_vision_profile is None:
+            iter1 = False
+            p2a2 = True
+        elif self.iter1_p1_profile is True and self.phase2a2_vision_profile is None:
+            iter1 = True
+            p2a2 = False
+        elif self.iter1_p1_profile is False and self.phase2a2_vision_profile is None:
+            # Explicit iter1_p1_profile=False keeps full P1 decoding without Phase 2A-2 restriction
+            iter1 = False
+            p2a2 = False
+        elif self.phase2a2_vision_profile is True and self.iter1_p1_profile is None:
+            iter1 = False
+            p2a2 = True
+        elif self.phase2a2_vision_profile is False and self.iter1_p1_profile is None:
+            iter1 = True
+            p2a2 = False
+        else:
+            iter1 = bool(self.iter1_p1_profile)
+            p2a2 = bool(self.phase2a2_vision_profile)
+
+        object.__setattr__(self, "iter1_p1_profile", iter1)
+        object.__setattr__(self, "phase2a2_vision_profile", p2a2)
+
+        if self.cap_mask is None:
+            default_cap = (
+                CSU_CAP_MASK_LO_ITER1_VAL
+                if (iter1 and not p2a2)
+                else CSU_CAP_MASK_LO_VAL
+            )
+            object.__setattr__(self, "cap_mask", default_cap)
 
     @property
     def l1_lines(self) -> int:
@@ -119,6 +154,7 @@ class PipeMicroOp:
     resolved_src0: int
     resolved_src1: int
     csr_snap: Dict[int, int]
+    sreg_snap: Dict[int, int] = field(default_factory=dict)
 
 
 @dataclass

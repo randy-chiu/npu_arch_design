@@ -1,26 +1,266 @@
-"""3.2b L1 256 KB Block-Partitioned Bank-Group Arena (ResourceDemand-driven) & DDR EXT_BASE_1 Allocator.
+"""3.2b L1 256 KB Block-Partitioned Bank-Group Arena, LUT_SRAM 8-Bank Allocator & DDR EXT_BASE[1/5] Allocator.
 
 Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
-Sections: §1.3, §4.2.4, §6.2, §6.3
+Sections: §1.3, §4.2.4, §6.2, §6.2.5, §6.3
 Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
 
 import math
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from sw.compiler.ir.graph_ir import Subgraph, TensorDesc
 from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
 from sw.compiler.ir.op_contract import ALL_EVENT_SLOTS, ResourceDemand, TacticBudget
-from sw.compiler.ir.schedule_ir import BufferAlloc, L1Slice, is_valid_pp_xor
+from sw.compiler.ir.schedule_ir import (
+    LUT_BANK_ACTIVE_LINES,
+    LUT_BANK_STRIDE_LINES,
+    LUT_NUM_BANKS,
+    LUT_SRAM_BASE,
+    LUT_SRAM_END,
+    RESIZE_OP_KINDS,
+    BufferAlloc,
+    L1Slice,
+    LutSyncEdge,
+    is_valid_pp_xor,
+    lut_bank_base_line,
+    pack_ext_base5_outputs,
+)
 from sw.compiler.isa_spec import CompilerError
 
 from .cost_model import L1_LINE_BYTES, next_pow2
 from .tiler import TilePlan
 
+LUT_SFU_BASE_FUNC_ID = 8
+
+_DTYPE_BYTES_MAP: Dict[str, int] = {
+    "INT8": 1,
+    "UINT8": 1,
+    "FP8_E4M3": 1,
+    "FP8_E5M2": 1,
+    "INT16": 2,
+    "Q15": 2,
+    "FP16": 2,
+    "BF16": 2,
+    "INT32": 4,
+    "FP32": 4,
+}
+
+
+def _dtype_bytes(dtype: str) -> int:
+    return _DTYPE_BYTES_MAP.get(str(dtype).strip().upper(), 1)
+
 
 def _align_up(val: int, align: int) -> int:
     return ((val + align - 1) // align) * align
+
+
+def validate_lut_sram_bank(bank_id: int, active_lines: int = LUT_BANK_ACTIVE_LINES) -> int:
+    """Validate `bank_id in [0..7]` and span `[base, base + active_lines) ⊆ [0xE000, 0xE080)` (§6.2.5 / §7.2.3)."""
+    base = lut_bank_base_line(bank_id)
+    if isinstance(active_lines, bool) or not isinstance(active_lines, int) or active_lines <= 0:
+        raise ValueError(f"LUT_SRAM active_lines must be positive int (not bool), got {active_lines!r}")
+    if active_lines > LUT_BANK_STRIDE_LINES:
+        raise ValueError(
+            f"LUT_SRAM bank {bank_id} active_lines={active_lines} exceeds bank stride {LUT_BANK_STRIDE_LINES}"
+        )
+    if base < LUT_SRAM_BASE or (base + active_lines) > (LUT_SRAM_END + 1):
+        raise ValueError(
+            f"LUT_SRAM bank {bank_id} span [{base:#x}, {base + active_lines:#x}) "
+            f"exceeds [{LUT_SRAM_BASE:#x}, {LUT_SRAM_END + 1:#x})"
+        )
+    return base
+
+
+def validate_resize_non_overlap(
+    src_slice: L1Slice,
+    dst_slice: L1Slice,
+    l1_max_lines: int,
+    *,
+    align_corners: int = 0,
+    coord_mode: str = "asymmetric",
+    scale_h: float = 1.0,
+    scale_w: float = 1.0,
+) -> None:
+    """Hard check TMA_RESIZE L1 src/dst pairwise non-overlap, bounds, scale > 0 & mode exclusion (§6.2.5 (2))."""
+    if isinstance(scale_h, bool) or not isinstance(scale_h, (int, float)) or not math.isfinite(float(scale_h)) or float(scale_h) <= 0.0:
+        raise ValueError(f"TMA_RESIZE requires finite scale_h > 0, got {scale_h!r}")
+    if isinstance(scale_w, bool) or not isinstance(scale_w, (int, float)) or not math.isfinite(float(scale_w)) or float(scale_w) <= 0.0:
+        raise ValueError(f"TMA_RESIZE requires finite scale_w > 0, got {scale_w!r}")
+    cm_norm = coord_mode.strip().lower() if isinstance(coord_mode, str) else coord_mode
+    if int(bool(align_corners)) == 1 and cm_norm in (1, "half_pixel"):
+        raise ValueError("TMA_RESIZE forbids align_corners=1 combined with coord_mode='half_pixel'")
+
+    src_ranges = src_slice.ranges()
+    dst_ranges = dst_slice.ranges()
+    for s_lo, s_hi in src_ranges:
+        if s_lo < 0 or s_hi > l1_max_lines:
+            raise ValueError(f"TMA_RESIZE l1_src [{s_lo:#x}, {s_hi:#x}) exceeds L1 capacity {l1_max_lines}")
+    for d_lo, d_hi in dst_ranges:
+        if d_lo < 0 or d_hi > l1_max_lines:
+            raise ValueError(f"TMA_RESIZE l1_dst [{d_lo:#x}, {d_hi:#x}) exceeds L1 capacity {l1_max_lines}")
+    for s_lo, s_hi in src_ranges:
+        for d_lo, d_hi in dst_ranges:
+            if s_lo < d_hi and d_lo < s_hi:
+                raise ValueError(
+                    f"TMA_RESIZE forbids overlapping l1_src [{s_lo:#x}, {s_hi:#x}) and "
+                    f"l1_dst [{d_lo:#x}, {d_hi:#x})"
+                )
+
+
+@dataclass(frozen=True)
+class LutAllocation:
+    """Result of one offline 8-Bank LUT_SRAM allocation decision (§6.2.5 (3))."""
+
+    lut_const_id: str
+    lut_bank_id: int
+    base_line: int
+    sfu_func_id: int
+    lut_already_loaded: bool
+    lut_sync_edges: Tuple[LutSyncEdge, ...]
+    evicted_const_id: Optional[str] = None
+
+
+class LutSramBankAllocator:
+    """Offline 8-Bank LUT_SRAM (0xE000..0xE07F) resident allocator & deterministic eviction scheduler (§6.2.5 (3)).
+
+    Eviction key when all 8 banks are full (minimized deterministically):
+      1. Farthest next use (`-next_use_dist`; no future use = farthest)
+      2. Lowest remaining access frequency (`rem_freq`)
+      3. Least recently used (`last_used_step`, LRU)
+      4. Smallest Bank ID (`b in 0..7`)
+    """
+
+    def __init__(self, future_lut_sequence: Sequence[str] = ()) -> None:
+        self._future_uses: Dict[str, List[int]] = {}
+        for step_idx, cid in enumerate(future_lut_sequence):
+            if isinstance(cid, str) and cid.strip():
+                self._future_uses.setdefault(cid, []).append(step_idx)
+        self._bank_const_id: List[Optional[str]] = [None] * LUT_NUM_BANKS
+        self._bank_last_used_step: List[int] = [-1] * LUT_NUM_BANKS
+        self._bank_last_vec_tile_idx: List[int] = [-1] * LUT_NUM_BANKS
+
+    @property
+    def bank_state(self) -> Tuple[Optional[str], ...]:
+        return tuple(self._bank_const_id)
+
+    @property
+    def resident_const_ids(self) -> Tuple[str, ...]:
+        return tuple(cid for cid in self._bank_const_id if cid is not None)
+
+    def find_resident_bank(self, lut_const_id: str) -> Optional[int]:
+        for b, cid in enumerate(self._bank_const_id):
+            if cid == lut_const_id:
+                return b
+        return None
+
+    def allocate(
+        self,
+        lut_const_id: str,
+        *,
+        step: int,
+        tile_idx: int,
+    ) -> LutAllocation:
+        if not isinstance(lut_const_id, str) or not lut_const_id.strip():
+            raise ValueError(f"lut_const_id must be a non-empty str, got {lut_const_id!r}")
+
+        # 1. Resident hit -> zero TMA_LOAD_2D reload, zero sync bubbles
+        hit_b = self.find_resident_bank(lut_const_id)
+        if hit_b is not None:
+            base = validate_lut_sram_bank(hit_b)
+            self._bank_last_used_step[hit_b] = step
+            self._bank_last_vec_tile_idx[hit_b] = tile_idx
+            return LutAllocation(
+                lut_const_id=lut_const_id,
+                lut_bank_id=hit_b,
+                base_line=base,
+                sfu_func_id=LUT_SFU_BASE_FUNC_ID + hit_b,
+                lut_already_loaded=True,
+                lut_sync_edges=(),
+                evicted_const_id=None,
+            )
+
+        # 2. Free bank available -> smallest bank id, emit RAW_LUT (TMA_LD -> VEC)
+        for b in range(LUT_NUM_BANKS):
+            if self._bank_const_id[b] is None:
+                base = validate_lut_sram_bank(b)
+                self._bank_const_id[b] = lut_const_id
+                self._bank_last_used_step[b] = step
+                self._bank_last_vec_tile_idx[b] = tile_idx
+                raw_edge = LutSyncEdge(
+                    kind="RAW_LUT",
+                    lut_bank_id=b,
+                    lut_const_id=lut_const_id,
+                    src_pipe="TMA_LD",
+                    dst_pipe="VEC",
+                    producer_tile_idx=tile_idx,
+                    consumer_tile_idx=tile_idx,
+                )
+                raw_edge.validate()
+                return LutAllocation(
+                    lut_const_id=lut_const_id,
+                    lut_bank_id=b,
+                    base_line=base,
+                    sfu_func_id=LUT_SFU_BASE_FUNC_ID + b,
+                    lut_already_loaded=False,
+                    lut_sync_edges=(raw_edge,),
+                    evicted_const_id=None,
+                )
+
+        # 3. All 8 banks full -> farthest-next-use -> lowest-remaining-freq -> LRU -> smallest bank id
+        def _evict_key(b: int) -> Tuple[int, int, int, int]:
+            cid = self._bank_const_id[b] or ""
+            rem = [s for s in self._future_uses.get(cid, ()) if s > step]
+            next_dist = (rem[0] - step) if rem else (1 << 60)
+            rem_freq = len(rem)
+            last_used = self._bank_last_used_step[b]
+            return (-next_dist, rem_freq, last_used, b)
+
+        victim_b = min(range(LUT_NUM_BANKS), key=_evict_key)
+        base = validate_lut_sram_bank(victim_b)
+        evicted_cid = self._bank_const_id[victim_b]
+        prev_vec_tile = self._bank_last_vec_tile_idx[victim_b]
+
+        edges: List[LutSyncEdge] = []
+        if evicted_cid is not None:
+            war_edge = LutSyncEdge(
+                kind="WAR_LUT",
+                lut_bank_id=victim_b,
+                lut_const_id=evicted_cid,
+                src_pipe="VEC",
+                dst_pipe="TMA_LD",
+                producer_tile_idx=prev_vec_tile,
+                consumer_tile_idx=tile_idx,
+            )
+            war_edge.validate()
+            edges.append(war_edge)
+
+        raw_edge = LutSyncEdge(
+            kind="RAW_LUT",
+            lut_bank_id=victim_b,
+            lut_const_id=lut_const_id,
+            src_pipe="TMA_LD",
+            dst_pipe="VEC",
+            producer_tile_idx=tile_idx,
+            consumer_tile_idx=tile_idx,
+        )
+        raw_edge.validate()
+        edges.append(raw_edge)
+
+        self._bank_const_id[victim_b] = lut_const_id
+        self._bank_last_used_step[victim_b] = step
+        self._bank_last_vec_tile_idx[victim_b] = tile_idx
+
+        return LutAllocation(
+            lut_const_id=lut_const_id,
+            lut_bank_id=victim_b,
+            base_line=base,
+            sfu_func_id=LUT_SFU_BASE_FUNC_ID + victim_b,
+            lut_already_loaded=False,
+            lut_sync_edges=tuple(edges),
+            evicted_const_id=evicted_cid,
+        )
 
 
 def _default_pair_allocator(
@@ -57,6 +297,8 @@ class L1ArenaAllocator:
         avail_hw_loop_levels: int = 4,
         avail_event_slots: Tuple[int, ...] = ALL_EVENT_SLOTS,
         max_intra_events: int = int(COMMON_PARAMS.get("EVENT_SLOTS", 16)),
+        avail_lut_banks: int = LUT_NUM_BANKS,
+        resident_lut_const_ids: Tuple[str, ...] = (),
     ) -> TacticBudget:
         """Compute remaining 6-dimensional on-chip budget after deducting live pinned L1 slices."""
         bg_avail = [self.bg_lines] * self.num_bank_groups
@@ -72,6 +314,8 @@ class L1ArenaAllocator:
             avail_hw_loop_levels=avail_hw_loop_levels,
             avail_event_slots=avail_event_slots,
             max_intra_events=max_intra_events,
+            avail_lut_banks=avail_lut_banks,
+            resident_lut_const_ids=tuple(resident_lut_const_ids),
         )
 
     def _occupied_intervals_in_bg(self, bg: int) -> List[Tuple[int, int]]:
@@ -186,6 +430,69 @@ class L1ArenaAllocator:
             f"L1 OOM allocating line_count={line_count} (pp={is_ping_pong}, span={span}) in {self.l1_kb}KB L1",
         )
 
+    def alloc_xbg_weight_slices(
+        self,
+        slice_lines: Sequence[int],
+        *,
+        candidate_bgs: Tuple[int, ...] = (1, 2, 3),
+        align: int = 4,
+    ) -> List[L1Slice]:
+        """OPT-I2-L1-XBG: place 3x3 Conv2D weight slices across BG1/BG2/BG3 keeping BG0 free for Im2Col PP (§3.2.5)."""
+        allocated: List[L1Slice] = []
+        bg_idx = 0
+        for lc in slice_lines:
+            placed: Optional[L1Slice] = None
+            for offset in range(len(candidate_bgs)):
+                bg = candidate_bgs[(bg_idx + offset) % len(candidate_bgs)]
+                if self.can_fit_in_bg(lc, bg, align=align):
+                    placed = self.alloc_slice(lc, preferred_bg=bg, is_ping_pong=False, align=align)
+                    if placed.bank_group in candidate_bgs:
+                        bg_idx = candidate_bgs.index(placed.bank_group)
+                    break
+            if placed is None:
+                # Roll back partial ephemeral allocations from this call on failure
+                for prev in allocated:
+                    if prev in self._ephemeral:
+                        self._ephemeral.remove(prev)
+                raise CompilerError(
+                    "E_SCH_L1_OOM",
+                    "scheduler",
+                    f"OPT-I2-L1-XBG cannot fit weight slice {lc}L across BGs {candidate_bgs}",
+                )
+            allocated.append(placed)
+        return allocated
+
+    def alloc_resize_pair(
+        self,
+        src_lines: int,
+        dst_lines: int,
+        *,
+        src_bg: int = 0,
+        dst_bg: int = 2,
+        pinned_src: Optional[L1Slice] = None,
+        align_corners: int = 0,
+        coord_mode: str = "asymmetric",
+        scale_h: float = 1.0,
+        scale_w: float = 1.0,
+    ) -> Tuple[L1Slice, L1Slice]:
+        """Allocate strictly non-overlapping TMA_RESIZE (l1_src, l1_dst) preferring distinct BGs (§6.2.5 (2))."""
+        if pinned_src is not None:
+            src_sl = pinned_src
+        else:
+            src_sl = self.alloc_slice(src_lines, preferred_bg=src_bg, is_ping_pong=False)
+        eff_dst_bg = dst_bg if dst_bg != src_sl.bank_group else ((src_sl.bank_group + 2) % self.num_bank_groups)
+        dst_sl = self.alloc_slice(dst_lines, preferred_bg=eff_dst_bg, is_ping_pong=False)
+        validate_resize_non_overlap(
+            src_sl,
+            dst_sl,
+            self.l1_max_lines,
+            align_corners=align_corners,
+            coord_mode=coord_mode,
+            scale_h=scale_h,
+            scale_w=scale_w,
+        )
+        return src_sl, dst_sl
+
     def alloc_for_resource_demand(
         self,
         demand: ResourceDemand,
@@ -195,6 +502,8 @@ class L1ArenaAllocator:
         double_slot_pong_bgs: Optional[Dict[str, int]] = None,
         pair_allocator: Optional[Callable[["L1ArenaAllocator", int, int, bool], List[L1Slice]]] = None,
         budget: Optional[TacticBudget] = None,
+        op_kind: str = "",
+        resize_cfg: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, List[L1Slice]]:
         """Allocate 4-BG L1 slices directly from 3.1 OpFamily.resources() after 6-dim fits_budget validation."""
         pinned = pinned_roles or {}
@@ -226,6 +535,8 @@ class L1ArenaAllocator:
                         hw_loop_levels=demand.hw_loop_levels,
                         intra_event_count=demand.intra_event_count,
                         used_events=demand.used_events,
+                        lut_const_id=demand.lut_const_id,
+                        lut_const_ids=demand.lut_const_ids,
                     )
                     if adj_demand.fits_budget(eff_budget, pinned_roles=pinned_role_names):
                         non_bg_swap_only = False
@@ -269,6 +580,19 @@ class L1ArenaAllocator:
             else:
                 s = self.alloc_slice(bd.lines, preferred_bg=pref_bg, is_ping_pong=False)
                 slots[role] = [s, s]
+
+        # Hard TMA_RESIZE non-overlap verification at allocation time (§6.2.5 (2))
+        if (op_kind.strip().lower() in RESIZE_OP_KINDS or resize_cfg is not None) and "a" in slots and "out" in slots:
+            rc = resize_cfg or {}
+            validate_resize_non_overlap(
+                slots["a"][0],
+                slots["out"][0],
+                self.l1_max_lines,
+                align_corners=int(bool(rc.get("align_corners", 0))),
+                coord_mode=str(rc.get("coord_mode", "asymmetric")),
+                scale_h=float(rc.get("scale_h", 1.0)),
+                scale_w=float(rc.get("scale_w", 1.0)),
+            )
 
         return slots
 
@@ -317,7 +641,7 @@ def allocate_ddr_arena(
     tensors: Dict[str, TensorDesc],
     plans: List[TilePlan],
 ) -> Tuple[List[BufferAlloc], int]:
-    """Allocate 64B-aligned EXT_BASE_1 Activation Arena for non-cascaded intermediate tensors."""
+    """Allocate 64B-aligned EXT_BASE[1] Activation Arena & multi-output EXT_BASE[5] concatenation (§6.3)."""
     sg_in_nonconst = {t for t in subgraph.inputs if not tensors[t].is_const}
     sg_outs = set(subgraph.outputs)
     cascaded_out_tensors = {
@@ -343,7 +667,7 @@ def allocate_ddr_arena(
 
     for name in sorted(birth.keys(), key=lambda t: (birth[t], t)):
         td = tensors[name]
-        size_b = _align_up(math.prod(td.shape), 64)
+        size_b = _align_up(math.prod(td.shape) * _dtype_bytes(td.dtype), 64)
         b_op, e_op = birth[name], last_use[name]
         overlaps = sorted(
             (off, end) for off, end, ob, oe, _ in assigned if not (oe < b_op or e_op < ob)
@@ -358,15 +682,29 @@ def allocate_ddr_arena(
         peak = max(peak, cand + size_b)
         allocs.append(BufferAlloc(tensor_name=name, ext_base_id=1, ext_offset_bytes=cand, size_bytes=size_b))
 
-    # User I/O bindings (npu_isa_v1.md Table 2-3): input 0 -> EXT_BASE_4, input 1 -> EXT_BASE_7, output -> EXT_BASE_5
+    # User I/O bindings (npu_isa_v1.md Table 2-3 & 3.2b §6.3):
+    # input 0 -> EXT_BASE[4], input 1 -> EXT_BASE[7], 1+ outputs -> 64B-aligned contiguous EXT_BASE[5]
     in_list = [t for t in subgraph.inputs if t in sg_in_nonconst]
     if len(in_list) > 2:
-        raise CompilerError("E_SCH_IO_UNSUPPORTED", "scheduler", f"Iter-1 supports <= 2 user inputs, got {in_list}")
+        raise CompilerError("E_SCH_IO_UNSUPPORTED", "scheduler", f"NPU subgraph supports <= 2 user inputs, got {in_list}")
     for slot, inp in zip((4, 7), in_list):
-        allocs.append(BufferAlloc(tensor_name=inp, ext_base_id=slot, ext_offset_bytes=0, size_bytes=math.prod(tensors[inp].shape)))
-    if len(subgraph.outputs) != 1:
-        raise CompilerError("E_SCH_IO_UNSUPPORTED", "scheduler", f"Iter-1 supports exactly 1 user output, got {subgraph.outputs}")
-    for out in subgraph.outputs:
-        allocs.append(BufferAlloc(tensor_name=out, ext_base_id=5, ext_offset_bytes=0, size_bytes=math.prod(tensors[out].shape)))
+        in_td = tensors[inp]
+        allocs.append(
+            BufferAlloc(
+                tensor_name=inp,
+                ext_base_id=slot,
+                ext_offset_bytes=0,
+                size_bytes=math.prod(in_td.shape) * _dtype_bytes(in_td.dtype),
+            )
+        )
+
+    if len(subgraph.outputs) == 0:
+        raise CompilerError("E_SCH_IO_UNSUPPORTED", "scheduler", "Subgraph must declare >= 1 user output for EXT_BASE[5]")
+    out_sizes = [
+        (out, math.prod(tensors[out].shape) * _dtype_bytes(tensors[out].dtype))
+        for out in subgraph.outputs
+    ]
+    out_allocs, _ = pack_ext_base5_outputs(out_sizes)
+    allocs.extend(out_allocs)
 
     return allocs, _align_up(peak, 64)

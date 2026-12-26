@@ -5,7 +5,7 @@ against `sw/compiler/ir/npu_isa_v1.py` & `npu_sku_params.py`.
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
 Sections: §5.2.3, §6.2.1
-Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, arch/specs/npu_isa_v1.md
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, arch/specs/npu_isa_v1.md, sw/compiler/ir/machine_ir.py
 """
 from __future__ import annotations
 
@@ -14,8 +14,19 @@ import json
 import pathlib
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple, Union
 
+from sw.common.shape_key import compute_canonical_jsonc_sha256
+from sw.compiler.ir.machine_ir import (
+    CAP_FP16,
+    CAP_IM2COL,
+    CAP_INT8,
+    ITER1_ACTIVE_INSNS,
+    PHASE2A2_ACTIVE_INSNS,
+    PHASE2A2_DELTA_INSNS,
+    PHASE2A2_HW_CAP_MASK,
+    TMA_LD_AUX_CSRS,
+)
 from sw.compiler.ir.npu_isa_v1 import ISA_SHA256
 from sw.compiler.ir.npu_sku_params import SKU_SHA256
 
@@ -23,29 +34,8 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 ISA_JSONC_PATH = REPO_ROOT / "arch" / "configs" / "npu_isa_v1.jsonc"
 SKU_JSONC_PATH = REPO_ROOT / "arch" / "configs" / "npu_sku_params.jsonc"
 
-ITER1_P1_ALLOWED_INSNS: FrozenSet[str] = frozenset(
-    {
-        "NOP",
-        "SET_EVENT",
-        "WAIT_EVENT",
-        "HALT",
-        "LOOP_BEGIN",
-        "LOOP_END",
-        "AGU_INIT",
-        "AGU_STEP",
-        "CFG_SETI",
-        "MOVI",
-        "TMA_LOAD_2D",
-        "TMA_STORE_2D",
-        "TMA_COPY_L1",
-        "MXU_GEMM",
-        "PPU_STORE",
-        "VEC_ADD",
-        "VEC_SUB",
-        "VEC_MUL",
-        "VEC_MAX",
-    }
-)
+ITER1_P1_ALLOWED_INSNS: FrozenSet[str] = ITER1_ACTIVE_INSNS
+PHASE2A2_ALLOWED_INSNS: FrozenSet[str] = PHASE2A2_ACTIVE_INSNS
 
 
 class CompilerError(ValueError):
@@ -183,6 +173,9 @@ _CSR_RSVD_MASKS: Dict[int, int] = {
     0x18: 0x0000_0000_0000,  # CSR_TMA_LD_STRIDE
     0x19: 0x0000_0000_0000,  # CSR_TMA_LD_SHAPE
     0x1A: 0xFFFF_FFFF_FFE0,  # CSR_TMA_LD_ATTR: [47:5] rsvd(0)
+    0x1B: 0x0000_0000_0000,  # CSR_TMA_LD_AUX0 (CSR_IM2COL_FMAP / CSR_RESIZE_SHAPE): full 48b at CFG_SETI
+    0x1C: 0x0000_0000_0000,  # CSR_TMA_LD_AUX1 (CSR_IM2COL_KERNEL / CSR_RESIZE_CTRL): full 48b at CFG_SETI
+    0x1D: 0x0000_0000_0000,  # CSR_TMA_LD_AUX2 (CSR_IM2COL_TILE): full 48b active
     0x20: 0x0000_0000_0000,  # CSR_TMA_ST_STRIDE
     0x21: 0x0000_0000_0000,  # CSR_TMA_ST_SHAPE
     0x22: 0xFFFF_FFFF_FFF0,  # CSR_TMA_ST_ATTR: [47:4] rsvd(0)
@@ -233,9 +226,14 @@ class IsaSpec:
             self.csrs_by_id[cd.id] = cd
             self.csrs_by_name[cd.name] = cd
 
+        self.csr_aliases: Dict[str, int] = {
+            str(k): int(v) for k, v in isa_raw.get("csr_aliases", {}).items()
+        }
         self.common_params: Dict[str, int] = dict(sku_raw["common"])
         self.skus: Dict[str, Dict[str, Any]] = dict(sku_raw["skus"])
         self.default_sku: str = str(sku_raw["default_sku"])
+        self.isa_canonical_sha256: str = compute_canonical_jsonc_sha256(ISA_JSONC_PATH)
+        self.sku_canonical_sha256: str = compute_canonical_jsonc_sha256(SKU_JSONC_PATH)
 
     @classmethod
     def load_default(cls) -> "IsaSpec":
@@ -272,6 +270,23 @@ class IsaSpec:
     def is_iter1_p1_allowed(self, mnemonic: str) -> bool:
         return mnemonic in ITER1_P1_ALLOWED_INSNS
 
+    def is_phase2a2_allowed(self, mnemonic: str) -> bool:
+        return mnemonic in PHASE2A2_ALLOWED_INSNS
+
+    def cap_bit(self, cap_name: str) -> int:
+        if cap_name not in self.csu_cap_bits:
+            raise CompilerError("E_CG_OPCODE_DISALLOWED", "codegen", f"Unknown capability name {cap_name!r}")
+        return 1 << int(self.csu_cap_bits[cap_name])
+
+    def resolve_csr_id(self, name_or_id: Union[int, str]) -> int:
+        if isinstance(name_or_id, int):
+            return name_or_id
+        if name_or_id in self.csrs_by_name:
+            return self.csrs_by_name[name_or_id].id
+        if name_or_id in self.csr_aliases:
+            return self.csr_aliases[name_or_id]
+        raise CompilerError("E_CG_HOST_CSR_WRITE", "codegen", f"Unknown CSR name {name_or_id!r}")
+
     def is_valid_csr(self, csr_id: int) -> bool:
         return csr_id in self.csrs_by_id
 
@@ -283,24 +298,31 @@ class IsaSpec:
     def csr_rsvd_mask(self, csr_id: int) -> int:
         return _CSR_RSVD_MASKS.get(csr_id, 0)
 
-    def validate_csr_iter1_payload(self, csr_id: int, imm48: int) -> None:
+    def validate_csr_payload(self, csr_id: int, imm48: int, *, phase2a2: bool = True) -> None:
         if not self.is_valid_csr(csr_id) or self.csr_is_host_only(csr_id):
             raise CompilerError("E_CG_HOST_CSR_WRITE", "codegen", f"Illegal write to CSR {csr_id:#04x}")
         if imm48 & self.csr_rsvd_mask(csr_id):
             raise CompilerError(
                 "E_CG_RSVD_NONZERO", "codegen", f"CSR {csr_id:#04x} has non-zero rsvd(0) bits in {imm48:#014x}"
             )
-        # P0-4 Iter-1 CFG_SETI feature gates
+        # P0-4 / Phase 2A-2 CFG_SETI feature gates (3.2c LLD §4.2.2 & Appendix A.4 Table A-5)
         if 0x08 <= csr_id <= 0x0B:  # CSR_QUANT_0..3
             scale_is_fp16 = (imm48 >> 42) & 0x1
             gran = (imm48 >> 40) & 0x3
             shift_amt = (imm48 >> 32) & 0xFF
-            if scale_is_fp16 != 0 or gran >= 2 or shift_amt > 47:
+            if gran >= 2 or shift_amt > 47:
                 raise CompilerError(
                     "E_CG_OPCODE_DISALLOWED",
                     "codegen",
-                    f"Iter-1 disallowed CSR_QUANT fields: fp16={scale_is_fp16}, gran={gran}, shift={shift_amt}",
+                    f"Disallowed CSR_QUANT fields: fp16={scale_is_fp16}, gran={gran}, shift={shift_amt}",
                 )
+            if scale_is_fp16 != 0:
+                if (not phase2a2) or shift_amt != 0:
+                    raise CompilerError(
+                        "E_CG_OPCODE_DISALLOWED",
+                        "codegen",
+                        f"CSR_QUANT scale_is_fp16=1 requires Phase 2A-2 and shift_amt==0 (got shift={shift_amt})",
+                    )
         elif 0x0C <= csr_id <= 0x0F:  # CSR_POSTOP_0..3
             round_mode = (imm48 >> 35) & 0x3
             act_type = (imm48 >> 32) & 0x7
@@ -308,14 +330,26 @@ class IsaSpec:
                 raise CompilerError(
                     "E_CG_OPCODE_DISALLOWED",
                     "codegen",
-                    f"Iter-1 disallowed CSR_POSTOP fields: round_mode={round_mode}, act_type={act_type}",
+                    f"Disallowed CSR_POSTOP fields: round_mode={round_mode}, act_type={act_type}",
                 )
         elif csr_id == 0x1A:  # CSR_TMA_LD_ATTR
             if (imm48 >> 4) & 0x1:
-                raise CompilerError("E_CG_OPCODE_DISALLOWED", "codegen", "Iter-1 disallows sparse_24_en=1")
+                raise CompilerError("E_CG_OPCODE_DISALLOWED", "codegen", "Disallowed sparse_24_en=1")
+        elif csr_id in TMA_LD_AUX_CSRS:  # 0x1B..0x1D multiplexed AUX slots
+            # Full 48-bit pass at CFG_SETI beat in Phase 2A-2; op-specific rsvd/dim checks run in StaticGate Phase 2.
+            if not phase2a2:
+                raise CompilerError(
+                    "E_CG_OPCODE_DISALLOWED",
+                    "codegen",
+                    f"Iter-1 disallows CSR_TMA_LD_AUX slot {csr_id:#04x}",
+                )
         elif csr_id == 0x28:  # CSR_MXU_SHAPE
             if ((imm48 >> 47) & 0x1) or ((imm48 >> 46) & 0x1):
-                raise CompilerError("E_CG_OPCODE_DISALLOWED", "codegen", "Iter-1 disallows MXU sparse/gemv_fold")
+                raise CompilerError("E_CG_OPCODE_DISALLOWED", "codegen", "Disallowed MXU sparse/gemv_fold")
+
+    def validate_csr_iter1_payload(self, csr_id: int, imm48: int, *, phase2a2: bool = True) -> None:
+        """Backward-compatible wrapper delegating to `validate_csr_payload`."""
+        self.validate_csr_payload(csr_id, imm48, phase2a2=phase2a2)
 
     def pack_flags(self, mnemonic: str, flags_dict: Dict[str, int]) -> int:
         layout = _FLAGS_LAYOUTS.get(mnemonic)

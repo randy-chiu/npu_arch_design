@@ -1,6 +1,6 @@
 /* sw/runtime/hal/pv_backend.c — Polymorphic PVBackend (Persistent Python Worker + POSIX mmap)
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
- * Sections: §4.1, §4.2
+ * Sections: §2.3, §4.1, §4.2
  * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/hal/npu_pv_ipc.h
  * Implements frozen npu_hal_ops_t (sw/runtime/include/npu_hal.h) and Red-Team P0-1 IPC spec.
  * Compiles and runs natively on both macOS (AppleClang) and KV260 ARM64 Linux (gcc/clang).
@@ -246,7 +246,7 @@ static npu_status_t pv_query_caps_locked(pv_hal_ctx_t *ctx, npu_hw_caps_t *out_c
     if (ctx->inproc_mode) {
         memset(out_caps, 0, sizeof(*out_caps));
         out_caps->isa_ver   = 0x01010000u;
-        out_caps->cap_mask  = NPU_CAP_BIT_INT8;
+        out_caps->cap_mask  = NPU_CAP_PHASE2A2_MASK;
         out_caps->sku_geom  = 0x10400448u;
         out_caps->num_cores = NPU_GEN1_NUM_CORES;
         out_caps->l1_kb     = NPU_GEN1_L1_KB;
@@ -502,6 +502,9 @@ static npu_status_t pv_sync_cache(npu_hal_ctx_t *hctx, const npu_dma_buf_t *buf,
 }
 
 static npu_status_t pv_validate_job(const npu_hw_caps_t *caps, const npu_job_desc_t *job) {
+    if ((caps->cap_mask & NPU_CAP_BIT_INT8) == 0ULL) {
+        return NPU_ERR_CAP_MISMATCH;
+    }
     uint32_t valid_cores = (caps->num_cores >= 32u) ? 0xFFFFFFFFu : ((1u << caps->num_cores) - 1u);
     if (job->core_mask == 0u || (job->core_mask & ~valid_cores) != 0u) {
         return NPU_ERR_INVALID_ARG;

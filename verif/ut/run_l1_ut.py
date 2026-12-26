@@ -2,7 +2,7 @@
 """Python unittest orchestrator for L1 C++ Verilator 7-Module Boundary UT Suite.
 
 Design-Doc: verif/docs/4.1_hw_dv_lld.md
-Sections: §1.2, §3.1, §3.3, §3.4, §3.5, §6.3
+Sections: §1.2, §3.1, §3.3, §3.4, §3.5, §6.3, §7.4
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/runtime/hal/npu_sim_bridge.h
 """
 from __future__ import annotations
@@ -30,6 +30,7 @@ RTL_SV_FILES = [
     "rtl/mxu/mac_pe.sv",
     "rtl/mxu/mxu_top.sv",
     "rtl/ppu/ppu_top.sv",
+    "rtl/vector/lut_sram_4kb.sv",
     "rtl/vector/vector_top.sv",
     "rtl/l1_xbar/sp_sram_512x256.sv",
     "rtl/l1_xbar/l1_xbar.sv",
@@ -260,12 +261,14 @@ class TestL1VerilatorUT(unittest.TestCase):
                 axi_data_w=256,
                 extra_cfg=f"seed=42,max_stall=4,axi_check=1,{xp}",
             )
-        # All 8 X-init profiles hammered on 3-stage mac_pe hazard suite across PHYS_K0 in {8, 4, 2}
+        # All 8 X-init profiles hammered on 3-stage mac_pe hazard suite & Phase 2A-2 vision chain across PHYS_K0 in {8, 4, 2}
         for k0, dw in ((8, 256), (4, 128), (2, 128)):
             exe = build_l1_verilator(phys_k0=k0, axi_data_w=dw)
             for xp in x_profiles:
                 cfg = f"phys_k0={k0},seed=42,max_stall=4,axi_check=1,mxu_only=1,{xp}"
                 subprocess.run([str(exe), cfg], check=True, env=_env_with_homebrew())
+                cfg_v = f"phys_k0={k0},seed=42,max_stall=4,axi_check=1,vision_only=1,{xp}"
+                subprocess.run([str(exe), cfg_v], check=True, env=_env_with_homebrew())
 
     @unittest.skipUnless(
         NPU_TOP_SV.exists() and BRIDGE_HDR.exists(),

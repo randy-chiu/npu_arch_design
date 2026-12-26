@@ -1013,10 +1013,10 @@ class TestScheduleOptimalitySuite(unittest.TestCase):
         def _same_bg_slice(slf: Any, line_count: int, preferred_bg: int, is_ping_pong: bool = False, pong_bg: Any = None, *, align: int = 1) -> Any:
             return orig_alloc_slice(slf, line_count, preferred_bg, is_ping_pong=is_ping_pong, pong_bg=None, align=align)
 
-        def _same_bg_rd(slf: Any, demand: Any, *, pinned_roles: Any = None, double_slot_roles: Any = (), double_slot_pong_bgs: Any = None, pair_allocator: Any = None, budget: Any = None) -> Any:
+        def _same_bg_rd(slf: Any, demand: Any, *, pinned_roles: Any = None, double_slot_roles: Any = (), double_slot_pong_bgs: Any = None, pair_allocator: Any = None, budget: Any = None, **kwargs: Any) -> Any:
             return orig_alloc_rd(
                 slf, demand, pinned_roles=pinned_roles, double_slot_roles=double_slot_roles,
-                double_slot_pong_bgs=None, pair_allocator=pair_allocator, budget=budget,
+                double_slot_pong_bgs=None, pair_allocator=pair_allocator, budget=budget, **kwargs,
             )
 
         with (

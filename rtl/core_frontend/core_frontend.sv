@@ -1,7 +1,8 @@
-// Seat 2: Core Frontend (4KB InstFIFO, 64-bit P1 Decoder, 4-Level HW Loop, 8-Slot @AGU,
-//         Shadow CSRs, 5-Pipe Snapshot FIFOs Depth-8, 16x4-bit Event Scoreboard, S0..S255 RF)
+// Seat 2: Core Frontend (4KB InstFIFO, 64-bit Phase 2A-2 Decoder [24 Active Ops], 4-Level HW Loop,
+//         8-Slot @AGU, 22x48b Shadow CSRs, 5-Pipe Snapshot FIFOs Depth-8 [401b/202b/118b/244b/130b],
+//         16x4-bit Event Scoreboard, S0..S255 RF)
 // Design-Doc: rtl/docs/2.1a_frontend_csu_lld.md, rtl/docs/p1_mas_pinlist.md
-// Sections: §1.3, §2.0, §2.1, §2.2, §3.2, §4.3, §4.4, §5.3, §5.4, §6.3, §6.4, §7.1, §7.3
+// Sections: §1.3, §2.0, §2.1, §2.1.1, §2.2, §3.2, §3.2.1, §4.3, §4.4, §5.3, §5.4, §6.3, §6.4, §6.5, §7.1, §7.2, §7.3, §8.1
 // Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 `include "npu_p1_pkg.sv"
 
@@ -117,12 +118,12 @@ module core_frontend (
   logic [8:0]  inst_mem_addr;
   logic [63:0] inst_mem_rdata_q;
 
-  // Scalar RF Instance
+  // Scalar RF Instance (rd0 time-division shared by LOOP_BEGIN dyn_sreg and TMA_RESIZE scale_sreg)
   logic        sreg_movi_wr_en;
   logic [7:0]  sreg_movi_wr_idx;
   logic [31:0] sreg_movi_wr_data;
-  logic [7:0]  sreg_loop_rd_idx;
-  logic [31:0] sreg_loop_rd_data;
+  logic [7:0]  sreg_fe_rd_idx;
+  logic [31:0] sreg_fe_rd_data;
 
   scalar_rf_256x32 u_scalar_rf (
       .clk             (clk_core),
@@ -134,8 +135,8 @@ module core_frontend (
       .wr1_en          (sreg_vec_wr_en_i),
       .wr1_idx         (sreg_vec_wr_idx_i),
       .wr1_data        (sreg_vec_wr_data_i),
-      .rd0_idx         (sreg_loop_rd_idx),
-      .rd0_data        (sreg_loop_rd_data),
+      .rd0_idx         (sreg_fe_rd_idx),
+      .rd0_data        (sreg_fe_rd_data),
       .rd1_idx         (sreg_vec_rd0_idx_i),
       .rd1_data        (sreg_vec_rd0_data_o),
       .rd2_idx         (sreg_vec_rd1_idx_i),
@@ -158,8 +159,8 @@ module core_frontend (
   logic        agu_pp_phase_q    [0:7];
   logic [31:0] agu_step_q        [0:7][0:3];
 
-  // Shadow CSRs (G1..G6, reset on DOORBELL/soft-reset; CSR_POSTOP_0..3 = NPU_CSR_POSTOP_RESET)
-  // Some CSR fields are architecturally stored but unused by the Iter-1 datapath (W4A8/L2 attr).
+  // Shadow CSRs (22 x 48b across G1..G6, reset on DOORBELL/soft-reset; CSR_POSTOP_0..3 = NPU_CSR_POSTOP_RESET)
+  // Some CSR fields are architecturally stored for Iter-2B/Gen-2 datapaths (W4A8/L2 attr).
   /* verilator lint_off UNUSEDSIGNAL */
   logic [47:0] csr_quant_q        [0:3];
   logic [47:0] csr_postop_q       [0:3];
@@ -168,6 +169,9 @@ module core_frontend (
   logic [47:0] csr_tma_ld_stride_q;
   logic [47:0] csr_tma_ld_shape_q;
   logic [47:0] csr_tma_ld_attr_q;
+  logic [47:0] csr_tma_ld_aux0_q;
+  logic [47:0] csr_tma_ld_aux1_q;
+  logic [47:0] csr_tma_ld_aux2_q;
   logic [47:0] csr_tma_st_stride_q;
   logic [47:0] csr_tma_st_shape_q;
   logic [47:0] csr_tma_st_attr_q;
@@ -329,6 +333,28 @@ module core_frontend (
   endfunction
   /* verilator lint_on UNUSEDSIGNAL */
 
+  // Phase 2A-2 Dtype Classification Helpers (flat combinational checks to preserve FE ltp <= 120)
+  function automatic logic is_i8_u8_dtype(input logic [3:0] dt);
+    is_i8_u8_dtype = (dt == NPU_DTYPE_INT8) || (dt == NPU_DTYPE_UINT8);
+  endfunction
+
+  function automatic logic is_vec_basic_dtype(input logic [3:0] dt);
+    is_vec_basic_dtype = (dt == NPU_DTYPE_INT8) || (dt == NPU_DTYPE_UINT8) || (dt == NPU_DTYPE_INT32);
+  endfunction
+
+  function automatic logic is_vec_fma_dtype(input logic [3:0] dt);
+    is_vec_fma_dtype = (dt == NPU_DTYPE_INT8)  || (dt == NPU_DTYPE_UINT8) ||
+                       (dt == NPU_DTYPE_INT16) || (dt == NPU_DTYPE_INT32);
+  endfunction
+
+  function automatic logic is_valid_isa_dtype(input logic [3:0] dt);
+    is_valid_isa_dtype = (dt != 4'h7) && (dt <= NPU_DTYPE_FP8_E5M2);
+  endfunction
+
+  function automatic logic is_vec_cast_dtype(input logic [3:0] dt);
+    is_vec_cast_dtype = is_vec_fma_dtype(dt) || (dt == NPU_DTYPE_FP16);
+  endfunction
+
   // Resolved operands for current instruction
   logic [15:0] res_dst_l1, res_src0_l1, res_src1_l1;
   assign res_dst_l1  = resolve_l1_addr(dec_dst,  agu_eff[0], agu_eff[1], agu_eff[2], agu_eff[3],
@@ -338,9 +364,12 @@ module core_frontend (
   assign res_src1_l1 = resolve_l1_addr(dec_src1, agu_eff[0], agu_eff[1], agu_eff[2], agu_eff[3],
                                                  agu_eff[4], agu_eff[5], agu_eff[6], agu_eff[7]);
 
-  assign sreg_loop_rd_idx = dec_dst[7:0];
+  // Share scalar_rf rd0 between LOOP_BEGIN (dec_dst) and TMA_RESIZE (dec_src1) — zero extra read port
+  logic is_tma_resize_op;
+  assign is_tma_resize_op = (dec_class == NPU_CLASS_TMA_LD) && (dec_op == NPU_OP_TMA_RESIZE);
+  assign sreg_fe_rd_idx   = is_tma_resize_op ? dec_src1[7:0] : dec_dst[7:0];
 
-  // Combinational Decode, Legality Checking (#23 P0-4), Issue Stall & Push Generation
+  // Combinational Decode, Legality Checking (#23 P0-4 & Phase 2A-2), Issue Stall & Push Generation
   logic            dec_illegal;
   logic            dec_loop_err;
   logic            issue_stall;
@@ -357,7 +386,26 @@ module core_frontend (
 
   logic [3:0]      mxu_eff_wgt_dtype;
   logic [1:0]      ppu_qid, ppu_pid;
-  logic [31:0]     ld_ext_off32, st_ext_off32;
+  logic [47:0]     ppu_quant_sel, ppu_postop_sel;
+  logic            ppu_scale_is_fp16;
+  logic [7:0]      ppu_shift_amt;
+  logic            ppu_res_add_en;
+  logic [3:0]      ppu_res_dtype;
+  logic            ppu_illegal_comb;
+
+  // Single shared 48-bit EXT_BASE + off32 adder with pre-mux (2.1a LLD §8.1 Guardrail #1)
+  logic [2:0]      tma_ext_agu_slot;
+  logic [31:0]     tma_ext_agu_val;
+  logic [31:0]     tma_2d_off32;
+  logic [31:0]     tma_ext_off32;
+  logic [47:0]     tma_ext_addr_sum;
+
+  // Fast prefix-based scalar address legality checks (avoids 16-bit magnitude comparators)
+  logic            vec_dst_bad;
+  logic            vec_src0_bad;
+  logic            vec_src1_oob;
+  logic            vec_src1_not_sreg;
+  logic            vec_common_addr_bad;
 
   always_comb begin
     dec_illegal        = 1'b0;
@@ -379,12 +427,42 @@ module core_frontend (
     mxu_eff_wgt_dtype  = dec_flags[5] ? dec_flags[3:0] : csr_mxu_shape_q[45:42];
     ppu_qid            = csr_ppu_attr_q[1:0];
     ppu_pid            = csr_ppu_attr_q[3:2];
-    ld_ext_off32       = dec_flags[3] ? resolve_ext_agu(dec_src0[2:0], agu_eff[0], agu_eff[1], agu_eff[2], agu_eff[3],
-                                                                       agu_eff[4], agu_eff[5], agu_eff[6], agu_eff[7])
-                                      : {dec_src0, dec_src1};
-    st_ext_off32       = dec_flags[3] ? resolve_ext_agu(dec_dst[2:0],  agu_eff[0], agu_eff[1], agu_eff[2], agu_eff[3],
-                                                                       agu_eff[4], agu_eff[5], agu_eff[6], agu_eff[7])
-                                      : {dec_dst, dec_src0};
+    ppu_quant_sel      = csr_quant_q[ppu_qid];
+    ppu_postop_sel     = csr_postop_q[ppu_pid];
+    ppu_scale_is_fp16  = ppu_quant_sel[42];
+    ppu_shift_amt      = ppu_quant_sel[39:32];
+    ppu_res_add_en     = ppu_postop_sel[37];
+    ppu_res_dtype      = csr_ppu_attr_q[15:12];
+
+    // Bidirectional PPU_STORE legality check (Phase 2A-2: INT8/UINT8/FP16; rejects Q15 4'h4)
+    if (ppu_scale_is_fp16) begin
+      ppu_illegal_comb = (dec_flags[3:0] != NPU_DTYPE_FP16) ||
+                         (ppu_shift_amt != 8'd0) ||
+                         (ppu_res_add_en && (ppu_res_dtype != NPU_DTYPE_FP16));
+    end else begin
+      ppu_illegal_comb = !is_i8_u8_dtype(dec_flags[3:0]) ||
+                         (ppu_res_add_en && !is_i8_u8_dtype(ppu_res_dtype));
+    end
+
+    // Single shared 48-bit EXT_BASE + off32 adder for TMA_LOAD_2D / TMA_LOAD_IM2COL / TMA_STORE_2D
+    tma_ext_agu_slot   = (dec_class == NPU_CLASS_TMA_LD) ? dec_src0[2:0] : dec_dst[2:0];
+    tma_ext_agu_val    = resolve_ext_agu(tma_ext_agu_slot,
+                                         agu_eff[0], agu_eff[1], agu_eff[2], agu_eff[3],
+                                         agu_eff[4], agu_eff[5], agu_eff[6], agu_eff[7]);
+    tma_2d_off32       = dec_flags[3] ? tma_ext_agu_val
+                                      : ((dec_class == NPU_CLASS_TMA_LD) ? {dec_src0, dec_src1}
+                                                                         : {dec_dst,  dec_src0});
+    tma_ext_off32      = ((dec_class == NPU_CLASS_TMA_LD) && (dec_op == NPU_OP_TMA_LOAD_IM2COL))
+                         ? csr_tma_ld_stride_q[47:16] : tma_2d_off32;
+    tma_ext_addr_sum   = ext_base[dec_flags[2:0]] + {16'd0, tma_ext_off32};
+
+    // Scalar register range checks: S0..S255 = 0xF000..0xF0FF, RO S0..S3 = 0xF000..0xF003
+    vec_dst_bad         = ((res_dst_l1[15:12] == 4'hF) && (res_dst_l1[11:8] != 4'h0)) ||
+                          ((res_dst_l1[15:8]  == 8'hF0) && (res_dst_l1[7:2] == 6'd0));
+    vec_src0_bad        = (res_src0_l1[15:12] == 4'hF) && (res_src0_l1[11:8] != 4'h0);
+    vec_src1_oob        = (res_src1_l1[15:12] == 4'hF) && (res_src1_l1[11:8] != 4'h0);
+    vec_src1_not_sreg   = (res_src1_l1[15:8]  != 8'hF0);
+    vec_common_addr_bad = vec_dst_bad || vec_src0_bad;
 
     if ((fe_state_q == FE_RUN) && pc_in_win && insn_valid_q && !stop_fetch_i) begin
       case (dec_class)
@@ -448,7 +526,7 @@ module core_frontend (
             NPU_OP_LOOP_BEGIN: begin
               if (dec_flags[5:3] != 3'd0 || dec_src1 != 16'd0) begin
                 dec_illegal = 1'b1;
-              end else if (dec_flags[2] && (dec_dst < NPU_ADDR_SCALAR_BASE || dec_dst > NPU_ADDR_SCALAR_END)) begin
+              end else if (dec_flags[2] && (dec_dst[15:8] != 8'hF0)) begin
                 dec_illegal = 1'b1; // #23 P0-4
               end else if (loop_active_q[dec_flags[1:0]]) begin
                 dec_loop_err = 1'b1;
@@ -482,10 +560,12 @@ module core_frontend (
         NPU_CLASS_CFG: begin
           case (dec_op)
             NPU_OP_CFG_SETI: begin
-              // #23 P0-4: check ALL unsupported Iter-1 CSR feature bits at CFG_SETI decode time
+              // Phase 2A-2: check unsupported CSR feature bits at CFG_SETI decode time
+              // CSR_QUANT allows scale_is_fp16[42]==1 (validated at PPU_STORE issue)
+              // CSR_TMA_LD_AUX0..2 (0x1B..0x1D) allow full 48-bit writes (validated per-opcode)
               case (dec_flags)
                 CSR_QUANT_0, CSR_QUANT_1, CSR_QUANT_2, CSR_QUANT_3: begin
-                  if (dec_imm48[47:43] != 5'd0 || dec_imm48[42] != 1'b0 ||
+                  if (dec_imm48[47:43] != 5'd0 ||
                       dec_imm48[41:40] >= 2'd2 || dec_imm48[39:32] > 8'd47) begin
                     dec_illegal = 1'b1;
                   end
@@ -503,6 +583,7 @@ module core_frontend (
                   if (dec_imm48[47:41] != 7'd0) dec_illegal = 1'b1;
                 end
                 CSR_TMA_LD_STRIDE, CSR_TMA_LD_SHAPE,
+                CSR_TMA_LD_AUX0, CSR_TMA_LD_AUX1, CSR_TMA_LD_AUX2,
                 CSR_TMA_ST_STRIDE, CSR_TMA_ST_SHAPE,
                 CSR_VEC_SHAPE: begin
                   // All 48 bits valid
@@ -519,15 +600,18 @@ module core_frontend (
                 CSR_PPU_ATTR: begin
                   if (dec_imm48[11:4] != 8'd0) dec_illegal = 1'b1;
                 end
-                default: dec_illegal = 1'b1; // Includes G0(0x00..07) RO & undefined/P2/P3 CSRs
+                default: dec_illegal = 1'b1; // Includes G0(0x00..07) RO & undefined/Iter-2B/Gen-2 CSRs
               endcase
             end
 
             NPU_OP_MOVI: begin
               if (dec_flags[5:1] != 5'd0 ||
-                  dec_dst < (NPU_ADDR_SCALAR_BASE + 16'd4) || dec_dst > NPU_ADDR_SCALAR_END ||
+                  dec_dst[15:8] != 8'hF0 || dec_dst[7:2] == 6'd0 ||
                   (dec_flags[0] && dec_src0 != 16'd0)) begin
                 dec_illegal = 1'b1;
+              end else if (!fifo_empty[NPU_PIPE_VEC] || !pipe_idle_i[NPU_PIPE_VEC] || pipe_just_launched_q[NPU_PIPE_VEC]) begin
+                // Drain in-flight Pipe 4 VEC scalar reads before overwriting S4..S255 (prevents MOVI->VEC WAR hazard)
+                issue_stall = 1'b1;
               end else begin
                 sreg_movi_wr_en = 1'b1;
               end
@@ -538,26 +622,83 @@ module core_frontend (
         end
 
         NPU_CLASS_TMA_LD: begin
-          if (dec_op != NPU_OP_TMA_LOAD_2D) begin
-            dec_illegal = 1'b1;
-          end else if (dec_flags[4] != 1'b0 || // bcast_en==1 traps in Iter-1 (#23 P0-4)
-                       (dec_flags[3] && (dec_src1 != 16'd0 || dec_src0[15:3] != 13'h1DE0))) begin
-            dec_illegal = 1'b1;
-          end else if (fifo_full[NPU_PIPE_TMA_LD]) begin
-            issue_stall = 1'b1;
-          end else begin
-            fifo_push[NPU_PIPE_TMA_LD]  = 1'b1;
-            push_ld_cmd.hdr             = '0;
-            push_ld_cmd.ext_addr        = ext_base[dec_flags[2:0]] + {16'd0, ld_ext_off32};
-            push_ld_cmd.l1_dst          = res_dst_l1;
-            push_ld_cmd.ext_stride_b    = csr_tma_ld_stride_q[47:16];
-            push_ld_cmd.l1_stride_lines = csr_tma_ld_stride_q[15:0];
-            push_ld_cmd.rows            = csr_tma_ld_shape_q[47:32];
-            push_ld_cmd.row_bytes       = csr_tma_ld_shape_q[31:16];
-            push_ld_cmd.pad_val         = csr_tma_ld_shape_q[15:0];
-            push_ld_cmd.zero_pad        = dec_flags[5];
-            push_ld_cmd.ld_dtype        = csr_tma_ld_attr_q[3:0];
-          end
+          case (dec_op)
+            NPU_OP_TMA_LOAD_2D: begin
+              if (dec_flags[4] != 1'b0 || // bcast_en==1 traps in Gen-1 (#23 P0-4)
+                  (dec_flags[3] && (dec_src1 != 16'd0 || dec_src0[15:3] != 13'h1DE0))) begin
+                dec_illegal = 1'b1;
+              end else if (fifo_full[NPU_PIPE_TMA_LD]) begin
+                issue_stall = 1'b1;
+              end else begin
+                fifo_push[NPU_PIPE_TMA_LD]  = 1'b1;
+                push_ld_cmd.hdr             = '0;
+                push_ld_cmd.opcode          = NPU_OP_TMA_LOAD_2D;
+                push_ld_cmd.ext_addr        = tma_ext_addr_sum;
+                push_ld_cmd.l1_dst          = res_dst_l1;
+                push_ld_cmd.ext_stride_b    = csr_tma_ld_stride_q[47:16];
+                push_ld_cmd.l1_stride_lines = csr_tma_ld_stride_q[15:0];
+                push_ld_cmd.rows            = csr_tma_ld_shape_q[47:32];
+                push_ld_cmd.row_bytes       = csr_tma_ld_shape_q[31:16];
+                push_ld_cmd.pad_val         = csr_tma_ld_shape_q[15:0];
+                push_ld_cmd.zero_pad        = dec_flags[5];
+                push_ld_cmd.ld_dtype        = csr_tma_ld_attr_q[3:0];
+              end
+            end
+
+            NPU_OP_TMA_LOAD_IM2COL: begin
+              if (dec_flags[5] != 1'b0 ||
+                  csr_tma_ld_aux0_q[47:46] != 2'b00 || // rsvd(0) & layout==0 (NHWC)
+                  !is_i8_u8_dtype(csr_tma_ld_aux0_q[45:42]) ||
+                  csr_tma_ld_aux1_q[47:40] != 8'd0) begin // rsvd(0)[47:41] & deconv_zero_ins[40]==0
+                dec_illegal = 1'b1;
+              end else if (fifo_full[NPU_PIPE_TMA_LD]) begin
+                issue_stall = 1'b1;
+              end else begin
+                fifo_push[NPU_PIPE_TMA_LD]    = 1'b1;
+                push_ld_cmd.hdr               = '0;
+                push_ld_cmd.opcode            = NPU_OP_TMA_LOAD_IM2COL;
+                push_ld_cmd.ext_addr          = tma_ext_addr_sum;
+                push_ld_cmd.l1_dst            = res_dst_l1;
+                push_ld_cmd.l1_stride_lines   = csr_tma_ld_stride_q[15:0];
+                push_ld_cmd.pad_val           = csr_tma_ld_shape_q[15:0];
+                push_ld_cmd.zero_pad          = dec_flags[3];
+                push_ld_cmd.ld_dtype          = csr_tma_ld_aux0_q[45:42];
+                push_ld_cmd.im2col_out_layout = dec_flags[4];
+                push_ld_cmd.src0_val          = res_src0_l1;
+                push_ld_cmd.src1_val          = res_src1_l1;
+                push_ld_cmd.csr_aux0          = csr_tma_ld_aux0_q;
+                push_ld_cmd.csr_aux1          = csr_tma_ld_aux1_q;
+                push_ld_cmd.csr_aux2          = csr_tma_ld_aux2_q;
+              end
+            end
+
+            NPU_OP_TMA_RESIZE: begin
+              if (dec_src1[15:8] != 8'hF0 ||            // SRC1 must be S0..S255
+                  csr_tma_ld_aux1_q[11:2] != 10'd0 ||   // CSR_RESIZE_CTRL rsvd(0)
+                  csr_tma_ld_aux1_q[0] != 1'b0 ||       // layout==0 (NHWC)
+                  (dec_flags[5] && csr_tma_ld_aux1_q[1]) || // align_corners==1 && coord_mode==1 forbidden
+                  !is_valid_isa_dtype(dec_flags[3:0]) ||    // Reject undefined ISA dtype codes (4'h7, 4'hD..4'hF)
+                  (dec_flags[4] && !is_i8_u8_dtype(dec_flags[3:0]))) begin // Bilinear: INT8/UINT8 only in Phase 2A-2
+                dec_illegal = 1'b1;
+              end else if (fifo_full[NPU_PIPE_TMA_LD]) begin
+                issue_stall = 1'b1;
+              end else begin
+                fifo_push[NPU_PIPE_TMA_LD]       = 1'b1;
+                push_ld_cmd.hdr                  = '0;
+                push_ld_cmd.opcode               = NPU_OP_TMA_RESIZE;
+                push_ld_cmd.l1_dst               = res_dst_l1;
+                push_ld_cmd.ld_dtype             = dec_flags[3:0];
+                push_ld_cmd.resize_mode          = dec_flags[4];
+                push_ld_cmd.resize_align_corners = dec_flags[5];
+                push_ld_cmd.src0_val             = res_src0_l1;
+                push_ld_cmd.resize_scale_hw      = sreg_fe_rd_data;
+                push_ld_cmd.csr_aux0             = csr_tma_ld_aux0_q;
+                push_ld_cmd.csr_aux1             = csr_tma_ld_aux1_q;
+              end
+            end
+
+            default: dec_illegal = 1'b1;
+          endcase
         end
 
         NPU_CLASS_TMA_ST: begin
@@ -569,18 +710,18 @@ module core_frontend (
               end else if (fifo_full[NPU_PIPE_TMA_ST]) begin
                 issue_stall = 1'b1;
               end else begin
-                fifo_push[NPU_PIPE_TMA_ST]  = 1'b1;
-                push_st_cmd.hdr             = '0;
-                push_st_cmd.opcode          = NPU_OP_TMA_STORE_2D;
-                push_st_cmd.mode_2d         = 1'b0;
-                push_st_cmd.ext_addr        = ext_base[dec_flags[2:0]] + {16'd0, st_ext_off32};
-                push_st_cmd.l1_src          = res_src1_l1;
-                push_st_cmd.l1_dst          = 16'd0;
-                push_st_cmd.ext_stride_b    = csr_tma_st_stride_q[47:16];
-                push_st_cmd.l1_stride_lines = csr_tma_st_stride_q[15:0];
+                fifo_push[NPU_PIPE_TMA_ST]    = 1'b1;
+                push_st_cmd.hdr               = '0;
+                push_st_cmd.opcode            = NPU_OP_TMA_STORE_2D;
+                push_st_cmd.mode_2d           = 1'b0;
+                push_st_cmd.ext_addr          = tma_ext_addr_sum;
+                push_st_cmd.l1_src            = res_src1_l1;
+                push_st_cmd.l1_dst            = 16'd0;
+                push_st_cmd.ext_stride_b      = csr_tma_st_stride_q[47:16];
+                push_st_cmd.l1_stride_lines   = csr_tma_st_stride_q[15:0];
                 push_st_cmd.src_stride_or_cnt = 16'd0;
-                push_st_cmd.rows            = csr_tma_st_shape_q[47:32];
-                push_st_cmd.row_bytes       = csr_tma_st_shape_q[31:16];
+                push_st_cmd.rows              = csr_tma_st_shape_q[47:32];
+                push_st_cmd.row_bytes         = csr_tma_st_shape_q[31:16];
               end
             end
 
@@ -633,7 +774,7 @@ module core_frontend (
         NPU_CLASS_PPU: begin
           if (dec_op != NPU_OP_PPU_STORE ||
               dec_flags[5] != 1'b0 ||
-              dec_flags[3:0] != NPU_DTYPE_INT8) begin // #23 P0-4: INT8 only in Iter-1
+              ppu_illegal_comb) begin
             dec_illegal = 1'b1;
           end else if (fifo_full[NPU_PIPE_PPU]) begin
             issue_stall = 1'b1;
@@ -648,34 +789,113 @@ module core_frontend (
             push_ppu_cmd.m_tiles      = csr_mxu_shape_q[41:28];
             push_ppu_cmd.n_tiles      = csr_mxu_shape_q[27:14];
             push_ppu_cmd.csr_ppu_attr = csr_ppu_attr_q;
-            push_ppu_cmd.csr_quant    = csr_quant_q[ppu_qid];
-            push_ppu_cmd.csr_postop   = csr_postop_q[ppu_pid];
+            push_ppu_cmd.csr_quant    = ppu_quant_sel;
+            push_ppu_cmd.csr_postop   = ppu_postop_sel;
           end
         end
 
         NPU_CLASS_VEC: begin
-          if ((dec_op != NPU_OP_VEC_ADD && dec_op != NPU_OP_VEC_SUB &&
-               dec_op != NPU_OP_VEC_MUL && dec_op != NPU_OP_VEC_MAX) ||
-              (dec_op == NPU_OP_VEC_MAX && dec_flags[5] != 1'b0) ||
-              (dec_flags[3:0] != NPU_DTYPE_INT8 && dec_flags[3:0] != NPU_DTYPE_INT32) ||
-              (dec_flags[4] && (res_src1_l1 < NPU_ADDR_SCALAR_BASE || res_src1_l1 > NPU_ADDR_SCALAR_END)) ||
-              (res_dst_l1  > NPU_ADDR_SCALAR_END) ||
-              (res_src0_l1 > NPU_ADDR_SCALAR_END) ||
-              (res_src1_l1 > NPU_ADDR_SCALAR_END) ||
-              (res_dst_l1 >= NPU_ADDR_SCALAR_BASE && res_dst_l1 < (NPU_ADDR_SCALAR_BASE + 16'd4))) begin
+          case (dec_op)
+            NPU_OP_VEC_ADD, NPU_OP_VEC_SUB, NPU_OP_VEC_MUL, NPU_OP_VEC_MAX: begin
+              if ((dec_op == NPU_OP_VEC_MAX && dec_flags[5] != 1'b0) ||
+                  !is_vec_basic_dtype(dec_flags[3:0]) ||
+                  (dec_flags[4] && vec_src1_not_sreg) ||
+                  vec_common_addr_bad || vec_src1_oob) begin
+                dec_illegal = 1'b1;
+              end else if (fifo_full[NPU_PIPE_VEC]) begin
+                issue_stall = 1'b1;
+              end else begin
+                fifo_push[NPU_PIPE_VEC]    = 1'b1;
+                push_vec_cmd.hdr           = '0;
+                push_vec_cmd.is_vec_ext    = 1'b0;
+                push_vec_cmd.opcode        = dec_op;
+                push_vec_cmd.dtype         = dec_flags[3:0];
+                push_vec_cmd.round_mode    = 2'd0;
+                push_vec_cmd.sat_en        = (dec_op == NPU_OP_VEC_MAX) ? 1'b0 : dec_flags[5];
+                push_vec_cmd.src1_scalar   = dec_flags[4];
+                push_vec_cmd.dst           = res_dst_l1;
+                push_vec_cmd.src0          = res_src0_l1;
+                push_vec_cmd.src1          = res_src1_l1;
+                push_vec_cmd.csr_vec_shape = csr_vec_shape_q;
+              end
+            end
+
+            NPU_OP_VEC_FMA: begin
+              if (!is_vec_fma_dtype(dec_flags[3:0]) ||
+                  (dec_flags[4] && vec_src1_not_sreg) ||
+                  vec_common_addr_bad || vec_src1_oob) begin
+                dec_illegal = 1'b1;
+              end else if (fifo_full[NPU_PIPE_VEC]) begin
+                issue_stall = 1'b1;
+              end else begin
+                fifo_push[NPU_PIPE_VEC]    = 1'b1;
+                push_vec_cmd.hdr           = '0;
+                push_vec_cmd.is_vec_ext    = 1'b0;
+                push_vec_cmd.opcode        = NPU_OP_VEC_FMA;
+                push_vec_cmd.dtype         = dec_flags[3:0];
+                push_vec_cmd.round_mode    = 2'd0;
+                push_vec_cmd.sat_en        = dec_flags[5];
+                push_vec_cmd.src1_scalar   = dec_flags[4];
+                push_vec_cmd.dst           = res_dst_l1;
+                push_vec_cmd.src0          = res_src0_l1;
+                push_vec_cmd.src1          = res_src1_l1;
+                push_vec_cmd.csr_vec_shape = csr_vec_shape_q;
+              end
+            end
+
+            NPU_OP_VEC_CAST: begin
+              if (dec_flags[5] != 1'b0 ||              // round_mode in {RNE(00), RTZ(01)}
+                  !is_vec_cast_dtype(dec_flags[3:0]) || // dst_dtype in {INT8,UINT8,INT16,INT32,FP16}
+                  dec_src1[15:5] != 11'd0 ||            // SRC1 rsvd(0)
+                  !is_vec_cast_dtype(dec_src1[3:0]) ||  // src_dtype in {INT8,UINT8,INT16,INT32,FP16}
+                  csr_vec_shape_q[47] != 1'b0 ||        // row_bcast_en==0 required
+                  vec_common_addr_bad) begin
+                dec_illegal = 1'b1;
+              end else if (fifo_full[NPU_PIPE_VEC]) begin
+                issue_stall = 1'b1;
+              end else begin
+                fifo_push[NPU_PIPE_VEC]    = 1'b1;
+                push_vec_cmd.hdr           = '0;
+                push_vec_cmd.is_vec_ext    = 1'b0;
+                push_vec_cmd.opcode        = NPU_OP_VEC_CAST;
+                push_vec_cmd.dtype         = dec_flags[3:0];
+                push_vec_cmd.round_mode    = dec_flags[5:4];
+                push_vec_cmd.sat_en        = dec_src1[4];
+                push_vec_cmd.src1_scalar   = 1'b0;
+                push_vec_cmd.dst           = res_dst_l1;
+                push_vec_cmd.src0          = res_src0_l1;
+                push_vec_cmd.src1          = {12'd0, dec_src1[3:0]};
+                push_vec_cmd.csr_vec_shape = csr_vec_shape_q;
+              end
+            end
+
+            default: dec_illegal = 1'b1;
+          endcase
+        end
+
+        NPU_CLASS_VEC_EXT: begin
+          if (dec_op != NPU_OP_VEC_SFU ||
+              dec_flags[5:4] != 2'd0 ||              // FLAGS rsvd(0)
+              !is_i8_u8_dtype(dec_flags[3:0]) ||     // INT8/UINT8 only in Phase 2A-2
+              dec_src1[15:4] != 12'd0 ||             // SRC1 rsvd(0)
+              dec_src1[3:0] < NPU_SFU_LUT_FUNC_BASE || // sfu_func_id 8..15 (Custom LUT Bank 0..7)
+              csr_vec_shape_q[47] != 1'b0 ||         // row_bcast_en==0 required
+              vec_common_addr_bad) begin
             dec_illegal = 1'b1;
           end else if (fifo_full[NPU_PIPE_VEC]) begin
             issue_stall = 1'b1;
           end else begin
             fifo_push[NPU_PIPE_VEC]    = 1'b1;
             push_vec_cmd.hdr           = '0;
-            push_vec_cmd.opcode        = dec_op;
+            push_vec_cmd.is_vec_ext    = 1'b1;       // Isolates VEC_SFU(1,6'h08) from VEC_SEL(0,6'h08)
+            push_vec_cmd.opcode        = NPU_OP_VEC_SFU;
             push_vec_cmd.dtype         = dec_flags[3:0];
-            push_vec_cmd.sat_en        = (dec_op == NPU_OP_VEC_MAX) ? 1'b0 : dec_flags[5];
-            push_vec_cmd.src1_scalar   = dec_flags[4];
+            push_vec_cmd.round_mode    = 2'd0;
+            push_vec_cmd.sat_en        = 1'b0;
+            push_vec_cmd.src1_scalar   = 1'b0;
             push_vec_cmd.dst           = res_dst_l1;
             push_vec_cmd.src0          = res_src0_l1;
-            push_vec_cmd.src1          = res_src1_l1;
+            push_vec_cmd.src1          = {12'd0, dec_src1[3:0]};
             push_vec_cmd.csr_vec_shape = csr_vec_shape_q;
           end
         end
@@ -801,7 +1021,7 @@ module core_frontend (
   logic        do_reset_core;
   logic [31:0] loop_begin_cnt;
   assign do_reset_core  = soft_rst_i || start_valid_i;
-  assign loop_begin_cnt = dec_flags[2] ? sreg_loop_rd_data : {16'd0, dec_dst};
+  assign loop_begin_cnt = dec_flags[2] ? sreg_fe_rd_data : {16'd0, dec_dst};
 
   logic [29:0] pc_next;
   logic        pc_next_in_win;
@@ -895,6 +1115,9 @@ module core_frontend (
       csr_tma_ld_stride_q <= 48'd0;
       csr_tma_ld_shape_q  <= 48'd0;
       csr_tma_ld_attr_q   <= 48'd0;
+      csr_tma_ld_aux0_q   <= 48'd0;
+      csr_tma_ld_aux1_q   <= 48'd0;
+      csr_tma_ld_aux2_q   <= 48'd0;
       csr_tma_st_stride_q <= 48'd0;
       csr_tma_st_shape_q  <= 48'd0;
       csr_tma_st_attr_q   <= 48'd0;
@@ -953,6 +1176,9 @@ module core_frontend (
       csr_tma_ld_stride_q <= 48'd0;
       csr_tma_ld_shape_q  <= 48'd0;
       csr_tma_ld_attr_q   <= 48'd0;
+      csr_tma_ld_aux0_q   <= 48'd0;
+      csr_tma_ld_aux1_q   <= 48'd0;
+      csr_tma_ld_aux2_q   <= 48'd0;
       csr_tma_st_stride_q <= 48'd0;
       csr_tma_st_shape_q  <= 48'd0;
       csr_tma_st_attr_q   <= 48'd0;
@@ -1142,6 +1368,9 @@ module core_frontend (
                   CSR_TMA_LD_STRIDE: csr_tma_ld_stride_q <= dec_imm48;
                   CSR_TMA_LD_SHAPE:  csr_tma_ld_shape_q  <= dec_imm48;
                   CSR_TMA_LD_ATTR:   csr_tma_ld_attr_q   <= dec_imm48;
+                  CSR_TMA_LD_AUX0:   csr_tma_ld_aux0_q   <= dec_imm48;
+                  CSR_TMA_LD_AUX1:   csr_tma_ld_aux1_q   <= dec_imm48;
+                  CSR_TMA_LD_AUX2:   csr_tma_ld_aux2_q   <= dec_imm48;
                   CSR_TMA_ST_STRIDE: csr_tma_st_stride_q <= dec_imm48;
                   CSR_TMA_ST_SHAPE:  csr_tma_st_shape_q  <= dec_imm48;
                   CSR_TMA_ST_ATTR:   csr_tma_st_attr_q   <= dec_imm48;

@@ -7,7 +7,9 @@ Back to: [0. 项目管理活看板](project_plan.md) · [全仓文档总索引](
 
 ---
 
-## 1. 历史迭代完成战报（Iter-0 → Iter-1 `G2-Sim` 收口）
+## 1. 历史迭代完成战报（Iter-0 → Iter-2A 闭环）
+
+本节按时间正序记录自 `G0` 立项以来的各里程碑闭环结论、涉及席位及实测门禁指标，用于向新成员与后续迭代评审提供可追溯的演化基线。例如 `2026-12-26` 的 `Phase 2A-2` 记录同时锚定了 `36×$mem_v2 (301 KB)` 满额闭合、`CA MAE = 0.56%` 与 `337/337 pytest` 实测结果，便于与 `Iter-2B` 演进直接对比。
 
 **表 1-1：历史里程碑完成战报与关键协调记录**
 
@@ -21,12 +23,15 @@ Back to: [0. 项目管理活看板](project_plan.md) · [全仓文档总索引](
 | **`2026-12-22` (v2.3–v2.4 · Iter-1 终局收口)** | `1.3 / 3.1 / 3.2b / 3.2c / 4.1–4.3` + `5.1` | 落地 Contract v2（`sw/compiler/ir/op_contract.py`）、图级联合 DP、Multi-Tile 条带级联、`X→{Q,K,V}` 多消费者共享 L1 与显式 `SyncAnchor`；`4.3` 完成 3 类复杂切片（含切片 A/B 真 RTL 0-ULP 与 0 改调度底座原型）；全仓 **`232/232 PASS`（0 FAIL / 0 SKIP）**，11/11 详设 `TC-ID` 双向校验全绿，`5.1` 终审 **`PASS`** |
 | **`2026-12-22` (v2.5 · 文档治理底座 `v3.1` 升级)** | `0.1 PM` | 完成全仓 33 篇设计文档人类开发者第一性原理盲读体检，识别 Wave 1 `v3.0` 钟摆矫枉过正与 6 类认知/编码断层（`MGT-10`）；升级 `npu-design-doc v3.1`（人机双优双侧护栏 + 4 项 AI 编码防呆）、`npu-verif-redteam-qa v3.5`（Step 0 零代码盲读 + 审计标尺）、`npu-pm-governance v1.3`（金丝雀试点门禁 + `[RULE-FRICTION]` 规则反哺），并在 `check_workflow.py` 落地全仓 `#anchor` 片段与全角色手册 Skill 版本自动化门禁 |
 | **`2026-12-25` (v3.8–v3.9 · `WAVE-3R` 可读性重构 & `Wave 4 / Phase 2A-1` 全流水闭环)** | 全席位（`1.2–1.4 / 2.1b–2.3 / 3.1–3.3 / 4.1–4.4`）+ `5.1` | • 升级 `npu-design-doc v3.8`（递归“目标→分析→结论”、一页摘要、附录分层、零裸下划线、禁用内部黑话）与 `npu-pm-governance v2.4`（三档模型路由 + Track A/B 双轨制度），完成全仓 10 篇高/中密核心详设可读性升级；<br>• 完成 Wave 4 `W4-1..W4-4`：`OPT-I2-01..05` 全引擎流水化 + 人类签核 `[CONTRACT-ECO-21C-04]`（`IBUF_A` 扩至 `4 KB = 8×32×128b` 并在 `microarchitecture_core_detail.md` 新增第 5 章跨迭代演进轨迹）+ `SW-ECO-01..03` & `OPT-I2-06` 全软件栈落地；<br>• 实测闭环：**`mlp_64x192x192` 4T `21,056 → 6,346` 拍**（`3.32×`，击穿 `< 6,500` 门禁）、`64×256×64 = 626` 拍（`4.71×`）、24 点 `CA vs RTL MAE = 0.60% / Max = 3.73%`、4T Yosys **`~1,618.9 kGE`（`-202 kGE / -11.1%`）、`npu_top ltp = 120`、`28×$mem_v2 (297 KB)` 0 退化、0 Latch**、全仓 `run_all_tests.py` **`243/243 PASS`（0 FAIL / 0 SKIP / 0 AXI 违例）** |
+| **`2026-12-26` (Phase 2A-2 Wave 1–4 闭环 · Vision CNN + `OPT-EVAL-AI-LOOP`)** | 全仓 15 席（`1.2–1.4 / 2.1a–2.2 / 3.1–3.3 / 4.1–4.4`）+ `5.1` 红队 | • **Wave 1–3 设计先行与零语境第一性原理冷读（`4d0f9eb`）**：升级 `npu-design-doc v3.9`（增量新增章节自包含递归铁律）与 `npu-pm-governance v2.5`（Gate-2 必选冷读），全仓 23 份 L1/L2/L3 详设冷读 **`23/23 GOOD`（0 F1–F4）** 且 `5.1` 红队 Step 0 零源码盲读获 **`PASS`**；<br>• **硬件 RTL & 4T Yosys PPA（`2.1a-c / 2.2`）**：激活 24 条 `ISA v1.0`（+`TMA_LOAD_IM2COL / TMA_RESIZE / VEC_FMA / VEC_CAST / VEC_SFU(LUT)`、`UINT8 (0x1)` 与 `PPU_STORE FP16 (0x8)`）、新增 **`4 KB $mem_v2 LUT_SRAM`（`8×16×256b`，KV260 `distributed ~600 LUTM / 0 BRAM36`）** + `8-Lane 256 B` 写监听缓存、`Port M1` 2:1 `RR` 共享（`l1_xbar ltp = 79` 零改动）、`CSU_CAP_MASK_LO = 32'h0000_0021` 与 `MOVI → VEC` 标量 WAR 互锁；4T Yosys 实测 **`2,392,115` cells ≈ `~1,760.50 kGE`（69.4% of `2,535 kGE` 预算，余量 `~774.5 kGE`）**、**`36×$mem_v2 (301 KB)` 满额闭合**、**`9/9` 模块 `ltp ≤ 120`**（`npu_top=120 / core_frontend=120 / vector_top=117 / tma_top=101 / ppu_top=100 / l1_xbar=79 / mxu_top=59/62`）、**`0 $_DLATCH` / `0 Replacing memory` / `0 Warning`**；<br>• **软件栈、CA 校准与独立盲测（`1.3–1.4 / 3.1–3.3 / 4.1–4.4`）**：落地 6 大 Vision `OpFamily`、`TacticCostCache v1.0`（`sw/common/shape_key.py` 7 元键 + 原子落盘/防投毒）、`scripts/eval_kernel.py` 3 模式自动寻优评测 CLI、`npuc compile --cost-cache / --fp16-output-nodes` 与 Runtime `CAP_IM2COL` 零脏写拦截（`NPU_ERR_CAP_MISMATCH = -3`）；22 点真 RTL CA 校准 **`MAE = 0.56% / Max = 4.08%`**（15/22 点 `+0.00%`）；`ResNet-18` Option A 与 `YOLOv8s 640×640` 单子图零中途 CPU 回退（Host DFL/NMS `IoU ≥ 0.95`、`MFU 58.1%–68.1%`）；`OPT-EVAL-AI-LOOP` 闭环真 RTL 实测提速 **`~16%`**（`maxpool2d_sppf` 提速 `3.87×`）；<br>• **三道防线签核**：四席只读 Code Review（`1.2 / 1.3 / 4.1 / 4.2`）全 `APPROVE` + `5.1` 独立红队 Gate-3 终审捕获并清零 `1 P0 + 2 P1` 后获 **`PASS`（0 P0 / 0 P1）**，全仓实跑 **`337/337 pytest + 12/12 C++ Runtime (ASan/UBSan) + 8/8 L1 UT` 全绿（0 FAIL / 0 SKIP / 0 AXI 违例）** |
 
 ---
 
 ## 2. Iter-1 实测 PPA、覆盖率与测试四列对账快照
 
 ### 2.1 Iter-1 实测 PPA 健康度快照
+
+下表冻结了 `Iter-1` 阶段在引入 3 级 `mac_pe` 后的实测逻辑面积、片上存储宏数量、组合逻辑深度与周期模型校准精度基线，作为后续 `Iter-2A` 优化的参照锚点。其中 `Iter-1` 阶段预留的 `8 KB` SRAM 余量已在 `Phase 2A-1`（`4 KB IBUF_A`）与 `Phase 2A-2`（`4 KB LUT_SRAM`）中按预算精确填满。
 
 **表 2-1：`Iter-1`（v1.6–v2.4）实测 PPA 与质量总览快照**
 
@@ -39,6 +44,8 @@ Back to: [0. 项目管理活看板](project_plan.md) · [全仓文档总索引](
 | **全仓回归与覆盖率** | `0 FAIL / 0 SKIP` | **`232/232 PASS`**；RTL Line **`92.87%`** / Branch **`91.19%`** / Toggle **`69.31%`**；SW Python **`90.9%–93.7%`** / C++ **`89.01%`** | `G2-Sim` 达标；`G2-Board` 待 KV260 到货核销 |
 
 ### 2.2 全栈测试用例四列强对账与分布快照
+
+下表与配图记录 `Iter-1 (v2.4)` 终局收口时各席位文档用例总表与源码实跑结果、实测覆盖率之间的逐项对应关系，并透明标注受限于硬件采购条件的代理测试边界。例如 `3.3` Host Runtime 在 macOS 上经 mock 桥接实现 `89.01%` 覆盖率，真实 Linux `/dev/uio0` 路径留待 `G2-Board` 实板阶段核销。
 
 ![图 2-1：Iter-1 全仓 232 项自动化测试用例按模块与验证角色分布统计图](assets/iter1_test_analytics.svg)
 
@@ -60,6 +67,8 @@ Back to: [0. 项目管理活看板](project_plan.md) · [全仓文档总索引](
 
 ## 3. Iter-1 源码 LOC 盘点快照（v2.3 实测）
 
+本节通过 `scripts/count_loc.py --arch` 统计 `Iter-1 (v2.3)` 四大逻辑架构域的文件数与有效代码行占比，用于客观衡量硬件 RTL、软件栈与独立验证之间的工程投入配比。可见独立验证与周期建模占比达 `38.2%`（19,211 LOC），与软件栈 `40.1%` 相当，体现了独立盲测隔离的投入深度。
+
 ![图 3-1：Edge-AI NPU Iter-1（v2.3）软硬件逻辑模块有效代码量架构分布总览](assets/iter1_loc_architecture_breakdown.svg)
 
 **表 3-1：`Iter-1`（v2.3 · `scripts/count_loc.py --arch`）软硬件四大逻辑架构域代码量快照**
@@ -76,7 +85,9 @@ Back to: [0. 项目管理活看板](project_plan.md) · [全仓文档总索引](
 
 ## 4. Iter-1 24 项已归档问题与五维根因复盘档案
 
-### 4.1 四大问题域历史台账（`DES / UARCH / BUG / MGT`）
+### 4.1 四大问题域历史归档（`DES / UARCH / BUG / MGT`）
+
+下表将 `Iter-1` 暴露的 24 项典型工程问题按设计（`DES`）、微架构（`UARCH`）、实现缺陷（`BUG`）与项目管理（`MGT`）四大域归档，记录现象根因与永久防复发门禁。例如 `BUG-RTL-01/02` 不仅在 RTL 层补齐了 `drain_req_i` 排空与 `SLVERR` 丢弃态，还通过 `CSU-05 / TMA-04b` 固化进每次回归测试。
 
 **表 4-1：`Iter-1` 已归档 24 项典型问题（设计 4 + 微架构 5 + 重要 Bug 5 + 管理 10）汇总**
 
@@ -93,6 +104,8 @@ Back to: [0. 项目管理活看板](project_plan.md) · [全仓文档总索引](
 
 ### 4.2 五维根因归因统计（遵循 `npu-pm-governance`）
 
+为避免问题修复停留在个案打补丁，下表将上述 24 项问题按规则缺口、门禁缺失、团队分工、派单粒度与模型推理上限五个维度做归因统计。统计显示前两类占比合计达 `66.7%`，直接驱动了仓库级六大 Skill 体系与确定性门禁脚本的建设。
+
 **表 4-2：Iter-1 全部 24 项问题五维根因归因统计**
 
 | 五维根因分类 | 数量（占比） | 核心诊断结论 | 固化改进措施 |
@@ -106,6 +119,8 @@ Back to: [0. 项目管理活看板](project_plan.md) · [全仓文档总索引](
 ---
 
 ## 5. 跨团队 SSOT 唯一真源 Owner 清单（10 项基线）
+
+下表定义全仓 10 类跨团队共享协议与机器参数的唯一真源路径、唯一主责 Owner 及下游消费席位，用于防止跨模块规格漂移与多头维护。凡涉及表中任一真源的修改均须先经对应 Owner 与架构联席审定，例如 `ISA v1.0` 39 条编码变更统一由 `1.2` 更新 `arch/configs/npu_isa_v1.jsonc` 并通过生成器自动派生至硬件与软件头文件。
 
 **表 5-1：全仓 10 类跨团队共享协议与 SSOT Owner 归档表**
 

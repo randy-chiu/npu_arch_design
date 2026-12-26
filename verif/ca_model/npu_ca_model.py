@@ -1,12 +1,13 @@
-"""Cycle-Accurate Performance Model (CA Model) Public Facade — Edge-AI NPU Iter-1 (WP-18).
+"""Cycle-Accurate Performance Model (CA Model) Public Facade — Edge-AI NPU Phase 2A-2.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §1.1, §1.2, §2.2, §2.3, 附录 A
+Sections: §1.1, §1.2, §2.2, §2.3, §4.2.3, §5.2.2, §5.2.3, §6.2.3, 附录 A
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
 Completely independent from verif/pv_model/ (zero imports, zero tensor arithmetic).
-Pure Python 3.14 stdlib only. Supports GEN1_4T (PHYS_K0=8), KV260_ITER1_K2 (PHYS_K0=2),
-KV260_ITER3A_K4 (PHYS_K0=4), and GEN2_20T single-core slices via frozen SSOT configs.
+Pure Python 3 stdlib only. Supports GEN1_4T (PHYS_K0=8), KV260_ITER1_K2 (PHYS_K0=2),
+KV260_ITER3A_K4 (PHYS_K0=4), and GEN2_20T single-core slices via frozen SSOT configs,
+with orthogonal `ca_preset` ('asic' | 'verilator' | 'kv260' | 'rtl_cal').
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from typing import Dict, Optional, Sequence
 
 from sw.compiler.ir.npu_sku_params import DEFAULT_SKU
 
-from .axi_model import AxiBurst, AxiSubsystemModel, build_axi_bursts
+from .axi_model import AxiBurst, AxiSubsystemModel, build_axi_bursts, build_axi_bursts_from_spans
 from .calibration import (
     calibrate_against_rtl,
     export_chrome_trace,
@@ -25,15 +26,17 @@ from .decoder import (
     DecodedInsn,
     ITER1_19_MNEMONICS,
     P1_FULL_MNEMONICS,
+    PHASE2A_24_MNEMONICS,
     decode_cmd_bytes,
     decode_u64,
     unpack_npub_cmd,
 )
 from .engine import run_simulation
-from .l1_model import L1AccessProfile, bank_of, compute_l1_arb_rates
+from .l1_model import L1AccessProfile, bank_of, compute_l1_arb_rates, compute_l1_arb_rates_detailed
 from .sku_config import (
     AxiMetrics,
     BottleneckClass,
+    CA_PRESETS,
     CaDeadlockError,
     CaEventOverflowError,
     CaIllegalInsnError,
@@ -42,6 +45,7 @@ from .sku_config import (
     CaModelError,
     CaNpubFormatError,
     CaSimResult,
+    CaTelemetrySnapshot,
     CaWatchdogTimeoutError,
     CalibrationReport,
     L1Metrics,
@@ -56,11 +60,12 @@ from .sku_config import (
     RtlPerfSnapshot,
     SkuHardwareConfig,
     WorkloadMeta,
+    get_timing_profile,
 )
 
 
 class CaModel:
-    """Top-level Cycle-Accurate Performance Model API (per p1_ca_model_lld.md §1.3)."""
+    """Top-level Cycle-Accurate Performance Model API (per p1_ca_model_lld.md §1.2–§1.3 & Appendix A)."""
 
     def __init__(
         self,
@@ -76,10 +81,14 @@ class CaModel:
         sku_name: str = DEFAULT_SKU,
         profile: Optional[MicroarchTimingProfile] = None,
         *,
+        ca_preset: Optional[str] = None,
         phys_k0_override: Optional[int] = None,
     ) -> "CaModel":
         sku = SkuHardwareConfig.from_sku(sku_name, phys_k0_override=phys_k0_override)
-        return cls(sku=sku, profile=profile)
+        eff_profile = profile
+        if eff_profile is None and ca_preset is not None:
+            eff_profile = get_timing_profile(ca_preset)
+        return cls(sku=sku, profile=eff_profile)
 
     def simulate_npub(
         self,
@@ -154,6 +163,7 @@ __all__ = [
     "AxiMetrics",
     "AxiSubsystemModel",
     "BottleneckClass",
+    "CA_PRESETS",
     "CaDeadlockError",
     "CaEventOverflowError",
     "CaIllegalInsnError",
@@ -163,6 +173,7 @@ __all__ = [
     "CaModelError",
     "CaNpubFormatError",
     "CaSimResult",
+    "CaTelemetrySnapshot",
     "CaWatchdogTimeoutError",
     "CalibrationReport",
     "DecodedInsn",
@@ -171,6 +182,7 @@ __all__ = [
     "L1Metrics",
     "MicroarchTimingProfile",
     "P1_FULL_MNEMONICS",
+    "PHASE2A_24_MNEMONICS",
     "PRESET_ASIC_GEN1_4T",
     "PRESET_ITER1_RTL_CALIBRATED",
     "PRESET_ITER1_RTL_LEGACY",
@@ -183,11 +195,14 @@ __all__ = [
     "WorkloadMeta",
     "bank_of",
     "build_axi_bursts",
+    "build_axi_bursts_from_spans",
     "calibrate_against_rtl",
     "compute_l1_arb_rates",
+    "compute_l1_arb_rates_detailed",
     "decode_cmd_bytes",
     "decode_u64",
     "export_chrome_trace",
+    "get_timing_profile",
     "run_simulation",
     "unpack_npub_cmd",
     "verify_dual_config_invariants",

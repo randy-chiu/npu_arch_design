@@ -1,19 +1,21 @@
 """AXI4 Burst Splitter (4KB + Max-Beats) & Outstanding Sliding-Window Latency Model.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §4.1, §4.2.2, §4.3, 附录 A
+Sections: §4.1, §4.2.2, §4.2.3, §4.3, 附录 A
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
 Implements Red-Team P1-6(c) fix:
     max_burst_bytes = max_beats * beat_bytes - (addr % beat_bytes)
-guaranteeing strictly 1 <= beats <= max_beats for every burst regardless of alignment.
+guaranteeing strictly 1 <= beats <= max_beats for every burst regardless of alignment,
+and supports Phase 2A-2 TMA_LOAD_IM2COL valid-tap burst scheduling (0 AXI reads on OOB pad taps)
+and LUT_SRAM bypass direct load bursts.
 """
 from __future__ import annotations
 
 import heapq
 import math
 from dataclasses import dataclass
-from typing import List, Tuple
+from typing import List, Sequence, Tuple
 
 from .sku_config import AxiMetrics, MicroarchTimingProfile, SkuHardwareConfig
 
@@ -25,25 +27,13 @@ class AxiBurst:
     beats: int
 
 
-def build_axi_bursts(
-    ext_start: int,
-    rows: int,
-    row_bytes: int,
-    ext_stride_b: int,
+def build_axi_bursts_from_spans(
+    spans: Sequence[Tuple[int, int]],
     beat_bytes: int,
     max_beats: int,
-    coalesce: bool = True,
     boundary_bytes: int = 4096,
 ) -> Tuple[List[AxiBurst], int]:
-    """Decompose a 2D external transfer into legal AXI4 bursts (<= max_beats, no 4KB crossing)."""
-    if rows <= 0 or row_bytes <= 0:
-        return [], 0
-
-    if coalesce and (rows == 1 or ext_stride_b == row_bytes):
-        spans = [(ext_start, rows * row_bytes)]
-    else:
-        spans = [(ext_start + r * ext_stride_b, row_bytes) for r in range(rows)]
-
+    """Decompose arbitrary `(ext_addr, nbytes)` spans into legal AXI4 bursts (<= max_beats, no 4KB crossing)."""
     bursts: List[AxiBurst] = []
     split_4kb_cnt = 0
     mask_4kb = ~(boundary_bytes - 1)
@@ -65,6 +55,28 @@ def build_axi_bursts(
             rem -= chunk
 
     return bursts, split_4kb_cnt
+
+
+def build_axi_bursts(
+    ext_start: int,
+    rows: int,
+    row_bytes: int,
+    ext_stride_b: int,
+    beat_bytes: int,
+    max_beats: int,
+    coalesce: bool = True,
+    boundary_bytes: int = 4096,
+) -> Tuple[List[AxiBurst], int]:
+    """Decompose a 2D external transfer into legal AXI4 bursts (<= max_beats, no 4KB crossing)."""
+    if rows <= 0 or row_bytes <= 0:
+        return [], 0
+
+    if coalesce and (rows == 1 or ext_stride_b == row_bytes):
+        spans = [(ext_start, rows * row_bytes)]
+    else:
+        spans = [(ext_start + r * ext_stride_b, row_bytes) for r in range(rows)]
+
+    return build_axi_bursts_from_spans(spans, beat_bytes, max_beats, boundary_bytes)
 
 
 class _AxiChannelState:
@@ -142,7 +154,7 @@ class _AxiChannelState:
 
 
 class AxiSubsystemModel:
-    """Full-duplex AXI4 subsystem tracking IFETCH, TMA_LD (read), and TMA_ST (write)."""
+    """Full-duplex AXI4 subsystem tracking IFETCH, TMA_LD (read / Im2Col / LUT), and TMA_ST (write)."""
 
     def __init__(self, sku: SkuHardwareConfig, prof: MicroarchTimingProfile) -> None:
         self.sku = sku
@@ -158,8 +170,6 @@ class AxiSubsystemModel:
             if prof.axi_ddr_eff_bw_gbps > 0.0
             else 0.0
         )
-        # Single-port full-duplex (Iter-1 npu_top): IFETCH & TMA_LD share rd_ch; TMA_ST owns wr_ch.
-        # Multi-port (GEN1_4T full 2-port): IFETCH has dedicated read bandwidth, TMA_LD/ST full outstanding.
         eff_outst = (
             prof.axi_outstanding_override
             if prof.axi_outstanding_override is not None
@@ -187,8 +197,6 @@ class AxiSubsystemModel:
         if cmd_total_bytes <= 0:
             return 0.0
         if self.prof.ifetch_blocking_window:
-            # core_frontend.sv single-port BRAM FE_FETCH_WAIT fills min(N, 512) insns before FE_RUN:
-            # tma_top.sv IF_AR (2 cyc/burst + rd_lat) -> IF_R (1 cyc/beat) -> IF_EMIT (1 cyc/insn)
             win_bytes = min(cmd_total_bytes, self.sku.inst_fifo_kb * 1024)
             win_insns = win_bytes // 8
             bursts, splits = build_axi_bursts(
@@ -223,7 +231,6 @@ class AxiSubsystemModel:
                 self.ifetch_ch.last_done_cycle = fill_cyc
             return fill_cyc
 
-        # First burst (up to 64B or 1 beat) unlocks PC=0; remainder prefetches into 4KB InstFIFO
         first_chunk = min(cmd_total_bytes, max(64, self.sku.axi_beat_bytes))
         first_bursts, s0 = build_axi_bursts(
             cmd_base_addr,
@@ -244,7 +251,6 @@ class AxiSubsystemModel:
             wr_bresp_latency=float(self.prof.axi_wr_bresp_latency_cycles),
             ddr_bytes_per_cyc=self.ddr_bytes_per_cyc,
         )
-        # Background prefetch remainder up to InstFIFO size
         rem_bytes = min(cmd_total_bytes, self.sku.inst_fifo_kb * 1024) - first_chunk
         if rem_bytes > 0:
             rem_bursts, s1 = build_axi_bursts(
@@ -304,6 +310,36 @@ class AxiSubsystemModel:
             extra += float(total_lines)
         return done + extra + self.prof.tma_l1_tail_cycles
 
+    def schedule_tma_im2col(
+        self,
+        valid_spans: Sequence[Tuple[int, int]],
+        start_cycle: float,
+    ) -> float:
+        """Schedule valid (non-padded) Im2Col tap reads through 4KB splitter & outstanding min-heap.
+
+        Out-of-bounds pad taps are omitted from `valid_spans` and incur strictly 0 AXI read bytes/bursts.
+        """
+        if not valid_spans:
+            return start_cycle
+        bursts, splits = build_axi_bursts_from_spans(
+            valid_spans,
+            self.sku.axi_beat_bytes,
+            self.prof.axi_max_burst_beats,
+            boundary_bytes=self.prof.axi_4kb_boundary_bytes,
+        )
+        self.boundary_4kb_splits += splits
+        self.read_bytes += sum(nbytes for _, nbytes in valid_spans)
+        rd_lat = float(self.prof.axi_rd_latency_cycles + self.prof.tma_ld_burst_setup_cycles)
+        done = self.rd_ch.schedule_bursts(
+            bursts,
+            start_cycle + float(self.prof.im2col_init_cycles),
+            is_write=False,
+            rd_latency=rd_lat,
+            wr_bresp_latency=float(self.prof.axi_wr_bresp_latency_cycles),
+            ddr_bytes_per_cyc=self.ddr_bytes_per_cyc,
+        )
+        return done + float(self.prof.im2col_out_pipe_cycles)
+
     def schedule_tma_store(
         self,
         ext_start: int,
@@ -325,7 +361,6 @@ class AxiSubsystemModel:
         self.boundary_4kb_splits += splits
         self.write_bytes += rows * row_bytes
         if self.prof.tma_st_serial_per_line:
-            # Iter-1 serial TMA_ST FSM: per 32B L1 line = 2(L1 RD) + 1(AW) + 2*beats_per_line(W) + 1(BRESP+wr_lat)
             row_lines = math.ceil(row_bytes / self.sku.l1_line_bytes) if row_bytes > 0 else 0
             total_lines = rows * row_lines
             beats_per_line = max(1, math.ceil(self.sku.l1_line_bytes / self.sku.axi_beat_bytes))
@@ -352,12 +387,10 @@ class AxiSubsystemModel:
     def build_metrics(self, total_cycles: int) -> AxiMetrics:
         cyc = max(1, total_cycles)
         freq_ghz = self.sku.freq_mhz / 1000.0
-        # bytes / (cyc / freq_hz) / 1e9 == bytes * freq_ghz / cyc
         achieved_rd = ((self.read_bytes + self.ifetch_bytes) * freq_ghz) / cyc
         achieved_wr = (self.write_bytes * freq_ghz) / cyc
         achieved_tot = achieved_rd + achieved_wr
 
-        # Peak port bandwidth (full-duplex R + W per port)
         port_peak_gbps = self.eff_ports * 2.0 * self.sku.axi_beat_bytes * freq_ghz
         if self.prof.axi_ddr_eff_bw_gbps > 0.0:
             peak_bw = min(port_peak_gbps, self.prof.axi_ddr_eff_bw_gbps)

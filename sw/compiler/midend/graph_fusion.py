@@ -1,5 +1,5 @@
 # Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
-# Sections: §5.1, §5.2, §5.3, §5.4, §5.5, §8.4
+# Sections: §5.1, §5.2, §5.3, §5.3.1, §5.4, §5.5, §8.4, 附录 A.2
 # Contracts: sw/compiler/ir/graph_ir.py
 """3.2a Operator Fusion Pass (Layer-A PpuEpilogueCapability + Layer-B MacroFusionRegistry)."""
 from __future__ import annotations
@@ -64,13 +64,70 @@ class MacroFusionRegistry:
             fn = self._plugins.get(name)
             if fn is None:
                 continue
-            nodes, changed = fn(nodes, tensors_out)
-            if changed:
-                any_changed = True
+            while True:
+                nodes, changed = fn(nodes, tensors_out)
+                if changed:
+                    any_changed = True
+                else:
+                    break
         return nodes, any_changed
 
 
+def _macro_fuse_silu(nodes: List[OpNode], tensors_out: Set[str]) -> Tuple[List[OpNode], bool]:
+    """Layer-B plugin: fold single-fanout Sigmoid(x) * x -> VecSfuLut(func_id='silu') (§5.3.1)."""
+    consumer_cnt: Dict[str, int] = {}
+    for n in nodes:
+        for inp in n.inputs:
+            consumer_cnt[inp] = consumer_cnt.get(inp, 0) + 1
+
+    for i, sig in enumerate(nodes):
+        if sig.op_type != "Sigmoid" or sig.target != "NPU" or not sig.inputs or not sig.outputs:
+            continue
+        x = sig.inputs[0]
+        s = sig.outputs[0]
+        # Guard G1: s must not be a subgraph boundary output and must have single consumer
+        if s in tensors_out or consumer_cnt.get(s, 0) != 1:
+            continue
+        for j in range(i + 1, len(nodes)):
+            mul = nodes[j]
+            if s not in mul.inputs:
+                continue
+            if mul.op_type == "Mul" and mul.target == "NPU" and (mul.inputs == (x, s) or mul.inputs == (s, x)):
+                out_nodes = list(nodes)
+                out_nodes[j] = OpNode(
+                    name=f"{sig.name}+{mul.name}",
+                    op_type="VecSfuLut",
+                    inputs=(x,),
+                    outputs=mul.outputs,
+                    attrs={"func_id": "silu", "dtype": "INT8"},
+                    target="NPU",
+                )
+                out_nodes.pop(i)
+                return out_nodes, True
+            break
+    return nodes, False
+
+
+def _macro_lower_standalone_sigmoid(nodes: List[OpNode], _tensors_out: Set[str]) -> Tuple[List[OpNode], bool]:
+    """Layer-B plugin: lower remaining standalone/multi-fanout NPU Sigmoid -> VecSfuLut(func_id='sigmoid')."""
+    for i, n in enumerate(nodes):
+        if n.op_type == "Sigmoid" and n.target == "NPU":
+            out_nodes = list(nodes)
+            out_nodes[i] = OpNode(
+                name=n.name,
+                op_type="VecSfuLut",
+                inputs=n.inputs,
+                outputs=n.outputs,
+                attrs={"func_id": "sigmoid", "dtype": "INT8"},
+                target="NPU",
+            )
+            return out_nodes, True
+    return nodes, False
+
+
 DEFAULT_MACRO_REGISTRY = MacroFusionRegistry()
+DEFAULT_MACRO_REGISTRY.register("silu_from_sigmoid_mul", _macro_fuse_silu, priority=10)
+DEFAULT_MACRO_REGISTRY.register("sigmoid_to_lut", _macro_lower_standalone_sigmoid, priority=20)
 MACRO_PATTERN_REGISTRY: Dict[str, MacroPatternFn] = DEFAULT_MACRO_REGISTRY._plugins
 
 

@@ -1,8 +1,8 @@
 """White-box unit tests for 3.2b Scheduler & L1 Planning (cost_model, tiler, weight_packer, l1_allocator, loop_agu_lower).
 
 Design-Doc: sw/compiler/docs/3.2b_scheduler_l1_lld.md
-Sections: §3.3, §4.3, §5.3, §6.2, §6.3, §7.2.3, §8.2.2, 附录 B
-Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, sw/kernels/registry.py, sw/kernels/base.py
+Sections: §3.2.4, §3.2.5, §3.3, §4.2.3, §4.3, §5.2.3, §5.3, §6.2, §6.2.5, §6.3, §7.2.3, §8.2.2, 附录 B, 附录 C
+Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, sw/common/shape_key.py, sw/kernels/registry.py, sw/kernels/tactic_cost_cache.py
 """
 from __future__ import annotations
 
@@ -532,12 +532,41 @@ class Test32bL1AllocatorWhitebox(unittest.TestCase):
             allocate_ddr_arena(bad_in_sg, bad_tensors, [plans[0]])
         self.assertEqual(c_in.exception.code, "E_SCH_IO_UNSUPPORTED")
 
-        # != 1 user outputs -> E_SCH_IO_UNSUPPORTED
-        bad_out_sg = Subgraph("bad", "NPU", ["X0"], ["Y0", "Y1"], [OpNode("n0", "Relu", ("X0",), ("Y0",))])
-        bad_tensors2 = {k: TensorDesc(k, (16, 16), "INT8") for k in ("X0", "Y0", "Y1")}
+        # 0 user outputs -> E_SCH_IO_UNSUPPORTED (Phase 2A-2 Appendix C Table C-4)
+        bad_out_sg = Subgraph("bad_zero_out", "NPU", ["X0"], [], [OpNode("n0", "Relu", ("X0",), ("Y0",))])
+        bad_tensors2 = {k: TensorDesc(k, (16, 16), "INT8") for k in ("X0", "Y0")}
         with self.assertRaises(CompilerError) as c_out:
             allocate_ddr_arena(bad_out_sg, bad_tensors2, [plans[0]])
         self.assertEqual(c_out.exception.code, "E_SCH_IO_UNSUPPORTED")
+
+        # Multi-output EXT_BASE[5] 64 B aligned contiguous concatenation (e.g. YOLOv8s Detect Head P3/P4/P5)
+        multi_out_sg = Subgraph(
+            "sg_multi_out",
+            "NPU",
+            ["X0"],
+            ["P3", "P4", "P5"],
+            [
+                OpNode("n0", "Relu", ("X0",), ("P3",)),
+                OpNode("n1", "Relu", ("X0",), ("P4",)),
+                OpNode("n2", "Relu", ("X0",), ("P5",)),
+            ],
+        )
+        multi_tensors = {
+            "X0": TensorDesc("X0", (16, 16), "INT8"),
+            "P3": TensorDesc("P3", (1, 10, 10, 1), "INT8"),   # 100 B -> offset 0, next aligned = 128
+            "P4": TensorDesc("P4", (1, 10, 20, 1), "INT8"),   # 200 B -> offset 128, next aligned = 384
+            "P5": TensorDesc("P5", (1, 10, 30, 1), "INT8"),   # 300 B -> offset 384, end = 684 -> total 704
+        }
+        multi_plans = [TilePlan(f"n{i}", "relu_int8", 16, 16, 1, 16, 16, 1, 1, 1, 1, False, False) for i in range(3)]
+        m_allocs, m_arena = allocate_ddr_arena(multi_out_sg, multi_tensors, multi_plans)
+        self.assertEqual(m_arena, 0)
+        out_by_name = {a.tensor_name: a for a in m_allocs if a.ext_base_id == 5}
+        self.assertEqual(set(out_by_name.keys()), {"P3", "P4", "P5"})
+        self.assertEqual(out_by_name["P3"].ext_offset_bytes, 0)
+        self.assertEqual(out_by_name["P4"].ext_offset_bytes, 128)
+        self.assertEqual(out_by_name["P5"].ext_offset_bytes, 384)
+        for a in out_by_name.values():
+            self.assertEqual(a.ext_offset_bytes % 64, 0)
 
 
 class Test32bLoopAguLowerWhitebox(unittest.TestCase):
@@ -1706,6 +1735,786 @@ class Test32bOpFamilyContractAndTensorBindingWhitebox(unittest.TestCase):
         )
         self.assertEqual(slots["b"][0].bank_group, 1)
         self.assertEqual(slots["b"][0], slots["b"][1])
+
+
+class Test32bPhase2A2VisionLutAndCostCacheWhitebox(unittest.TestCase):
+    """Phase 2A-2 white-box tests: 4D NHWC+Halo, OPT-I2-L1-XBG, TMA_RESIZE, LUT_SRAM 8-Bank & --cost-cache."""
+
+    def setUp(self) -> None:
+        self.isa = IsaSpec.load_default()
+        self.sku_4t = self.isa.get_sku("GEN1_4T")
+
+    def test_vision_4d_nhwc_halo_spatial_tiling_conv2d_packing_and_maxpool_qmin_isolation(self) -> None:
+        from unittest.mock import patch
+
+        from sw.compiler.backend.tiler import (
+            IBUF_A_MAX_KT_BYTES,
+            IM2COL_MAX_IC_BYTES,
+            IM2COL_MAX_OUT_PIX,
+            _build_tactic_env,
+            compute_spatial_halo,
+            compute_spatial_input_tile_hw,
+            compute_strip_halo_overlap,
+        )
+        from sw.kernels.registry import emit_kernel_segment, get_op_family
+
+        # 1) Exact 4D spatial input window & Halo formulas (§3.2.5)
+        self.assertEqual(compute_spatial_input_tile_hw(4, 8, kernel_hw=(3, 3), strides=(1, 1), dilations=(1, 1)), (6, 10))
+        self.assertEqual(compute_spatial_input_tile_hw(4, 8, kernel_hw=(3, 3), strides=(2, 2), dilations=(1, 1)), (9, 17))
+        self.assertEqual(compute_spatial_input_tile_hw(2, 4, kernel_hw=(3, 3), strides=(1, 1), dilations=(2, 2)), (6, 8))
+        self.assertEqual(compute_strip_halo_overlap(3, stride_h=1, dil_h=1), 2)
+        self.assertEqual(compute_spatial_halo((3, 3), strides=(1, 1), pads=(1, 1, 1, 1), dilations=(1, 1)), {"H": (1, 1), "W": (1, 1)})
+
+        # 2) Conv2D 4D NHWC + Halo -> 6D fractal weight callback packing -> ScheduleIR -> 3.1 emit_segment
+        conv_attrs = {
+            "kernel_hw": (3, 3),
+            "strides": (1, 1),
+            "pads": (1, 1, 1, 1),
+            "dilations": (1, 1),
+            "groups": 1,
+            "bias_en": True,
+            "act_type": "NONE",
+            "res_add_en": False,
+            "quant_gran": 0,
+            "quant_shift": 16,
+            "quant_scale_u16": 200,
+            "quant_zp_i16": 11,
+            "act_zp": -9,
+            "relu_zp": 11,
+            "round_mode": 0,
+            "clamp_min_i16": -128,
+            "clamp_max_i16": 127,
+        }
+        sg_conv = Subgraph(
+            "sg_conv4d",
+            "NPU",
+            ["X", "W", "B"],
+            ["Y"],
+            [OpNode("conv0", "Conv2D", ("X", "W", "B"), ("Y",), attrs=conv_attrs)],
+        )
+        ts_conv = {
+            "X": TensorDesc("X", (1, 8, 8, 32), "INT8", layout="NHWC", quant=QuantParam("per_tensor", (0.1,), (-9,))),
+            "W": TensorDesc("W", (3, 3, 32, 32), "INT8", layout="HWIO", is_const=True),
+            "B": TensorDesc("B", (32,), "INT32", layout="1D", is_const=True),
+            "Y": TensorDesc("Y", (1, 8, 8, 32), "INT8", layout="NHWC", quant=QuantParam("per_tensor", (0.1,), (11,))),
+        }
+        ds_conv = TensorDataStore(
+            int_tensors={"W": [((i * 7) % 15) - 7 for i in range(3 * 3 * 32 * 32)], "B": [0] * 32}
+        )
+        env_c = _build_tactic_env(sg_conv.nodes[0], "conv2d_int8", ts_conv, self.sku_4t, "GEN1_4T")
+        self.assertTrue(env_c.tensor_shapes["a"].is_nhwc_4d)
+        self.assertEqual(env_c.tensor_shapes["a"].halo, {"H": (1, 1), "W": (1, 1)})
+
+        plans_c = plan_tiling(sg_conv, ts_conv, self.sku_4t, sku_name="GEN1_4T")
+        p0 = plans_c[0]
+        self.assertLessEqual(p0.m_tile, IM2COL_MAX_OUT_PIX)
+        self.assertLessEqual(p0.ic_tile, IM2COL_MAX_IC_BYTES)
+        self.assertLessEqual(p0.k_tile, IBUF_A_MAX_KT_BYTES)
+        self.assertEqual(p0.halo_h, (1, 1))
+
+        conv_fam = get_op_family("conv2d_int8")
+        with patch.object(conv_fam, "pack_weights", wraps=conv_fam.pack_weights) as spy_pack:
+            sched_c, wgt_c, _ = lower_to_schedule_ir(sg_conv, ts_conv, ds_conv, sku_name="GEN1_4T", isa=self.isa)
+            self.assertEqual(spy_pack.call_count, 1)
+        self.assertEqual(len(wgt_c.wgt_bytes) % 64, 0)
+        self.assertEqual(wgt_c.offsets["W"] % 64, 0)
+        for t in sched_c.tiles:
+            self.assertEqual(t.act_zp, -9)
+            self.assertIn("im2col_cfg", t.extra)
+            self.assertLessEqual(t.extra["im2col_cfg"]["out_pix_cnt"], IM2COL_MAX_OUT_PIX)
+            self.assertLessEqual(t.extra["im2col_cfg"]["ic_tile_bytes"], IM2COL_MAX_IC_BYTES)
+            seg = emit_kernel_segment(t)
+            self.assertGreater(len(seg.ops), 0)
+
+        # 3) MaxPool2d strict q_min pad_val_override isolation (NEVER act_zp!)
+        for dt, exp_qmin in (("INT8", 0x80), ("UINT8", 0x00)):
+            sg_mp = Subgraph(
+                f"sg_mp_{dt}",
+                "NPU",
+                ["X"],
+                ["Y"],
+                [
+                    OpNode(
+                        "mp0",
+                        "MaxPool2d",
+                        ("X",),
+                        ("Y",),
+                        attrs={"kernel_hw": (3, 3), "strides": (1, 1), "pads": (1, 1, 1, 1), "act_zp": 37},
+                    )
+                ],
+            )
+            ts_mp = {
+                "X": TensorDesc("X", (1, 4, 4, 32), dt, layout="NHWC", quant=QuantParam("per_tensor", (0.1,), (37,))),
+                "Y": TensorDesc("Y", (1, 4, 4, 32), dt, layout="NHWC", quant=QuantParam("per_tensor", (0.1,), (37,))),
+            }
+            sched_mp, _, _ = lower_to_schedule_ir(sg_mp, ts_mp, TensorDataStore(), sku_name="GEN1_4T", isa=self.isa)
+            self.assertEqual(sched_mp.tiles[0].extra["pad_val_override"], exp_qmin)
+            self.assertNotEqual(sched_mp.tiles[0].extra["pad_val_override"], 37)
+            seg_mp = emit_kernel_segment(sched_mp.tiles[0])
+            self.assertGreater(len(seg_mp.ops), 0)
+
+    def test_opt_i2_l1_xbg_3x3_conv2d_weight_residency_yolov8s_p3(self) -> None:
+        from sw.compiler.backend.cost_model import evaluate_op_tactics
+        from sw.compiler.backend.tiler import _build_tactic_env
+        from sw.kernels.registry import emit_kernel_segment
+
+        # YOLOv8s P3 3x3 Conv2D: 80x80x128 -> 80x80x128, s=1, p=1 (144 KB weights)
+        conv_attrs = {
+            "kernel_hw": (3, 3),
+            "strides": (1, 1),
+            "pads": (1, 1, 1, 1),
+            "dilations": (1, 1),
+            "groups": 1,
+            "bias_en": True,
+            "act_type": "NONE",
+            "res_add_en": False,
+            "quant_gran": 0,
+            "quant_shift": 16,
+            "quant_scale_u16": 200,
+            "quant_zp_i16": 0,
+            "round_mode": 0,
+            "clamp_min_i16": -128,
+            "clamp_max_i16": 127,
+        }
+        sg = Subgraph(
+            "sg_yolov8s_p3",
+            "NPU",
+            ["X", "W", "B"],
+            ["Y"],
+            [OpNode("p3_conv3x3", "Conv2D", ("X", "W", "B"), ("Y",), attrs=conv_attrs)],
+        )
+        ts = {
+            "X": TensorDesc("X", (1, 80, 80, 128), "INT8", layout="NHWC"),
+            "W": TensorDesc("W", (3, 3, 128, 128), "INT8", layout="HWIO", is_const=True),
+            "B": TensorDesc("B", (128,), "INT32", layout="1D", is_const=True),
+            "Y": TensorDesc("Y", (1, 80, 80, 128), "INT8", layout="NHWC"),
+        }
+        env = _build_tactic_env(sg.nodes[0], "conv2d_int8", ts, self.sku_4t, "GEN1_4T")
+        props = evaluate_op_tactics("conv2d_int8", env, filter_by_budget=True)
+        best_prop = props[0]
+        self.assertEqual(best_prop.tactic_id, "conv2d_xbg_32x128x256")
+        self.assertGreaterEqual(best_prop.est_mfu, 0.55)
+
+        plans = plan_tiling(sg, ts, self.sku_4t, sku_name="GEN1_4T")
+        p0 = plans[0]
+        self.assertEqual(p0.tactic_id, "conv2d_xbg_32x128x256")
+        self.assertTrue(p0.xbg_weight_resident)
+        self.assertEqual((p0.m_tile, p0.n_tile), (32, 128))
+        self.assertLessEqual(p0.k_tile, 256)
+
+        # Verify OPT-I2-L1-XBG 144 KB multi-slice placement across BG1/2/3 + BG0 Im2Col ping-pong (Table 3-4)
+        alloc = L1ArenaAllocator(l1_kb=256, num_bank_groups=4)
+        a_pp = alloc.alloc_slice(256, preferred_bg=0, is_ping_pong=True)  # BG0: 2 x 8 KB = 16 KB (512 L)
+        self.assertEqual(a_pp.bank_group, 0)
+        self.assertEqual(a_pp.pp_xor, 0x0100)
+        w_slices = alloc.alloc_xbg_weight_slices([1024, 1024, 1024, 1024, 512], candidate_bgs=(1, 2, 3))
+        self.assertEqual([sl.bank_group for sl in w_slices], [1, 1, 2, 2, 3])
+        self.assertTrue(alloc.can_fit_in_bg(512, 3))  # BG3 still has > 31 KB headroom for out + aux!
+
+        # Verify lower_to_schedule_ir lowers cross-BG Conv2D cleanly (BG0 PP 'a', BG1<->BG2 PP 'b', BG3 'out')
+        ds = TensorDataStore(int_tensors={"W": [1] * (3 * 3 * 128 * 128), "B": [0] * 128})
+        sched, _, _ = lower_to_schedule_ir(sg, ts, ds, sku_name="GEN1_4T", isa=self.isa)
+        t0 = sched.tiles[0]
+        self.assertEqual(t0.l1_bufs["a"].bank_group, 0)
+        self.assertGreater(t0.l1_bufs["a"].pp_xor, 0)
+        self.assertEqual((t0.l1_bufs["b"].bank_group, t0.l1_bufs["b"].pong_bank_group), (1, 2))
+        self.assertEqual(t0.l1_bufs["b"].pp_xor, 0x1800)
+        self.assertEqual(t0.l1_bufs["out"].bank_group, 3)
+        self.assertTrue(t0.extra["xbg_weight_resident"])
+        seg = emit_kernel_segment(t0)
+        self.assertGreater(len(seg.ops), 0)
+
+    def test_tma_resize_non_overlap_guard_and_mode_exclusion(self) -> None:
+        from sw.compiler.backend.l1_allocator import validate_resize_non_overlap
+        from sw.kernels.registry import emit_kernel_segment
+
+        # 1) Direct L1ArenaAllocator.alloc_resize_pair disjoint BG allocation
+        alloc = L1ArenaAllocator(l1_kb=256, num_bank_groups=4)
+        src_sl, dst_sl = alloc.alloc_resize_pair(160, 640, src_bg=0, dst_bg=2, scale_h=2.0, scale_w=2.0)
+        self.assertNotEqual(src_sl.bank_group, dst_sl.bank_group)
+        validate_resize_non_overlap(src_sl, dst_sl, alloc.l1_max_lines, scale_h=2.0, scale_w=2.0)
+
+        # 2) Hard interception of overlapping src/dst, OOB, invalid scale, and align_corners=1 + half_pixel
+        with self.assertRaises(ValueError):
+            validate_resize_non_overlap(L1Slice(0, 64, bank_group=0), L1Slice(32, 64, bank_group=0), 8192)
+        with self.assertRaises(ValueError):
+            validate_resize_non_overlap(L1Slice(0, 64, bank_group=0), L1Slice(8160, 64, bank_group=3), 8192)
+        with self.assertRaises(ValueError):
+            validate_resize_non_overlap(L1Slice(0, 64, bank_group=0), L1Slice(2048, 64, bank_group=1), 8192, scale_h=0.0)
+        with self.assertRaises(ValueError):
+            validate_resize_non_overlap(
+                L1Slice(0, 64, bank_group=0),
+                L1Slice(4096, 64, bank_group=2),
+                8192,
+                align_corners=1,
+                coord_mode="half_pixel",
+            )
+
+        # 3) Full lowering of 4D Resize -> TileSpec.validate() + ResizeInt8Kernel.emit_segment()
+        sg = Subgraph(
+            "sg_resize",
+            "NPU",
+            ["X"],
+            ["Y"],
+            [
+                OpNode(
+                    "up0",
+                    "Resize",
+                    ("X",),
+                    ("Y",),
+                    attrs={"mode": "nearest", "coord_mode": "asymmetric", "align_corners": 0},
+                )
+            ],
+        )
+        ts = {
+            "X": TensorDesc("X", (1, 4, 20, 64), "INT8", layout="NHWC"),
+            "Y": TensorDesc("Y", (1, 8, 40, 64), "INT8", layout="NHWC"),
+        }
+        sched, _, _ = lower_to_schedule_ir(sg, ts, TensorDataStore(), sku_name="GEN1_4T", isa=self.isa)
+        self.assertGreaterEqual(len(sched.tiles), 1)
+        for t in sched.tiles:
+            rc = t.extra["resize_cfg"]
+            self.assertNotEqual(t.l1_bufs["a"].bank_group, t.l1_bufs["out"].bank_group)
+            self.assertEqual(rc["l1_src"], t.l1_bufs["a"].base_line)
+            self.assertEqual(rc["l1_dst"], t.l1_bufs["out"].base_line)
+            seg = emit_kernel_segment(t)
+            self.assertGreater(len(seg.ops), 0)
+
+        # 4) Reject illegal align_corners=1 + half_pixel during lowering
+        bad_sg = Subgraph(
+            "sg_resize_bad",
+            "NPU",
+            ["X"],
+            ["Y"],
+            [
+                OpNode(
+                    "up_bad",
+                    "Resize",
+                    ("X",),
+                    ("Y",),
+                    attrs={"mode": "linear", "coord_mode": "half_pixel", "align_corners": 1},
+                )
+            ],
+        )
+        with self.assertRaises(ValueError):
+            lower_to_schedule_ir(bad_sg, ts, TensorDataStore(), sku_name="GEN1_4T", isa=self.isa)
+
+    def test_lut_sram_8bank_residency_eviction_war_raw_sync_and_const_blob_dedup(self) -> None:
+        from sw.compiler.backend.l1_allocator import LutSramBankAllocator, validate_lut_sram_bank
+        from sw.compiler.backend.pipe_scheduler import schedule_tiles
+        from sw.kernels.registry import emit_kernel_segment
+
+        # 1) LUT_SRAM [0xE000, 0xE080) boundary validation
+        self.assertEqual(validate_lut_sram_bank(0), 0xE000)
+        self.assertEqual(validate_lut_sram_bank(7), 0xE070)
+        with self.assertRaises(ValueError):
+            validate_lut_sram_bank(8)
+        with self.assertRaises(ValueError):
+            validate_lut_sram_bank(-1)
+        with self.assertRaises(ValueError):
+            validate_lut_sram_bank(0, active_lines=17)
+
+        # 2) Exact reproduction of LLD Example 6-2 (11 VecSfuLut nodes, 9 deduplicated 256B LUTs L0..L8)
+        #    Sequence: [L0, L0, L1, L2, L3, L4, L5, L6, L7, L0, L8]
+        lut_seq = ["L0", "L0", "L1", "L2", "L3", "L4", "L5", "L6", "L7", "L0", "L8"]
+        nodes = []
+        tensors = {"X0": TensorDesc("X0", (1, 2, 4, 32), "INT8", layout="NHWC")}
+        raw_bytes = {}
+        for i in range(9):
+            raw_bytes[f"L{i}"] = bytes((j + i) & 0xFF for j in range(256))
+        for step, cid in enumerate(lut_seq):
+            in_t = f"X{step}"
+            out_t = f"X{step + 1}"
+            tensors[out_t] = TensorDesc(out_t, (1, 2, 4, 32), "INT8", layout="NHWC")
+            nodes.append(
+                OpNode(
+                    f"silu_{step}",
+                    "VecSfuLut",
+                    (in_t,),
+                    (out_t,),
+                    attrs={"func_id": "silu", "lut_const_id": cid},
+                )
+            )
+        sg = Subgraph("sg_lut_ex62", "NPU", ["X0"], [f"X{len(lut_seq)}"], nodes)
+        ds = TensorDataStore(raw_bytes=raw_bytes)
+        sched, wgt_layout, _ = lower_to_schedule_ir(sg, tensors, ds, sku_name="GEN1_4T", isa=self.isa)
+
+        # ConstBlob (EXT_BASE[6]) deduplicates 11 refs -> 9 * 256 B = 2304 B, all 64B aligned
+        self.assertEqual(len(wgt_layout.const_bytes), 9 * 256)
+        self.assertEqual(len(wgt_layout.lut_offsets), 9)
+        for cid, off in wgt_layout.lut_offsets.items():
+            self.assertEqual(off % 64, 0, f"LUT {cid} offset {off} not 64B aligned")
+
+        self.assertEqual(len(sched.tiles), 11)
+        # Step 0: cold load L0 -> Bank 0 (0xE000, sfu=8), RAW_LUT only
+        self.assertEqual(sched.tiles[0].lut_bank_id, 0)
+        self.assertFalse(sched.tiles[0].lut_already_loaded)
+        self.assertEqual([e.kind for e in sched.tiles[0].lut_sync_edges], ["RAW_LUT"])
+        self.assertEqual(sched.tiles[0].ext_base_ids["lut"], 6)
+        self.assertEqual(sched.tiles[0].extra["sfu_func_id"], 8)
+        # Step 1: resident hit L0 -> Bank 0, lut_already_loaded=True, 0 sync edges
+        self.assertEqual(sched.tiles[1].lut_bank_id, 0)
+        self.assertTrue(sched.tiles[1].lut_already_loaded)
+        self.assertEqual(sched.tiles[1].lut_sync_edges, ())
+        # Steps 2..8: cold load L1..L7 -> Banks 1..7
+        for step in range(2, 9):
+            self.assertEqual(sched.tiles[step].lut_bank_id, step - 1)
+            self.assertFalse(sched.tiles[step].lut_already_loaded)
+            self.assertEqual([e.kind for e in sched.tiles[step].lut_sync_edges], ["RAW_LUT"])
+        # Step 9: resident hit L0 -> Bank 0 (updates LRU!)
+        self.assertEqual(sched.tiles[9].lut_bank_id, 0)
+        self.assertTrue(sched.tiles[9].lut_already_loaded)
+        self.assertEqual(sched.tiles[9].lut_sync_edges, ())
+        # Step 10: L8 evicts Bank 1 (L1, last_used=2 -> LRU tie-break) with BOTH WAR_LUT & RAW_LUT
+        t10 = sched.tiles[10]
+        self.assertEqual(t10.lut_bank_id, 1)
+        self.assertFalse(t10.lut_already_loaded)
+        self.assertEqual(t10.extra["sfu_func_id"], 9)
+        self.assertEqual([e.kind for e in t10.lut_sync_edges], ["WAR_LUT", "RAW_LUT"])
+        war_e, raw_e = t10.lut_sync_edges
+        self.assertEqual((war_e.src_pipe, war_e.dst_pipe, war_e.producer_tile_idx, war_e.consumer_tile_idx), ("VEC", "TMA_LD", 2, 10))
+        self.assertEqual((raw_e.src_pipe, raw_e.dst_pipe, raw_e.producer_tile_idx, raw_e.consumer_tile_idx), ("TMA_LD", "VEC", 10, 10))
+
+        # Verify 3.1 emit_segment + 3.2c schedule_tiles consumes the 11 lowered LUT tiles seamlessly
+        segs = [emit_kernel_segment(t) for t in sched.tiles]
+        spliced = schedule_tiles(segs, sched.tiles, append_halt=True)
+        self.assertGreater(len(spliced), 0)
+
+        # 3) Verify farthest-next-use & remaining-frequency priority beats naive LRU
+        # Fill Banks 0..7 with A0..A7 (steps 0..7); at step 8 request B0; future uses: A0 at step 9 (near), A1..A7 never
+        # Wait: make A0..A6 all used at step 9, A7 used at step 12, so Bank 7 (farthest next use) is evicted despite being MRU!
+        seq_belady = ["A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "B0", "A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7"]
+        ba = LutSramBankAllocator(seq_belady)
+        for st in range(8):
+            ba.allocate(seq_belady[st], step=st, tile_idx=st)
+        ev = ba.allocate("B0", step=8, tile_idx=8)
+        self.assertEqual(ev.lut_bank_id, 7)
+        self.assertEqual(ev.evicted_const_id, "A7")
+
+    def test_cost_cache_7tuple_override_five_gate_poison_defense_and_npub_determinism(self) -> None:
+        import hashlib
+        import json
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+
+        from sw.common.shape_key import canonical_shape_key
+        from sw.compiler.backend.codegen import compile_onnx_to_npub
+        from sw.compiler.backend.cost_model import evaluate_op_tactics
+        from sw.compiler.backend.tiler import _build_tactic_env
+        from sw.compiler.ir.op_contract import TacticBudget
+        from sw.kernels.tactic_cost_cache import (
+            CalibratedTacticCost,
+            TacticCostCache,
+            get_default_isa_sha256,
+            get_default_sku_sha256,
+        )
+
+        sku_sha = get_default_sku_sha256()
+        isa_sha = get_default_isa_sha256()
+
+        # 1) Conv2D 7-tuple canonical_shape_key hit overrides selected tactic (Table 3-5)
+        conv_attrs = {
+            "kernel_hw": (3, 3),
+            "strides": (1, 1),
+            "pads": (1, 1, 1, 1),
+            "dilations": (1, 1),
+            "groups": 1,
+            "bias_en": True,
+            "quant_gran": 1,
+        }
+        sg_c = Subgraph("sg_c", "NPU", ["X", "W", "B"], ["Y"], [OpNode("c0", "Conv2D", ("X", "W", "B"), ("Y",), attrs=conv_attrs)])
+        ts_c = {
+            "X": TensorDesc("X", (1, 80, 80, 128), "INT8", layout="NHWC"),
+            "W": TensorDesc("W", (3, 3, 128, 128), "INT8", layout="HWIO", is_const=True),
+            "B": TensorDesc("B", (128,), "INT32", layout="1D", is_const=True),
+            "Y": TensorDesc("Y", (1, 80, 80, 128), "INT8", layout="NHWC"),
+        }
+        conv_skey = canonical_shape_key(
+            "conv2d_int8",
+            {"N": 1, "H": 80, "W": 80, "C": 128, "KH": 3, "KW": 3, "OC": 128, "SH": 1, "SW": 1, "pads": (1, 1, 1, 1)},
+        )
+        self.assertEqual(conv_skey, "1x80x80x128_k3x3_oc128_s1_p1")
+
+        cache_conv = TacticCostCache()
+        cache_conv.put(
+            CalibratedTacticCost(
+                sku_name="GEN1_4T",
+                op_kind="conv2d_int8",
+                tactic_id="tier1_conv2d_fallback",
+                shape_key=conv_skey,
+                ca_cycles=12345,
+                est_mfu=0.77,
+                sku_sha256=sku_sha,
+                isa_sha256=isa_sha,
+                ca_preset="asic",
+            )
+        )
+        plan_conv_hit = plan_tiling(sg_c, ts_c, self.sku_4t, sku_name="GEN1_4T", cost_cache=cache_conv)[0]
+        self.assertEqual(plan_conv_hit.tactic_id, "tier1_conv2d_fallback")
+        self.assertEqual(plan_conv_hit.cost_source, "ca_cache")
+
+        # 2) Five-gate poison defense on Linear(64,192,192)
+        sg_l = Subgraph(
+            "sg_l", "NPU", ["X", "W", "B"], ["Y"],
+            [OpNode("fc", "Linear", ("X", "W", "B"), ("Y",), attrs={"bias_en": True, "quant_gran": 1})],
+        )
+        ts_l = {
+            "X": TensorDesc("X", (64, 192), "INT8"),
+            "W": TensorDesc("W", (192, 192), "INT8", is_const=True),
+            "B": TensorDesc("B", (192,), "INT32", is_const=True),
+            "Y": TensorDesc("Y", (64, 192), "INT8"),
+        }
+        env_l = _build_tactic_env(sg_l.nodes[0], "gemm_int8", ts_l, self.sku_4t, "GEN1_4T")
+
+        # 2a) Poisoned in-memory cache objects: bool ca_cycles, non-positive ca_cycles, sentinel=False, empty backends
+        class _PoisonCache:
+            schema_version = "1.0"
+
+            def __init__(self, fake_hit):
+                self._hit = fake_hit
+
+            def get(self, *args, **kwargs):
+                return self._hit
+
+        for label, bad_fields in (
+            ("bool_cycles", {"ca_cycles": True, "tail_sentinel_0xde_ok": True, "verified_backends": ("pv",)}),
+            ("zero_cycles", {"ca_cycles": 0, "tail_sentinel_0xde_ok": True, "verified_backends": ("pv",)}),
+            ("bad_sentinel", {"ca_cycles": 100, "tail_sentinel_0xde_ok": False, "verified_backends": ("pv",)}),
+            ("empty_backends", {"ca_cycles": 100, "tail_sentinel_0xde_ok": True, "verified_backends": ()}),
+        ):
+            with self.subTest(poison=label):
+                fake_hit = SimpleNamespace(
+                    sku_name="GEN1_4T",
+                    sku_sha256=sku_sha,
+                    isa_sha256=isa_sha,
+                    ca_preset="asic",
+                    op_kind="gemm_int8",
+                    shape_key="64x192x192",
+                    tactic_id="tier2_ksplit_doublebuf",
+                    est_mfu=0.9,
+                    **bad_fields,
+                )
+                summary = {}
+                plan_p = plan_tiling(
+                    sg_l, ts_l, self.sku_4t, sku_name="GEN1_4T", cost_cache=_PoisonCache(fake_hit), cost_cache_summary=summary
+                )[0]
+                self.assertEqual(plan_p.cost_source, "analytical")
+                self.assertEqual(plan_p.tactic_id, "tier2_a_stationary_mn")
+                self.assertGreater(len(summary["warnings"]), 0)
+
+        # 2b) File-based corrupt JSON, wrong schema_version, stale SHA-256 -> graceful fallback + warnings/stale_hash_count
+        with tempfile.TemporaryDirectory() as td:
+            corrupt_p = Path(td) / "corrupt.json"
+            corrupt_p.write_text("{not valid json", encoding="utf-8")
+            sum_corrupt = {}
+            plan_cor = plan_tiling(
+                sg_l, ts_l, self.sku_4t, sku_name="GEN1_4T", cost_cache=corrupt_p, cost_cache_summary=sum_corrupt
+            )[0]
+            self.assertEqual(plan_cor.cost_source, "analytical")
+            self.assertTrue(any("CORRUPT" in w for w in sum_corrupt["warnings"]))
+
+            bad_ver_p = Path(td) / "bad_ver.json"
+            bad_ver_p.write_text(json.dumps({"schema_version": "9.9", "entries": {}}), encoding="utf-8")
+            sum_ver = {}
+            plan_ver = plan_tiling(
+                sg_l, ts_l, self.sku_4t, sku_name="GEN1_4T", cost_cache=bad_ver_p, cost_cache_summary=sum_ver
+            )[0]
+            self.assertEqual(plan_ver.cost_source, "analytical")
+            self.assertTrue(any("SCHEMA_MISMATCH" in w for w in sum_ver["warnings"]))
+
+            stale_cache = TacticCostCache()
+            stale_cache.put(
+                CalibratedTacticCost(
+                    sku_name="GEN1_4T",
+                    op_kind="gemm_int8",
+                    tactic_id="tier2_ksplit_doublebuf",
+                    shape_key="64x192x192",
+                    ca_cycles=500,
+                    sku_sha256="0" * 64,
+                    isa_sha256=isa_sha,
+                    ca_preset="asic",
+                )
+            )
+            stale_p = Path(td) / "stale.json"
+            stale_cache.save(stale_p)
+            sum_stale = {}
+            plan_st = plan_tiling(
+                sg_l, ts_l, self.sku_4t, sku_name="GEN1_4T", cost_cache=stale_p, cost_cache_summary=sum_stale
+            )[0]
+            self.assertEqual(plan_st.cost_source, "analytical")
+            self.assertEqual(sum_stale["stale_hash_count"], 1)
+            self.assertTrue(any("STALE_HASH" in w for w in sum_stale["warnings"]))
+
+        # 2c) Gate 4: Cached tactic that exceeds tight current 6-dim TacticBudget is skipped without OOM
+        #     Also unregistered cached tactic is warned and never selected.
+        unreg_and_over = TacticCostCache()
+        unreg_and_over.put(
+            CalibratedTacticCost(
+                sku_name="GEN1_4T",
+                op_kind="gemm_int8",
+                tactic_id="nonexistent_magic_tactic",
+                shape_key="64x192x192",
+                ca_cycles=1,
+                sku_sha256=sku_sha,
+                isa_sha256=isa_sha,
+                ca_preset="asic",
+            )
+        )
+        unreg_and_over.put(
+            CalibratedTacticCost(
+                sku_name="GEN1_4T",
+                op_kind="gemm_int8",
+                tactic_id="tier2_ksplit_doublebuf",
+                shape_key="64x192x192",
+                ca_cycles=10,
+                sku_sha256=sku_sha,
+                isa_sha256=isa_sha,
+                ca_preset="asic",
+            )
+        )
+        # Tight BG0 remaining L1 (e.g., upstream pinned slice leaves 256 lines in BG0):
+        # tier2_ksplit_doublebuf requires double-buffered BG0 > 256 lines -> rejected by Gate 4, smaller tactic wins!
+        tight_budget = TacticBudget(
+            avail_l1_bg_lines=(256, 2048, 2048, 2048),
+            avail_acc_banks=2,
+            avail_lut_bytes=4096,
+            avail_agu_slots=8,
+            avail_hw_loop_levels=4,
+        )
+        sum_bud = {}
+        props_bud = evaluate_op_tactics(
+            "gemm_int8",
+            _build_tactic_env(sg_l.nodes[0], "gemm_int8", ts_l, self.sku_4t, "GEN1_4T", budget=tight_budget),
+            cost_cache=unreg_and_over,
+            filter_by_budget=True,
+            cost_cache_summary=sum_bud,
+        )
+        self.assertGreater(len(props_bud), 0)
+        self.assertNotEqual(props_bud[0].tactic_id, "tier2_ksplit_doublebuf")
+        self.assertNotEqual(props_bud[0].tactic_id, "nonexistent_magic_tactic")
+        self.assertTrue(any("UNREGISTERED_TACTIC" in w for w in sum_bud["warnings"]))
+        self.assertTrue(any("BUDGET_REJECTED" in w for w in sum_bud["warnings"]))
+
+        # 3) Gate 5: .npub bit-determinism stripping timestamp_utc & source_plugin
+        m, k, n = 64, 192, 192
+        g_det = OnnxGraph(
+            name="cache_det",
+            nodes=[OnnxNode("MatMul", ["X", "W"], ["mm"], name="fc"), OnnxNode("Add", ["mm", "B"], ["Y"], name="bias")],
+            initializers=[
+                OnnxTensor("W", [k, n], ONNX_DTYPE_FLOAT, _det_vals(k * n, 801, scale=0.1)),
+                OnnxTensor("B", [n], ONNX_DTYPE_FLOAT, _det_vals(n, 802, scale=0.05)),
+            ],
+            inputs=[OnnxValueInfo("X", ONNX_DTYPE_FLOAT, [m, k])],
+            outputs=[OnnxValueInfo("Y", ONNX_DTYPE_FLOAT, [m, n])],
+        )
+        onnx_blob = encode_onnx_model(OnnxModel(graph=g_det))
+        x_f = _det_vals(m * k, 803, scale=1.0)
+        c1, c2 = TacticCostCache(), TacticCostCache()
+        c1.put(
+            CalibratedTacticCost(
+                sku_name="GEN1_4T",
+                op_kind="gemm_int8",
+                tactic_id="tier2_ksplit_doublebuf",
+                shape_key="64x192x192",
+                ca_cycles=999,
+                source_plugin="external:/tmp/alpha.py",
+                timestamp_utc="2026-01-01T00:00:00Z",
+            )
+        )
+        c2.put(
+            CalibratedTacticCost(
+                sku_name="GEN1_4T",
+                op_kind="gemm_int8",
+                tactic_id="tier2_ksplit_doublebuf",
+                shape_key="64x192x192",
+                ca_cycles=999,
+                source_plugin="external:/var/beta.py",
+                timestamp_utc="2026-12-31T23:59:59Z",
+            )
+        )
+        blob1, art1 = compile_onnx_to_npub(onnx_blob, [{"X": x_f}], sku_name="GEN1_4T", cost_cache=c1)
+        blob2, art2 = compile_onnx_to_npub(onnx_blob, [{"X": x_f}], sku_name="GEN1_4T", cost_cache=c2)
+        self.assertEqual(art1.schedule_ir.tiles[0].extra["cost_source"], "ca_cache")
+        self.assertEqual(art2.schedule_ir.tiles[0].extra["cost_source"], "ca_cache")
+        self.assertEqual(hashlib.sha256(blob1).hexdigest(), hashlib.sha256(blob2).hexdigest())
+
+    def test_multitile_concat_int8_branch_ext_offsets_all_branches_advance(self) -> None:
+        from sw.kernels.registry import emit_kernel_segment
+
+        # Regression for Bug #3 (PAN-FPN Concat([up, p3], axis=3) -> [1, 8, 8, 32], 64 rows split into 2 M=32 tiles)
+        # Ensure BOTH in_0 (staged in l1_bufs) AND in_1 advance ext_offsets by row_off * C_i * elem_bytes!
+        sg = Subgraph(
+            "sg_pan_concat",
+            "NPU",
+            ["X_in", "P3"],
+            ["Y_cat"],
+            [
+                OpNode("up0", "Resize", ("X_in",), ("UP",), attrs={"mode": "nearest", "coord_mode": "asymmetric"}),
+                OpNode("cat0", "Concat", ("UP", "P3"), ("Y_cat",), attrs={"axis": 3}),
+            ],
+        )
+        ts = {
+            "X_in": TensorDesc("X_in", (1, 4, 4, 16), "INT8", layout="NHWC"),
+            "UP": TensorDesc("UP", (1, 8, 8, 16), "INT8", layout="NHWC"),
+            "P3": TensorDesc("P3", (1, 8, 8, 16), "INT8", layout="NHWC"),
+            "Y_cat": TensorDesc("Y_cat", (1, 8, 8, 32), "INT8", layout="NHWC"),
+        }
+        sched, _, arena_sz = lower_to_schedule_ir(sg, ts, TensorDataStore(), sku_name="GEN1_4T", isa=self.isa)
+        self.assertGreaterEqual(arena_sz, 8 * 8 * 16)
+        cat_tiles = [t for t in sched.tiles if t.op_kind == "concat_int8"]
+        self.assertEqual(len(cat_tiles), 2)
+        t0, t1 = cat_tiles[0], cat_tiles[1]
+        up_base_off = t0.extra["ext_offsets"]["in_0"]
+        p3_base_off = t0.extra["ext_offsets"]["in_1"]
+        out_base_off = t0.extra["ext_offsets"]["out"]
+        # Tile 1 (rows 32..63) MUST advance in_0 by 32*16=512, in_1 by 32*16=512, out by 32*32=1024!
+        self.assertEqual(t1.extra["ext_offsets"]["in_0"], up_base_off + 32 * 16)
+        self.assertEqual(t1.extra["ext_offsets"]["in_1"], p3_base_off + 32 * 16)
+        self.assertEqual(t1.extra["ext_offsets"]["out"], out_base_off + 32 * 32)
+        tb1 = {tb.name: tb for tb in t1.tensor_bindings}
+        self.assertEqual(tb1["in_0"].addr, up_base_off + 32 * 16)
+        for t in cat_tiles:
+            seg = emit_kernel_segment(t)
+            self.assertGreater(len(seg.ops), 0)
+
+    def test_dwconv_per_channel_quant_packing_and_param_forwarding(self) -> None:
+        from sw.kernels.registry import emit_kernel_segment
+
+        # Regression for Bug #4a: DWConv per-channel scale/zp/shift packing & forwarding to 3.1 (multi-C-tile C=64)
+        c_dim = 64
+        sc_vals = [1000 + i * 7 for i in range(c_dim)]
+        zp_vals = [-5 + (i % 9) for i in range(c_dim)]
+        w_vals = [((i * 5) % 13) - 6 for i in range(3 * 3 * c_dim)]
+        b_vals = [i * 11 for i in range(c_dim)]
+        sg = Subgraph(
+            "sg_dw_q",
+            "NPU",
+            ["X", "W", "B", "SC", "ZP"],
+            ["Y"],
+            [
+                OpNode(
+                    "dw0",
+                    "DWConv",
+                    ("X", "W", "B"),
+                    ("Y",),
+                    attrs={
+                        "kernel_hw": (3, 3),
+                        "strides": (1, 1),
+                        "pads": (1, 1, 1, 1),
+                        "dilations": (1, 1),
+                        "groups": c_dim,
+                        "bias_en": True,
+                        "quant_gran": 1,
+                        "quant_shift": 18,
+                        "quant_scale_tensor": "SC",
+                        "quant_zp_tensor": "ZP",
+                        "act_zp": -4,
+                        "relu_zp": 7,
+                    },
+                )
+            ],
+        )
+        ts = {
+            "X": TensorDesc("X", (1, 4, 4, c_dim), "INT8", layout="NHWC", quant=QuantParam("per_tensor", (0.1,), (-4,))),
+            "W": TensorDesc("W", (3, 3, c_dim), "INT8", layout="HWC", is_const=True),
+            "B": TensorDesc("B", (c_dim,), "INT32", layout="1D", is_const=True),
+            "SC": TensorDesc("SC", (c_dim,), "INT16", layout="1D", is_const=True),
+            "ZP": TensorDesc("ZP", (c_dim,), "INT16", layout="1D", is_const=True),
+            "Y": TensorDesc("Y", (1, 4, 4, c_dim), "INT8", layout="NHWC", quant=QuantParam("per_tensor", (0.1,), (7,))),
+        }
+        ds = TensorDataStore(int_tensors={"W": w_vals, "B": b_vals, "SC": sc_vals, "ZP": zp_vals})
+        sched, wgt_layout, _ = lower_to_schedule_ir(sg, ts, ds, sku_name="GEN1_4T", isa=self.isa)
+
+        # Verify 64 B aligned packing of SC, ZP, SC__fp16, SC__i32, ZP__i32 in EXT_BASE[0]
+        for key in ("W", "B", "SC", "ZP", "SC__fp16", "SC__i32", "ZP__i32"):
+            self.assertIn(key, wgt_layout.offsets)
+            self.assertEqual(wgt_layout.offsets[key] % 64, 0)
+        sc_off = wgt_layout.offsets["SC"]
+        self.assertEqual(list(struct.unpack(f"<{c_dim}H", wgt_layout.wgt_bytes[sc_off : sc_off + c_dim * 2])), sc_vals)
+        zp_off = wgt_layout.offsets["ZP"]
+        self.assertEqual(list(struct.unpack(f"<{c_dim}h", wgt_layout.wgt_bytes[zp_off : zp_off + c_dim * 2])), zp_vals)
+
+        # C=64 with c_tile=32 -> 2 channel tiles; verify scale/zp/b offsets advance by 32*2=64B / 32*4=128B
+        self.assertEqual(len(sched.tiles), 2)
+        t0, t1 = sched.tiles[0], sched.tiles[1]
+        self.assertEqual((t0.extra["quant_gran"], t0.extra["quant_shift"], t0.extra["out_zp"]), (1, 18, 7))
+        self.assertEqual(t0.ext_base_ids["scale"], 0)
+        self.assertEqual(t0.ext_base_ids["zp"], 0)
+        self.assertEqual(t0.extra["ext_offsets"]["scale"], sc_off)
+        self.assertEqual(t1.extra["ext_offsets"]["scale"], sc_off + 32 * 2)
+        self.assertEqual(t0.extra["ext_offsets"]["zp"], zp_off)
+        self.assertEqual(t1.extra["ext_offsets"]["zp"], zp_off + 32 * 2)
+        self.assertEqual(t1.extra["ext_offsets"]["b"], t0.extra["ext_offsets"]["b"] + 32 * 4)
+        for t in sched.tiles:
+            seg = emit_kernel_segment(t)
+            self.assertGreater(len(seg.ops), 0)
+
+    def test_conv2d_3x3_cin32_tail_chunk_weight_packing_matches_cur_ic(self) -> None:
+        # Regression for Bug #4b / [P0-2] Scheme A: Conv2D 3x3 C_in in (32, 64)
+        # C_in=32: ic_tile=24 -> chunk0 cur_ic=24, tail chunk1 cur_ic=8 (rows 0..71, zero-pad 72..215)
+        # C_in=64: ic_tile=24 -> chunk0/1 cur_ic=24, tail chunk2 cur_ic=16 (rows 0..143, zero-pad 144..215)
+        for in_c, exp_k_chunks, exp_tail_ic in ((32, 2, 8), (64, 3, 16)):
+            with self.subTest(in_c=in_c):
+                kh, kw, out_c = 3, 3, 32
+                w_hwio = [0] * (kh * kw * in_c * out_c)
+                for t_idx in range(kh * kw):
+                    for c in range(in_c):
+                        for o in range(out_c):
+                            w_hwio[(t_idx * in_c + c) * out_c + o] = ((t_idx * 17 + c * 3 + o) % 127) + 1
+
+                sg = Subgraph(
+                    f"sg_c{in_c}",
+                    "NPU",
+                    ["X", "W"],
+                    ["Y"],
+                    [
+                        OpNode(
+                            f"c{in_c}",
+                            "Conv2D",
+                            ("X", "W"),
+                            ("Y",),
+                            attrs={"kernel_hw": (3, 3), "strides": (1, 1), "pads": (1, 1, 1, 1), "dilations": (1, 1)},
+                        )
+                    ],
+                )
+                ts = {
+                    "X": TensorDesc("X", (1, 8, 8, in_c), "INT8", layout="NHWC"),
+                    "W": TensorDesc("W", (3, 3, in_c, out_c), "INT8", layout="HWIO", is_const=True),
+                    "Y": TensorDesc("Y", (1, 8, 8, out_c), "INT8", layout="NHWC"),
+                }
+                plans = plan_tiling(sg, ts, self.sku_4t, sku_name="GEN1_4T")
+                p0 = plans[0]
+                self.assertEqual((p0.ic_tile, p0.k_chunks, p0.k_tile), (24, exp_k_chunks, 216))
+                layout = pack_weights_for_subgraph(sg, plans, ts, TensorDataStore(int_tensors={"W": w_hwio}))
+
+                k_step = layout.k_step_bytes["W"]
+                n_sub_cnt = p0.n_tile // N0
+                self.assertEqual(k_step, (216 // K0) * n_sub_cnt * 128)
+                w_off = layout.offsets["W"]
+
+                # Verify tail chunk kc = exp_k_chunks - 1 starts at w_off + (exp_k_chunks - 1) * k_step
+                tail_kc = exp_k_chunks - 1
+                c_base = tail_kc * 24
+                chunk_tail_base = w_off + tail_kc * k_step
+                for t_idx in range(9):
+                    for c_loc in range(exp_tail_ic):
+                        kr_local = t_idx * exp_tail_ic + c_loc  # Tight cur_ic packing (zero inter-tap padding!)
+                        k_sub, k0 = divmod(kr_local, K0)
+                        for o in range(p0.n_tile):
+                            n_sub, n0 = divmod(o, N0)
+                            pos = chunk_tail_base + (((k_sub * n_sub_cnt + n_sub) * K0 + k0) * N0 + n0)
+                            expected = w_hwio[(t_idx * in_c + (c_base + c_loc)) * out_c + o] & 0xFF
+                            self.assertEqual(
+                                layout.wgt_bytes[pos], expected, f"Mismatch at in_c={in_c}, tap={t_idx}, c={c_base+c_loc}, o={o}"
+                            )
+                # Verify trailing zero-padding strictly after [kh*kw*exp_tail_ic .. 216)
+                for kr_pad in range(9 * exp_tail_ic, 216):
+                    k_sub, k0 = divmod(kr_pad, K0)
+                    for o in range(p0.n_tile):
+                        n_sub, n0 = divmod(o, N0)
+                        pos = chunk_tail_base + (((k_sub * n_sub_cnt + n_sub) * K0 + k0) * N0 + n0)
+                        self.assertEqual(layout.wgt_bytes[pos], 0, f"Non-zero tail pad at kr={kr_pad}, o={o}")
 
 
 if __name__ == "__main__":

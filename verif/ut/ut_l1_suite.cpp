@@ -1,6 +1,6 @@
-/* Pure C++ Verilator L1 Unit Test Suite — Independent Boundary Suite for All 7 RTL Modules.
+/* Pure C++ Verilator L1 Unit Test Suite — Independent Boundary Suite for All 7 RTL Modules + Phase 2A-2 Vision.
  * Design-Doc: verif/docs/4.1_hw_dv_lld.md
- * Sections: §3.1, §3.2, §3.3, §3.4, §3.5, §5.4, §6.2
+ * Sections: §3.1, §3.2, §3.3, §3.4, §3.5, §5.4, §6.2, §7.2, §7.3, §7.4
  * Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/runtime/hal/npu_sim_bridge.h
  *
  * Covers:
@@ -45,10 +45,16 @@ struct SparseDdr {
     std::map<uint64_t, std::vector<uint8_t>> pages;
     uint64_t slverr_range_lo = 0;
     uint64_t slverr_range_hi = 0;
+    uint64_t slverr_range2_lo = 0;
+    uint64_t slverr_range2_hi = 0;
 
     int read(uint64_t paddr, uint8_t *dst, size_t len) {
         if (slverr_range_lo != slverr_range_hi &&
             paddr < slverr_range_hi && (paddr + len) > slverr_range_lo) {
+            return NPU_SIM_AXI_SLVERR;
+        }
+        if (slverr_range2_lo != slverr_range2_hi &&
+            paddr < slverr_range2_hi && (paddr + len) > slverr_range2_lo) {
             return NPU_SIM_AXI_SLVERR;
         }
         size_t pos = 0;
@@ -240,7 +246,7 @@ int test_mod1_global_csu(void *sim, SparseDdr &ddr, bool wdt_mode) {
     npu_sim_mmio_read32(sim, CSU_ISA_VER, &v);
     CHECK_EQ(v, 0x01010000u, "CSU-01 ISA_VER");
     npu_sim_mmio_read32(sim, CSU_CAP_MASK_LO, &v);
-    CHECK_EQ(v, 0x00000001u, "CSU-01 CAP_MASK_LO");
+    CHECK_EQ(v, 0x00000021u, "CSU-01 CAP_MASK_LO (CAP_INT8 | CAP_IM2COL)");
     npu_sim_mmio_read32(sim, CSU_CAP_MASK_HI, &v);
     CHECK_EQ(v, 0x00000000u, "CSU-01 CAP_MASK_HI");
     npu_sim_mmio_read32(sim, CSU_SKU_GEOM, &v);
@@ -662,14 +668,14 @@ int test_mod2_core_frontend(void *sim, SparseDdr &ddr) {
         {"FE-04 AGU_INIT rsvd", {enc(NPU_CLASS_LOOP, NPU_OP_AGU_INIT, (1u << 5), 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 AGU_STEP src1!=0", {enc(NPU_CLASS_LOOP, NPU_OP_AGU_STEP, 0, 0, 0, 1), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 LOOP bad op", {enc(NPU_CLASS_LOOP, 0x10, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
-        {"FE-04 TMA_LD bad op", {enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_IM2COL, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 TMA_LD bad op", {enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_GATHER, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 TMA_LD bcast=1", {enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, (1u << 4) | 4, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 TMA_ST rsvd flags", {enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, (1u << 5) | 5, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 COPY_L1 rsvd flags", {enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_COPY_L1, (1u << 1), 0, 0, 1), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 TMA_ST bad op", {enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_KV_APPEND, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 MXU FP16 trap", {enc(NPU_CLASS_MXU, NPU_OP_MXU_GEMM, (1u << 5) | NPU_DTYPE_FP16, NPU_ADDR_ACC_BANK0_BASE, 0, 0x0800), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
-        {"FE-04 PPU FP16 trap", {enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, NPU_DTYPE_FP16, 0x1000, NPU_ADDR_ACC_BANK0_BASE, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
-        {"FE-04 VEC bad op", {enc(NPU_CLASS_VEC, NPU_OP_VEC_FMA, NPU_DTYPE_INT8, 0x0100, 0x0000, 0x0010), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 PPU Q15 trap", {enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, NPU_DTYPE_Q15, 0x1000, NPU_ADDR_ACC_BANK0_BASE, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"FE-04 VEC bad op", {enc(NPU_CLASS_VEC, NPU_OP_VEC_MIN, NPU_DTYPE_INT8, 0x0100, 0x0000, 0x0010), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 invalid class 0xF", {enc(0xF, 0, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 PC OOB (no HALT)", {enc(NPU_CLASS_SYS, NPU_OP_NOP, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_NOP, 0, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
         {"FE-04 LOOP_END underflow", {enc(NPU_CLASS_LOOP, NPU_OP_LOOP_END, 0, 0, 0, 0), enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_LOOP_STACK_ERR},
@@ -2470,7 +2476,7 @@ int test_cdc_async_stress(void *sim, SparseDdr &ddr, uint32_t seed, uint32_t max
     CHECK_EQ(npu_sim_mmio_read32(sim, CSU_CAP_MASK_LO, &cap_lo), 0, "CDC-01 read CAP_LO");
     CHECK_EQ(npu_sim_mmio_read32(sim, CSU_SKU_GEOM, &sku_geom), 0, "CDC-01 read SKU_GEOM");
     CHECK_EQ(isa_ver, 0x01010000u, "CDC-01 ISA_VER exact");
-    CHECK_EQ(cap_lo, 0x1u, "CDC-01 CAP_LO exact");
+    CHECK_EQ(cap_lo, 0x21u, "CDC-01 CAP_LO exact (CAP_INT8 | CAP_IM2COL)");
     CHECK_EQ(sku_geom, 0x10400448u, "CDC-01 SKU_GEOM exact");
 
     for (uint32_t round = 0; round < 32; ++round) {
@@ -2597,6 +2603,1646 @@ int test_cdc_async_stress(void *sim, SparseDdr &ddr, uint32_t seed, uint32_t max
     return 0;
 }
 
+// ============================================================================
+// Pure-Integer Reference Math Helpers for Phase 2A-2 Vision DV (TC-DV-V01..V09)
+// ============================================================================
+bool fp16_scale_to_step_q16_ref(uint16_t scale_u16, uint32_t *out_step) {
+    uint32_t s = (scale_u16 >> 15) & 1u;
+    uint32_t e = (scale_u16 >> 10) & 0x1Fu;
+    uint32_t m = scale_u16 & 0x3FFu;
+    if (s == 1u || e == 31u) return false;
+    if (e == 0u) {
+        if (m <= 256u) return false;
+        uint64_t num = 1ULL << 40;
+        *out_step = static_cast<uint32_t>((num + m - 1ULL) / m);
+        return true;
+    }
+    uint64_t num = 1ULL << (41u - e);
+    uint64_t den = 1024ULL + m;
+    *out_step = static_cast<uint32_t>((num + den - 1ULL) / den);
+    return true;
+}
+
+std::vector<uint8_t> im2col_ref(const std::vector<uint8_t> &fmap,
+                                int in_h, int in_w, int in_c,
+                                int kh, int kw, int sh, int sw, int dil_h, int dil_w,
+                                int pad_top, int pad_left,
+                                int out_w, int oh_start, int ow_start, int oh_off,
+                                int out_pix_cnt, int ic_tile_off, int ic_tile_bytes,
+                                int out_layout, bool pad_en, uint8_t pad_val,
+                                int l1_stride_lines) {
+    const uint8_t pad_b = pad_en ? pad_val : 0x00u;
+    const int num_taps = kh * kw;
+    int s_min = 0, s_line = 0, s_tap = 0, l_tot = 0;
+    if (out_layout == 0) {
+        s_min = (num_taps * ic_tile_bytes + 31) / 32;
+        s_line = (l1_stride_lines != 0) ? l1_stride_lines : s_min;
+        l_tot = (out_pix_cnt - 1) * s_line + s_min;
+    } else {
+        s_min = (ic_tile_bytes + 31) / 32;
+        s_line = (l1_stride_lines != 0) ? l1_stride_lines : s_min;
+        s_tap = out_pix_cnt * s_line;
+        l_tot = (num_taps * out_pix_cnt - 1) * s_line + s_min;
+    }
+    std::vector<uint8_t> out(static_cast<size_t>(l_tot) * 32u, pad_b);
+    int oh = oh_start + oh_off;
+    int ow = ow_start;
+    for (int p = 0; p < out_pix_cnt; ++p) {
+        for (int r = 0; r < kh; ++r) {
+            int ih = oh * sh - pad_top + r * dil_h;
+            for (int s = 0; s < kw; ++s) {
+                int iw = ow * sw - pad_left + s * dil_w;
+                if (ih < 0 || ih >= in_h || iw < 0 || iw >= in_w) continue;
+                int t = r * kw + s;
+                size_t src_off = static_cast<size_t>((ih * in_w + iw) * in_c + ic_tile_off);
+                size_t dst_off = (out_layout == 0)
+                                     ? (static_cast<size_t>(p * s_line) * 32u + static_cast<size_t>(t * ic_tile_bytes))
+                                     : (static_cast<size_t>(t * s_tap + p * s_line) * 32u);
+                std::memcpy(out.data() + dst_off, fmap.data() + src_off, static_cast<size_t>(ic_tile_bytes));
+            }
+        }
+        if (ow + 1 == out_w) {
+            ow = 0;
+            oh += 1;
+        } else {
+            ow += 1;
+        }
+    }
+    return out;
+}
+
+std::vector<uint8_t> resize_ref(const std::vector<uint8_t> &src,
+                                int in_h, int in_w, int out_h, int out_w,
+                                int y_off, int x_off, int c_lines,
+                                uint16_t scale_h_fp16, uint16_t scale_w_fp16,
+                                int mode, int coord_mode, int align_corners, int dtype) {
+    uint32_t step_y = 0, step_x = 0;
+    fp16_scale_to_step_q16_ref(scale_h_fp16, &step_y);
+    fp16_scale_to_step_q16_ref(scale_w_fp16, &step_x);
+    const size_t c_bytes = static_cast<size_t>(c_lines) * 32u;
+    std::vector<uint8_t> dst(static_cast<size_t>(out_h * out_w) * c_bytes, 0);
+    const int64_t max_uy = static_cast<int64_t>(in_h - 1) << 16;
+    const int64_t max_ux = static_cast<int64_t>(in_w - 1) << 16;
+
+    for (int yl = 0; yl < out_h; ++yl) {
+        int64_t yg = y_off + yl;
+        int64_t uy = 0;
+        if (align_corners) uy = (in_h == 1) ? 0 : (yg * static_cast<int64_t>(step_y));
+        else if (coord_mode == 1) uy = yg * static_cast<int64_t>(step_y) + static_cast<int64_t>(step_y >> 1) - 32768LL;
+        else uy = yg * static_cast<int64_t>(step_y);
+
+        for (int xl = 0; xl < out_w; ++xl) {
+            int64_t xg = x_off + xl;
+            int64_t ux = 0;
+            if (align_corners) ux = (in_w == 1) ? 0 : (xg * static_cast<int64_t>(step_x));
+            else if (coord_mode == 1) ux = xg * static_cast<int64_t>(step_x) + static_cast<int64_t>(step_x >> 1) - 32768LL;
+            else ux = xg * static_cast<int64_t>(step_x);
+
+            size_t d_base = static_cast<size_t>(yl * out_w + xl) * c_bytes;
+            if (mode == 0) {
+                int64_t iy = std::max<int64_t>(0, std::min<int64_t>(in_h - 1, uy >> 16));
+                int64_t ix = std::max<int64_t>(0, std::min<int64_t>(in_w - 1, ux >> 16));
+                size_t s_base = static_cast<size_t>(iy * in_w + ix) * c_bytes;
+                std::memcpy(dst.data() + d_base, src.data() + s_base, c_bytes);
+            } else {
+                int64_t uyc = std::max<int64_t>(0, std::min<int64_t>(max_uy, uy));
+                int64_t uxc = std::max<int64_t>(0, std::min<int64_t>(max_ux, ux));
+                int y0 = static_cast<int>(uyc >> 16);
+                int y1 = (y0 + 1 < in_h) ? (y0 + 1) : (in_h - 1);
+                int x0 = static_cast<int>(uxc >> 16);
+                int x1 = (x0 + 1 < in_w) ? (x0 + 1) : (in_w - 1);
+                int64_t wy = shift_round_ref(static_cast<int64_t>(uyc & 0xFFFFLL), 8, 0);
+                int64_t wx = shift_round_ref(static_cast<int64_t>(uxc & 0xFFFFLL), 8, 0);
+                int64_t w00 = (256 - wy) * (256 - wx);
+                int64_t w01 = (256 - wy) * wx;
+                int64_t w10 = wy * (256 - wx);
+                int64_t w11 = wy * wx;
+                size_t b00 = static_cast<size_t>(y0 * in_w + x0) * c_bytes;
+                size_t b01 = static_cast<size_t>(y0 * in_w + x1) * c_bytes;
+                size_t b10 = static_cast<size_t>(y1 * in_w + x0) * c_bytes;
+                size_t b11 = static_cast<size_t>(y1 * in_w + x1) * c_bytes;
+                for (size_t k = 0; k < c_bytes; ++k) {
+                    if (dtype == NPU_DTYPE_INT8) {
+                        int64_t acc = w00 * static_cast<int8_t>(src[b00 + k]) +
+                                      w01 * static_cast<int8_t>(src[b01 + k]) +
+                                      w10 * static_cast<int8_t>(src[b10 + k]) +
+                                      w11 * static_cast<int8_t>(src[b11 + k]);
+                        int64_t v = std::max<int64_t>(-128, std::min<int64_t>(127, shift_round_ref(acc, 16, 0)));
+                        dst[d_base + k] = static_cast<uint8_t>(static_cast<int8_t>(v));
+                    } else {
+                        int64_t acc = w00 * static_cast<int64_t>(src[b00 + k]) +
+                                      w01 * static_cast<int64_t>(src[b01 + k]) +
+                                      w10 * static_cast<int64_t>(src[b10 + k]) +
+                                      w11 * static_cast<int64_t>(src[b11 + k]);
+                        int64_t v = std::max<int64_t>(0, std::min<int64_t>(255, shift_round_ref(acc, 16, 0)));
+                        dst[d_base + k] = static_cast<uint8_t>(v);
+                    }
+                }
+            }
+        }
+    }
+    return dst;
+}
+
+uint16_t int_to_fp16_ref(int64_t v, uint8_t round_mode, bool sat_en) {
+    if (v == 0) return 0x0000u;
+    uint16_t s = (v < 0) ? 1u : 0u;
+    uint64_t mag = (v < 0) ? static_cast<uint64_t>(-v) : static_cast<uint64_t>(v);
+    int k = 63;
+    while (k > 0 && ((mag >> k) & 1ULL) == 0ULL) --k;
+    if (k <= 10) {
+        uint64_t q = mag << (10 - k);
+        return static_cast<uint16_t>((s << 15) | ((k + 15) << 10) | (q & 0x3FFu));
+    }
+    int sh = k - 10;
+    uint64_t q = mag >> sh;
+    uint64_t rem = mag & ((1ULL << sh) - 1ULL);
+    uint64_t half = 1ULL << (sh - 1);
+    if (round_mode == 0 && (rem > half || (rem == half && (q & 1ULL)))) q += 1ULL;
+    if (q == 0x800ULL) {
+        q = 0x400ULL;
+        k += 1;
+    }
+    if (k > 15) {
+        if (round_mode == 1) return static_cast<uint16_t>((s << 15) | 0x7BFFu);
+        return static_cast<uint16_t>((s << 15) | (sat_en ? 0x7BFFu : 0x7C00u));
+    }
+    return static_cast<uint16_t>((s << 15) | ((k + 15) << 10) | (q & 0x3FFu));
+}
+
+int64_t fp16_to_int_ref(uint16_t h, uint8_t dst_dtype, uint8_t round_mode, bool sat_en) {
+    int64_t dmin = -128, dmax = 127;
+    if (dst_dtype == NPU_DTYPE_UINT8) { dmin = 0; dmax = 255; }
+    else if (dst_dtype == NPU_DTYPE_INT16) { dmin = -32768; dmax = 32767; }
+    else if (dst_dtype == NPU_DTYPE_INT32) { dmin = INT32_MIN; dmax = INT32_MAX; }
+
+    uint32_t s = (h >> 15) & 1u;
+    uint32_t e = (h >> 10) & 0x1Fu;
+    uint32_t m = h & 0x3FFu;
+    if (e == 31u) {
+        if (m != 0u) return 0;
+        return s ? dmin : dmax;
+    }
+    if (e == 0u) return 0;
+    int e_unb = static_cast<int>(e) - 15;
+    uint64_t sig = (1ULL << 10) | m;
+    int sh = 10 - e_unb;
+    uint64_t mag = 0;
+    if (sh <= 0) {
+        mag = sig << (-sh);
+    } else if (sh <= 12) {
+        mag = sig >> sh;
+        uint64_t rem = sig & ((1ULL << sh) - 1ULL);
+        uint64_t half = 1ULL << (sh - 1);
+        if (round_mode == 0 && (rem > half || (rem == half && (mag & 1ULL)))) mag += 1ULL;
+    }
+    int64_t n = s ? -static_cast<int64_t>(mag) : static_cast<int64_t>(mag);
+    if (sat_en) return std::max(dmin, std::min(dmax, n));
+    if (dst_dtype == NPU_DTYPE_INT8) return static_cast<int8_t>(n & 0xFF);
+    if (dst_dtype == NPU_DTYPE_UINT8) return static_cast<uint8_t>(n & 0xFF);
+    if (dst_dtype == NPU_DTYPE_INT16) return static_cast<int16_t>(n & 0xFFFF);
+    return static_cast<int32_t>(n & 0xFFFFFFFFLL);
+}
+
+// ============================================================================
+// Module 9: Phase 2A-2 Vision CNN Microarchitecture Blind DV (TC-DV-V01..V09)
+// ============================================================================
+int test_dv_v01_v02_tma_im2col(void *sim, SparseDdr &ddr, uint32_t seed, uint32_t max_stall) {
+    uint64_t bases[8] = {
+        0x000100000000ULL, 0x000200000000ULL, 0, 0,
+        0x000300000000ULL, 0x000400000000ULL, 0, 0
+    };
+    uint32_t irq = 0, comp = 0;
+    uint64_t cyc = 0;
+
+    // -------------------------------------------------------------------------
+    // TC-DV-V01a: Exact 3x3x4 worked example + SLVERR traps before & after fmap
+    //   proving OOB taps emit ZERO external AXI AR bursts!
+    //   Covers out_layout=0/1, ow_start=out_w-1 roll, pad_val=0x8B / 0x80 / 0x00 & pad_en=0.
+    // -------------------------------------------------------------------------
+    const uint32_t fmap_off_a = 0x2000u;
+    std::vector<uint8_t> fmap_a(3 * 3 * 4);
+    for (size_t i = 0; i < fmap_a.size(); ++i) fmap_a[i] = static_cast<uint8_t>(0x10u + i);
+    ddr.write(bases[1] + fmap_off_a, fmap_a.data(), fmap_a.size());
+    // Poison BOTH before and after fmap_a with SLVERR!
+    ddr.slverr_range_lo  = bases[1];
+    ddr.slverr_range_hi  = bases[1] + fmap_off_a;
+    ddr.slverr_range2_lo = bases[1] + fmap_off_a + fmap_a.size();
+    ddr.slverr_range2_hi = bases[1] + fmap_off_a + fmap_a.size() + 4096u;
+
+    const uint64_t csr_fmap_a = (0ULL << 46) | (static_cast<uint64_t>(NPU_DTYPE_INT8) << 42) |
+                                (3ULL << 28) | (3ULL << 14) | 4ULL;
+    const uint64_t csr_kern_a = (1ULL << 28) | (1ULL << 24) | (1ULL << 12) | (1ULL << 4);  // 2x2 s=1 d=1 pT=1 pL=1
+    const uint64_t csr_tile_a = (3ULL << 37) | (0ULL << 26) | (2ULL << 15) | (1ULL << 8) | 3ULL;  // out_w=3 ow=2 pix=2 ic=4
+
+    std::vector<uint8_t> sent_a(20 * 32 + 64, 0xA5u);
+    ddr.write(bases[5] + 0x0000ULL, sent_a.data(), sent_a.size());
+
+    std::vector<uint64_t> prog_v01a = {
+        enc_cfg(CSR_TMA_LD_STRIDE, (static_cast<uint64_t>(fmap_off_a) << 16) | 0ULL),
+        enc_cfg(CSR_TMA_LD_SHAPE, 0x8BULL),  // pad_val = act_zp = -117 (0x8B)
+        enc_cfg(CSR_IM2COL_FMAP, csr_fmap_a),
+        enc_cfg(CSR_IM2COL_KERNEL, csr_kern_a),
+        enc_cfg(CSR_IM2COL_TILE, csr_tile_a),
+        // 1) out_layout=0, pad_en=1, pad_val=0x8B -> L1 0x0100 (2 lines)
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_IM2COL, (0u << 4) | (1u << 3) | 1u, 0x0100, 0, 0),
+        // 2) out_layout=1, pad_en=1, pad_val=0x8B -> L1 0x0110 (8 lines)
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_IM2COL, (1u << 4) | (1u << 3) | 1u, 0x0110, 0, 0),
+        // 3) MaxPool2d pad_val = q_min = 0x80 (-128), out_layout=1 -> L1 0x0120 (8 lines)
+        enc_cfg(CSR_TMA_LD_SHAPE, 0x80ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_IM2COL, (1u << 4) | (1u << 3) | 1u, 0x0120, 0, 0),
+        // 4) pad_en=0 (must fill 0x00 even with pad_val=0x80) -> L1 0x0130 (2 lines)
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_IM2COL, (0u << 4) | (0u << 3) | 1u, 0x0130, 0, 0),
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 0, 0, 0),
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, 1u << 0, 0, 0),
+        enc_cfg(CSR_TMA_ST_SHAPE, (2ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0000, 0x0100),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0040, 0x0130),
+        enc_cfg(CSR_TMA_ST_SHAPE, (8ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0080, 0x0110),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0180, 0x0120),
+        enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9001, 0, 0),
+    };
+    npu_sim_set_axi_profile(sim, seed + 101u, std::max<uint32_t>(max_stall, 6u), 0);
+    bool ok = run_prog(sim, ddr, 0x000180090000ULL, prog_v01a, bases, &irq, &comp, &cyc);
+    ddr.slverr_range_lo = ddr.slverr_range_hi = 0;
+    ddr.slverr_range2_lo = ddr.slverr_range2_hi = 0;
+    CHECK_TRUE(ok, "TC-DV-V01a Im2Col OOB SLVERR trap completed");
+    CHECK_EQ(irq, NPU_IRQ_BIT_ALL_DONE, "TC-DV-V01a ALL_DONE (zero OOB AXI reads)");
+    CHECK_EQ(comp, 0x9001u, "TC-DV-V01a COMP_CODE");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TC-DV-V01a 0 AXI viol");
+
+    auto exp_l0 = im2col_ref(fmap_a, 3, 3, 4, 2, 2, 1, 1, 1, 1, 1, 1, 3, 0, 2, 0, 2, 0, 4, 0, true, 0x8Bu, 0);
+    auto exp_l0z = im2col_ref(fmap_a, 3, 3, 4, 2, 2, 1, 1, 1, 1, 1, 1, 3, 0, 2, 0, 2, 0, 4, 0, false, 0x80u, 0);
+    auto exp_l1 = im2col_ref(fmap_a, 3, 3, 4, 2, 2, 1, 1, 1, 1, 1, 1, 3, 0, 2, 0, 2, 0, 4, 1, true, 0x8Bu, 0);
+    auto exp_l1q = im2col_ref(fmap_a, 3, 3, 4, 2, 2, 1, 1, 1, 1, 1, 1, 3, 0, 2, 0, 2, 0, 4, 1, true, 0x80u, 0);
+    std::vector<uint8_t> got_v01a(0x280 + 64, 0);
+    ddr.read(bases[5] + 0x0000ULL, got_v01a.data(), got_v01a.size());
+    CHECK_TRUE(std::memcmp(got_v01a.data() + 0x000, exp_l0.data(), exp_l0.size()) == 0, "TC-DV-V01a layout=0 pad=0x8B");
+    CHECK_TRUE(std::memcmp(got_v01a.data() + 0x040, exp_l0z.data(), exp_l0z.size()) == 0, "TC-DV-V01a layout=0 pad_en=0");
+    CHECK_TRUE(std::memcmp(got_v01a.data() + 0x080, exp_l1.data(), exp_l1.size()) == 0, "TC-DV-V01a layout=1 pad=0x8B");
+    CHECK_TRUE(std::memcmp(got_v01a.data() + 0x180, exp_l1q.data(), exp_l1q.size()) == 0, "TC-DV-V01a layout=1 pad=0x80");
+    for (int i = 0; i < 64; ++i) CHECK_EQ(got_v01a[0x280 + i], 0xA5u, "TC-DV-V01a 64B sentinel intact");
+
+    // -------------------------------------------------------------------------
+    // TC-DV-V01b: Single & Double 4KB boundary crossing + 16-Outstanding saturation
+    //   1) 0x0FD5 crossing single 4KB page, ic_tile_bytes=13 (non-aligned!), ow_start=5 rolling 5 rows
+    //   2) 0x2FF0 crossing double 4KB page (0x3000 & 0x4000), 64 pixels x 3x3 x 48B (16-Outst!)
+    // -------------------------------------------------------------------------
+    const uint32_t off_4k1 = 0x0FD5u;
+    std::vector<uint8_t> fmap_b1(6 * 6 * 16);
+    for (size_t i = 0; i < fmap_b1.size(); ++i) fmap_b1[i] = static_cast<uint8_t>((i * 29 + 7) & 0xFF);
+    ddr.write(bases[4] + off_4k1, fmap_b1.data(), fmap_b1.size());
+
+    const uint32_t off_4k2 = 0x2FF0u;
+    std::vector<uint8_t> fmap_b2(10 * 10 * 48);
+    for (size_t i = 0; i < fmap_b2.size(); ++i) fmap_b2[i] = static_cast<uint8_t>((i * 17 + 13) & 0xFF);
+    ddr.write(bases[1] + off_4k2, fmap_b2.data(), fmap_b2.size());
+
+    // Protect OOB around fmap_b1 (bases[4]) and fmap_b2 (bases[1]) on separate ranges
+    // Note: keep cmd_addr on bases[0] so SLVERR ranges on bases[4]/bases[1] only guard fmap!
+    // Guard regions strictly outside the 32B-aligned AXI beat envelope of valid fmap bytes!
+    ddr.slverr_range_lo  = bases[4];
+    ddr.slverr_range_hi  = (bases[4] + off_4k1) & ~0x1FULL;
+    ddr.slverr_range2_lo = (bases[1] + off_4k2 + fmap_b2.size() + 31ULL) & ~0x1FULL;
+    ddr.slverr_range2_hi = ddr.slverr_range2_lo + 4096u;
+
+    const uint64_t f_b1 = (static_cast<uint64_t>(NPU_DTYPE_UINT8) << 42) | (6ULL << 28) | (6ULL << 14) | 16ULL;
+    const uint64_t k_3x3 = (2ULL << 28) | (2ULL << 24) | (1ULL << 12) | (1ULL << 4);  // 3x3 s=1 d=1 pT=1 pL=1
+    const uint64_t t_b1 = (6ULL << 37) | (0ULL << 26) | (5ULL << 15) | (23ULL << 8) | 12ULL;  // out_w=6 ow=5 pix=24 ic=13
+
+    const uint64_t f_b2 = (static_cast<uint64_t>(NPU_DTYPE_INT8) << 42) | (10ULL << 28) | (10ULL << 14) | 48ULL;
+    const uint64_t t_b2 = (10ULL << 37) | (0ULL << 26) | (0ULL << 15) | (63ULL << 8) | 47ULL;  // pix=64 ic=48 (s_min=14 lines/row -> 896 lines)
+
+    auto exp_b1_l0 = im2col_ref(fmap_b1, 6, 6, 16, 3, 3, 1, 1, 1, 1, 1, 1, 6, 0, 5, 0, 24, 2, 13, 0, true, 0x00u, 0);
+    auto exp_b1_l1 = im2col_ref(fmap_b1, 6, 6, 16, 3, 3, 1, 1, 1, 1, 1, 1, 6, 0, 5, 0, 24, 2, 13, 1, true, 0x8Bu, 0);
+    auto exp_b2_l0 = im2col_ref(fmap_b2, 10, 10, 48, 3, 3, 1, 1, 1, 1, 1, 1, 10, 0, 0, 1, 64, 0, 48, 0, true, 0x8Bu, 0);
+
+    std::vector<uint8_t> sent_b1(exp_b1_l0.size() + 64, 0xA5u);
+    std::vector<uint8_t> sent_b1f(exp_b1_l1.size() + 64, 0xA5u);
+    std::vector<uint8_t> sent_b2(exp_b2_l0.size() + 64, 0xA5u);
+    ddr.write(bases[5] + 0x1000ULL, sent_b1.data(), sent_b1.size());
+    ddr.write(bases[5] + 0x4000ULL, sent_b1f.data(), sent_b1f.size());
+    ddr.write(bases[5] + 0x8000ULL, sent_b2.data(), sent_b2.size());
+
+    std::vector<uint64_t> prog_v01b = {
+        // 1) Single 4KB @ 0x0FD5, non-aligned ic=13 (ic_off=2), out_layout=0 & 1
+        enc_cfg(CSR_TMA_LD_STRIDE, (static_cast<uint64_t>(off_4k1) << 16) | 0ULL),
+        enc_cfg(CSR_TMA_LD_SHAPE, 0x00ULL),
+        enc_cfg(CSR_IM2COL_FMAP, f_b1),
+        enc_cfg(CSR_IM2COL_KERNEL, k_3x3),
+        enc_cfg(CSR_IM2COL_TILE, t_b1),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_IM2COL, (0u << 4) | (1u << 3) | 4u, 0x0000, 0, 2),
+        enc_cfg(CSR_TMA_LD_SHAPE, 0x8BULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_IM2COL, (1u << 4) | (1u << 3) | 4u, 0x0200, 0, 2),
+        // 2) Double 4KB @ 0x2FF0, 64 pixels x 3x3 x 48B (oh_off=1, 16-Outst!)
+        enc_cfg(CSR_TMA_LD_STRIDE, (static_cast<uint64_t>(off_4k2) << 16) | 0ULL),
+        enc_cfg(CSR_TMA_LD_SHAPE, 0x8BULL),
+        enc_cfg(CSR_IM2COL_FMAP, f_b2),
+        enc_cfg(CSR_IM2COL_KERNEL, k_3x3),
+        enc_cfg(CSR_IM2COL_TILE, t_b2),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_IM2COL, (0u << 4) | (1u << 3) | 1u, 0x0800, 1, 0),
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 0, 0, 0),
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, 1u << 0, 0, 0),
+        // Store all 3 buffers back to DDR
+        enc_cfg(CSR_TMA_ST_SHAPE, (static_cast<uint64_t>(exp_b1_l0.size() / 32) << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x1000, 0x0000),
+        enc_cfg(CSR_TMA_ST_SHAPE, (static_cast<uint64_t>(exp_b1_l1.size() / 32) << 32) | (32ULL << 16)),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x4000, 0x0200),
+        enc_cfg(CSR_TMA_ST_SHAPE, (static_cast<uint64_t>(exp_b2_l0.size() / 32) << 32) | (32ULL << 16)),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x8000, 0x0800),
+        enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9002, 0, 0),
+    };
+    ok = run_prog(sim, ddr, 0x000180090200ULL, prog_v01b, bases, &irq, &comp, &cyc, 500000);
+    ddr.slverr_range_lo = ddr.slverr_range_hi = 0;
+    ddr.slverr_range2_lo = ddr.slverr_range2_hi = 0;
+    CHECK_TRUE(ok, "TC-DV-V01b 4KB-split 16-Outst Im2Col completed");
+    CHECK_EQ(irq, NPU_IRQ_BIT_ALL_DONE, "TC-DV-V01b ALL_DONE");
+    CHECK_EQ(comp, 0x9002u, "TC-DV-V01b COMP_CODE");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TC-DV-V01b 0 AXI viol");
+
+    std::vector<uint8_t> got_b1(sent_b1.size(), 0), got_b1f(sent_b1f.size(), 0), got_b2(sent_b2.size(), 0);
+    ddr.read(bases[5] + 0x1000ULL, got_b1.data(), got_b1.size());
+    ddr.read(bases[5] + 0x4000ULL, got_b1f.data(), got_b1f.size());
+    ddr.read(bases[5] + 0x8000ULL, got_b2.data(), got_b2.size());
+    CHECK_TRUE(std::memcmp(got_b1.data(), exp_b1_l0.data(), exp_b1_l0.size()) == 0, "TC-DV-V01b 0x0FD5 ic=13 l0");
+    CHECK_TRUE(std::memcmp(got_b1f.data(), exp_b1_l1.data(), exp_b1_l1.size()) == 0, "TC-DV-V01b 0x0FD5 ic=13 l1");
+    CHECK_TRUE(std::memcmp(got_b2.data(), exp_b2_l0.data(), exp_b2_l0.size()) == 0, "TC-DV-V01b 0x2FF0 64px 16-Outst");
+    for (int i = 0; i < 64; ++i) {
+        CHECK_EQ(got_b1[exp_b1_l0.size() + i], 0xA5u, "TC-DV-V01b b1 sentinel");
+        CHECK_EQ(got_b1f[exp_b1_l1.size() + i], 0xA5u, "TC-DV-V01b b1f sentinel");
+        CHECK_EQ(got_b2[exp_b2_l0.size() + i], 0xA5u, "TC-DV-V01b b2 sentinel");
+    }
+
+    // -------------------------------------------------------------------------
+    // TC-DV-V02: TMA_LOAD_IM2COL entry illegal params & 17-bit OOB zero-dirty-write traps
+    // -------------------------------------------------------------------------
+    std::vector<uint8_t> cc_sent(32, 0xCCu);
+    ddr.write(bases[4] + 0x7000ULL, cc_sent.data(), 32);
+    ok = run_prog(sim, ddr, 0x000180090400ULL,
+                  {
+                      enc_cfg(CSR_TMA_LD_SHAPE, (1ULL << 32) | (32ULL << 16)),
+                      enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+                      enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0500, 0, 0x7000),
+                      enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9003, 0, 0),
+                  },
+                  bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ALL_DONE, "TC-DV-V02 prefill 0x0500=0xCC");
+
+    struct Im2ColNeg {
+        const char *tag;
+        uint8_t flags;
+        uint64_t cf, ck, ct;
+        uint16_t stride_l, dst_l, ic_off;
+        uint32_t exp_irq;
+    };
+    const uint64_t f_stride_test = (static_cast<uint64_t>(NPU_DTYPE_INT8) << 42) | (4ULL << 28) | (4ULL << 14) | 32ULL;
+    const uint64_t t_stride_test = (4ULL << 37) | (0ULL << 26) | (0ULL << 15) | (1ULL << 8) | 31ULL;  // 2x2*32=128B -> S_min=4
+    const std::vector<Im2ColNeg> v02_cases = {
+        {"V02a FLAGS[5]!=0", (1u << 5) | (1u << 3) | 1u, csr_fmap_a, csr_kern_a, csr_tile_a, 0, 0x0500, 0, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V02b FMAP rsvd[47]=1", (1u << 3) | 1u, csr_fmap_a | (1ULL << 47), csr_kern_a, csr_tile_a, 0, 0x0500, 0, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V02c FMAP layout=1", (1u << 3) | 1u, csr_fmap_a | (1ULL << 46), csr_kern_a, csr_tile_a, 0, 0x0500, 0, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V02d deconv_zero_ins=1", (1u << 3) | 1u, csr_fmap_a, csr_kern_a | (1ULL << 40), csr_tile_a, 0, 0x0500, 0, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V02e in_h==0", (1u << 3) | 1u, (3ULL << 14) | 4ULL, csr_kern_a, csr_tile_a, 0, 0x0500, 0, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V02f out_w==0", (1u << 3) | 1u, csr_fmap_a, csr_kern_a, (1ULL << 8) | 3ULL, 0, 0x0500, 0, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V02g ow_start>=out_w", (1u << 3) | 1u, csr_fmap_a, csr_kern_a, (3ULL << 37) | (3ULL << 15) | 3ULL, 0, 0x0500, 0, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V02h ic_off+ic_bytes>in_c", (1u << 3) | 1u, csr_fmap_a, csr_kern_a, csr_tile_a, 0, 0x0500, 1, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V02i l1_stride<S_min", (1u << 3) | 1u, f_stride_test, csr_kern_a, t_stride_test, 3, 0x0500, 0, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V02j 17b OOB 0x1FFF", (1u << 3) | 1u, csr_fmap_a, csr_kern_a, csr_tile_a, 0, 0x1FFF, 0, NPU_IRQ_BIT_L1_OOB},
+        {"V02k 17b OOB 0xFFFF", (1u << 3) | 1u, csr_fmap_a, csr_kern_a, csr_tile_a, 0, 0xFFFF, 0, NPU_IRQ_BIT_L1_OOB},
+    };
+    for (size_t i = 0; i < v02_cases.size(); ++i) {
+        const auto &c = v02_cases[i];
+        ok = run_prog(sim, ddr, 0x000180091000ULL + i * 0x100ULL,
+                      {
+                          enc_cfg(CSR_TMA_LD_STRIDE, (static_cast<uint64_t>(fmap_off_a) << 16) | c.stride_l),
+                          enc_cfg(CSR_IM2COL_FMAP, c.cf),
+                          enc_cfg(CSR_IM2COL_KERNEL, c.ck),
+                          enc_cfg(CSR_IM2COL_TILE, c.ct),
+                          enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_IM2COL, c.flags, c.dst_l, 0, c.ic_off),
+                          enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0),
+                      },
+                      bases, &irq, &comp, &cyc);
+        CHECK_TRUE(ok, c.tag);
+        CHECK_EQ(irq, c.exp_irq, c.tag);
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, c.tag);
+        CHECK_TRUE(soft_reset(sim, 0x80000000u), c.tag);
+    }
+    // Verify 0x0500 sentinel untouched (zero dirty write) + clean recovery
+    ok = run_prog(sim, ddr, 0x000180092000ULL,
+                  {
+                      enc_cfg(CSR_TMA_ST_SHAPE, (1ULL << 32) | (32ULL << 16)),
+                      enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL),
+                      enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x7000, 0x0500),
+                      enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9004, 0, 0),
+                  },
+                  bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ALL_DONE, "TC-DV-V02 sentinel readback");
+    std::vector<uint8_t> got_cc(32, 0);
+    ddr.read(bases[5] + 0x7000ULL, got_cc.data(), 32);
+    for (int i = 0; i < 32; ++i) CHECK_EQ(got_cc[i], 0xCCu, "TC-DV-V02 zero dirty write");
+    npu_sim_set_axi_profile(sim, seed, max_stall, 0);
+    std::printf("  [PASS] TC-DV-V01/V02 (TMA_LOAD_IM2COL): 4KB single/double split, 16-Outst, layout=0/1, OOB zero-AXI SLVERR trap & 11 neg traps\n");
+    return 0;
+}
+
+int test_dv_v03_v04_tma_resize_m1_rr(void *sim, SparseDdr &ddr, uint32_t seed, uint32_t max_stall) {
+    uint64_t bases[8] = {
+        0x000100000000ULL, 0x000200000000ULL, 0, 0,
+        0x000300000000ULL, 0x000400000000ULL, 0, 0
+    };
+    uint32_t irq = 0, comp = 0;
+    uint64_t cyc = 0;
+
+    // -------------------------------------------------------------------------
+    // TC-DV-V03: Restoring divider (fast m==0 vs slow 16-32 cyc m!=0, e=0 m=257, aniso)
+    //            + Nearest & Bilinear (INT8/UINT8, asymmetric / half_pixel / align_corners)
+    // -------------------------------------------------------------------------
+    std::vector<uint8_t> r_src(4 * 4 * 32);
+    for (size_t i = 0; i < r_src.size(); ++i) r_src[i] = static_cast<uint8_t>((i * 37 + 11) & 0xFF);
+    // Match exact LLD §4.3.2 2x2 values in first 4 lines at 0x0000..0x0003
+    std::vector<uint8_t> r_src2x2(4 * 32, 0);
+    const int8_t i8_4[4] = {-10, 2, 6, 14};
+    const uint8_t u8_4[4] = {10, 200, 50, 250};
+    for (int p = 0; p < 4; ++p) {
+        r_src2x2[p * 32 + 0] = static_cast<uint8_t>(i8_4[p]);
+        r_src2x2[p * 32 + 1] = u8_4[p];
+        for (int c = 2; c < 32; ++c) r_src2x2[p * 32 + c] = static_cast<uint8_t>((p * 53 + c * 7) & 0xFF);
+    }
+    ddr.write(bases[4] + 0x0000ULL, r_src2x2.data(), r_src2x2.size());
+    ddr.write(bases[4] + 0x1000ULL, r_src.data(), r_src.size());
+
+    struct ResizeCase {
+        const char *tag;
+        int in_h, in_w, out_h, out_w, y_off, x_off, c_lines;
+        uint16_t scale_h, scale_w;
+        int mode, coord_mode, align_corners, dtype;
+        uint16_t src_l1;
+    };
+    const std::vector<ResizeCase> r_cases = {
+        {"V03_near_2x_asym", 2, 2, 4, 4, 0, 0, 1, 0x4000, 0x4000, 0, 0, 0, NPU_DTYPE_INT8, 0x0000},
+        {"V03_bilin_2x_half_i8", 2, 2, 4, 4, 0, 0, 1, 0x4000, 0x4000, 1, 1, 0, NPU_DTYPE_INT8, 0x0000},
+        {"V03_bilin_2x_half_u8", 2, 2, 4, 4, 0, 0, 1, 0x4000, 0x4000, 1, 1, 0, NPU_DTYPE_UINT8, 0x0000},
+        {"V03_bilin_align_2to3", 2, 2, 3, 3, 0, 0, 1, 0x4000, 0x4000, 1, 0, 1, NPU_DTYPE_INT8, 0x0000},
+        {"V03_fast_4x_05x", 4, 4, 4, 2, 1, 0, 1, 0x4400, 0x3800, 1, 0, 0, NPU_DTYPE_UINT8, 0x0040},
+        {"V03_slow_3x_15x_aniso", 4, 4, 5, 5, 1, 1, 1, 0x4200, 0x3E00, 1, 1, 0, NPU_DTYPE_INT8, 0x0040},
+        {"V03_slow_subnorm_m257", 4, 4, 2, 2, 0, 0, 1, 0x0101, 0x4200, 0, 0, 0, NPU_DTYPE_UINT8, 0x0040},
+    };
+
+    // Load both source tensors into L1 0x0000 & 0x0040 and verify every ResizeCase 0-ULP
+    for (size_t idx = 0; idx < r_cases.size(); ++idx) {
+        const auto &c = r_cases[idx];
+        uint64_t sh = (static_cast<uint64_t>(c.in_h) << 36) | (static_cast<uint64_t>(c.in_w) << 24) |
+                      (static_cast<uint64_t>(c.out_h) << 12) | static_cast<uint64_t>(c.out_w);
+        uint64_t ct = (static_cast<uint64_t>(c.y_off) << 36) | (static_cast<uint64_t>(c.x_off) << 24) |
+                      (static_cast<uint64_t>(c.c_lines) << 12) | (static_cast<uint64_t>(c.coord_mode) << 1);
+        uint8_t flg = static_cast<uint8_t>((c.align_corners << 5) | (c.mode << 4) | c.dtype);
+        uint32_t out_lines = static_cast<uint32_t>(c.out_h * c.out_w * c.c_lines);
+
+        std::vector<uint64_t> prog_r = {
+            enc_cfg(CSR_TMA_LD_SHAPE, (4ULL << 32) | (32ULL << 16)),
+            enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+            enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0000, 0, 0x0000),
+            enc_cfg(CSR_TMA_LD_SHAPE, (16ULL << 32) | (32ULL << 16)),
+            enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0040, 0, 0x1000),
+            enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF004, c.scale_h, c.scale_w),
+            enc_cfg(CSR_RESIZE_SHAPE, sh),
+            enc_cfg(CSR_RESIZE_CTRL, ct),
+            enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_RESIZE, flg, 0x0200, c.src_l1, 0xF004),
+            enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 0, 0, 0),
+            enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, 1u << 0, 0, 0),
+            enc_cfg(CSR_TMA_ST_SHAPE, (static_cast<uint64_t>(out_lines) << 32) | (32ULL << 16)),
+            enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL),
+            enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0000, 0x0200),
+            enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, static_cast<uint16_t>(0x9100 + idx), 0, 0),
+        };
+        bool ok = run_prog(sim, ddr, 0x000180093000ULL + idx * 0x100ULL, prog_r, bases, &irq, &comp, &cyc);
+        CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ALL_DONE, c.tag);
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, c.tag);
+        const auto &src_ref_v = (c.src_l1 == 0x0000) ? r_src2x2 : r_src;
+        auto exp_r = resize_ref(src_ref_v, c.in_h, c.in_w, c.out_h, c.out_w,
+                                c.y_off, c.x_off, c.c_lines, c.scale_h, c.scale_w,
+                                c.mode, c.coord_mode, c.align_corners, c.dtype);
+        std::vector<uint8_t> got_r(exp_r.size(), 0);
+        ddr.read(bases[5] + 0x0000ULL, got_r.data(), got_r.size());
+        CHECK_TRUE(got_r == exp_r, c.tag);
+    }
+
+    // Verify fast-path (m==0) vs slow-path (e=0, m=257) PIPE_BUSY_LD latency bifurcation
+    // (Note: CSU_PERF_PIPE_BUSY* resets to 0 on each doorbell!)
+    npu_sim_set_axi_profile(sim, seed, 0, 0);
+    auto measure_resize_ld_busy = [&](uint16_t sc_h, uint16_t sc_w) -> uint32_t {
+        uint32_t pb1 = 0;
+        std::vector<uint64_t> p = {
+            enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF004, sc_h, sc_w),
+            enc_cfg(CSR_RESIZE_SHAPE, (1ULL << 36) | (1ULL << 24) | (1ULL << 12) | 1ULL),
+            enc_cfg(CSR_RESIZE_CTRL, (1ULL << 12)),
+            enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_RESIZE, NPU_DTYPE_INT8, 0x0200, 0x0000, 0xF004),
+            enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9110, 0, 0),
+        };
+        run_prog(sim, ddr, 0x000180093800ULL, p, bases, &irq, &comp, &cyc);
+        npu_sim_mmio_read32(sim, CSU_PERF_PIPE_BUSY0, &pb1);
+        return pb1;
+    };
+    uint32_t pb_fast = measure_resize_ld_busy(0x4000u, 0x4000u);  // m==0 -> 1 cyc fast path
+    uint32_t pb_slow = measure_resize_ld_busy(0x0101u, 0x4200u);  // e=0, m=257 + 3.0 -> slow restoring divider!
+    CHECK_TRUE(pb_slow >= pb_fast + 20u, "TC-DV-V03 slow restoring divider >= fast + 20 cyc");
+
+    // -------------------------------------------------------------------------
+    // TC-DV-V04a: Port M1 2:1 RR concurrent contention (TMA_RESIZE Bilinear || TMA_ST + COPY_L1)
+    //             + BG0 VEC contention creating real l1_xbar backpressure!
+    // -------------------------------------------------------------------------
+    npu_sim_set_axi_profile(sim, seed + 202u, std::max<uint32_t>(max_stall, 6u), 0);
+    std::vector<uint8_t> m1_rsz_src(4 * 4 * 2 * 32);  // 4x4, c_lines=2 (32 lines in BG0 @ 0x0000)
+    std::vector<uint8_t> m1_st_src(64 * 32);          // 64 lines in BG0 @ 0x0080
+    std::vector<uint8_t> m1_cp_src(64 * 32);          // 64 lines in BG0 @ 0x0100
+    std::vector<uint8_t> m1_v0(32 * 32), m1_v1(32 * 32);
+    for (size_t i = 0; i < m1_rsz_src.size(); ++i) m1_rsz_src[i] = static_cast<uint8_t>((i * 19 + 5) & 0xFF);
+    for (size_t i = 0; i < m1_st_src.size(); ++i) m1_st_src[i] = static_cast<uint8_t>((i * 23 + 9) & 0xFF);
+    for (size_t i = 0; i < m1_cp_src.size(); ++i) m1_cp_src[i] = static_cast<uint8_t>((i * 31 + 3) & 0xFF);
+    for (size_t i = 0; i < m1_v0.size(); ++i) {
+        m1_v0[i] = static_cast<uint8_t>(static_cast<int8_t>((i % 41) - 20));
+        m1_v1[i] = static_cast<uint8_t>(static_cast<int8_t>(((i * 3) % 41) - 20));
+    }
+    ddr.write(bases[4] + 0x2000ULL, m1_rsz_src.data(), m1_rsz_src.size());
+    ddr.write(bases[4] + 0x3000ULL, m1_st_src.data(), m1_st_src.size());
+    ddr.write(bases[4] + 0x4000ULL, m1_cp_src.data(), m1_cp_src.size());
+    ddr.write(bases[4] + 0x5000ULL, m1_v0.data(), m1_v0.size());
+    ddr.write(bases[4] + 0x5800ULL, m1_v1.data(), m1_v1.size());
+
+    std::vector<uint64_t> prog_m1 = {
+        enc_cfg(CSR_TMA_LD_SHAPE, (32ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0000, 0, 0x2000),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0180, 0, 0x5000),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x01C0, 0, 0x5800),
+        enc_cfg(CSR_TMA_LD_SHAPE, (64ULL << 32) | (32ULL << 16)),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0080, 0, 0x3000),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0100, 0, 0x4000),
+        // Same-event release to Pipe 0 (TMA_RESIZE), Pipe 1 (TMA_ST + COPY_L1), Pipe 4 (VEC on BG0)!
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, (1u << 0) | (1u << 1) | (1u << 2), 0, 0),
+        enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF004, 0x4000, 0x4000),
+        enc_cfg(CSR_RESIZE_SHAPE, (4ULL << 36) | (4ULL << 24) | (8ULL << 12) | 8ULL),
+        enc_cfg(CSR_RESIZE_CTRL, (2ULL << 12) | (1ULL << 1)),  // c_lines=2, half_pixel
+        enc_cfg(CSR_TMA_ST_SHAPE, (64ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL),
+        enc_cfg(CSR_VEC_SHAPE, (32ULL << 32) | (32ULL << 16) | 1ULL),
+        // 1) Pipe 0: TMA_RESIZE Bilinear (64 pixels * 2 c_lines = 128 lines, 4 neighbors/pixel -> heavy Port M1!)
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_LD, 1u << 0, 0, 0),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_RESIZE, (1u << 4) | NPU_DTYPE_INT8, 0x1000, 0x0000, 0xF004),
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 3, 0, 0),
+        // 2) Pipe 1: TMA_STORE_2D + TMA_COPY_L1 concurrently competing for Port M1!
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, 1u << 1, 0, 0),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x2000, 0x0080),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_COPY_L1, 0, 0x1200, 0x0100, 64),
+        // 3) Pipe 4: VEC_ADD hammering BG0 to inject l1_xbar ready=0 backpressure on Port M1!
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_VEC, 1u << 2, 0, 0),
+        enc(NPU_CLASS_VEC, NPU_OP_VEC_ADD, (1u << 5) | NPU_DTYPE_INT8, 0x0200, 0x0180, 0x01C0),
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_VEC, 1u << 4, 0, 0),
+        // Drain all outputs to DDR
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, (1u << 3) | (1u << 4), 0, 0),
+        enc_cfg(CSR_TMA_ST_SHAPE, (128ULL << 32) | (32ULL << 16)),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x3000, 0x1000),
+        enc_cfg(CSR_TMA_ST_SHAPE, (64ULL << 32) | (32ULL << 16)),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x5000, 0x1200),
+        enc_cfg(CSR_TMA_ST_SHAPE, (32ULL << 32) | (32ULL << 16)),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x6000, 0x0200),
+        enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9120, 0, 0),
+    };
+    bool ok = run_prog(sim, ddr, 0x000180094000ULL, prog_m1, bases, &irq, &comp, &cyc, 500000);
+    CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ALL_DONE, "TC-DV-V04a Port M1 RR contention completed");
+    CHECK_EQ(comp, 0x9120u, "TC-DV-V04a COMP_CODE");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TC-DV-V04a 0 AXI viol");
+
+    auto exp_m1_rsz = resize_ref(m1_rsz_src, 4, 4, 8, 8, 0, 0, 2, 0x4000, 0x4000, 1, 1, 0, NPU_DTYPE_INT8);
+    std::vector<uint8_t> got_st(m1_st_src.size(), 0), got_rsz(exp_m1_rsz.size(), 0),
+                         got_cp(m1_cp_src.size(), 0), got_vec(m1_v0.size(), 0);
+    ddr.read(bases[5] + 0x2000ULL, got_st.data(), got_st.size());
+    ddr.read(bases[5] + 0x3000ULL, got_rsz.data(), got_rsz.size());
+    ddr.read(bases[5] + 0x5000ULL, got_cp.data(), got_cp.size());
+    ddr.read(bases[5] + 0x6000ULL, got_vec.data(), got_vec.size());
+    CHECK_TRUE(got_st == m1_st_src, "TC-DV-V04a TMA_ST 0-ULP (no Port M1 crosstalk)");
+    CHECK_TRUE(got_rsz == exp_m1_rsz, "TC-DV-V04a TMA_RESIZE 0-ULP (no Port M1 crosstalk)");
+    CHECK_TRUE(got_cp == m1_cp_src, "TC-DV-V04a COPY_L1 0-ULP (no Port M1 crosstalk)");
+    for (size_t i = 0; i < m1_v0.size(); ++i) {
+        int s = static_cast<int8_t>(m1_v0[i]) + static_cast<int8_t>(m1_v1[i]);
+        CHECK_EQ(static_cast<int8_t>(got_vec[i]), static_cast<int8_t>(std::max(-128, std::min(127, s))),
+                 "TC-DV-V04a BG0 VEC 0-ULP");
+    }
+
+    // -------------------------------------------------------------------------
+    // TC-DV-V04b: TMA_RESIZE L1 src/dst overlap (IRQ_ILLEGAL_INSN) + illegal scales + 17b OOB
+    // -------------------------------------------------------------------------
+    std::vector<uint8_t> bb_sent(32, 0xBBu);
+    ddr.write(bases[4] + 0x7200ULL, bb_sent.data(), 32);
+    ok = run_prog(sim, ddr, 0x000180094800ULL,
+                  {
+                      enc_cfg(CSR_TMA_LD_SHAPE, (1ULL << 32) | (32ULL << 16)),
+                      enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+                      enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0002, 0, 0x7200),
+                      enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9121, 0, 0),
+                  },
+                  bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ALL_DONE, "TC-DV-V04b prefill 0x0002=0xBB");
+
+    struct ResizeNeg {
+        const char *tag;
+        uint16_t dst, src0, src1_sreg;
+        uint16_t sc_h, sc_w;
+        uint64_t ctrl;
+        uint8_t flg;
+        uint32_t exp_irq;
+    };
+    const uint64_t sh_2to4 = (2ULL << 36) | (2ULL << 24) | (4ULL << 12) | 4ULL;
+    const uint64_t ct_asym = (1ULL << 12);
+    const uint64_t ct_half = (1ULL << 12) | (1ULL << 1);
+    const std::vector<ResizeNeg> r_negs = {
+        {"V04_overlap_partial", 0x0002, 0x0000, 0xF004, 0x4000, 0x4000, ct_asym, NPU_DTYPE_INT8, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V04_overlap_exact", 0x0000, 0x0000, 0xF004, 0x4000, 0x4000, ct_asym, NPU_DTYPE_INT8, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V04_scale_zero", 0x0500, 0x0000, 0xF004, 0x0000, 0x4000, ct_asym, NPU_DTYPE_INT8, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V04_scale_neg", 0x0500, 0x0000, 0xF004, 0xC000, 0x4000, ct_asym, NPU_DTYPE_INT8, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V04_scale_inf", 0x0500, 0x0000, 0xF004, 0x7C00, 0x4000, ct_asym, NPU_DTYPE_INT8, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V04_scale_nan", 0x0500, 0x0000, 0xF004, 0x7E01, 0x4000, ct_asym, NPU_DTYPE_INT8, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V04_scale_ovf_m256", 0x0500, 0x0000, 0xF004, 0x0100, 0x4000, ct_asym, NPU_DTYPE_INT8, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V04_align_and_half", 0x0500, 0x0000, 0xF004, 0x4000, 0x4000, ct_half, (1u << 5) | NPU_DTYPE_INT8, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V04_bilin_fp16", 0x0500, 0x0000, 0xF004, 0x4000, 0x4000, ct_asym, (1u << 4) | NPU_DTYPE_FP16, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V04_src1_non_sreg", 0x0500, 0x0000, 0x0010, 0x4000, 0x4000, ct_asym, NPU_DTYPE_INT8, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V04_dst_oob_1FF8", 0x1FF8, 0x0000, 0xF004, 0x4000, 0x4000, ct_asym, NPU_DTYPE_INT8, NPU_IRQ_BIT_L1_OOB},
+        {"V04_dst_oob_FFFF", 0xFFFF, 0x0000, 0xF004, 0x4000, 0x4000, ct_asym, NPU_DTYPE_INT8, NPU_IRQ_BIT_L1_OOB},
+        {"V04_src_oob_1FFD", 0x0500, 0x1FFD, 0xF004, 0x4000, 0x4000, ct_asym, NPU_DTYPE_INT8, NPU_IRQ_BIT_L1_OOB},
+    };
+    for (size_t i = 0; i < r_negs.size(); ++i) {
+        const auto &c = r_negs[i];
+        ok = run_prog(sim, ddr, 0x000180095000ULL + i * 0x100ULL,
+                      {
+                          enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF004, c.sc_h, c.sc_w),
+                          enc_cfg(CSR_RESIZE_SHAPE, sh_2to4),
+                          enc_cfg(CSR_RESIZE_CTRL, c.ctrl),
+                          enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_RESIZE, c.flg, c.dst, c.src0, c.src1_sreg),
+                          enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0),
+                      },
+                      bases, &irq, &comp, &cyc);
+        CHECK_TRUE(ok, c.tag);
+        CHECK_EQ(irq, c.exp_irq, c.tag);
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, c.tag);
+        CHECK_TRUE(soft_reset(sim, 0x80000000u), c.tag);
+    }
+    // Verify 0x0002 sentinel 0xBB 100% intact (zero dirty write on overlap/OOB)
+    ok = run_prog(sim, ddr, 0x000180096000ULL,
+                  {
+                      enc_cfg(CSR_TMA_ST_SHAPE, (1ULL << 32) | (32ULL << 16)),
+                      enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL),
+                      enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x7200, 0x0002),
+                      enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9122, 0, 0),
+                  },
+                  bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ALL_DONE, "TC-DV-V04b sentinel readback");
+    std::vector<uint8_t> got_bb(32, 0);
+    ddr.read(bases[5] + 0x7200ULL, got_bb.data(), 32);
+    for (int i = 0; i < 32; ++i) CHECK_EQ(got_bb[i], 0xBBu, "TC-DV-V04b zero dirty write");
+    npu_sim_set_axi_profile(sim, seed, max_stall, 0);
+    std::printf("  [PASS] TC-DV-V03/V04 (TMA_RESIZE & Port M1 RR): fast/slow divider (%u vs %u cyc), Nearest/Bilinear, M1 RR contention & 13 neg traps\n",
+                pb_fast, pb_slow);
+    return 0;
+}
+
+int test_dv_v05_lut_sram_snoop_sfu(void *sim, SparseDdr &ddr, uint32_t seed, uint32_t max_stall) {
+    uint64_t bases[8] = {
+        0x000100000000ULL, 0, 0, 0,
+        0x000300000000ULL, 0x000400000000ULL, 0x000500000000ULL, 0
+    };
+    uint32_t irq = 0, comp = 0;
+    uint64_t cyc = 0;
+
+    // Prepare 8 distinct 256B tables (Banks 0..7) + Table A' (Bank 0 reload) + all 256 byte values 0x00..0xFF
+    std::vector<uint8_t> luts[8];
+    for (int b = 0; b < 8; ++b) {
+        luts[b].resize(256);
+        for (int i = 0; i < 256; ++i) {
+            luts[b][i] = static_cast<uint8_t>((i * (2 * b + 1) + 0x13u * (b + 1)) ^ (0x5Au + b));
+        }
+        if (b == 0) luts[0][0xE6] = 0x80u;  // exact LLD §4.3.2 scalar sign/zero-ext anchor
+        ddr.write(bases[6] + static_cast<uint64_t>(b) * 256ULL, luts[b].data(), 256);
+    }
+    std::vector<uint8_t> lut_a_new(256);
+    for (int i = 0; i < 256; ++i) lut_a_new[i] = static_cast<uint8_t>((i * 5 + 0x77u) & 0xFF);
+    ddr.write(bases[6] + 0x1000ULL, lut_a_new.data(), 256);
+
+    std::vector<uint8_t> all256(256);
+    for (int i = 0; i < 256; ++i) all256[i] = static_cast<uint8_t>(i);
+    ddr.write(bases[4] + 0x0000ULL, all256.data(), 256);
+
+    // -------------------------------------------------------------------------
+    // 1) Write-snoop bifurcation with max_stall=0 for exact cycle measurement:
+    //    Compare identical programs differing ONLY in 2nd TMA_LOAD_2D target bank:
+    //      - xbank: loads Bank 1 (0xE010) -> must NOT invalidate active Bank 0 (0-cyc hit, outputs Table A)
+    //      - sbank: overwrites Bank 0 (0xE000) -> MUST clear active_lut_valid_q (+8 cyc cold load, outputs Table A')
+    // -------------------------------------------------------------------------
+    npu_sim_set_axi_profile(sim, seed, 0, 0);
+    auto run_snoop_prog = [&](uint16_t second_lut_dst, uint16_t ext_off2, uint64_t cmd_a,
+                              std::vector<uint8_t> &out256, uint32_t &pb_vec_delta) -> bool {
+        // Ensure cold start by soft-resetting before each measurement
+        if (!soft_reset(sim, 0x80000000u)) return false;
+        uint32_t pb_after = 0;
+        std::vector<uint64_t> p = {
+            enc_cfg(CSR_TMA_LD_SHAPE, (8ULL << 32) | (32ULL << 16)),
+            enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+            enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0000, 0, 0x0000),  // input 0..255 -> L1 0x0000..0x0007
+            enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 6, 0xE000, 0, 0x0000),  // Table A -> Bank 0
+            enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 0, 0, 0),
+            enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_VEC, 1u << 0, 0, 0),
+            enc_cfg(CSR_VEC_SHAPE, (1ULL << 32) | (256ULL << 16) | 0ULL),
+            enc(NPU_CLASS_VEC_EXT, NPU_OP_VEC_SFU, NPU_DTYPE_INT8, 0x0100, 0x0000, 8),  // Cold-load Bank 0
+            enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_VEC, 1u << 1, 0, 0),
+            enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_LD, 1u << 1, 0, 0),
+            enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 6, second_lut_dst, 0, ext_off2),
+            enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 2, 0, 0),
+            enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_VEC, 1u << 2, 0, 0),
+            enc(NPU_CLASS_VEC_EXT, NPU_OP_VEC_SFU, NPU_DTYPE_INT8, 0x0110, 0x0000, 8),  // Warm (xbank) vs Cold (sbank)!
+            enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_VEC, 1u << 3, 0, 0),
+            enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, 1u << 3, 0, 0),
+            enc_cfg(CSR_TMA_ST_SHAPE, (8ULL << 32) | (32ULL << 16)),
+            enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL),
+            enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0000, 0x0110),
+            enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9201, 0, 0),
+        };
+        bool ok = run_prog(sim, ddr, cmd_a, p, bases, &irq, &comp, &cyc);
+        npu_sim_mmio_read32(sim, CSU_PERF_PIPE_BUSY0 + 4u * CSU_PERF_PIPE_BUSY_STRIDE, &pb_after);
+        pb_vec_delta = pb_after;
+        out256.assign(256, 0);
+        ddr.read(bases[5] + 0x0000ULL, out256.data(), 256);
+        return ok && irq == NPU_IRQ_BIT_ALL_DONE;
+    };
+
+    std::vector<uint8_t> out_xbank, out_sbank;
+    uint32_t pb_xbank = 0, pb_sbank = 0;
+    CHECK_TRUE(run_snoop_prog(0xE010u, 0x0100u, 0x000180097000ULL, out_xbank, pb_xbank), "TC-DV-V05 xbank snoop run");
+    CHECK_TRUE(run_snoop_prog(0xE000u, 0x1000u, 0x000180097200ULL, out_sbank, pb_sbank), "TC-DV-V05 sbank snoop run");
+    CHECK_TRUE(out_xbank == luts[0], "TC-DV-V05 xbank write kept Bank 0 Table A (0-ULP)");
+    CHECK_TRUE(out_sbank == lut_a_new, "TC-DV-V05 sbank write switched Bank 0 to Table A' (0-ULP)");
+    CHECK_TRUE(pb_sbank >= pb_xbank + 8u, "TC-DV-V05 sbank incurred >=8-cycle cold reload vs xbank 0-cycle hit");
+
+    // -------------------------------------------------------------------------
+    // 2) All 8 banks (id=8..15) rotation, back-to-back VEC_SFU, INT8/UINT8 256 codes & 1-lane scalar
+    // -------------------------------------------------------------------------
+    npu_sim_set_axi_profile(sim, seed, max_stall, 0);
+    std::vector<uint64_t> prog_all8 = {
+        enc_cfg(CSR_TMA_LD_SHAPE, (8ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0000, 0, 0x0000),
+    };
+    for (uint16_t b = 0; b < 8; ++b) {
+        prog_all8.push_back(enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 6,
+                                static_cast<uint16_t>(0xE000 + b * 0x10), 0, static_cast<uint16_t>(b * 256)));
+    }
+    prog_all8.push_back(enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 0, 0, 0));
+    prog_all8.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_VEC, 1u << 0, 0, 0));
+    prog_all8.push_back(enc_cfg(CSR_VEC_SHAPE, (1ULL << 32) | (256ULL << 16) | 0ULL));
+    for (uint16_t b = 0; b < 8; ++b) {
+        uint8_t dt = (b % 2 == 0) ? NPU_DTYPE_INT8 : NPU_DTYPE_UINT8;
+        // Back-to-back same bank hit on bank 0!
+        if (b == 0) {
+            prog_all8.push_back(enc(NPU_CLASS_VEC_EXT, NPU_OP_VEC_SFU, dt, 0x0080, 0x0000, 8));
+        }
+        prog_all8.push_back(enc(NPU_CLASS_VEC_EXT, NPU_OP_VEC_SFU, dt,
+                                static_cast<uint16_t>(0x0100 + b * 0x10), 0x0000, static_cast<uint16_t>(8 + b)));
+    }
+    // 1-lane scalar VEC_SFU on 0xE6 -> LUT[0][0xE6] = 0x80: INT8 -> 0xFFFFFF80, UINT8 -> 0x00000080
+    prog_all8.push_back(enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF004, 0x0000, 0x00E6));
+    prog_all8.push_back(enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF005, 0xDEAD, 0xBEEF));
+    prog_all8.push_back(enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF006, 0xDEAD, 0xBEEF));
+    prog_all8.push_back(enc(NPU_CLASS_VEC_EXT, NPU_OP_VEC_SFU, NPU_DTYPE_INT8, 0xF005, 0xF004, 8));
+    prog_all8.push_back(enc(NPU_CLASS_VEC_EXT, NPU_OP_VEC_SFU, NPU_DTYPE_UINT8, 0xF006, 0xF004, 8));
+    prog_all8.push_back(enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_VEC, 1u << 1, 0, 0));
+    prog_all8.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_ISSUE, 1u << 1, 0, 0));
+    prog_all8.push_back(enc_cfg(CSR_VEC_SHAPE, (1ULL << 32) | (1ULL << 16) | 1ULL));
+    prog_all8.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_ADD, (1u << 4) | NPU_DTYPE_INT32, 0x0200, 0xF005, 0xF000));
+    prog_all8.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_ADD, (1u << 4) | NPU_DTYPE_INT32, 0x0201, 0xF006, 0xF000));
+    prog_all8.push_back(enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_VEC, 1u << 2, 0, 0));
+    prog_all8.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, 1u << 2, 0, 0));
+    prog_all8.push_back(enc_cfg(CSR_TMA_ST_SHAPE, (8ULL << 32) | (32ULL << 16)));
+    prog_all8.push_back(enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL));
+    for (uint16_t b = 0; b < 8; ++b) {
+        prog_all8.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0,
+                                static_cast<uint16_t>(0x1000 + b * 256), static_cast<uint16_t>(0x0100 + b * 0x10)));
+    }
+    prog_all8.push_back(enc_cfg(CSR_TMA_ST_SHAPE, (2ULL << 32) | (4ULL << 16)));
+    prog_all8.push_back(enc_cfg(CSR_TMA_ST_STRIDE, (4ULL << 16) | 1ULL));
+    prog_all8.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x2000, 0x0200));
+    prog_all8.push_back(enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9202, 0, 0));
+
+    bool ok = run_prog(sim, ddr, 0x000180097400ULL, prog_all8, bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ALL_DONE, "TC-DV-V05 8-bank rotation + scalar completed");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TC-DV-V05 0 AXI viol");
+    for (int b = 0; b < 8; ++b) {
+        std::vector<uint8_t> got_b(256, 0);
+        ddr.read(bases[5] + 0x1000ULL + static_cast<uint64_t>(b) * 256ULL, got_b.data(), 256);
+        CHECK_TRUE(got_b == luts[b], "TC-DV-V05 bank all-256 raw lookup 0-ULP");
+    }
+    uint32_t sfu_sc[2] = {};
+    ddr.read(bases[5] + 0x2000ULL, reinterpret_cast<uint8_t *>(sfu_sc), 8);
+    CHECK_EQ(sfu_sc[0], 0xFFFFFF80u, "TC-DV-V05 scalar INT8 sign-extended");
+    CHECK_EQ(sfu_sc[1], 0x00000080u, "TC-DV-V05 scalar UINT8 zero-extended");
+
+    // 3) Negative traps: LUT_SRAM OOB (0xE080, 0xE07F+2) & VEC_SFU illegal (id<8, FP16, row_bcast=1)
+    struct SfuNeg { const char *tag; std::vector<uint64_t> prog; uint32_t exp_irq; };
+    const std::vector<SfuNeg> sfu_negs = {
+        {"V05_lut_oob_E080",
+         {enc_cfg(CSR_TMA_LD_SHAPE, (1ULL << 32) | (32ULL << 16)),
+          enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+          enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 6, 0xE080, 0, 0),
+          enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_L1_OOB},
+        {"V05_lut_oob_E07F_2rows",
+         {enc_cfg(CSR_TMA_LD_SHAPE, (2ULL << 32) | (32ULL << 16)),
+          enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+          enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 6, 0xE07F, 0, 0),
+          enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_L1_OOB},
+        {"V05_sfu_id_lt8",
+         {enc_cfg(CSR_VEC_SHAPE, (1ULL << 32) | (32ULL << 16)),
+          enc(NPU_CLASS_VEC_EXT, NPU_OP_VEC_SFU, NPU_DTYPE_INT8, 0x0100, 0x0000, 4),
+          enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V05_sfu_fp16",
+         {enc_cfg(CSR_VEC_SHAPE, (1ULL << 32) | (32ULL << 16)),
+          enc(NPU_CLASS_VEC_EXT, NPU_OP_VEC_SFU, NPU_DTYPE_FP16, 0x0100, 0x0000, 8),
+          enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+        {"V05_sfu_row_bcast",
+         {enc_cfg(CSR_VEC_SHAPE, (1ULL << 47) | (1ULL << 32) | (32ULL << 16)),
+          enc(NPU_CLASS_VEC_EXT, NPU_OP_VEC_SFU, NPU_DTYPE_INT8, 0x0100, 0x0000, 8),
+          enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0)}, NPU_IRQ_BIT_ILLEGAL_INSN},
+    };
+    for (size_t i = 0; i < sfu_negs.size(); ++i) {
+        ok = run_prog(sim, ddr, 0x000180098000ULL + i * 0x100ULL, sfu_negs[i].prog, bases, &irq, &comp, &cyc);
+        CHECK_TRUE(ok, sfu_negs[i].tag);
+        CHECK_EQ(irq, sfu_negs[i].exp_irq, sfu_negs[i].tag);
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, sfu_negs[i].tag);
+        CHECK_TRUE(soft_reset(sim, 0x80000000u), sfu_negs[i].tag);
+    }
+    std::printf("  [PASS] TC-DV-V05 (LUT_SRAM Snoop & VEC_SFU): xbank=%u vs sbank=%u cyc (+%u cold reload), 8x256 raw LUT, scalar & 5 neg traps\n",
+                pb_xbank, pb_sbank, pb_sbank - pb_xbank);
+    return 0;
+}
+
+int test_dv_v06_vec_uint8_fma_cast(void *sim, SparseDdr &ddr) {
+    uint64_t bases[8] = {
+        0x000100000000ULL, 0, 0, 0,
+        0x000300000000ULL, 0x000400000000ULL, 0, 0
+    };
+    uint32_t irq = 0, comp = 0;
+    uint64_t cyc = 0;
+
+    // -------------------------------------------------------------------------
+    // 1) VEC_ADD/SUB/MUL/MAX (UINT8) vector (rows=2, vec_len=21, 0xEE tail) + scalar zero-ext
+    // -------------------------------------------------------------------------
+    std::vector<uint8_t> u8_a(2 * 32, 0), u8_b(2 * 32, 0), sent_ee(2 * 32, 0xEEu);
+    const uint8_t pat_a[8] = {200, 10, 20, 0xFF, 0x01, 0x00, 0x80, 0x7F};
+    const uint8_t pat_b[8] = {100, 25, 20, 0x01, 0xFF, 0xFF, 0x80, 0x02};
+    for (int r = 0; r < 2; ++r) {
+        for (int c = 0; c < 21; ++c) {
+            u8_a[r * 32 + c] = (c < 8) ? pat_a[c] : static_cast<uint8_t>((r * 73 + c * 19) & 0xFF);
+            u8_b[r * 32 + c] = (c < 8) ? pat_b[c] : static_cast<uint8_t>((r * 41 + c * 29 + 5) & 0xFF);
+        }
+    }
+    ddr.write(bases[4] + 0x0000ULL, u8_a.data(), u8_a.size());
+    ddr.write(bases[4] + 0x0100ULL, u8_b.data(), u8_b.size());
+    ddr.write(bases[4] + 0x0200ULL, sent_ee.data(), sent_ee.size());
+
+    // 2) VEC_FMA INT32 -> INT64 fusion + INT8 / UINT8 / INT16 extreme vectors + 25-tap DWConv
+    const int32_t fma32_a[8] = {50000, -50000, 100000, INT32_MIN, INT32_MAX, 7, -12345, 0};
+    const int32_t fma32_b[8] = {50000, 50000, 100000, INT32_MIN, INT32_MAX, -8, 6789, 123};
+    const int32_t fma32_c[8] = {-2000000000, 2000000000, 10, INT32_MIN, -INT32_MAX, 100, -50, 999};
+    ddr.write(bases[4] + 0x0300ULL, reinterpret_cast<const uint8_t *>(fma32_a), 32);
+    ddr.write(bases[4] + 0x0320ULL, reinterpret_cast<const uint8_t *>(fma32_b), 32);
+    ddr.write(bases[4] + 0x0340ULL, reinterpret_cast<const uint8_t *>(fma32_c), 32);
+
+    const int16_t fma16_a[16] = {200, -200, 32767, -32768, 10, 0, -1, 100, 5, -5, 300, -300, 1, -1, 50, -50};
+    const int16_t fma16_b[16] = {200, 200, 2, -2, -5, 10, -1, -100, 7, 7, 100, 100, 32767, 32767, 700, 700};
+    const int16_t fma16_c[16] = {-10000, 10000, -5000, 0, 100, -32768, 32767, 0, 1, 2, 0, 0, 1, -1, 0, 0};
+    ddr.write(bases[4] + 0x0400ULL, reinterpret_cast<const uint8_t *>(fma16_a), 32);
+    ddr.write(bases[4] + 0x0420ULL, reinterpret_cast<const uint8_t *>(fma16_b), 32);
+    ddr.write(bases[4] + 0x0440ULL, reinterpret_cast<const uint8_t *>(fma16_c), 32);
+
+    // 25-tap 5x5 DWConv: 25 INT8 rows x 8 channels -> VEC_CAST INT8->INT32 + 25x VEC_FMA(INT32)
+    std::vector<int8_t> dw_in(25 * 32, 0);
+    int32_t dw_w[25];
+    for (int t = 0; t < 25; ++t) {
+        dw_w[t] = (t % 7) - 3;
+        for (int c = 0; c < 8; ++c) dw_in[t * 32 + c] = static_cast<int8_t>(((t * 11 + c * 17) % 120) - 60);
+    }
+    ddr.write(bases[4] + 0x0800ULL, reinterpret_cast<const uint8_t *>(dw_in.data()), dw_in.size());
+
+    std::vector<uint64_t> prog_u8fma = {
+        enc_cfg(CSR_TMA_LD_SHAPE, (2ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0000, 0, 0x0000),  // u8_a
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0002, 0, 0x0100),  // u8_b
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0010, 0, 0x0200),  // sentinels
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0012, 0, 0x0200),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0014, 0, 0x0200),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0016, 0, 0x0200),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0018, 0, 0x0200),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x001A, 0, 0x0200),
+        enc_cfg(CSR_TMA_LD_SHAPE, (3ULL << 32) | (32ULL << 16)),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0020, 0, 0x0300),  // fma32 a/b/c (0x20,0x21,0x22)
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0024, 0, 0x0300),  // copy for sat=0 (0x24,0x25,0x26)
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0030, 0, 0x0400),  // fma16 a/b/c (0x30,0x31,0x32)
+        enc_cfg(CSR_TMA_LD_SHAPE, (25ULL << 32) | (32ULL << 16)),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0080, 0, 0x0800),  // 25 taps DWConv
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 0, 0, 0),
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_VEC, 1u << 0, 0, 0),
+        // UINT8 4 ops (sat=1 & sat=0) with vec_len=21 preserving tail 0xEE
+        enc_cfg(CSR_VEC_SHAPE, (2ULL << 32) | (21ULL << 16) | 1ULL),
+        enc(NPU_CLASS_VEC, NPU_OP_VEC_ADD, (1u << 5) | NPU_DTYPE_UINT8, 0x0010, 0x0000, 0x0002),
+        enc(NPU_CLASS_VEC, NPU_OP_VEC_SUB, (1u << 5) | NPU_DTYPE_UINT8, 0x0012, 0x0000, 0x0002),
+        enc(NPU_CLASS_VEC, NPU_OP_VEC_MUL, (1u << 5) | NPU_DTYPE_UINT8, 0x0014, 0x0000, 0x0002),
+        enc(NPU_CLASS_VEC, NPU_OP_VEC_MAX, NPU_DTYPE_UINT8, 0x0016, 0x0000, 0x0002),
+        enc(NPU_CLASS_VEC, NPU_OP_VEC_SUB, (0u << 5) | NPU_DTYPE_UINT8, 0x0018, 0x0000, 0x0002),
+        enc(NPU_CLASS_VEC, NPU_OP_VEC_FMA, (1u << 5) | NPU_DTYPE_UINT8, 0x001A, 0x0000, 0x0002),
+        // Scalar UINT8 high-24 zeroing: S6 prefilled 0xDEADBEEF -> VEC_MAX(UINT8) -> 0x000000FF
+        enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF004, 0xFFFF, 0x00FF),
+        enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF005, 0xFFFF, 0x0001),
+        enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF006, 0xDEAD, 0xBEEF),
+        enc(NPU_CLASS_VEC, NPU_OP_VEC_MAX, NPU_DTYPE_UINT8, 0xF006, 0xF004, 0xF005),
+        // VEC_FMA INT32 (sat=1 & sat=0) & INT16 (sat=1)
+        enc_cfg(CSR_VEC_SHAPE, (1ULL << 32) | (8ULL << 16) | 0ULL),
+        enc(NPU_CLASS_VEC, NPU_OP_VEC_FMA, (1u << 5) | NPU_DTYPE_INT32, 0x0022, 0x0020, 0x0021),
+        enc(NPU_CLASS_VEC, NPU_OP_VEC_FMA, (0u << 5) | NPU_DTYPE_INT32, 0x0026, 0x0024, 0x0025),
+        enc_cfg(CSR_VEC_SHAPE, (1ULL << 32) | (16ULL << 16) | 0ULL),
+        enc(NPU_CLASS_VEC, NPU_OP_VEC_FMA, (1u << 5) | NPU_DTYPE_INT16, 0x0032, 0x0030, 0x0031),
+        // 25-tap 5x5 DWConv: zero acc @ 0x0050, then 25x (CAST INT8->INT32 @ 0x0052 + FMA INT32)
+        enc_cfg(CSR_VEC_SHAPE, (1ULL << 32) | (8ULL << 16) | 0ULL),
+        enc(NPU_CLASS_VEC, NPU_OP_VEC_ADD, (1u << 4) | NPU_DTYPE_INT32, 0x0050, 0xF000, 0xF000),
+    };
+    for (int t = 0; t < 25; ++t) {
+        uint32_t wu = static_cast<uint32_t>(dw_w[t]);
+        uint16_t s_wt = static_cast<uint16_t>(0xF010 + t);
+        prog_u8fma.push_back(enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, s_wt,
+                                 static_cast<uint16_t>((wu >> 16) & 0xFFFFu),
+                                 static_cast<uint16_t>(wu & 0xFFFFu)));
+        prog_u8fma.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_CAST, (0u << 4) | NPU_DTYPE_INT32,
+                                 0x0052, static_cast<uint16_t>(0x0080 + t), (1u << 4) | NPU_DTYPE_INT8));
+        prog_u8fma.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_FMA, (1u << 5) | (1u << 4) | NPU_DTYPE_INT32,
+                                 0x0050, 0x0052, s_wt));
+    }
+    // Export S6 to L1 0x0060
+    prog_u8fma.push_back(enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_VEC, 1u << 1, 0, 0));
+    prog_u8fma.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_ISSUE, 1u << 1, 0, 0));
+    prog_u8fma.push_back(enc_cfg(CSR_VEC_SHAPE, (1ULL << 32) | (1ULL << 16) | 1ULL));
+    prog_u8fma.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_ADD, (1u << 4) | NPU_DTYPE_INT32, 0x0060, 0xF006, 0xF000));
+    prog_u8fma.push_back(enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_VEC, 1u << 2, 0, 0));
+    prog_u8fma.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, 1u << 2, 0, 0));
+    prog_u8fma.push_back(enc_cfg(CSR_TMA_ST_SHAPE, (2ULL << 32) | (32ULL << 16)));
+    prog_u8fma.push_back(enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL));
+    for (int k = 0; k < 6; ++k) {
+        prog_u8fma.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0,
+                                 static_cast<uint16_t>(k * 64), static_cast<uint16_t>(0x0010 + k * 2)));
+    }
+    prog_u8fma.push_back(enc_cfg(CSR_TMA_ST_SHAPE, (1ULL << 32) | (32ULL << 16)));
+    prog_u8fma.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0200, 0x0022));
+    prog_u8fma.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0220, 0x0026));
+    prog_u8fma.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0240, 0x0032));
+    prog_u8fma.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0260, 0x0050));
+    prog_u8fma.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0280, 0x0060));
+    prog_u8fma.push_back(enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9301, 0, 0));
+
+    bool ok = run_prog(sim, ddr, 0x000180099000ULL, prog_u8fma, bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ALL_DONE, "TC-DV-V06 UINT8+FMA+DWConv completed");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TC-DV-V06 0 AXI viol");
+
+    auto sat_u8_fn = [](int64_t x) -> uint8_t { return static_cast<uint8_t>(std::max<int64_t>(0, std::min<int64_t>(255, x))); };
+    auto sat_i32_fn = [](int64_t x) -> int32_t { return static_cast<int32_t>(std::max<int64_t>(INT32_MIN, std::min<int64_t>(INT32_MAX, x))); };
+    uint8_t got_u8[6][64];
+    for (int k = 0; k < 6; ++k) ddr.read(bases[5] + static_cast<uint64_t>(k) * 64ULL, got_u8[k], 64);
+    for (int r = 0; r < 2; ++r) {
+        for (int c = 21; c < 32; ++c) {
+            for (int k = 0; k < 6; ++k) CHECK_EQ(got_u8[k][r * 32 + c], 0xEEu, "TC-DV-V06 UINT8 tail 0xEE");
+        }
+        for (int c = 0; c < 21; ++c) {
+            int64_t a = u8_a[r * 32 + c], b = u8_b[r * 32 + c];
+            CHECK_EQ(got_u8[0][r * 32 + c], sat_u8_fn(a + b), "TC-DV-V06 VEC_ADD UINT8 sat");
+            CHECK_EQ(got_u8[1][r * 32 + c], sat_u8_fn(a - b), "TC-DV-V06 VEC_SUB UINT8 sat");
+            CHECK_EQ(got_u8[2][r * 32 + c], sat_u8_fn(a * b), "TC-DV-V06 VEC_MUL UINT8 sat");
+            CHECK_EQ(got_u8[3][r * 32 + c], static_cast<uint8_t>(std::max(a, b)), "TC-DV-V06 VEC_MAX UINT8");
+            CHECK_EQ(got_u8[4][r * 32 + c], static_cast<uint8_t>((a - b) & 0xFF), "TC-DV-V06 VEC_SUB UINT8 wrap");
+            CHECK_EQ(got_u8[5][r * 32 + c], sat_u8_fn(a * b + 0xEELL), "TC-DV-V06 VEC_FMA UINT8 sat");
+        }
+    }
+    int32_t got_f32_s[8], got_f32_w[8], got_dw[8];
+    int16_t got_f16[16];
+    uint32_t got_s6 = 0;
+    ddr.read(bases[5] + 0x0200ULL, reinterpret_cast<uint8_t *>(got_f32_s), 32);
+    ddr.read(bases[5] + 0x0220ULL, reinterpret_cast<uint8_t *>(got_f32_w), 32);
+    ddr.read(bases[5] + 0x0240ULL, reinterpret_cast<uint8_t *>(got_f16), 32);
+    ddr.read(bases[5] + 0x0260ULL, reinterpret_cast<uint8_t *>(got_dw), 32);
+    ddr.read(bases[5] + 0x0280ULL, reinterpret_cast<uint8_t *>(&got_s6), 4);
+    CHECK_EQ(got_s6, 0x000000FFu, "TC-DV-V06 scalar UINT8 high 24b zeroed");
+    for (int i = 0; i < 8; ++i) {
+        int64_t exact = static_cast<int64_t>(fma32_a[i]) * static_cast<int64_t>(fma32_b[i]) + static_cast<int64_t>(fma32_c[i]);
+        CHECK_EQ(got_f32_s[i], sat_i32_fn(exact), "TC-DV-V06 VEC_FMA INT32->INT64 sat");
+        CHECK_EQ(got_f32_w[i], static_cast<int32_t>(exact & 0xFFFFFFFFLL), "TC-DV-V06 VEC_FMA INT32 wrap");
+    }
+    for (int i = 0; i < 16; ++i) {
+        int64_t exact = static_cast<int64_t>(fma16_a[i]) * static_cast<int64_t>(fma16_b[i]) + static_cast<int64_t>(fma16_c[i]);
+        int16_t exp16 = static_cast<int16_t>(std::max<int64_t>(-32768, std::min<int64_t>(32767, exact)));
+        CHECK_EQ(got_f16[i], exp16, "TC-DV-V06 VEC_FMA INT16 sat");
+    }
+    for (int c = 0; c < 8; ++c) {
+        int64_t acc = 0;
+        for (int t = 0; t < 25; ++t) acc += static_cast<int64_t>(dw_in[t * 32 + c]) * static_cast<int64_t>(dw_w[t]);
+        CHECK_EQ(got_dw[c], sat_i32_fn(acc), "TC-DV-V06 25-tap DWConv 0-ULP");
+    }
+
+    // -------------------------------------------------------------------------
+    // 3) VEC_CAST full 5x5 (25 dtype pairs) + IEEE-754 boundaries + scalar FP16 high-16 zeroing
+    // -------------------------------------------------------------------------
+    const uint8_t cast_dts[5] = {NPU_DTYPE_INT8, NPU_DTYPE_UINT8, NPU_DTYPE_INT16, NPU_DTYPE_INT32, NPU_DTYPE_FP16};
+    // Prepare 8-element test vectors for each of the 5 source dtypes
+    const int8_t   src_i8[8]  = {-128, -2, -1, 0, 1, 2, 127, 64};
+    const uint8_t  src_u8[8]  = {0, 1, 2, 127, 128, 200, 254, 255};
+    const int16_t  src_i16[8] = {-32768, -200, -2, 0, 1, 200, 2049, 32767};
+    const int32_t  src_i32[8] = {-65520, -65504, -100000, 0, 1, 65504, 65520, 100000};
+    const uint16_t src_fp16[8] = {
+        0x7E01u,  // NaN -> 0
+        0x7C00u,  // +Inf -> dst_max
+        0xFC00u,  // -Inf -> dst_min
+        0x03FFu,  // Subnormal -> 0
+        0x3E00u,  // +1.5 (RNE->2, RTZ->1)
+        0xBE00u,  // -1.5 (RNE->-2, RTZ->-1)
+        0x8000u,  // -0.0 -> 0
+        0x7BFFu,  // +65504.0
+    };
+    std::vector<uint8_t> cast_src_buf(5 * 32, 0);
+    std::memcpy(cast_src_buf.data() + 0 * 32, src_i8, 8);
+    std::memcpy(cast_src_buf.data() + 1 * 32, src_u8, 8);
+    std::memcpy(cast_src_buf.data() + 2 * 32, src_i16, 16);
+    std::memcpy(cast_src_buf.data() + 3 * 32, src_i32, 32);
+    std::memcpy(cast_src_buf.data() + 4 * 32, src_fp16, 16);
+    ddr.write(bases[4] + 0x1000ULL, cast_src_buf.data(), cast_src_buf.size());
+
+    std::vector<uint64_t> prog_cast = {
+        enc_cfg(CSR_TMA_LD_SHAPE, (5ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0000, 0, 0x1000),  // 0..4 = i8,u8,i16,i32,fp16
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 0, 0, 0),
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_VEC, 1u << 0, 0, 0),
+        enc_cfg(CSR_VEC_SHAPE, (1ULL << 32) | (8ULL << 16) | 0ULL),
+    };
+    // Emit all 25 (src_dt, dst_dt) under RNE sat=1 -> L1 0x0100 + idx
+    // Plus extra INT32->FP16 under RNE sat=0 (0x0120) & RTZ sat=0 (0x0121),
+    // and FP16->INT8 under RTZ sat=1 (0x0122) & FP16->INT32 RNE sat=1 (0x0123)
+    for (int si = 0; si < 5; ++si) {
+        for (int di = 0; di < 5; ++di) {
+            uint16_t dst_l = static_cast<uint16_t>(0x0100 + si * 5 + di);
+            prog_cast.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_CAST,
+                                    (0u << 4) | cast_dts[di], dst_l, static_cast<uint16_t>(si),
+                                    static_cast<uint16_t>((1u << 4) | cast_dts[si])));
+        }
+    }
+    prog_cast.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_CAST, (0u << 4) | NPU_DTYPE_FP16, 0x0120, 3, (0u << 4) | NPU_DTYPE_INT32));
+    prog_cast.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_CAST, (1u << 4) | NPU_DTYPE_FP16, 0x0121, 3, (0u << 4) | NPU_DTYPE_INT32));
+    prog_cast.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_CAST, (1u << 4) | NPU_DTYPE_INT8, 0x0122, 4, (1u << 4) | NPU_DTYPE_FP16));
+    // 1-lane scalar FP16 high-16 zeroing: S12 = 0xDEADBEEF, S13 = -2 (0xFFFFFFFE), VEC_CAST INT16->FP16 -> S12 == 0x0000C000
+    prog_cast.push_back(enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF00C, 0xDEAD, 0xBEEF));
+    prog_cast.push_back(enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF00D, 0xFFFF, 0xFFFE));
+    prog_cast.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_CAST, (0u << 4) | NPU_DTYPE_FP16, 0xF00C, 0xF00D, (1u << 4) | NPU_DTYPE_INT16));
+    prog_cast.push_back(enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_VEC, 1u << 1, 0, 0));
+    prog_cast.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_ISSUE, 1u << 1, 0, 0));
+    prog_cast.push_back(enc_cfg(CSR_VEC_SHAPE, (1ULL << 32) | (1ULL << 16) | 1ULL));
+    prog_cast.push_back(enc(NPU_CLASS_VEC, NPU_OP_VEC_ADD, (1u << 4) | NPU_DTYPE_INT32, 0x0124, 0xF00C, 0xF000));
+    prog_cast.push_back(enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_VEC, 1u << 2, 0, 0));
+    prog_cast.push_back(enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, 1u << 2, 0, 0));
+    prog_cast.push_back(enc_cfg(CSR_TMA_ST_SHAPE, (37ULL << 32) | (32ULL << 16)));
+    prog_cast.push_back(enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL));
+    prog_cast.push_back(enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x1000, 0x0100));
+    prog_cast.push_back(enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9302, 0, 0));
+
+    ok = run_prog(sim, ddr, 0x000180099400ULL, prog_cast, bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ALL_DONE, "TC-DV-V06 VEC_CAST 5x5 completed");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TC-DV-V06 VEC_CAST 0 AXI viol");
+
+    std::vector<uint8_t> got_cast(37 * 32, 0);
+    ddr.read(bases[5] + 0x1000ULL, got_cast.data(), got_cast.size());
+    auto get_src_val = [&](int si, int e) -> int64_t {
+        if (si == 0) return src_i8[e];
+        if (si == 1) return src_u8[e];
+        if (si == 2) return src_i16[e];
+        if (si == 3) return src_i32[e];
+        return src_fp16[e];
+    };
+    auto check_cast_line = [&](size_t line_idx, int si, int di, uint8_t rm, bool sat) -> int {
+        uint8_t sdt = cast_dts[si], ddt = cast_dts[di];
+        const uint8_t *p = got_cast.data() + line_idx * 32u;
+        for (int e = 0; e < 8; ++e) {
+            int64_t sv = get_src_val(si, e);
+            int64_t ev = 0;
+            if (sdt == NPU_DTYPE_FP16 && ddt == NPU_DTYPE_FP16) ev = sv & 0xFFFF;
+            else if (sdt == NPU_DTYPE_FP16) ev = fp16_to_int_ref(static_cast<uint16_t>(sv), ddt, rm, sat);
+            else if (ddt == NPU_DTYPE_FP16) ev = int_to_fp16_ref(sv, rm, sat);
+            else {
+                if (ddt == NPU_DTYPE_INT8) ev = sat ? std::max<int64_t>(-128, std::min<int64_t>(127, sv)) : static_cast<int8_t>(sv & 0xFF);
+                else if (ddt == NPU_DTYPE_UINT8) ev = sat ? std::max<int64_t>(0, std::min<int64_t>(255, sv)) : static_cast<uint8_t>(sv & 0xFF);
+                else if (ddt == NPU_DTYPE_INT16) ev = sat ? std::max<int64_t>(-32768, std::min<int64_t>(32767, sv)) : static_cast<int16_t>(sv & 0xFFFF);
+                else ev = sat ? sat_i32_fn(sv) : static_cast<int32_t>(sv & 0xFFFFFFFFLL);
+            }
+            if (ddt == NPU_DTYPE_INT8) CHECK_EQ(static_cast<int8_t>(p[e]), static_cast<int8_t>(ev), "TC-DV-V06 VEC_CAST ->INT8");
+            else if (ddt == NPU_DTYPE_UINT8) CHECK_EQ(p[e], static_cast<uint8_t>(ev), "TC-DV-V06 VEC_CAST ->UINT8");
+            else if (ddt == NPU_DTYPE_INT16) {
+                int16_t act16 = 0; std::memcpy(&act16, p + e * 2, 2);
+                CHECK_EQ(act16, static_cast<int16_t>(ev), "TC-DV-V06 VEC_CAST ->INT16");
+            } else if (ddt == NPU_DTYPE_FP16) {
+                uint16_t act16 = 0; std::memcpy(&act16, p + e * 2, 2);
+                CHECK_EQ(act16, static_cast<uint16_t>(ev), "TC-DV-V06 VEC_CAST ->FP16");
+            } else {
+                int32_t act32 = 0; std::memcpy(&act32, p + e * 4, 4);
+                CHECK_EQ(act32, static_cast<int32_t>(ev), "TC-DV-V06 VEC_CAST ->INT32");
+            }
+        }
+        return 0;
+    };
+    for (int si = 0; si < 5; ++si)
+        for (int di = 0; di < 5; ++di)
+            if (check_cast_line(static_cast<size_t>(si * 5 + di), si, di, 0, true) != 0) return 1;
+    if (check_cast_line(0x20, 3, 4, 0, false) != 0) return 1;  // INT32->FP16 RNE sat=0 (±65520 -> ±Inf)
+    if (check_cast_line(0x21, 3, 4, 1, false) != 0) return 1;  // INT32->FP16 RTZ sat=0 (±65520 -> ±65504)
+    if (check_cast_line(0x22, 4, 0, 1, true) != 0) return 1;   // FP16->INT8 RTZ (+1.5->1, -1.5->-1)
+    uint32_t got_s12 = 0;
+    std::memcpy(&got_s12, got_cast.data() + 0x24 * 32u, 4);
+    CHECK_EQ(got_s12, 0x0000C000u, "TC-DV-V06 scalar FP16 S12[31:16]==0x0000");
+
+    // VEC_CAST negative traps: row_bcast=1, row_stride < max(S_src, S_dst), round_mode=2, SRC1[15:5]!=0
+    struct CastNeg { const char *tag; uint64_t shape; uint8_t flags; uint16_t dst, src0, src1; };
+    const std::vector<CastNeg> cast_negs = {
+        {"V06_cast_bcast", (1ULL << 47) | (1ULL << 32) | (8ULL << 16) | 0ULL, NPU_DTYPE_INT32, 0x0100, 0x0000, (1u << 4) | NPU_DTYPE_INT8},
+        {"V06_cast_bad_stride", (1ULL << 32) | (16ULL << 16) | 1ULL, NPU_DTYPE_INT32, 0x0100, 0x0000, (1u << 4) | NPU_DTYPE_INT8},
+        {"V06_cast_bad_rm", (1ULL << 32) | (8ULL << 16) | 0ULL, (2u << 4) | NPU_DTYPE_INT32, 0x0100, 0x0000, (1u << 4) | NPU_DTYPE_INT8},
+        {"V06_cast_src1_rsvd", (1ULL << 32) | (8ULL << 16) | 0ULL, NPU_DTYPE_INT32, 0x0100, 0x0000, (1u << 5) | NPU_DTYPE_INT8},
+    };
+    for (size_t i = 0; i < cast_negs.size(); ++i) {
+        ok = run_prog(sim, ddr, 0x000180099800ULL + i * 0x100ULL,
+                      {
+                          enc_cfg(CSR_VEC_SHAPE, cast_negs[i].shape),
+                          enc(NPU_CLASS_VEC, NPU_OP_VEC_CAST, cast_negs[i].flags,
+                              cast_negs[i].dst, cast_negs[i].src0, cast_negs[i].src1),
+                          enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0),
+                      },
+                      bases, &irq, &comp, &cyc);
+        CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ILLEGAL_INSN, cast_negs[i].tag);
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, cast_negs[i].tag);
+        CHECK_TRUE(soft_reset(sim, 0x80000000u), cast_negs[i].tag);
+    }
+    std::printf("  [PASS] TC-DV-V06 (VEC UINT8/FMA/CAST): UINT8 4-op+tail, FMA INT64+25-tap DWConv, CAST 5x5+scalar FP16 zero-ext & 4 neg traps\n");
+    return 0;
+}
+
+int test_dv_v07_ppu_uint8_fp16(void *sim, SparseDdr &ddr) {
+    uint64_t bases[8] = {
+        0x000100000000ULL, 0x000200000000ULL, 0, 0,
+        0x000300000000ULL, 0x000400000000ULL, 0, 0
+    };
+    uint32_t irq = 0, comp = 0;
+    uint64_t cyc = 0;
+
+    // -------------------------------------------------------------------------
+    // 1) Fixed-point PPU_STORE 2x2 (out_dtype in {INT8, UINT8} x res_dtype in {INT8, UINT8})
+    //    Use zero A/B -> ACC0 == 0, inject exact INT32 bias = {-100, -20, ...}
+    // -------------------------------------------------------------------------
+    std::vector<int8_t> z_a(16 * 8, 0), z_b(8 * 16, 0);
+    auto z_bf = pack_fractal_b(z_b, 1, 1);
+    std::vector<int32_t> bias_fix(16, 0);
+    bias_fix[0] = -100;
+    bias_fix[1] = -20;
+    std::vector<uint8_t> res_fix(16 * 32, 0);
+    for (int m = 0; m < 16; ++m) {
+        res_fix[m * 32 + 0] = 0xC8u;  // UINT8: +200, INT8: -56
+        res_fix[m * 32 + 1] = 0xFBu;  // UINT8: +251, INT8: -5
+    }
+    ddr.write(bases[4] + 0x0000ULL, reinterpret_cast<const uint8_t *>(z_a.data()), z_a.size());
+    ddr.write(bases[0] + 0x0000ULL, z_bf.data(), z_bf.size());
+    ddr.write(bases[1] + 0x0000ULL, reinterpret_cast<const uint8_t *>(bias_fix.data()), 64);
+    ddr.write(bases[4] + 0x0200ULL, res_fix.data(), res_fix.size());
+
+    // 2) FP16 (0x8) full 16-lane boundary (full 32B Port M6 writeback + l1_zp=0x0000 + Option A + RNE/RTZ):
+    //    Also prepare non-zero ACC1 (all lanes = +100000 via A=+125, B=+100, K=8 -> 125*100*8 = +100000!)
+    //    so lane 14 (bias = INT32_MAX -> 33-bit sum > +2^31) and lane 15 (A=-125 -> acc=-100000, bias=INT32_MIN) test int33_to_fp32_rne!
+    std::vector<int8_t> fp_a(16 * 8, 0), fp_b(8 * 16, 0);
+    for (int k = 0; k < 8; ++k) {
+        fp_a[0 * 8 + k] = 125;   // row 0: +100000 on col 14, -100000 on col 15
+        fp_b[k * 16 + 14] = 100;
+        fp_b[k * 16 + 15] = -100;
+    }
+    auto fp_bf = pack_fractal_b(fp_b, 1, 1);
+    int32_t bias_fp[16] = {
+        65520,        // lane 0: +65520 * 1.0 -> RNE +Inf (0x7C00), RTZ +65504 (0x7BFF)
+        -65520,       // lane 1: -65520 * 1.0 -> RNE -Inf (0xFC00), RTZ -65504 (0xFBFF)
+        -10,          // lane 2: RELU(-10)=0.0, + res(-2.5=0xC100) -> -2.5 (0xC100) (Option A!)
+        1,            // lane 3: 1 * 2^-15 (0x0200) -> 0x0200 subnormal
+        1023,         // lane 4: 1023 * 2^-24 (0x0001) -> 0x03FF max subnormal
+        1024,         // lane 5: 1024 * 2^-24 (0x0001) -> 0x0400 min normal
+        -1024,        // lane 6: -1024 * 2^-24 (0x0001) -> 0x8400 (with act=NONE)
+        1,            // lane 7: 1 * NaN (0x7E01) -> 0x7E00 canonical qNaN
+        0,            // lane 8: 0 * +Inf (0x7C00) -> 0x7E00 (high half of 32B line!)
+        1,            // lane 9: 1 * +Inf (0x7C00) -> 0x7C00
+        1,            // lane 10: 1 * 0x0001 -> 0x0001 min positive subnormal
+        3,            // lane 11: 3 * 0.5 (0x3800) + zp=0.25 (0x3400) = 1.75 (0x3F00)
+        2049,         // lane 12: 2049 * 1.0 -> RNE 2048 (0x6800) vs RTZ 2048 (0x6800)
+        2051,         // lane 13: 2051 * 1.0 -> RNE 2052 (0x6802) vs RTZ 2050 (0x6801)
+        INT32_MAX,    // lane 14: (+100000 + 2147483647) 33-bit pos * 2^-24 (0x0001) -> ~128.00596 -> 0x5800
+        INT32_MIN,    // lane 15: (-100000 - 2147483648) 33-bit neg * 2^-24 (0x0001) -> ~-128.00596 -> 0xD800
+    };
+    uint16_t scales_fp16[16] = {
+        0x3C00, 0x3C00, 0x3C00, 0x0200,
+        0x0001, 0x0001, 0x0001, 0x7E01,
+        0x7C00, 0x7C00, 0x0001, 0x3800,
+        0x3C00, 0x3C00, 0x0001, 0x0001,
+    };
+    uint16_t zps_fp16[16] = {
+        0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0x3400, 0, 0, 0, 0,
+    };
+    uint16_t res_fp16[16] = {
+        0, 0, 0xC100, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0,
+    };
+    std::vector<uint8_t> res_fp16_full(16 * 32, 0);
+    std::memcpy(res_fp16_full.data(), res_fp16, 32);
+
+    ddr.write(bases[4] + 0x1000ULL, reinterpret_cast<const uint8_t *>(fp_a.data()), fp_a.size());
+    ddr.write(bases[0] + 0x1000ULL, fp_bf.data(), fp_bf.size());
+    ddr.write(bases[1] + 0x1000ULL, reinterpret_cast<const uint8_t *>(bias_fp), 64);
+    ddr.write(bases[1] + 0x1100ULL, reinterpret_cast<const uint8_t *>(scales_fp16), 32);
+    ddr.write(bases[1] + 0x1120ULL, reinterpret_cast<const uint8_t *>(zps_fp16), 32);
+    ddr.write(bases[4] + 0x1200ULL, res_fp16_full.data(), res_fp16_full.size());
+
+    std::vector<uint8_t> out_sent(4 * 256 + 3 * 512 + 64, 0xA5u);
+    ddr.write(bases[5] + 0x0000ULL, out_sent.data(), out_sent.size());
+
+    std::vector<uint64_t> prog_v07 = {
+        // Load fixed-point inputs & FP16 inputs (l1_zp deliberately at 0x0000!)
+        enc_cfg(CSR_TMA_LD_SHAPE, (16ULL << 32) | (8ULL << 16)),
+        enc_cfg(CSR_TMA_LD_STRIDE, (8ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0010, 0, 0x0000),  // z_a
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0030, 0, 0x1000),  // fp_a
+        enc_cfg(CSR_TMA_LD_SHAPE, (1ULL << 32) | (128ULL << 16)),
+        enc_cfg(CSR_TMA_LD_STRIDE, (128ULL << 16) | 4ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 0, 0x0800, 0, 0x0000),  // z_bf
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 0, 0x0810, 0, 0x1000),  // fp_bf
+        enc_cfg(CSR_TMA_LD_SHAPE, (2ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 1, 0x0900, 0, 0x0000),  // bias_fix
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 1, 0x0910, 0, 0x1000),  // bias_fp
+        enc_cfg(CSR_TMA_LD_SHAPE, (1ULL << 32) | (32ULL << 16)),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 1, 0x0000, 0, 0x1120),  // zps_fp16 -> L1 0x0000!
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 1, 0x0920, 0, 0x1100),  // scales_fp16
+        enc_cfg(CSR_TMA_LD_SHAPE, (16ULL << 32) | (32ULL << 16)),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0A00, 0, 0x0200),  // res_fix
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 4, 0x0A20, 0, 0x1200),  // res_fp16
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 0, 0, 0),
+
+        // MXU -> ACC0 (zero) & ACC1 (fp_a*fp_b)
+        enc_cfg(CSR_MXU_SHAPE, (1ULL << 28) | (1ULL << 14) | 1ULL),
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_MXU, 1u << 0, 0, 0),
+        enc(NPU_CLASS_MXU, NPU_OP_MXU_GEMM, (1u << 5) | NPU_DTYPE_INT8, NPU_ADDR_ACC_BANK0_BASE, 0x0010, 0x0800),
+        enc(NPU_CLASS_MXU, NPU_OP_MXU_GEMM, (1u << 5) | NPU_DTYPE_INT8, NPU_ADDR_ACC_BANK1_BASE, 0x0030, 0x0810),
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_MXU, 1u << 1, 0, 0),
+
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_PPU, 1u << 1, 0, 0),
+        // Combo 0: out=INT8, res=UINT8 (zp=0, act=NONE) -> 0x1000
+        enc_cfg(CSR_QUANT_0, (1ULL << 16) | 0ULL),
+        enc_cfg(CSR_POSTOP_0, (1ULL << 37) | (127ULL << 16) | 0xFF80ULL),
+        enc_cfg(CSR_PPU_ATTR, (0x0A00ULL << 32) | (1ULL << 16) | (static_cast<uint64_t>(NPU_DTYPE_UINT8) << 12)),
+        enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, (1u << 4) | NPU_DTYPE_INT8, 0x1000, NPU_ADDR_ACC_BANK0_BASE, 0x0900),
+        // Combo 1: out=INT8, res=INT8 (zp=0, act=NONE) -> 0x1020
+        enc_cfg(CSR_PPU_ATTR, (0x0A00ULL << 32) | (1ULL << 16) | (static_cast<uint64_t>(NPU_DTYPE_INT8) << 12)),
+        enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, (1u << 4) | NPU_DTYPE_INT8, 0x1020, NPU_ADDR_ACC_BANK0_BASE, 0x0900),
+        // Combo 2: out=UINT8, res=UINT8 (zp=100, act=RELU) -> 0x1040
+        enc_cfg(CSR_QUANT_1, (1ULL << 16) | 100ULL),
+        enc_cfg(CSR_POSTOP_1, (1ULL << 37) | (1ULL << 32) | (255ULL << 16) | 0ULL),
+        enc_cfg(CSR_PPU_ATTR, (0x0A00ULL << 32) | (1ULL << 16) | (static_cast<uint64_t>(NPU_DTYPE_UINT8) << 12) | (1ULL << 2) | 1ULL),
+        enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, (1u << 4) | NPU_DTYPE_UINT8, 0x1040, NPU_ADDR_ACC_BANK0_BASE, 0x0900),
+        // Combo 3: out=UINT8, res=INT8 (zp=100, act=RELU) -> 0x1060
+        enc_cfg(CSR_PPU_ATTR, (0x0A00ULL << 32) | (1ULL << 16) | (static_cast<uint64_t>(NPU_DTYPE_INT8) << 12) | (1ULL << 2) | 1ULL),
+        enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, (1u << 4) | NPU_DTYPE_UINT8, 0x1060, NPU_ADDR_ACC_BANK0_BASE, 0x0900),
+
+        // FP16 Pass A: RNE + act=NONE + ResAdd -> 0x1100 (checks negative lanes 1, 6, 15 & full 16 lanes!)
+        enc_cfg(CSR_QUANT_2, (1ULL << 42) | (1ULL << 40) | (0x0920ULL << 16) | 0x0000ULL),
+        enc_cfg(CSR_POSTOP_2, (1ULL << 37) | (0ULL << 35) | (0ULL << 32) | (0x7BFFULL << 16) | 0xFBFFULL),
+        enc_cfg(CSR_PPU_ATTR, (0x0A20ULL << 32) | (0ULL << 16) | (static_cast<uint64_t>(NPU_DTYPE_FP16) << 12) | (2ULL << 2) | 2ULL),
+        enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, (1u << 4) | NPU_DTYPE_FP16, 0x1100, NPU_ADDR_ACC_BANK1_BASE, 0x0910),
+        // FP16 Pass B: RTZ + act=NONE + ResAdd -> 0x1120 (checks ±65520 -> ±65504 & 2051 -> 0x6801!)
+        enc_cfg(CSR_POSTOP_3, (1ULL << 37) | (1ULL << 35) | (0ULL << 32) | (0x7BFFULL << 16) | 0xFBFFULL),
+        enc_cfg(CSR_PPU_ATTR, (0x0A20ULL << 32) | (0ULL << 16) | (static_cast<uint64_t>(NPU_DTYPE_FP16) << 12) | (3ULL << 2) | 2ULL),
+        enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, (1u << 4) | NPU_DTYPE_FP16, 0x1120, NPU_ADDR_ACC_BANK1_BASE, 0x0910),
+        // FP16 Pass C: RNE + act=RELU + ResAdd -> 0x1140 (checks Option A: RELU(-10)+(-2.5) == -2.5 = 0xC100!)
+        enc_cfg(CSR_POSTOP_2, (1ULL << 37) | (0ULL << 35) | (1ULL << 32) | (0x7BFFULL << 16) | 0xFBFFULL),
+        enc_cfg(CSR_PPU_ATTR, (0x0A20ULL << 32) | (0ULL << 16) | (static_cast<uint64_t>(NPU_DTYPE_FP16) << 12) | (2ULL << 2) | 2ULL),
+        enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, (1u << 4) | NPU_DTYPE_FP16, 0x1140, NPU_ADDR_ACC_BANK1_BASE, 0x0910),
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_PPU, 1u << 2, 0, 0),
+
+        // Store all 7 outputs to DDR
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, 1u << 2, 0, 0),
+        enc_cfg(CSR_TMA_ST_SHAPE, (16ULL << 32) | (16ULL << 16)),
+        enc_cfg(CSR_TMA_ST_STRIDE, (16ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0000, 0x1000),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0100, 0x1020),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0200, 0x1040),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0300, 0x1060),
+        enc_cfg(CSR_TMA_ST_SHAPE, (16ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0400, 0x1100),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0600, 0x1120),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0800, 0x1140),
+        enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9401, 0, 0),
+    };
+    bool ok = run_prog(sim, ddr, 0x00018009A000ULL, prog_v07, bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ALL_DONE, "TC-DV-V07 PPU UINT8/FP16 completed");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TC-DV-V07 0 AXI viol");
+
+    std::vector<uint8_t> got_p7(out_sent.size(), 0);
+    ddr.read(bases[5] + 0x0000ULL, got_p7.data(), got_p7.size());
+    // Verify 2x2 fixed-point combos on row 0 col 0 & col 1
+    CHECK_EQ(got_p7[0x000 + 0], 100u, "V07 out=INT8 res=UINT8 col0 (+100, no 256-ULP bug)");
+    CHECK_EQ(got_p7[0x000 + 1], 127u, "V07 out=INT8 res=UINT8 col1 (sat +127)");
+    CHECK_EQ(got_p7[0x100 + 0], static_cast<uint8_t>(-128), "V07 out=INT8 res=INT8 col0 (-128)");
+    CHECK_EQ(got_p7[0x100 + 1], static_cast<uint8_t>(-25), "V07 out=INT8 res=INT8 col1 (-25)");
+    CHECK_EQ(got_p7[0x200 + 0], 255u, "V07 out=UINT8 res=UINT8 col0 (255)");
+    CHECK_EQ(got_p7[0x200 + 1], 255u, "V07 out=UINT8 res=UINT8 col1 (255)");
+    CHECK_EQ(got_p7[0x300 + 0], 44u, "V07 out=UINT8 res=INT8 col0 (44)");
+    CHECK_EQ(got_p7[0x300 + 1], 95u, "V07 out=UINT8 res=INT8 col1 (95)");
+
+    // Verify all 16 lanes of FP16 Pass A (RNE, act=NONE), Pass B (RTZ, act=NONE), Pass C (RNE, Option A RELU)
+    uint16_t fp_a_got[16], fp_b_got[16], fp_c_got[16];
+    std::memcpy(fp_a_got, got_p7.data() + 0x400, 32);
+    std::memcpy(fp_b_got, got_p7.data() + 0x600, 32);
+    std::memcpy(fp_c_got, got_p7.data() + 0x800, 32);
+    const uint16_t exp_fp_rne[16] = {
+        0x7C00, 0xFC00, 0xCA40, 0x0200,  // lane 2 (act=NONE): -10 + (-2.5) = -12.5 = 0xCA40
+        0x03FF, 0x0400, 0x8400, 0x7E00,
+        0x7E00, 0x7C00, 0x0001, 0x3F00,
+        0x6800, 0x6802, 0x5800, 0xD800,
+    };
+    const uint16_t exp_fp_rtz[16] = {
+        0x7BFF, 0xFBFF, 0xCA40, 0x0200,
+        0x03FF, 0x0400, 0x8400, 0x7E00,
+        0x7E00, 0x7C00, 0x0001, 0x3F00,
+        0x6800, 0x6801, 0x5800, 0xD800,
+    };
+    for (int l = 0; l < 16; ++l) {
+        CHECK_EQ(fp_a_got[l], exp_fp_rne[l], "TC-DV-V07 FP16 Pass A (RNE, full 32B 16-lane)");
+        CHECK_EQ(fp_b_got[l], exp_fp_rtz[l], "TC-DV-V07 FP16 Pass B (RTZ, full 32B 16-lane)");
+    }
+    CHECK_EQ(fp_c_got[2], 0xC100u, "TC-DV-V07 FP16 Pass C Option A RELU(-10)+(-2.5)==-2.5");
+    CHECK_EQ(fp_c_got[0], 0x7C00u, "TC-DV-V07 FP16 Pass C +65520 RNE +Inf");
+    CHECK_EQ(fp_c_got[1], 0x0000u, "TC-DV-V07 FP16 Pass C RELU(-65520)==+0.0");
+    for (int i = 0; i < 64; ++i) CHECK_EQ(got_p7[out_sent.size() - 64 + i], 0xA5u, "TC-DV-V07 64B sentinel intact");
+
+    // 3) Negative traps: Q15 (0x4) & all 4 FP16 binding violations -> IRQ_ILLEGAL_INSN
+    struct PpuNeg { const char *tag; uint64_t q, p, attr; uint8_t out_dt; };
+    const std::vector<PpuNeg> ppu_negs = {
+        {"V07_q15_reject", 0ULL, 0ULL, 0ULL, NPU_DTYPE_Q15},
+        {"V07_fp16_shift_nz", (1ULL << 42) | (1ULL << 32), 0ULL, 0ULL, NPU_DTYPE_FP16},
+        {"V07_scale_fp16_out_i8", (1ULL << 42), 0ULL, 0ULL, NPU_DTYPE_INT8},
+        {"V07_scale_fix_out_fp16", 0ULL, 0ULL, 0ULL, NPU_DTYPE_FP16},
+        {"V07_fp16_res_i8", (1ULL << 42), (1ULL << 37), (static_cast<uint64_t>(NPU_DTYPE_INT8) << 12), NPU_DTYPE_FP16},
+    };
+    for (size_t i = 0; i < ppu_negs.size(); ++i) {
+        const auto &c = ppu_negs[i];
+        ok = run_prog(sim, ddr, 0x00018009A800ULL + i * 0x100ULL,
+                      {
+                          enc_cfg(CSR_MXU_SHAPE, (1ULL << 28) | (1ULL << 14) | 1ULL),
+                          enc_cfg(CSR_QUANT_0, c.q),
+                          enc_cfg(CSR_POSTOP_0, c.p),
+                          enc_cfg(CSR_PPU_ATTR, c.attr),
+                          enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, c.out_dt, 0x1200, NPU_ADDR_ACC_BANK0_BASE, 0),
+                          enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0, 0, 0),
+                      },
+                      bases, &irq, &comp, &cyc);
+        CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ILLEGAL_INSN, c.tag);
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, c.tag);
+        CHECK_TRUE(soft_reset(sim, 0x80000000u), c.tag);
+    }
+    std::printf("  [PASS] TC-DV-V07 (PPU UINT8 & FP16=0x8): 2x2 res_dtype, 16-lane FP16 RNE/RTZ/Subnorm/0x0400/±65520/NaN/33b, Option A & 5 neg traps\n");
+    return 0;
+}
+
+int test_dv_v08_drain_im2col_resize_lut(void *sim, SparseDdr &ddr, uint32_t seed, uint32_t max_stall) {
+    uint64_t bases[8] = {
+        0x000100000000ULL, 0x000200000000ULL, 0, 0,
+        0x000300000000ULL, 0x000400000000ULL, 0x000500000000ULL, 0
+    };
+    uint32_t irq = 0, comp = 0;
+    uint64_t cyc = 0;
+    npu_sim_set_axi_profile(sim, seed + 303u, std::max<uint32_t>(max_stall, 6u), 0);
+
+    std::vector<uint8_t> big_fmap(10 * 10 * 48);
+    for (size_t i = 0; i < big_fmap.size(); ++i) big_fmap[i] = static_cast<uint8_t>((i * 13 + 7) & 0xFF);
+    ddr.write(bases[1] + 0x2FF0ULL, big_fmap.data(), big_fmap.size());
+    std::vector<uint8_t> lut_all(128 * 32);
+    for (size_t i = 0; i < lut_all.size(); ++i) lut_all[i] = static_cast<uint8_t>((i * 7 + 3) & 0xFF);
+    ddr.write(bases[6] + 0x0000ULL, lut_all.data(), lut_all.size());
+
+    const uint64_t delays[4] = {4, 12, 24, 40};
+
+    // Window A: TMA_LOAD_IM2COL (16-Outst + OOB is_pad_chunk) mid-flight drain_req
+    std::vector<uint64_t> prog_im2col_drain = {
+        enc_cfg(CSR_TMA_LD_STRIDE, (0x2FF0ULL << 16) | 0ULL),
+        enc_cfg(CSR_TMA_LD_SHAPE, 0x8BULL),
+        enc_cfg(CSR_IM2COL_FMAP, (static_cast<uint64_t>(NPU_DTYPE_INT8) << 42) | (10ULL << 28) | (10ULL << 14) | 48ULL),
+        enc_cfg(CSR_IM2COL_KERNEL, (2ULL << 28) | (2ULL << 24) | (1ULL << 12) | (1ULL << 4)),
+        enc_cfg(CSR_IM2COL_TILE, (10ULL << 37) | (63ULL << 8) | 47ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_IM2COL, (1u << 3) | 1u, 0x0000, 0, 0),
+        enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9501, 0, 0),
+    };
+    for (int i = 0; i < 4; ++i) {
+        write_prog_and_ring(sim, ddr, 0x00018009B000ULL, prog_im2col_drain, bases, 0x7Fu);
+        npu_sim_step_cycles(sim, delays[i]);
+        CHECK_TRUE(soft_reset(sim, 0x80000000u), "TC-DV-V08 WinA IM2COL mid-flight drain");
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TC-DV-V08 WinA 0 AXI viol");
+    }
+    // Window A-SLVERR: TMA_LOAD_IM2COL mid-burst SLVERR -> AXI_BUS_ERR -> clean drain & reset
+    npu_sim_set_axi_profile(sim, seed + 304u, std::max<uint32_t>(max_stall, 6u), bases[1] + 0x3080ULL);
+    bool ok = run_prog(sim, ddr, 0x00018009B000ULL, prog_im2col_drain, bases, &irq, &comp, &cyc);
+    CHECK_TRUE(ok && irq == NPU_IRQ_BIT_AXI_BUS_ERR, "TC-DV-V08 WinA IM2COL mid-burst SLVERR");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TC-DV-V08 WinA SLVERR 0 AXI viol");
+    npu_sim_set_axi_profile(sim, seed + 305u, std::max<uint32_t>(max_stall, 6u), 0);
+    CHECK_TRUE(soft_reset(sim, 0x80000000u), "TC-DV-V08 WinA SLVERR soft_reset");
+
+    // Window B: TMA_RESIZE (Bilinear) || TMA_ST concurrent Port M1 contention mid-flight drain_req
+    std::vector<uint64_t> prog_rsz_drain = {
+        enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF004, 0x4000, 0x4000),
+        enc_cfg(CSR_RESIZE_SHAPE, (4ULL << 36) | (4ULL << 24) | (8ULL << 12) | 8ULL),
+        enc_cfg(CSR_RESIZE_CTRL, (2ULL << 12) | (1ULL << 1)),
+        enc_cfg(CSR_TMA_ST_SHAPE, (64ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_RESIZE, (1u << 4) | NPU_DTYPE_INT8, 0x1000, 0x0000, 0xF004),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0000, 0x0080),
+        enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9502, 0, 0),
+    };
+    for (int i = 0; i < 4; ++i) {
+        write_prog_and_ring(sim, ddr, 0x00018009B200ULL, prog_rsz_drain, bases, 0x7Fu);
+        npu_sim_step_cycles(sim, delays[i]);
+        CHECK_TRUE(soft_reset(sim, 0x80000000u), "TC-DV-V08 WinB RESIZE||TMA_ST M1 drain");
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TC-DV-V08 WinB 0 AXI viol");
+    }
+
+    // Window C: TMA_LOAD_2D -> LUT_SRAM (all 128 lines) mid-flight drain_req (lut_wr_valid gated by !drain_req)
+    std::vector<uint64_t> prog_lut_drain = {
+        enc_cfg(CSR_TMA_LD_SHAPE, (128ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 6, 0xE000, 0, 0x0000),
+        enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9503, 0, 0),
+    };
+    for (int i = 0; i < 4; ++i) {
+        write_prog_and_ring(sim, ddr, 0x00018009B400ULL, prog_lut_drain, bases, 0x7Fu);
+        npu_sim_step_cycles(sim, delays[i]);
+        CHECK_TRUE(soft_reset(sim, 0x80000000u), "TC-DV-V08 WinC LUT_SRAM write drain");
+        CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TC-DV-V08 WinC 0 AXI viol");
+    }
+
+    npu_sim_set_axi_profile(sim, seed, max_stall, 0);
+    std::printf("  [PASS] TC-DV-V08 (Phase 2A-2 drain_req): 12 multi-delay slices (IM2COL/RESIZE||ST/LUT_SRAM) + IM2COL SLVERR (0 AXI viol)\n");
+    return 0;
+}
+
+int test_dv_v09_cap_and_vision_chain(void *sim, SparseDdr &ddr, uint32_t seed, uint32_t max_stall) {
+    uint32_t cap_lo = 0;
+    CHECK_EQ(npu_sim_mmio_read32(sim, CSU_CAP_MASK_LO, &cap_lo), 0, "TC-DV-V09 read CAP_MASK_LO");
+    CHECK_EQ(cap_lo, 0x00000021u, "TC-DV-V09 CSU_CAP_MASK_LO == 0x21");
+    npu_sim_mmio_write32(sim, CSU_CAP_MASK_LO, 0xFFFFFFFFu);
+    CHECK_EQ(npu_sim_mmio_read32(sim, CSU_CAP_MASK_LO, &cap_lo), 0, "TC-DV-V09 reread CAP_MASK_LO");
+    CHECK_EQ(cap_lo, 0x00000021u, "TC-DV-V09 CAP_MASK_LO RO protected");
+
+    // Full chained Vision CNN pipeline for CDC & 8-seed X-Prop:
+    //   IM2COL (4x4x4, 2x2 s=1 -> 16x16 A) -> MXU_GEMM (1x1x2) -> PPU_STORE (UINT8 & FP16)
+    //   -> LUT_SRAM + VEC_SFU -> TMA_RESIZE (Bilinear 2x2->4x4) -> VEC_CAST + VEC_FMA -> TMA_ST
+    uint64_t bases[8] = {
+        0x000100000000ULL, 0x000200000000ULL, 0, 0,
+        0x000300000000ULL, 0x000400000000ULL, 0x000500000000ULL, 0
+    };
+    std::vector<uint8_t> fmap(4 * 4 * 4);
+    for (size_t i = 0; i < fmap.size(); ++i) fmap[i] = static_cast<uint8_t>(static_cast<int8_t>(((i * 7 + 3) % 15) - 7));
+    std::vector<int8_t> w_mat(16 * 16);
+    for (size_t i = 0; i < w_mat.size(); ++i) w_mat[i] = static_cast<int8_t>(((i * 5 - 3) % 11) - 5);
+    auto w_frac = pack_fractal_b(w_mat, 2, 1);
+    std::vector<uint8_t> lut_silu(256);
+    for (int i = 0; i < 256; ++i) lut_silu[i] = static_cast<uint8_t>((i * 3 + 19) ^ 0xA5u);
+
+    ddr.write(bases[1] + 0x0100ULL, fmap.data(), fmap.size());
+    ddr.write(bases[0] + 0x0000ULL, w_frac.data(), w_frac.size());
+    ddr.write(bases[6] + 0x0000ULL, lut_silu.data(), 256);
+
+    // Reference computation
+    auto a_im2 = im2col_ref(fmap, 4, 4, 4, 2, 2, 1, 1, 1, 1, 0, 0, 4, 0, 0, 0, 16, 0, 4, 0, true, 0x00u, 0);
+    std::vector<uint8_t> exp_u8(16 * 16, 0);
+    std::vector<uint16_t> exp_fp16(16 * 16, 0);
+    std::vector<uint8_t> exp_sfu(16 * 32, 0);
+    for (int m = 0; m < 16; ++m) {
+        for (int n = 0; n < 16; ++n) {
+            int32_t acc = 0;
+            for (int k = 0; k < 16; ++k) {
+                acc += static_cast<int8_t>(a_im2[m * 32 + k]) * static_cast<int32_t>(w_mat[k * 16 + n]);
+            }
+            int64_t q = shift_round_ref(static_cast<int64_t>(acc) * 1LL, 2, 0) + 128LL;
+            uint8_t u8v = static_cast<uint8_t>(std::max<int64_t>(0, std::min<int64_t>(255, q)));
+            exp_u8[m * 16 + n] = u8v;
+            exp_sfu[m * 32 + n] = lut_silu[u8v];
+            exp_fp16[m * 16 + n] = int_to_fp16_ref(acc, 0, false);  // scale=1.0, zp=0, act=NONE
+        }
+    }
+    // Bilinear 4x4 -> 2x2 (scale=0.5 = 0x3800) on exp_sfu (c_lines=1, 16 lines)
+    auto exp_rsz = resize_ref(exp_sfu, 4, 4, 2, 2, 0, 0, 1, 0x3800, 0x3800, 1, 0, 0, NPU_DTYPE_UINT8);
+
+    std::vector<uint64_t> prog_v09 = {
+        enc_cfg(CSR_TMA_LD_STRIDE, (0x0100ULL << 16) | 0ULL),
+        enc_cfg(CSR_TMA_LD_SHAPE, 0x00ULL),
+        enc_cfg(CSR_IM2COL_FMAP, (static_cast<uint64_t>(NPU_DTYPE_INT8) << 42) | (4ULL << 28) | (4ULL << 14) | 4ULL),
+        enc_cfg(CSR_IM2COL_KERNEL, (1ULL << 28) | (1ULL << 24)),
+        enc_cfg(CSR_IM2COL_TILE, (4ULL << 37) | (15ULL << 8) | 3ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_IM2COL, (1u << 3) | 1u, 0x0000, 0, 0),
+        enc_cfg(CSR_TMA_LD_SHAPE, (2ULL << 32) | (128ULL << 16)),
+        enc_cfg(CSR_TMA_LD_STRIDE, (128ULL << 16) | 4ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 0, 0x0800, 0, 0),
+        enc_cfg(CSR_TMA_LD_SHAPE, (8ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_LD_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_LOAD_2D, 6, 0xE000, 0, 0),
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 0, 0, 0),
+
+        enc_cfg(CSR_MXU_SHAPE, (1ULL << 28) | (1ULL << 14) | 2ULL),
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_MXU, 1u << 0, 0, 0),
+        enc(NPU_CLASS_MXU, NPU_OP_MXU_GEMM, (1u << 5) | NPU_DTYPE_INT8, NPU_ADDR_ACC_BANK0_BASE, 0x0000, 0x0800),
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_MXU, 1u << 1, 0, 0),
+
+        enc_cfg(CSR_QUANT_0, (2ULL << 32) | (1ULL << 16) | 128ULL),
+        enc_cfg(CSR_POSTOP_0, (255ULL << 16) | 0ULL),
+        enc_cfg(CSR_PPU_ATTR, (1ULL << 16)),
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_PPU, 1u << 1, 0, 0),
+        enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, NPU_DTYPE_UINT8, 0x1000, NPU_ADDR_ACC_BANK0_BASE, 0),
+        enc_cfg(CSR_QUANT_1, (1ULL << 42) | (0x3C00ULL << 16) | 0x0000ULL),
+        enc_cfg(CSR_PPU_ATTR, (0ULL << 16) | 1ULL),
+        enc(NPU_CLASS_PPU, NPU_OP_PPU_STORE, NPU_DTYPE_FP16, 0x1040, NPU_ADDR_ACC_BANK0_BASE, 0),
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_PPU, 1u << 2, 0, 0),
+
+        // VEC_SFU on UINT8 PPU output (16 rows x 16 elems, stride=1) -> L1 0x1080
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_VEC, 1u << 2, 0, 0),
+        enc_cfg(CSR_VEC_SHAPE, (16ULL << 32) | (16ULL << 16) | 1ULL),
+        enc(NPU_CLASS_VEC_EXT, NPU_OP_VEC_SFU, NPU_DTYPE_UINT8, 0x1080, 0x1000, 8),
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_VEC, 1u << 3, 0, 0),
+
+        // TMA_RESIZE Bilinear 4x4 -> 2x2 (scale=0.5) on 0x1080 -> 0x1100
+        enc(NPU_CLASS_CFG, NPU_OP_MOVI, 0, 0xF004, 0x3800, 0x3800),
+        enc_cfg(CSR_RESIZE_SHAPE, (4ULL << 36) | (4ULL << 24) | (2ULL << 12) | 2ULL),
+        enc_cfg(CSR_RESIZE_CTRL, (1ULL << 12)),
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_LD, 1u << 3, 0, 0),
+        enc(NPU_CLASS_TMA_LD, NPU_OP_TMA_RESIZE, (1u << 4) | NPU_DTYPE_UINT8, 0x1100, 0x1080, 0xF004),
+        enc(NPU_CLASS_SYS, NPU_OP_SET_EVENT, NPU_PIPE_TMA_LD, 1u << 4, 0, 0),
+
+        // Store UINT8 PPU, FP16 PPU, and RESIZE outputs to DDR
+        enc(NPU_CLASS_SYS, NPU_OP_WAIT_EVENT, (1u << 3) | NPU_PIPE_TMA_ST, 1u << 4, 0, 0),
+        enc_cfg(CSR_TMA_ST_SHAPE, (16ULL << 32) | (16ULL << 16)),
+        enc_cfg(CSR_TMA_ST_STRIDE, (16ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0000, 0x1000),
+        enc_cfg(CSR_TMA_ST_SHAPE, (16ULL << 32) | (32ULL << 16)),
+        enc_cfg(CSR_TMA_ST_STRIDE, (32ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0200, 0x1040),
+        enc_cfg(CSR_TMA_ST_SHAPE, (4ULL << 32) | (16ULL << 16)),
+        enc_cfg(CSR_TMA_ST_STRIDE, (16ULL << 16) | 1ULL),
+        enc(NPU_CLASS_TMA_ST, NPU_OP_TMA_STORE_2D, 5, 0, 0x0500, 0x1100),
+        enc(NPU_CLASS_SYS, NPU_OP_HALT, 1, 0x9601, 0, 0),
+    };
+    npu_sim_set_axi_profile(sim, seed, max_stall, 0);
+    uint32_t irq = 0, comp = 0;
+    uint64_t cyc = 0;
+    bool ok = run_prog(sim, ddr, 0x00018009C000ULL, prog_v09, bases, &irq, &comp, &cyc, 500000);
+    CHECK_TRUE(ok && irq == NPU_IRQ_BIT_ALL_DONE, "TC-DV-V09 chained vision pipeline completed");
+    CHECK_EQ(npu_sim_get_axi_violations(sim), 0u, "TC-DV-V09 0 AXI viol");
+
+    std::vector<uint8_t> got_u8(256, 0), got_rsz(4 * 16, 0);
+    std::vector<uint16_t> got_fp(256, 0);
+    ddr.read(bases[5] + 0x0000ULL, got_u8.data(), 256);
+    ddr.read(bases[5] + 0x0200ULL, reinterpret_cast<uint8_t *>(got_fp.data()), 512);
+    ddr.read(bases[5] + 0x0500ULL, got_rsz.data(), 64);
+    CHECK_TRUE(got_u8 == exp_u8, "TC-DV-V09 PPU UINT8 0-ULP");
+    CHECK_TRUE(got_fp == exp_fp16, "TC-DV-V09 PPU FP16 0-ULP");
+    for (int p = 0; p < 4; ++p) {
+        CHECK_TRUE(std::memcmp(got_rsz.data() + p * 16, exp_rsz.data() + p * 32, 16) == 0,
+                   "TC-DV-V09 SFU->RESIZE 0-ULP");
+    }
+    std::printf("  [PASS] TC-DV-V09 (CAP_MASK=0x21 & Vision Chain): IM2COL->MXU->PPU(U8/FP16)->LUT+SFU->RESIZE 0-ULP\n");
+    return 0;
+}
+
+int test_mod9_phase2a2_vision(void *sim, SparseDdr &ddr, uint32_t seed, uint32_t max_stall) {
+    if (test_dv_v01_v02_tma_im2col(sim, ddr, seed, max_stall) != 0) return 1;
+    if (test_dv_v03_v04_tma_resize_m1_rr(sim, ddr, seed, max_stall) != 0) return 1;
+    if (test_dv_v05_lut_sram_snoop_sfu(sim, ddr, seed, max_stall) != 0) return 1;
+    if (test_dv_v06_vec_uint8_fma_cast(sim, ddr) != 0) return 1;
+    if (test_dv_v07_ppu_uint8_fp16(sim, ddr) != 0) return 1;
+    if (test_dv_v08_drain_im2col_resize_lut(sim, ddr, seed, max_stall) != 0) return 1;
+    if (test_dv_v09_cap_and_vision_chain(sim, ddr, seed, max_stall) != 0) return 1;
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -2605,6 +4251,7 @@ int main(int argc, char **argv) {
     bool wdt_mode = (cfg_s.find("wdt_mode=1") != std::string::npos);
     bool cdc_stress = (cfg_s.find("cdc_stress=1") != std::string::npos);
     bool mxu_only = (cfg_s.find("mxu_only=1") != std::string::npos);
+    bool vision_only = (cfg_s.find("vision_only=1") != std::string::npos);
     uint32_t seed = 42, max_stall = 4;
     auto parse_u32 = [&](const char *key, uint32_t def) -> uint32_t {
         std::string pat = std::string(key) + "=";
@@ -2638,17 +4285,20 @@ int main(int argc, char **argv) {
         if (test_mod1_global_csu(sim, ddr, /*wdt_mode=*/true) != 0) fail_cnt++;
     } else if (mxu_only) {
         if (test_mod5_mxu_acc(sim, ddr) != 0) fail_cnt++;
+    } else if (vision_only) {
+        if (test_dv_v09_cap_and_vision_chain(sim, ddr, seed, max_stall) != 0) fail_cnt++;
     } else {
         if (cdc_stress) {
             if (test_cdc_async_stress(sim, ddr, seed, max_stall) != 0) fail_cnt++;
         }
-        // Run Modules 2, 3, 5, 6, 7 first on primary handle (collects full coverage cleanly),
+        // Run Modules 2, 3, 5, 6, 7, 9 first on primary handle (collects full coverage cleanly),
         // then Module 4 and Module 1 (recreating handle if a bus-deadlock RTL bug triggers).
         if (test_mod2_core_frontend(sim, ddr) != 0) fail_cnt++;
         if (test_mod3_l1_xbar(sim, ddr) != 0) fail_cnt++;
         if (test_mod5_mxu_acc(sim, ddr) != 0) fail_cnt++;
         if (test_mod6_ppu(sim, ddr) != 0) fail_cnt++;
         if (test_mod7_vector_alu(sim, ddr) != 0) fail_cnt++;
+        if (test_mod9_phase2a2_vision(sim, ddr, seed, max_stall) != 0) fail_cnt++;
 
         // Module 4 (TMA): if TMA-04b hits BUG-RTL-02, handle's AXI bus is wedged;
         // destroy primary handle (flushing coverage!) and create a fresh one for Module 1.

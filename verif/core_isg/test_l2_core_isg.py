@@ -2,7 +2,7 @@
 """L2 Core Multi-Template ISG + Epoch Byte-Level SCB + Dual PV/RTL 6-Fault Injection.
 
 Design-Doc: verif/docs/4.1_hw_dv_lld.md
-Sections: §1.2, §4.4, §5.1, §5.2, §6.3
+Sections: §1.2, §4.4, §5.1, §5.2, §6.3, §7.2, §7.4
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 
 Supports both unittest discovery and CLI invocation:
@@ -28,7 +28,7 @@ if str(REPO_ROOT) not in sys.path:
 from sw.compiler.ir.npu_isa_v1 import CSU_IRQ_BITS
 from verif.core_isg.epoch_scb import EpochScoreboard
 from verif.core_isg.npu_isg import IsgTestCase, NpuIsg, count_executed_mnemonics
-from verif.pv_model.isa_decode import ITER1_P1_MNEMONICS
+from verif.pv_model.isa_decode import ITER1_P1_MNEMONICS, PHASE2A2_VISION_MNEMONICS
 from verif.pv_model.npu_pv_model import NPU_OK, PVModel
 
 NPU_TOP_SV = REPO_ROOT / "rtl" / "soc_top" / "npu_top.sv"
@@ -58,6 +58,7 @@ RTL_SV_FILES = [
     "rtl/mxu/mac_pe.sv",
     "rtl/mxu/mxu_top.sv",
     "rtl/ppu/ppu_top.sv",
+    "rtl/vector/lut_sram_4kb.sv",
     "rtl/vector/vector_top.sv",
     "rtl/l1_xbar/sp_sram_512x256.sv",
     "rtl/l1_xbar/l1_xbar.sv",
@@ -265,21 +266,23 @@ def run_l2_regression(
     cov_dir: Optional[pathlib.Path] = None,
     verbose: bool = False,
 ) -> Dict[str, object]:
-    """Run multi-template L2 ISG on PV + Verilator RTL (K0=8 & K0=2) and return ISA hit stats."""
+    """Run multi-template L2 ISG (A/B/C/D/E) on PV + Verilator RTL (K0=8/4/2) and return 24/24 ISA hit stats."""
     exe_k8 = build_l2_runner(phys_k0=8, axi_data_w=256, coverage=coverage)
+    exe_k4 = build_l2_runner(phys_k0=4, axi_data_w=128, coverage=coverage)
     exe_k2 = build_l2_runner(phys_k0=2, axi_data_w=128, coverage=coverage)
     pv = PVModel()
 
-    templates = ("A", "B", "C", "D")
-    isa_rtl_hits: Dict[str, int] = {m: 0 for m in sorted(ITER1_P1_MNEMONICS)}
+    templates = ("A", "B", "C", "D", "E")
+    isa_rtl_hits: Dict[str, int] = {m: 0 for m in sorted(PHASE2A2_VISION_MNEMONICS)}
     template_counts: Dict[str, int] = {t: 0 for t in templates}
     cov_files: List[pathlib.Path] = []
+    k4_checked = 0
     k2_checked = 0
     total_axi_viol = 0
 
     for idx in range(num_seeds):
         seed = idx + 1
-        tpl = templates[idx % 4]
+        tpl = templates[idx % len(templates)]
         tc = NpuIsg(seed).generate_by_template(tpl, high_48b_addr=(seed % 2 == 0))
         pv_res = pv.run_job(tc.build_pv_memory(), tc.cmd_paddr, len(tc.cmd_bytes), tc.ext_bases)
         if pv_res.status != NPU_OK:
@@ -296,8 +299,20 @@ def run_l2_regression(
         _verify_scb_match(tc, pv_res, sim_k8, "K0=8")
         total_axi_viol += int(sim_k8["axi_violations"])
 
-        # Cross-check on PHYS_K0=2 (AXI 128-bit) for the first k2_seeds (balanced across A/B/C/D)
+        # Cross-check on PHYS_K0=4 & PHYS_K0=2 (AXI 128-bit) for the first k2_seeds (balanced across A/B/C/D/E)
         if idx < k2_seeds:
+            cfg_k4 = f"phys_k0=4,seed={seed},max_stall=6,axi_check=1"
+            if coverage and cov_dir is not None:
+                cf4 = cov_dir / f"l2_k4_s{seed}_{tpl}.dat"
+                cfg_k4 += f",cov={cf4}"
+                cov_files.append(cf4)
+            sim_k4 = run_case_on_verilator(exe_k4, tc, cfg_k4)
+            _verify_scb_match(tc, pv_res, sim_k4, "K0=4")
+            if sim_k8["out_blobs"] != sim_k4["out_blobs"]:
+                raise AssertionError(f"{tc.name} K0=8 vs K0=4 output mismatch!")
+            k4_checked += 1
+            total_axi_viol += int(sim_k4["axi_violations"])
+
             cfg_k2 = f"phys_k0=2,seed={seed},max_stall=6,axi_check=1"
             if coverage and cov_dir is not None:
                 cf2 = cov_dir / f"l2_k2_s{seed}_{tpl}.dat"
@@ -318,10 +333,11 @@ def run_l2_regression(
         template_counts[tpl] += 1
 
         if verbose and ((idx + 1) % 20 == 0 or (idx + 1) == num_seeds):
-            print(f"  [L2 ISG] {idx + 1}/{num_seeds} RTL seeds passed (K2 cross-checked={k2_checked})")
+            print(f"  [L2 ISG] {idx + 1}/{num_seeds} RTL seeds passed (K4={k4_checked}, K2={k2_checked})")
 
     return {
         "num_seeds": num_seeds,
+        "k4_checked": k4_checked,
         "k2_checked": k2_checked,
         "template_counts": template_counts,
         "isa_rtl_hits": isa_rtl_hits,
@@ -400,13 +416,13 @@ def run_fault_injection_dual(
 
 class TestL2CoreIsg(unittest.TestCase):
     def test_isg_all_4_templates_on_pv_and_epoch_scb(self) -> None:
-        """Verify all 4 templates (A/B/C/D) across 60 seeds on PVModel + EpochScoreboard."""
+        """Verify all 5 templates (A/B/C/D/E) across 60 seeds on PVModel + EpochScoreboard (24/24 ISA)."""
         pv = PVModel()
-        isa_hits: Dict[str, int] = {m: 0 for m in sorted(ITER1_P1_MNEMONICS)}
-        templates = ("A", "B", "C", "D")
+        isa_hits: Dict[str, int] = {m: 0 for m in sorted(PHASE2A2_VISION_MNEMONICS)}
+        templates = ("A", "B", "C", "D", "E")
         for idx in range(60):
             seed = idx + 1
-            tpl = templates[idx % 4]
+            tpl = templates[idx % len(templates)]
             tc = NpuIsg(seed).generate_by_template(tpl, high_48b_addr=(seed % 2 == 0))
             mem = tc.build_pv_memory()
             res = pv.run_job(mem, tc.cmd_paddr, len(tc.cmd_bytes), tc.ext_bases)
@@ -428,7 +444,7 @@ class TestL2CoreIsg(unittest.TestCase):
                     isa_hits[m] += c
 
         for m, cnt in isa_hits.items():
-            self.assertGreater(cnt, 0, msg=f"Iter-1 ISA mnemonic {m} was not hit in PV ISG!")
+            self.assertGreater(cnt, 0, msg=f"Phase 2A-2 ISA mnemonic {m} was not hit in PV ISG!")
 
     @unittest.skipUnless(
         NPU_TOP_SV.exists() and BRIDGE_HDR.exists(),
@@ -453,17 +469,17 @@ class TestL2CoreIsg(unittest.TestCase):
         "Wave 2A blind-test isolation: RTL npu_top.sv & sw/runtime/hal/npu_sim_bridge.h merge in Wave 2B",
     )
     def test_l2_60_seeds_4_templates_pv_eq_rtl_and_xinit(self) -> None:
-        """Full 60-seed 4-template RTL regression (100% 19/19 ISA RTL hit) + K0=2 parity + X-init."""
+        """Full 60-seed 5-template (A/B/C/D/E) RTL regression (24/24 Phase 2A-2 ISA RTL hit) + K0=8/4/2 parity + X-init."""
         stats = run_l2_regression(num_seeds=DEFAULT_RTL_SEEDS, k2_seeds=DEFAULT_K2_SEEDS)
         self.assertEqual(stats["total_axi_violations"], 0)
         for m, cnt in stats["isa_rtl_hits"].items():
-            self.assertGreater(cnt, 0, msg=f"Iter-1 ISA mnemonic {m} had 0 RTL hits!")
+            self.assertGreater(cnt, 0, msg=f"Phase 2A-2 ISA mnemonic {m} had 0 RTL hits!")
 
         # Genuine multi-seed --x-initial unique parity: rand_reset=0 (all 0s), rand_reset=1 (all 1s),
-        # and 4 distinct random-hash seeds (rand_reset=2) across all 4 templates A/B/C/D
+        # and 4 distinct random-hash seeds (rand_reset=2) across all 5 templates A/B/C/D/E
         exe_k8 = build_l2_runner(phys_k0=8, axi_data_w=256)
         x_rand_seeds = (1337, 20260416, 0x5A5A5A5A, 0x9E3779B9)
-        for tpl in ("A", "B", "C", "D"):
+        for tpl in ("A", "B", "C", "D", "E"):
             tc_x = NpuIsg(77).generate_by_template(tpl, high_48b_addr=True)
             r0 = run_case_on_verilator(exe_k8, tc_x, "phys_k0=8,seed=77,max_stall=2,axi_check=1,rand_reset=0")
             r1 = run_case_on_verilator(exe_k8, tc_x, "phys_k0=8,seed=77,max_stall=2,axi_check=1,rand_reset=1")
@@ -486,6 +502,38 @@ class TestL2CoreIsg(unittest.TestCase):
                     msg=f"X-init cycle drift (seed={rseed}) on tpl {tpl}",
                 )
 
+    @unittest.skipUnless(
+        NPU_TOP_SV.exists() and BRIDGE_HDR.exists(),
+        "Wave 2A blind-test isolation: RTL npu_top.sv & sw/runtime/hal/npu_sim_bridge.h merge in Wave 2B",
+    )
+    def test_l2_template_e_vision_3fold_pv_eq_rtl(self) -> None:
+        """TC-DV-V10: Dedicated Template E Vision CNN 3-fold (K0=8/4/2) Verilator RTL == PVModel 0-ULP check."""
+        exe_k8 = build_l2_runner(phys_k0=8, axi_data_w=256)
+        exe_k4 = build_l2_runner(phys_k0=4, axi_data_w=128)
+        exe_k2 = build_l2_runner(phys_k0=2, axi_data_w=128)
+        pv = PVModel()
+        vision_5 = ("TMA_LOAD_IM2COL", "TMA_RESIZE", "VEC_FMA", "VEC_CAST", "VEC_SFU")
+        hits = {m: 0 for m in vision_5}
+        for seed in range(1001, 1016):
+            tc = NpuIsg(seed).generate_vision_cnn_program(high_48b_addr=(seed % 2 == 0))
+            pv_res = pv.run_job(tc.build_pv_memory(), tc.cmd_paddr, len(tc.cmd_bytes), tc.ext_bases)
+            self.assertEqual(pv_res.status, NPU_OK, msg=f"PV failed on {tc.name}: irq={pv_res.irq_status:#x}")
+            self.assertEqual(pv.core.evt, [0] * 16, msg=f"Event leak in {tc.name}")
+
+            sim_k8 = run_case_on_verilator(exe_k8, tc, f"phys_k0=8,seed={seed},max_stall=6,axi_check=1")
+            sim_k4 = run_case_on_verilator(exe_k4, tc, f"phys_k0=4,seed={seed},max_stall=6,axi_check=1")
+            sim_k2 = run_case_on_verilator(exe_k2, tc, f"phys_k0=2,seed={seed},max_stall=6,axi_check=1")
+            _verify_scb_match(tc, pv_res, sim_k8, "V10-K0=8")
+            _verify_scb_match(tc, pv_res, sim_k4, "V10-K0=4")
+            _verify_scb_match(tc, pv_res, sim_k2, "V10-K0=2")
+            self.assertEqual(sim_k8["out_blobs"], sim_k4["out_blobs"], msg=f"{tc.name} K8 vs K4 mismatch")
+            self.assertEqual(sim_k8["out_blobs"], sim_k2["out_blobs"], msg=f"{tc.name} K8 vs K2 mismatch")
+            for m, c in count_executed_mnemonics(tc).items():
+                if m in hits:
+                    hits[m] += c
+        for m, cnt in hits.items():
+            self.assertGreater(cnt, 0, msg=f"Template E missed Phase 2A-2 mnemonic {m}")
+
 
 def _cli_main() -> int:
     parser = argparse.ArgumentParser(description="L2 Core Multi-Template ISG Verilator RTL Regression")
@@ -498,7 +546,8 @@ def _cli_main() -> int:
     stats = run_l2_regression(num_seeds=args.seeds, k2_seeds=args.k2_seeds, verbose=True)
     missing = [m for m, c in stats["isa_rtl_hits"].items() if c == 0]
     print(f"[L2 ISG] Templates executed: {stats['template_counts']}")
-    print(f"[L2 ISG] 19/19 Iter-1 ISA RTL hit: {19 - len(missing)}/19, AXI violations: {stats['total_axi_violations']}")
+    n_isa = len(PHASE2A2_VISION_MNEMONICS)
+    print(f"[L2 ISG] {n_isa}/{n_isa} Phase 2A-2 ISA RTL hit: {n_isa - len(missing)}/{n_isa}, AXI violations: {stats['total_axi_violations']}")
     if missing:
         print(f"[FAIL] Missing ISA RTL hits: {missing}", file=sys.stderr)
         return 1

@@ -1,15 +1,16 @@
 """Frozen 5-Item White-Box Operator Contract v2 (Owned by 1.3; Shared by 3.1 / 3.2b / 3.2c).
 
 Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md, sw/kernels/docs/p1_kernels_lld.md
-Sections: §2.1, §2.3, §3.1, §3.2, §4.2, §4.3, §5.1
-Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_sku_params.jsonc
+Sections: §2.1, §2.3, §3.1, §3.2, §4.2, §4.3, §4.5, §4.6, §5.3, §5.4
+Contracts: sw/compiler/ir/schedule_ir.py, sw/common/shape_key.py, arch/configs/npu_sku_params.jsonc
 
-Centralizes the cross-module operator contract types, generalized N-D dimension model,
+Centralizes the cross-module operator contract types, generalized N-D/4D NHWC dimension model,
 bidirectional resource budget (`TacticBudget`), declarative tensor role specs (`TensorRoleSpec`),
 explicit cross-segment sync anchors (`SyncAnchor` / `KernelSegment`), `TacticPool`, and `OpFamily`
 abstract base class under `sw/compiler/ir/` (zero circular dependency on `sw/kernels/`).
 Aligned with SW-ECO-01 (16-slot intra_event_count), SW-ECO-02 (cross-BG pong_bank_group),
-and SW-ECO-03 (act_zp / relu_zp separation); see 3.2 Appendix A / C.
+SW-ECO-03 (act_zp / relu_zp separation), and Phase 2A-2 (4D NHWC + halo, 256-entry LUT_SRAM,
+OPT-EVAL-AI-LOOP cost_cache / sha256 / ca_preset); see 3.2 §4.5–4.6 & Appendix A / C.
 """
 from __future__ import annotations
 
@@ -18,10 +19,14 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
+from sw.common.shape_key import canonical_op_kind
+
 from .npu_sku_params import COMMON_PARAMS
 from .schedule_ir import L1Slice, TensorBinding, TileSpec
 
 ALL_EVENT_SLOTS: Tuple[int, ...] = tuple(range(int(COMMON_PARAMS.get("EVENT_SLOTS", 16))))
+LUT_NUM_BANKS: int = int(COMMON_PARAMS.get("LUT_NUM_BANKS", 8))
+LUT_SRAM_BYTES: int = int(COMMON_PARAMS.get("LUT_SRAM_KB", 4)) * 1024
 
 
 def _next_pow2(n: int) -> int:
@@ -43,24 +48,80 @@ class KernelValidationError(ValueError):
 
 
 class CostCacheProtocol(Protocol):
-    """Structural typing protocol for Level-2 CA-measured tactic cost caches."""
+    """Structural typing protocol for Level-2 CA-measured tactic cost caches (v1.0 7-tuple or legacy 4-arg)."""
 
-    def get(self, sku_name: str, op_kind: str, tactic_id: str, shape_key: str) -> Any:
+    def get(
+        self,
+        sku_name: str,
+        op_kind: str,
+        tactic_id: str,
+        shape_key: str,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
         ...
 
 
-# ── 1. Generalized N-D Shape Model & Bidirectional Resource Budget ──
+# ── 1. Generalized N-D / 4D NHWC Shape Model & Bidirectional Resource Budget ──
 
 
 @dataclass(frozen=True)
 class TensorShapeSpec:
-    """Generalized N-D tensor shape, dtype, layout, and optional per-axis halo specification."""
+    """Generalized N-D / 4D NHWC tensor shape, dtype, layout, halo, and strip-cascading axes."""
 
     name: str
     dims: Tuple[Tuple[str, int], ...]
     dtype: str = "INT8"
     layout: str = "ND"
     halo: Dict[str, Tuple[int, int]] = field(default_factory=dict)
+    cascadable_strip_axes: Tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        for axis_name, size in self.dims:
+            if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
+                raise ValueError(
+                    f"TensorShapeSpec({self.name!r}) axis {axis_name!r} size must be positive int (not bool), got {size!r}"
+                )
+        for axis_name, pad_pair in self.halo.items():
+            if not isinstance(pad_pair, (tuple, list)) or len(pad_pair) != 2:
+                raise ValueError(
+                    f"TensorShapeSpec({self.name!r}) halo[{axis_name!r}] must be a 2-tuple (before, after), got {pad_pair!r}"
+                )
+            b, a = pad_pair
+            if (
+                isinstance(b, bool)
+                or isinstance(a, bool)
+                or not isinstance(b, int)
+                or not isinstance(a, int)
+                or b < 0
+                or a < 0
+            ):
+                raise ValueError(
+                    f"TensorShapeSpec({self.name!r}) halo[{axis_name!r}] values must be non-negative ints (not bool), got {pad_pair!r}"
+                )
+
+    @classmethod
+    def nhwc(
+        cls,
+        name: str,
+        n: int,
+        h: int,
+        w: int,
+        c: int,
+        *,
+        dtype: str = "INT8",
+        halo: Optional[Dict[str, Tuple[int, int]]] = None,
+        cascadable_strip_axes: Tuple[str, ...] = ("H",),
+    ) -> "TensorShapeSpec":
+        """Construct a canonical 4D NHWC TensorShapeSpec with optional spatial halo."""
+        return cls(
+            name=name,
+            dims=(("N", n), ("H", h), ("W", w), ("C", c)),
+            dtype=dtype,
+            layout="NHWC",
+            halo=dict(halo) if halo else {},
+            cascadable_strip_axes=tuple(cascadable_strip_axes),
+        )
 
     @property
     def rank(self) -> int:
@@ -69,6 +130,18 @@ class TensorShapeSpec:
     @property
     def shape(self) -> Tuple[int, ...]:
         return tuple(size for _, size in self.dims)
+
+    @property
+    def is_nhwc_4d(self) -> bool:
+        return self.layout == "NHWC" and self.rank == 4
+
+    @property
+    def nhwc_dims(self) -> Tuple[int, int, int, int]:
+        if not self.is_nhwc_4d:
+            raise ValueError(
+                f"TensorShapeSpec({self.name!r}) is not 4D NHWC (layout={self.layout!r}, rank={self.rank})"
+            )
+        return (self.dims[0][1], self.dims[1][1], self.dims[2][1], self.dims[3][1])
 
     def dim_map(self) -> Dict[str, int]:
         return dict(self.dims)
@@ -79,6 +152,14 @@ class TensorShapeSpec:
                 return size
         return default
 
+    def halo_for(self, axis: str) -> Tuple[int, int]:
+        return self.halo.get(axis, (0, 0))
+
+    def effective_axis_size(self, axis: str, tile_size: Optional[int] = None) -> int:
+        base = self.axis_size(axis) if tile_size is None else int(tile_size)
+        before, after = self.halo_for(axis)
+        return base + before + after
+
 
 @dataclass(frozen=True)
 class TacticBudget:
@@ -86,16 +167,26 @@ class TacticBudget:
 
     avail_l1_bg_lines: Tuple[int, int, int, int] = (2048, 2048, 2048, 2048)
     avail_acc_banks: int = 2
-    avail_lut_bytes: int = 4096
+    avail_lut_bytes: int = LUT_SRAM_BYTES
     avail_agu_slots: int = 8
     avail_hw_loop_levels: int = 4
     avail_event_slots: Tuple[int, ...] = ALL_EVENT_SLOTS
     max_intra_events: int = int(COMMON_PARAMS.get("EVENT_SLOTS", 16))
+    avail_lut_banks: int = LUT_NUM_BANKS
+    resident_lut_const_ids: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.max_intra_events < 0:
+        if isinstance(self.max_intra_events, bool) or self.max_intra_events < 0:
             raise ValueError(
                 f"TacticBudget.max_intra_events must be >= 0, got {self.max_intra_events}"
+            )
+        if isinstance(self.avail_lut_bytes, bool) or self.avail_lut_bytes < 0:
+            raise ValueError(
+                f"TacticBudget.avail_lut_bytes must be >= 0, got {self.avail_lut_bytes}"
+            )
+        if isinstance(self.avail_lut_banks, bool) or self.avail_lut_banks < 0:
+            raise ValueError(
+                f"TacticBudget.avail_lut_banks must be >= 0, got {self.avail_lut_banks}"
             )
 
     @property
@@ -108,11 +199,13 @@ class TacticBudget:
         sku_params: Dict[str, Any],
         *,
         avail_acc_banks: int = 2,
-        avail_lut_bytes: int = 4096,
+        avail_lut_bytes: int = LUT_SRAM_BYTES,
         avail_agu_slots: int = 8,
         avail_hw_loop_levels: int = 4,
         avail_event_slots: Tuple[int, ...] = ALL_EVENT_SLOTS,
         max_intra_events: Optional[int] = None,
+        avail_lut_banks: int = LUT_NUM_BANKS,
+        resident_lut_const_ids: Tuple[str, ...] = (),
     ) -> "TacticBudget":
         l1_kb = int(sku_params.get("l1_kb", sku_params.get("L1_KB", 256)))
         line_bytes = int(COMMON_PARAMS.get("L1_LINE_BYTES", 32))
@@ -132,6 +225,8 @@ class TacticBudget:
             avail_hw_loop_levels=avail_hw_loop_levels,
             avail_event_slots=avail_event_slots,
             max_intra_events=eff_max_evts,
+            avail_lut_banks=avail_lut_banks,
+            resident_lut_const_ids=tuple(resident_lut_const_ids),
         )
 
 
@@ -190,18 +285,28 @@ class LayoutDtypeSpec:
 
 @dataclass(frozen=True)
 class BufferDemand:
-    """Per-tensor L1 line demand and recommended Bank Group (supports SW-ECO-02 cross-BG ping-pong)."""
+    """Per-tensor L1 line demand and recommended Bank Group (supports cross-BG ping-pong & LUT_SRAM)."""
 
     lines: int
     bank_group: int
     double_buffered: bool = False
     effective_lines: int = 0
     pong_bank_group: Optional[int] = None
+    lut_bytes: int = 0
+    lut_const_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.pong_bank_group is not None and not (0 <= self.pong_bank_group < 4):
             raise ValueError(
                 f"BufferDemand.pong_bank_group must be None or in [0, 4), got {self.pong_bank_group}"
+            )
+        if isinstance(self.lut_bytes, bool) or not isinstance(self.lut_bytes, int) or self.lut_bytes < 0:
+            raise ValueError(
+                f"BufferDemand.lut_bytes must be a non-negative int (not bool), got {self.lut_bytes!r}"
+            )
+        if self.lut_const_id is not None and (not isinstance(self.lut_const_id, str) or not self.lut_const_id.strip()):
+            raise ValueError(
+                f"BufferDemand.lut_const_id must be None or non-empty str, got {self.lut_const_id!r}"
             )
 
     def bg_line_demands(self, num_bgs: int = 4) -> Tuple[Tuple[int, int], ...]:
@@ -235,11 +340,17 @@ class ResourceDemand:
     hw_loop_levels: int = 0
     intra_event_count: int = 0
     used_events: Tuple[int, ...] = ()
+    lut_const_id: Optional[str] = None
+    lut_const_ids: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.intra_event_count < 0:
+        if isinstance(self.intra_event_count, bool) or self.intra_event_count < 0:
             raise ValueError(
                 f"ResourceDemand.intra_event_count must be >= 0, got {self.intra_event_count}"
+            )
+        if isinstance(self.lut_bytes, bool) or not isinstance(self.lut_bytes, int) or self.lut_bytes < 0:
+            raise ValueError(
+                f"ResourceDemand.lut_bytes must be a non-negative int (not bool), got {self.lut_bytes!r}"
             )
         if not self.event_slots and self.used_events:
             object.__setattr__(self, "event_slots", tuple(self.used_events))
@@ -248,6 +359,10 @@ class ResourceDemand:
         if self.intra_event_count == 0 and (self.event_slots or self.used_events):
             inferred = max(len(set(self.event_slots)), len(set(self.used_events)))
             object.__setattr__(self, "intra_event_count", inferred)
+        if self.lut_const_id is not None and not self.lut_const_ids:
+            object.__setattr__(self, "lut_const_ids", (self.lut_const_id,))
+        elif self.lut_const_id is None and len(self.lut_const_ids) == 1:
+            object.__setattr__(self, "lut_const_id", self.lut_const_ids[0])
 
     def budget_violations(
         self,
@@ -286,8 +401,17 @@ class ResourceDemand:
             max_acc_bytes = budget.avail_acc_banks * int(COMMON_PARAMS["ACC_BANK_KB"]) * 1024
             if self.acc_bytes > max_acc_bytes:
                 violations.append(f"acc_bytes: {self.acc_bytes} > {max_acc_bytes}")
-        if self.lut_bytes > budget.avail_lut_bytes:
-            violations.append(f"lut_bytes: {self.lut_bytes} > {budget.avail_lut_bytes}")
+        eff_lut_bytes = self.lut_bytes
+        if (
+            self.lut_const_ids
+            and budget.resident_lut_const_ids
+            and all(cid in budget.resident_lut_const_ids for cid in self.lut_const_ids)
+        ):
+            eff_lut_bytes = 0
+        if eff_lut_bytes > budget.avail_lut_bytes:
+            violations.append(f"lut_bytes: {eff_lut_bytes} > {budget.avail_lut_bytes}")
+        if eff_lut_bytes > 0 and budget.avail_lut_banks <= 0:
+            violations.append(f"lut_banks: need >= 1 > {budget.avail_lut_banks}")
         if self.agu_slots > budget.avail_agu_slots:
             violations.append(f"agu_slots: {self.agu_slots} > {budget.avail_agu_slots}")
         if self.hw_loop_levels > budget.avail_hw_loop_levels:
@@ -344,14 +468,31 @@ class TacticEnv:
     pinned_inputs: Dict[str, L1Slice] = field(default_factory=dict)
     consumer_count_out: int = 1
     act_zp: int = 0
+    cost_cache: Optional[CostCacheProtocol] = None
+    ca_preset: str = "asic"
+    sku_sha256: str = ""
+    isa_sha256: str = ""
+    lut_bank_state: Tuple[Optional[str], ...] = (None,) * LUT_NUM_BANKS
 
     def __post_init__(self) -> None:
-        if not (-128 <= self.act_zp <= 255):
+        if isinstance(self.act_zp, bool) or not (-128 <= self.act_zp <= 255):
             raise ValueError(
                 f"TacticEnv.act_zp must be in [-128, 255] for 8-bit pad_val, got {self.act_zp}"
             )
+        if len(self.lut_bank_state) != LUT_NUM_BANKS:
+            raise ValueError(
+                f"TacticEnv.lut_bank_state must have length {LUT_NUM_BANKS}, got {len(self.lut_bank_state)}"
+            )
         if self.budget is None:
-            object.__setattr__(self, "budget", TacticBudget.from_sku_params(self.sku_params))
+            resident_luts = tuple(cid for cid in self.lut_bank_state if cid)
+            object.__setattr__(
+                self,
+                "budget",
+                TacticBudget.from_sku_params(
+                    self.sku_params,
+                    resident_lut_const_ids=resident_luts,
+                ),
+            )
         if self.tensor_shapes:
             axis_sizes: Dict[str, int] = {}
             all_2d_mkn = True
@@ -367,6 +508,13 @@ class TacticEnv:
                     object.__setattr__(self, "k_total", int(axis_sizes["K"]))
                 if self.n_total == 0 and "N" in axis_sizes:
                     object.__setattr__(self, "n_total", int(axis_sizes["N"]))
+
+    def find_resident_lut_bank(self, lut_const_id: str) -> Optional[int]:
+        """Return the LUT_SRAM bank id [0..7] currently holding `lut_const_id`, or None."""
+        for idx, cid in enumerate(self.lut_bank_state):
+            if cid == lut_const_id:
+                return idx
+        return None
 
     @property
     def shape_key(self) -> str:
@@ -561,10 +709,16 @@ def make_resource_demand(
     hw_loop_levels: int = 0,
     intra_event_count: int = 0,
     used_events: Tuple[int, ...] = (),
+    lut_const_id: Optional[str] = None,
+    lut_const_ids: Tuple[str, ...] = (),
 ) -> ResourceDemand:
-    """Build a normalized ResourceDemand with per-BG totals, cross-BG ping-pong split, and event budget."""
+    """Build a normalized ResourceDemand with per-BG totals, cross-BG ping-pong split, LUT & event budget."""
     norm_bufs: Dict[str, BufferDemand] = {}
     bg_totals = [0, 0, 0, 0]
+    buf_lut_bytes = 0
+    collected_lut_ids: List[str] = list(lut_const_ids)
+    if lut_const_id and lut_const_id not in collected_lut_ids:
+        collected_lut_ids.insert(0, lut_const_id)
     for name, bd in l1_buffers.items():
         bg_contribs = bd.bg_line_demands(num_bgs=4)
         eff = sum(lines for _, lines in bg_contribs)
@@ -574,9 +728,17 @@ def make_resource_demand(
             double_buffered=bd.double_buffered,
             effective_lines=eff,
             pong_bank_group=bd.pong_bank_group,
+            lut_bytes=bd.lut_bytes,
+            lut_const_id=bd.lut_const_id,
         )
+        buf_lut_bytes += bd.lut_bytes
+        if bd.lut_const_id and bd.lut_const_id not in collected_lut_ids:
+            collected_lut_ids.append(bd.lut_const_id)
         for bg_idx, lines in bg_contribs:
             bg_totals[bg_idx] += lines
+    eff_lut_bytes = lut_bytes if lut_bytes > 0 else buf_lut_bytes
+    eff_lut_ids = tuple(collected_lut_ids)
+    eff_lut_id = lut_const_id if lut_const_id is not None else (eff_lut_ids[0] if len(eff_lut_ids) == 1 else None)
     eff_event_slots = tuple(event_slots) if event_slots else tuple(used_events)
     eff_used_events = tuple(used_events) if used_events else eff_event_slots
     eff_intra = (
@@ -591,14 +753,37 @@ def make_resource_demand(
         uses_acc=uses_acc,
         acc_banks=acc_banks,
         acc_bytes=acc_bytes,
-        lut_bytes=lut_bytes,
+        lut_bytes=eff_lut_bytes,
         agu_slots=agu_slots,
         srf_regs=srf_regs,
         event_slots=eff_event_slots,
         hw_loop_levels=hw_loop_levels,
         intra_event_count=eff_intra,
         used_events=eff_used_events,
+        lut_const_id=eff_lut_id,
+        lut_const_ids=eff_lut_ids,
     )
+
+
+def _query_cost_cache(
+    cost_cache: CostCacheProtocol,
+    env: TacticEnv,
+    op_kind: str,
+    tactic_id: str,
+    shape_key: str,
+) -> Any:
+    """Query Level-2 cost cache supporting both 7-tuple (Phase 2A-2) and legacy 4-arg signatures."""
+    get_fn = cost_cache.get
+    sig_params = inspect.signature(get_fn).parameters
+    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values())
+    extra_kw: Dict[str, Any] = {}
+    if has_var_kw or "sku_sha256" in sig_params:
+        extra_kw["sku_sha256"] = env.sku_sha256
+    if has_var_kw or "isa_sha256" in sig_params:
+        extra_kw["isa_sha256"] = env.isa_sha256
+    if has_var_kw or "ca_preset" in sig_params:
+        extra_kw["ca_preset"] = env.ca_preset
+    return get_fn(env.sku_name, op_kind, tactic_id, shape_key, **extra_kw)
 
 
 class TacticPool:
@@ -610,7 +795,8 @@ class TacticPool:
     def register_fn(self, op_kind: str, tactic_id: str, fn: TacticGenerator, *, tier: int = 2) -> None:
         if tier not in (1, 2):
             raise ValueError(f"Tactic tier must be 1 or 2, got {tier}")
-        self._entries.setdefault(op_kind, {})[tactic_id] = (tier, fn)
+        canon = canonical_op_kind(op_kind)
+        self._entries.setdefault(canon, {})[tactic_id] = (tier, fn)
 
     def register(
         self, op_kind: str, tactic_id: str, *, tier: int = 2
@@ -622,12 +808,12 @@ class TacticPool:
         return _decorator
 
     def unregister(self, op_kind: str, tactic_id: str) -> None:
-        bucket = self._entries.get(op_kind)
+        bucket = self._entries.get(canonical_op_kind(op_kind))
         if bucket is not None:
             bucket.pop(tactic_id, None)
 
     def list_tactics(self, op_kind: str) -> Tuple[str, ...]:
-        bucket = self._entries.get(op_kind, {})
+        bucket = self._entries.get(canonical_op_kind(op_kind), {})
         return tuple(sorted(bucket.keys()))
 
     def query(
@@ -638,28 +824,37 @@ class TacticPool:
         *,
         filter_by_budget: bool = False,
     ) -> List[TacticProposal]:
-        bucket = self._entries.get(op_kind, {})
+        canon = canonical_op_kind(op_kind)
+        effective_cache = cost_cache if cost_cache is not None else env.cost_cache
+        bucket = self._entries.get(canon, {})
         proposals: List[TacticProposal] = []
         pinned_roles = tuple(env.pinned_inputs.keys())
         # Deterministic evaluation order: Tier-1 first, then Tier-2 sorted by tactic_id
         for _tactic_id, (_tier, fn) in sorted(bucket.items(), key=lambda kv: (kv[1][0], kv[0])):
-            for prop in fn(env, cost_cache):
+            for prop in fn(env, effective_cache):
                 if (
                     filter_by_budget
                     and env.budget is not None
                     and not prop.resources.fits_budget(env.budget, pinned_roles=pinned_roles)
                 ):
                     continue
-                if cost_cache is not None and prop.pipe_cycles.cost_source != "ca_cache":
-                    hit = cost_cache.get(env.sku_name, op_kind, prop.tactic_id, env.shape_key)
+                if effective_cache is not None and prop.pipe_cycles.cost_source != "ca_cache":
+                    hit = _query_cost_cache(effective_cache, env, canon, prop.tactic_id, env.shape_key)
                     if hit is not None:
-                        updated_pipe = replace(
-                            prop.pipe_cycles,
-                            total_cycles=hit.ca_cycles,
-                            cost_source="ca_cache",
-                        )
-                        updated_mfu = hit.est_mfu if hit.est_mfu > 0.0 else prop.est_mfu
-                        prop = replace(prop, pipe_cycles=updated_pipe, est_mfu=updated_mfu)
+                        ca_cyc = getattr(hit, "ca_cycles", None)
+                        if type(ca_cyc) is int and ca_cyc > 0:
+                            updated_pipe = replace(
+                                prop.pipe_cycles,
+                                total_cycles=ca_cyc,
+                                cost_source="ca_cache",
+                            )
+                            hit_mfu = getattr(hit, "est_mfu", 0.0)
+                            updated_mfu = (
+                                float(hit_mfu)
+                                if (not isinstance(hit_mfu, bool) and isinstance(hit_mfu, (int, float)) and hit_mfu > 0.0)
+                                else prop.est_mfu
+                            )
+                            prop = replace(prop, pipe_cycles=updated_pipe, est_mfu=updated_mfu)
                 proposals.append(prop)
         proposals.sort(
             key=lambda p: (

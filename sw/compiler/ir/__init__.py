@@ -1,8 +1,8 @@
-"""Edge-AI NPU Compiler IR & Binary Format Contracts (Frozen G1/SW-ECO-01..03 SSOT).
+"""Edge-AI NPU Compiler IR & Binary Format Contracts (Frozen G1/SW-ECO-01..03/Phase 2A-2 SSOT).
 
 Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md, sw/compiler/docs/3.2c_codegen_npub_lld.md
-Sections: §2.3, §4.1, §4.2, §4.3, §4.4, §5.1, §6.2.2
-Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+Sections: §2.3, §4.1, §4.2, §4.3, §4.4, §4.5, §4.6, §5.1, §6.2.2
+Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/common/shape_key.py
 """
 from .npu_isa_v1 import (
     CSU_CAP_BITS,
@@ -21,17 +21,30 @@ from .npu_isa_v1 import (
 from .npu_sku_params import COMMON_PARAMS, DEFAULT_SKU, SKUS, SKU_SHA256
 from .graph_ir import GraphIR, OpNode, QuantParam, Subgraph, TensorDesc
 from .schedule_ir import (
+    EXT_BASE_ALIGN_BYTES,
+    LUT_BANK_ACTIVE_LINES,
+    LUT_BANK_STRIDE_LINES,
+    LUT_NUM_BANKS,
+    LUT_SRAM_BASE,
+    LUT_SRAM_END,
+    RESIZE_OP_KINDS,
+    VALID_LUT_SYNC_KINDS,
     AguSpec,
     BufferAlloc,
+    L1Plan,
     L1Slice,
     LoopSpec,
+    LutSyncEdge,
     ScheduleIR,
     TensorBinding,
     TileSpec,
     is_valid_pp_xor,
+    lut_bank_base_line,
+    pack_ext_base5_outputs,
 )
 from .op_contract import (
     ALL_EVENT_SLOTS,
+    LUT_SRAM_BYTES,
     TACTIC_POOL,
     VALID_ROLE_DIRECTIONS,
     VALID_SYNC_ANCHOR_KINDS,
@@ -57,23 +70,58 @@ from .op_contract import (
     make_resource_demand,
     register_tactic,
 )
-from .machine_ir import EventSlotBudget, MachineInsn, MachineProgram
-from .npub_format import NPUB_HEADER_SIZE, NPUB_MAGIC, NpubHeader, pack_npub, unpack_npub
+from .machine_ir import (
+    CAP_FP16,
+    CAP_IM2COL,
+    CAP_INT8,
+    ITER1_ACTIVE_INSNS,
+    PHASE2A2_ACTIVE_INSNS,
+    PHASE2A2_DELTA_INSNS,
+    PHASE2A2_HW_CAP_MASK,
+    PHASE2A2_WRITABLE_CSRS,
+    TMA_LD_AUX_CSRS,
+    EventSlotBudget,
+    MachineInsn,
+    MachineProgram,
+)
+from .npub_format import (
+    CONST_BLOB_ALIGN_BYTES,
+    LUT_ENTRY_BYTES,
+    NPUB_HEADER_SIZE,
+    NPUB_MAGIC,
+    PHASE2A2_CAP_MASK,
+    VALID_CAP_MASK_BITS,
+    NpubHeader,
+    pack_lut_const_blob,
+    pack_npub,
+    unpack_npub,
+    validate_const_blob_lut_fence,
+    validate_req_cap_mask,
+)
 
 __all__ = [
     "InsnClass", "PipeId", "DType", "CsrId", "CsuMmio",
     "INSTRUCTIONS", "ONCHIP_ADDR_MAP", "CSU_IRQ_BITS", "CSU_CAP_BITS", "ENUMS",
     "ISA_VERSION", "ISA_SHA256", "COMMON_PARAMS", "DEFAULT_SKU", "SKUS", "SKU_SHA256",
     "TensorDesc", "QuantParam", "OpNode", "Subgraph", "GraphIR",
-    "L1Slice", "TensorBinding", "TileSpec", "BufferAlloc", "LoopSpec", "AguSpec", "ScheduleIR",
-    "is_valid_pp_xor",
-    "ALL_EVENT_SLOTS",
+    "LUT_SRAM_BASE", "LUT_SRAM_END", "LUT_NUM_BANKS", "LUT_BANK_STRIDE_LINES",
+    "LUT_BANK_ACTIVE_LINES", "EXT_BASE_ALIGN_BYTES", "VALID_LUT_SYNC_KINDS", "RESIZE_OP_KINDS",
+    "L1Slice", "LutSyncEdge", "L1Plan", "TensorBinding", "TileSpec", "BufferAlloc",
+    "LoopSpec", "AguSpec", "ScheduleIR", "is_valid_pp_xor", "lut_bank_base_line",
+    "pack_ext_base5_outputs",
+    "ALL_EVENT_SLOTS", "LUT_SRAM_BYTES",
     "KernelValidationError", "CostCacheProtocol", "TensorShapeSpec", "TacticBudget",
     "VALID_ROLE_DIRECTIONS", "TensorRoleSpec", "OpTrait", "LayoutDtypeSpec",
     "BufferDemand", "ResourceDemand", "TacticEnv", "PipeCycleBreakdown",
     "TacticProposal", "FusionShardingSpec", "VALID_SYNC_ANCHOR_KINDS", "VALID_SYNC_ANCHOR_PIPES", "SyncAnchor",
     "KernelSegment", "TacticGenerator", "TacticPool", "TACTIC_POOL", "OpFamily",
     "make_resource_demand", "register_tactic",
+    "CAP_INT8", "CAP_FP16", "CAP_IM2COL", "PHASE2A2_HW_CAP_MASK",
+    "ITER1_ACTIVE_INSNS", "PHASE2A2_DELTA_INSNS", "PHASE2A2_ACTIVE_INSNS",
+    "TMA_LD_AUX_CSRS", "PHASE2A2_WRITABLE_CSRS",
     "MachineInsn", "EventSlotBudget", "MachineProgram",
-    "NPUB_MAGIC", "NPUB_HEADER_SIZE", "NpubHeader", "pack_npub", "unpack_npub",
+    "NPUB_MAGIC", "NPUB_HEADER_SIZE", "PHASE2A2_CAP_MASK", "VALID_CAP_MASK_BITS",
+    "LUT_ENTRY_BYTES", "CONST_BLOB_ALIGN_BYTES",
+    "NpubHeader", "pack_npub", "unpack_npub", "pack_lut_const_blob",
+    "validate_req_cap_mask", "validate_const_blob_lut_fence",
 ]

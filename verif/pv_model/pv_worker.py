@@ -83,9 +83,14 @@ def serve_loop(
     out_stream,
     shm_buf: mmap.mmap,
     shm_size: int,
-    iter1_p1: bool = True,
+    iter1_p1: bool = False,
+    phase2a2: bool = True,
 ) -> int:
-    pv = PVModel(PvConfig(iter1_p1_profile=iter1_p1))
+    if iter1_p1 and not phase2a2:
+        cfg = PvConfig(iter1_p1_profile=True)
+    else:
+        cfg = PvConfig(phase2a2_vision_profile=True)
+    pv = PVModel(cfg)
 
     while True:
         hdr_raw = _read_exact(in_stream, 8)
@@ -177,8 +182,20 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument(
         "--iter1-p1",
         action="store_true",
+        default=False,
+        help="Legacy compatibility flag (runs Phase 2A-2 vision profile unless --iter1-only is set)",
+    )
+    parser.add_argument(
+        "--iter1-only",
+        action="store_true",
+        default=False,
+        help="Strictly enforce legacy Iter-1 19-insn P1 profile (CAP_MASK_LO=0x01)",
+    )
+    parser.add_argument(
+        "--phase2a2",
+        action="store_true",
         default=True,
-        help="Enforce Iter-1 19-insn P1 gate (default: True)",
+        help="Enable Phase 2A-2 24-insn vision profile (CAP_MASK_LO=0x21, default: True)",
     )
     args = parser.parse_args(argv)
 
@@ -191,7 +208,8 @@ def main(argv: List[str] | None = None) -> int:
                 sys.stdout.buffer,
                 shm_buf,
                 args.shm_size,
-                iter1_p1=args.iter1_p1,
+                iter1_p1=args.iter1_only,
+                phase2a2=not args.iter1_only,
             )
         finally:
             shm_buf.close()

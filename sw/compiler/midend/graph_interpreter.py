@@ -1,10 +1,12 @@
 # Design-Doc: sw/compiler/docs/3.2a_frontend_quant_lld.md
-# Sections: §2.3, §6.1, §6.2.5, §7.3, §8.3
+# Sections: §2.3, §6.1, §6.2.3, §6.2.5, §6.2.6, §7.3, §8.3
 # Contracts: sw/compiler/ir/graph_ir.py, arch/configs/npu_isa_v1.jsonc
-"""Pure-Python FP64 & Bit-Exact INT8 GraphIR Reference Interpreter (aligned with #15 Option A)."""
+"""Pure-Python FP64 & Bit-Exact INT8/UINT8/FP16 GraphIR Reference Interpreter (aligned with Option A & Vision CNN)."""
 from __future__ import annotations
 
-from typing import Dict, List
+import math
+import struct
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 from sw.compiler.frontend.onnx_importer import TensorDataStore
 from sw.compiler.ir.graph_ir import GraphIR
@@ -33,18 +35,129 @@ def shift_round_signed(prod: int, shift_u8: int, round_mode: int = 0) -> int:
     return -quot if neg else quot
 
 
+def eval_unary_lut_fp64(func_id: str, x: float) -> float:
+    """Exact IEEE-754 FP64 unary activation / requantization function for 256-entry LUT & reference."""
+    fid = func_id.lower()
+    if fid == "silu":
+        if x < -700.0:
+            return 0.0
+        if x > 700.0:
+            return float(x)
+        return float(x) / (1.0 + math.exp(-x))
+    if fid == "sigmoid":
+        if x < -700.0:
+            return 0.0
+        if x > 700.0:
+            return 1.0
+        return 1.0 / (1.0 + math.exp(-x))
+    if fid == "relu":
+        return float(x) if x > 0.0 else 0.0
+    if fid == "hardswish":
+        return float(x) * min(max(float(x) + 3.0, 0.0), 6.0) / 6.0
+    if fid == "gelu":
+        return 0.5 * float(x) * (1.0 + math.erf(float(x) / math.sqrt(2.0)))
+    if fid == "mish":
+        if x < -700.0:
+            return 0.0
+        if x > 40.0:
+            return float(x)
+        return float(x) * math.tanh(math.log1p(math.exp(x)))
+    if fid == "tanh":
+        return math.tanh(float(x))
+    if fid == "affine_requant":
+        return float(x)
+    raise CompilerError("E_FE_UNSUPPORTED_OP", "midend", f"Unsupported LUT func_id={func_id!r}")
+
+
 def _clamp_i8(v: int) -> int:
-    if v < -128:
-        return -128
-    if v > 127:
-        return 127
-    return v
+    return -128 if v < -128 else (127 if v > 127 else v)
+
+
+def _clamp_u8(v: int) -> int:
+    return 0 if v < 0 else (255 if v > 255 else v)
+
+
+def _clamp_dtype(v: int, dtype: str) -> int:
+    return _clamp_u8(v) if dtype == "UINT8" else _clamp_i8(v)
+
+
+def _raw_byte_to_q(raw: int, dtype: str) -> int:
+    b = raw & 0xFF
+    if dtype == "UINT8":
+        return b
+    return b - 256 if b >= 128 else b
+
+
+def _to_fp32(val: float) -> float:
+    return float(struct.unpack("<f", struct.pack("<f", float(val)))[0])
+
+
+def _fp16_u16_to_float(bits: int) -> float:
+    return float(struct.unpack("<e", struct.pack("<H", int(bits) & 0xFFFF))[0])
+
+
+def _to_fp16_float(val: float) -> float:
+    v = float(val)
+    if v > 65504.0:
+        v = 65504.0
+    elif v < -65504.0:
+        v = -65504.0
+    return float(struct.unpack("<e", struct.pack("<e", v))[0])
+
+
+def _resize_coord(o_idx: int, in_len: int, out_len: int, scale: float, coord_mode: str, align_corners: int) -> float:
+    if align_corners == 1:
+        if out_len <= 1:
+            return 0.0
+        return float(o_idx) * float(in_len - 1) / float(out_len - 1)
+    if coord_mode == "half_pixel":
+        return (float(o_idx) + 0.5) / scale - 0.5
+    return float(o_idx) / scale
+
+
+def _concat_along_axis(
+    inputs_vals: Sequence[Sequence[Union[float, int]]],
+    inputs_shapes: Sequence[Tuple[int, ...]],
+    axis: int,
+) -> List[Union[float, int]]:
+    rank = len(inputs_shapes[0])
+    outer = math.prod(inputs_shapes[0][:axis]) if axis > 0 else 1
+    inner = math.prod(inputs_shapes[0][axis + 1 :]) if axis + 1 < rank else 1
+    out: List[Union[float, int]] = []
+    for o_i in range(outer):
+        for vals, shp in zip(inputs_vals, inputs_shapes):
+            chunk = shp[axis] * inner
+            base = o_i * chunk
+            out.extend(vals[base : base + chunk])
+    return out
+
+
+def _split_along_axis(
+    vals: Sequence[Union[float, int]],
+    shape: Tuple[int, ...],
+    axis: int,
+    splits: Sequence[int],
+) -> List[List[Union[float, int]]]:
+    rank = len(shape)
+    outer = math.prod(shape[:axis]) if axis > 0 else 1
+    inner = math.prod(shape[axis + 1 :]) if axis + 1 < rank else 1
+    total_chunk = shape[axis] * inner
+    outs: List[List[Union[float, int]]] = [[] for _ in splits]
+    for o_i in range(outer):
+        cursor = o_i * total_chunk
+        for s_idx, sp in enumerate(splits):
+            sz = sp * inner
+            outs[s_idx].extend(vals[cursor : cursor + sz])
+            cursor += sz
+    return outs
 
 
 def eval_graph_fp64(
     graph: GraphIR,
     data: TensorDataStore,
     inputs: Dict[str, List[float]],
+    *,
+    skip_cpu_subgraphs: bool = False,
 ) -> Dict[str, List[float]]:
     """Execute GraphIR in IEEE-754 FP64; returns dict of all tensor values for calibration/QA."""
     env: Dict[str, List[float]] = {}
@@ -54,6 +167,8 @@ def eval_graph_fp64(
         env[k] = [float(v) for v in vals]
 
     for sg in graph.subgraphs:
+        if skip_cpu_subgraphs and sg.target == "CPU":
+            continue
         for node in sg.nodes:
             op = node.op_type
             if op == "Linear":
@@ -91,11 +206,216 @@ def eval_graph_fp64(
                         out[o_row + ni] = acc
                 env[node.outputs[0]] = out
 
+            elif op == "Conv2D":
+                x = env[node.inputs[0]]
+                w = env[node.inputs[1]]
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                kh, kw, _, c_out = graph.tensors[node.inputs[1]].shape
+                _, h_out, w_out, _ = graph.tensors[node.outputs[0]].shape
+                sh, sw = (int(node.attrs["strides"][0]), int(node.attrs["strides"][1]))
+                pt, pb, pl, pr = (int(p) for p in node.attrs["pads"])
+                dh, dw = (int(d) for d in node.attrs.get("dilations", (1, 1)))
+                bias_en = bool(node.attrs.get("bias_en", False))
+                res_en = bool(node.attrs.get("res_add_en", False))
+                act_type = str(node.attrs.get("act_type", "NONE"))
+                idx_next = 2
+                b = env[node.inputs[idx_next]] if bias_en else None
+                if bias_en:
+                    idx_next += 1
+                res = env[node.inputs[idx_next]] if res_en else None
+                cmin = float(node.attrs.get("clamp_min", -1e30))
+                cmax = float(node.attrs.get("clamp_max", 1e30))
+
+                out = [0.0] * (n_b * h_out * w_out * c_out)
+                for ni in range(n_b):
+                    for oh in range(h_out):
+                        for ow in range(w_out):
+                            o_base = ((ni * h_out + oh) * w_out + ow) * c_out
+                            for oc in range(c_out):
+                                acc = 0.0
+                                for r in range(kh):
+                                    ih = oh * sh - pt + r * dh
+                                    if ih < 0 or ih >= h_in:
+                                        continue
+                                    for s in range(kw):
+                                        iw = ow * sw - pl + s * dw
+                                        if iw < 0 or iw >= w_in:
+                                            continue
+                                        x_base = ((ni * h_in + ih) * w_in + iw) * c_in
+                                        w_tap = (r * kw + s) * c_in
+                                        for ic in range(c_in):
+                                            acc += x[x_base + ic] * w[(w_tap + ic) * c_out + oc]
+                                if b is not None:
+                                    acc += b[oc]
+                                if act_type == "RELU":
+                                    acc = acc if acc > 0.0 else 0.0
+                                elif act_type in ("CLAMP", "RELU6"):
+                                    acc = min(max(acc, cmin), cmax)
+                                if res is not None:
+                                    acc += res[o_base + oc]
+                                out[o_base + oc] = acc
+                env[node.outputs[0]] = out
+
+            elif op == "DWConv":
+                x = env[node.inputs[0]]
+                w = env[node.inputs[1]]
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                kh, kw, _ = graph.tensors[node.inputs[1]].shape
+                _, h_out, w_out, _ = graph.tensors[node.outputs[0]].shape
+                sh, sw = (int(node.attrs["strides"][0]), int(node.attrs["strides"][1]))
+                pt, pb, pl, pr = (int(p) for p in node.attrs["pads"])
+                dh, dw = (int(d) for d in node.attrs.get("dilations", (1, 1)))
+                bias_en = bool(node.attrs.get("bias_en", False))
+                b = env[node.inputs[2]] if bias_en else None
+                out = [0.0] * (n_b * h_out * w_out * c_in)
+                for ni in range(n_b):
+                    for oh in range(h_out):
+                        for ow in range(w_out):
+                            o_base = ((ni * h_out + oh) * w_out + ow) * c_in
+                            for c in range(c_in):
+                                acc = 0.0
+                                for r in range(kh):
+                                    ih = oh * sh - pt + r * dh
+                                    if ih < 0 or ih >= h_in:
+                                        continue
+                                    for s in range(kw):
+                                        iw = ow * sw - pl + s * dw
+                                        if iw < 0 or iw >= w_in:
+                                            continue
+                                        x_idx = ((ni * h_in + ih) * w_in + iw) * c_in + c
+                                        acc += x[x_idx] * w[(r * kw + s) * c_in + c]
+                                if b is not None:
+                                    acc += b[c]
+                                out[o_base + c] = acc
+                env[node.outputs[0]] = out
+
+            elif op == "MaxPool2d":
+                x = env[node.inputs[0]]
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                _, h_out, w_out, _ = graph.tensors[node.outputs[0]].shape
+                kh, kw = (int(node.attrs["kernel_hw"][0]), int(node.attrs["kernel_hw"][1]))
+                sh, sw = (int(node.attrs["strides"][0]), int(node.attrs["strides"][1]))
+                pt, pb, pl, pr = (int(p) for p in node.attrs["pads"])
+                out = [0.0] * (n_b * h_out * w_out * c_in)
+                for ni in range(n_b):
+                    for oh in range(h_out):
+                        for ow in range(w_out):
+                            o_base = ((ni * h_out + oh) * w_out + ow) * c_in
+                            for c in range(c_in):
+                                best = -float("inf")
+                                for r in range(kh):
+                                    ih = oh * sh - pt + r
+                                    if ih < 0 or ih >= h_in:
+                                        continue
+                                    for s in range(kw):
+                                        iw = ow * sw - pl + s
+                                        if iw < 0 or iw >= w_in:
+                                            continue
+                                        v = x[((ni * h_in + ih) * w_in + iw) * c_in + c]
+                                        if v > best:
+                                            best = v
+                                out[o_base + c] = 0.0 if best == -float("inf") else best
+                env[node.outputs[0]] = out
+
+            elif op == "Resize":
+                x = env[node.inputs[0]]
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                _, h_out, w_out, _ = graph.tensors[node.outputs[0]].shape
+                mode = str(node.attrs.get("mode", "nearest")).lower()
+                coord_mode = str(node.attrs.get("coord_mode", "asymmetric")).lower()
+                align_corners = int(node.attrs.get("align_corners", 0))
+                scale_h, scale_w = (float(node.attrs["scales"][0]), float(node.attrs["scales"][1]))
+                out = [0.0] * (n_b * h_out * w_out * c_in)
+                for ni in range(n_b):
+                    for oh in range(h_out):
+                        fy = _resize_coord(oh, h_in, h_out, scale_h, coord_mode, align_corners)
+                        for ow in range(w_out):
+                            fx = _resize_coord(ow, w_in, w_out, scale_w, coord_mode, align_corners)
+                            o_base = ((ni * h_out + oh) * w_out + ow) * c_in
+                            if mode == "nearest":
+                                iy = min(h_in - 1, max(0, int(math.floor(fy + (0.5 if coord_mode == "half_pixel" else 0.0)))))
+                                ix = min(w_in - 1, max(0, int(math.floor(fx + (0.5 if coord_mode == "half_pixel" else 0.0)))))
+                                x_base = ((ni * h_in + iy) * w_in + ix) * c_in
+                                out[o_base : o_base + c_in] = x[x_base : x_base + c_in]
+                            else:
+                                fy_c = min(float(h_in - 1), max(0.0, fy))
+                                fx_c = min(float(w_in - 1), max(0.0, fx))
+                                y0 = int(math.floor(fy_c))
+                                x0 = int(math.floor(fx_c))
+                                y1 = min(h_in - 1, y0 + 1)
+                                x1 = min(w_in - 1, x0 + 1)
+                                wy = fy_c - y0
+                                wx = fx_c - x0
+                                b00 = ((ni * h_in + y0) * w_in + x0) * c_in
+                                b01 = ((ni * h_in + y0) * w_in + x1) * c_in
+                                b10 = ((ni * h_in + y1) * w_in + x0) * c_in
+                                b11 = ((ni * h_in + y1) * w_in + x1) * c_in
+                                for c in range(c_in):
+                                    v0 = x[b00 + c] * (1.0 - wx) + x[b01 + c] * wx
+                                    v1 = x[b10 + c] * (1.0 - wx) + x[b11 + c] * wx
+                                    out[o_base + c] = v0 * (1.0 - wy) + v1 * wy
+                env[node.outputs[0]] = out
+
+            elif op == "Concat":
+                axis = int(node.attrs.get("axis", 3))
+                in_vals = [env[t] for t in node.inputs]
+                in_shps = [graph.tensors[t].shape for t in node.inputs]
+                env[node.outputs[0]] = [float(v) for v in _concat_along_axis(in_vals, in_shps, axis)]
+
+            elif op == "Split":
+                axis = int(node.attrs.get("axis", 3))
+                splits = [int(s) for s in node.attrs["split"]]
+                chunks = _split_along_axis(env[node.inputs[0]], graph.tensors[node.inputs[0]].shape, axis, splits)
+                for o_name, ch in zip(node.outputs, chunks):
+                    env[o_name] = [float(v) for v in ch]
+
+            elif op == "GlobalAveragePool":
+                x = env[node.inputs[0]]
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                area = float(h_in * w_in)
+                out = [0.0] * (n_b * c_in)
+                for ni in range(n_b):
+                    for c in range(c_in):
+                        acc = 0.0
+                        for ih in range(h_in):
+                            for iw in range(w_in):
+                                acc += x[((ni * h_in + ih) * w_in + iw) * c_in + c]
+                        out[ni * c_in + c] = acc / area
+                env[node.outputs[0]] = out
+
+            elif op == "Flatten":
+                env[node.outputs[0]] = list(env[node.inputs[0]])
+
+            elif op == "Sigmoid":
+                env[node.outputs[0]] = [eval_unary_lut_fp64("sigmoid", v) for v in env[node.inputs[0]]]
+
+            elif op == "Mul":
+                a = env[node.inputs[0]]
+                b = env[node.inputs[1]]
+                env[node.outputs[0]] = [av * bv for av, bv in zip(a, b)]
+
+            elif op == "VecSfuLut":
+                fid = str(node.attrs.get("func_id", "silu"))
+                env[node.outputs[0]] = [eval_unary_lut_fp64(fid, v) for v in env[node.inputs[0]]]
+
+            elif op == "BatchNormalization":
+                x = env[node.inputs[0]]
+                gamma = env[node.inputs[1]]
+                beta = env[node.inputs[2]]
+                mean = env[node.inputs[3]]
+                var = env[node.inputs[4]]
+                eps = float(node.attrs.get("epsilon", 1e-5))
+                c_dim = graph.tensors[node.inputs[0]].shape[-1]
+                env[node.outputs[0]] = [
+                    gamma[i % c_dim] * (v - mean[i % c_dim]) / math.sqrt(max(var[i % c_dim] + eps, 1e-12)) + beta[i % c_dim]
+                    for i, v in enumerate(x)
+                ]
+
             elif op == "BiasAdd":
                 x = env[node.inputs[0]]
                 b = env[node.inputs[1]]
-                m, n_dim = graph.tensors[node.inputs[0]].shape
-                env[node.outputs[0]] = [x[mi * n_dim + ni] + b[ni] for mi in range(m) for ni in range(n_dim)]
+                c_dim = graph.tensors[node.inputs[0]].shape[-1]
+                env[node.outputs[0]] = [v + b[i % c_dim] for i, v in enumerate(x)]
 
             elif op == "Relu":
                 x = env[node.inputs[0]]
@@ -121,15 +441,61 @@ def eval_graph_int8(
     graph: GraphIR,
     data: TensorDataStore,
     inputs_i8: Dict[str, List[int]],
-) -> Dict[str, List[int]]:
-    """Bit-exact INT8 GraphIR reference matching locked #15 Option A PPU_STORE & VEC arithmetic."""
-    env: Dict[str, List[int]] = {}
+    *,
+    skip_cpu_subgraphs: bool = False,
+) -> Dict[str, List[Union[int, float]]]:
+    """Bit-exact INT8/UINT8/FP16 GraphIR reference matching Option A PPU_STORE, VEC & 256-entry LUT arithmetic."""
+    env: Dict[str, List[Union[int, float]]] = {}
     for k, vals in data.int_tensors.items():
         env[k] = [int(v) for v in vals]
     for k, vals in inputs_i8.items():
         env[k] = [int(v) for v in vals]
 
+    def _ppu_post_step(
+        acc: int,
+        b_val: int,
+        scale_u16: int,
+        zp_i16: int,
+        shift_amt: int,
+        round_mode: int,
+        act_type: str,
+        cmin: int,
+        cmax: int,
+        cmin_f: float,
+        cmax_f: float,
+        res_val: Optional[Union[int, float]],
+        out_dtype: str,
+        scale_is_fp16: bool,
+    ) -> Union[int, float]:
+        # Wrap to signed 32-bit like ACC SRAM, then widen to int64 for Bias
+        acc32 = ((acc + (1 << 31)) & 0xFFFF_FFFF) - (1 << 31)
+        v = acc32 + b_val
+        if scale_is_fp16 or out_dtype == "FP16":
+            f0 = _to_fp32(float(v))
+            s16 = _fp16_u16_to_float(scale_u16)
+            z16 = _fp16_u16_to_float(zp_i16 & 0xFFFF)
+            f1 = _to_fp32(_to_fp32(f0 * s16) + z16)
+            if act_type == "RELU":
+                f1 = f1 if f1 > 0.0 else 0.0
+            elif act_type in ("CLAMP", "RELU6"):
+                f1 = min(max(f1, cmin_f), cmax_f)
+            if res_val is not None:
+                f1 = _to_fp32(f1 + float(res_val))
+            return _to_fp16_float(f1)
+        prod = v * scale_u16
+        q = shift_round_signed(prod, shift_amt, round_mode) + zp_i16
+        if act_type == "RELU":
+            a = q if q > zp_i16 else zp_i16
+        elif act_type in ("CLAMP", "RELU6"):
+            a = min(max(q, cmin), cmax)
+        else:
+            a = q
+        r = (a + int(res_val)) if res_val is not None else a
+        return _clamp_dtype(r, out_dtype)
+
     for sg in graph.subgraphs:
+        if skip_cpu_subgraphs and sg.target == "CPU":
+            continue
         for node in sg.nodes:
             op = node.op_type
             if op == "Linear":
@@ -149,55 +515,300 @@ def eval_graph_int8(
                 gran = int(node.attrs.get("quant_gran", 0))
                 shift_amt = int(node.attrs.get("quant_shift", 0))
                 round_mode = int(node.attrs.get("round_mode", ENUMS["round_mode"]["RNE"]))
+                scale_is_fp16 = bool(node.attrs.get("scale_is_fp16", False))
+                out_dtype = str(node.attrs.get("out_dtype", graph.tensors[node.outputs[0]].dtype))
                 cmin = int(node.attrs.get("clamp_min_i16", -128))
                 cmax = int(node.attrs.get("clamp_max_i16", 127))
+                cmin_f = float(node.attrs.get("clamp_min", -1e30))
+                cmax_f = float(node.attrs.get("clamp_max", 1e30))
                 if gran == 0:
                     scales = [int(node.attrs["quant_scale_u16"])] * n_dim
                     zps = [int(node.attrs["quant_zp_i16"])] * n_dim
                 else:
-                    scales = env[node.attrs["quant_scale_tensor"]]
-                    zps = env[node.attrs["quant_zp_tensor"]]
+                    scales = [int(v) for v in env[node.attrs["quant_scale_tensor"]]]
+                    zps = [int(v) for v in env[node.attrs["quant_zp_tensor"]]]
 
-                out = [0] * (m * n_dim)
+                out: List[Union[int, float]] = [0] * (m * n_dim)
                 for mi in range(m):
                     x_row = mi * k_dim
                     o_row = mi * n_dim
                     for ni in range(n_dim):
                         acc = 0
                         for ki in range(k_dim):
-                            acc += x[x_row + ki] * w[ki * n_dim + ni]
-                        # Wrap to signed 32-bit like ACC SRAM, then widen to int64 for Bias
-                        acc = ((acc + (1 << 31)) & 0xFFFF_FFFF) - (1 << 31)
-                        v = acc + (b[ni] if b is not None else 0)
-                        prod = v * scales[ni]
-                        zp = zps[ni]
-                        q = shift_round_signed(prod, shift_amt, round_mode) + zp
-                        if act_type == "RELU":
-                            a = q if q > zp else zp
-                        elif act_type in ("CLAMP", "RELU6"):
-                            a = min(max(q, cmin), cmax)
-                        else:
-                            a = q
-                        r = (a + res[o_row + ni]) if res is not None else a
-                        out[o_row + ni] = _clamp_i8(r)
+                            acc += int(x[x_row + ki]) * int(w[ki * n_dim + ni])
+                        out[o_row + ni] = _ppu_post_step(
+                            acc,
+                            int(b[ni]) if b is not None else 0,
+                            scales[ni],
+                            zps[ni],
+                            shift_amt,
+                            round_mode,
+                            act_type,
+                            cmin,
+                            cmax,
+                            cmin_f,
+                            cmax_f,
+                            res[o_row + ni] if res is not None else None,
+                            out_dtype,
+                            scale_is_fp16,
+                        )
                 env[node.outputs[0]] = out
+
+            elif op == "Conv2D":
+                x = env[node.inputs[0]]
+                w = env[node.inputs[1]]
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                kh, kw, _, c_out = graph.tensors[node.inputs[1]].shape
+                _, h_out, w_out, _ = graph.tensors[node.outputs[0]].shape
+                sh, sw = (int(node.attrs["strides"][0]), int(node.attrs["strides"][1]))
+                pt, pb, pl, pr = (int(p) for p in node.attrs["pads"])
+                dh, dw = (int(d) for d in node.attrs.get("dilations", (1, 1)))
+                bias_en = bool(node.attrs.get("bias_en", False))
+                res_en = bool(node.attrs.get("res_add_en", False))
+                act_type = str(node.attrs.get("act_type", "NONE"))
+                idx_next = 2
+                b = env[node.inputs[idx_next]] if bias_en else None
+                if bias_en:
+                    idx_next += 1
+                res = env[node.inputs[idx_next]] if res_en else None
+
+                in_dtype = graph.tensors[node.inputs[0]].dtype
+                pad_q = _raw_byte_to_q(int(node.attrs.get("pad_val", int(node.attrs.get("act_zp", 0)) & 0xFF)), in_dtype)
+                gran = int(node.attrs.get("quant_gran", 0))
+                shift_amt = int(node.attrs.get("quant_shift", 0))
+                round_mode = int(node.attrs.get("round_mode", ENUMS["round_mode"]["RNE"]))
+                scale_is_fp16 = bool(node.attrs.get("scale_is_fp16", False))
+                out_dtype = str(node.attrs.get("out_dtype", graph.tensors[node.outputs[0]].dtype))
+                cmin = int(node.attrs.get("clamp_min_i16", -128))
+                cmax = int(node.attrs.get("clamp_max_i16", 127))
+                cmin_f = float(node.attrs.get("clamp_min", -1e30))
+                cmax_f = float(node.attrs.get("clamp_max", 1e30))
+                if gran == 0:
+                    scales = [int(node.attrs["quant_scale_u16"])] * c_out
+                    zps = [int(node.attrs["quant_zp_i16"])] * c_out
+                else:
+                    scales = [int(v) for v in env[node.attrs["quant_scale_tensor"]]]
+                    zps = [int(v) for v in env[node.attrs["quant_zp_tensor"]]]
+
+                out = [0] * (n_b * h_out * w_out * c_out)
+                for ni in range(n_b):
+                    for oh in range(h_out):
+                        for ow in range(w_out):
+                            o_base = ((ni * h_out + oh) * w_out + ow) * c_out
+                            for oc in range(c_out):
+                                acc = 0
+                                for r in range(kh):
+                                    ih = oh * sh - pt + r * dh
+                                    for s in range(kw):
+                                        iw = ow * sw - pl + s * dw
+                                        w_tap = (r * kw + s) * c_in
+                                        if 0 <= ih < h_in and 0 <= iw < w_in:
+                                            x_base = ((ni * h_in + ih) * w_in + iw) * c_in
+                                            for ic in range(c_in):
+                                                acc += int(x[x_base + ic]) * int(w[(w_tap + ic) * c_out + oc])
+                                        else:
+                                            for ic in range(c_in):
+                                                acc += pad_q * int(w[(w_tap + ic) * c_out + oc])
+                                out[o_base + oc] = _ppu_post_step(
+                                    acc,
+                                    int(b[oc]) if b is not None else 0,
+                                    scales[oc],
+                                    zps[oc],
+                                    shift_amt,
+                                    round_mode,
+                                    act_type,
+                                    cmin,
+                                    cmax,
+                                    cmin_f,
+                                    cmax_f,
+                                    res[o_base + oc] if res is not None else None,
+                                    out_dtype,
+                                    scale_is_fp16,
+                                )
+                env[node.outputs[0]] = out
+
+            elif op == "DWConv":
+                x = env[node.inputs[0]]
+                w = env[node.inputs[1]]
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                kh, kw, _ = graph.tensors[node.inputs[1]].shape
+                _, h_out, w_out, _ = graph.tensors[node.outputs[0]].shape
+                sh, sw = (int(node.attrs["strides"][0]), int(node.attrs["strides"][1]))
+                pt, pb, pl, pr = (int(p) for p in node.attrs["pads"])
+                dh, dw = (int(d) for d in node.attrs.get("dilations", (1, 1)))
+                bias_en = bool(node.attrs.get("bias_en", False))
+                b = env[node.inputs[2]] if bias_en else None
+                in_dtype = graph.tensors[node.inputs[0]].dtype
+                out_dtype = graph.tensors[node.outputs[0]].dtype
+                pad_q = _raw_byte_to_q(int(node.attrs.get("pad_val", int(node.attrs.get("act_zp", 0)) & 0xFF)), in_dtype)
+                gran = int(node.attrs.get("quant_gran", 0))
+                shift_amt = int(node.attrs.get("quant_shift", 0))
+                round_mode = int(node.attrs.get("round_mode", ENUMS["round_mode"]["RNE"]))
+                if gran == 0:
+                    scales = [int(node.attrs["quant_scale_u16"])] * c_in
+                    zps = [int(node.attrs["quant_zp_i16"])] * c_in
+                else:
+                    scales = [int(v) for v in env[node.attrs["quant_scale_tensor"]]]
+                    zps = [int(v) for v in env[node.attrs["quant_zp_tensor"]]]
+
+                out = [0] * (n_b * h_out * w_out * c_in)
+                for ni in range(n_b):
+                    for oh in range(h_out):
+                        for ow in range(w_out):
+                            o_base = ((ni * h_out + oh) * w_out + ow) * c_in
+                            for c in range(c_in):
+                                acc = 0
+                                for r in range(kh):
+                                    ih = oh * sh - pt + r * dh
+                                    for s in range(kw):
+                                        iw = ow * sw - pl + s * dw
+                                        xv = int(x[((ni * h_in + ih) * w_in + iw) * c_in + c]) if (0 <= ih < h_in and 0 <= iw < w_in) else pad_q
+                                        acc += xv * int(w[(r * kw + s) * c_in + c])
+                                acc32 = ((acc + (1 << 31)) & 0xFFFF_FFFF) - (1 << 31)
+                                v = acc32 + (int(b[c]) if b is not None else 0)
+                                q = shift_round_signed(v * scales[c], shift_amt, round_mode) + zps[c]
+                                out[o_base + c] = _clamp_dtype(q, out_dtype)
+                env[node.outputs[0]] = out
+
+            elif op == "MaxPool2d":
+                x = env[node.inputs[0]]
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                _, h_out, w_out, _ = graph.tensors[node.outputs[0]].shape
+                kh, kw = (int(node.attrs["kernel_hw"][0]), int(node.attrs["kernel_hw"][1]))
+                sh, sw = (int(node.attrs["strides"][0]), int(node.attrs["strides"][1]))
+                pt, pb, pl, pr = (int(p) for p in node.attrs["pads"])
+                dt = graph.tensors[node.inputs[0]].dtype
+                pad_q = _raw_byte_to_q(int(node.attrs.get("pad_val", 0x00 if dt == "UINT8" else 0x80)), dt)
+                out = [0] * (n_b * h_out * w_out * c_in)
+                for ni in range(n_b):
+                    for oh in range(h_out):
+                        for ow in range(w_out):
+                            o_base = ((ni * h_out + oh) * w_out + ow) * c_in
+                            for c in range(c_in):
+                                best = pad_q
+                                for r in range(kh):
+                                    ih = oh * sh - pt + r
+                                    for s in range(kw):
+                                        iw = ow * sw - pl + s
+                                        v = int(x[((ni * h_in + ih) * w_in + iw) * c_in + c]) if (0 <= ih < h_in and 0 <= iw < w_in) else pad_q
+                                        if v > best:
+                                            best = v
+                                out[o_base + c] = best
+                env[node.outputs[0]] = out
+
+            elif op == "Resize":
+                x = env[node.inputs[0]]
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                _, h_out, w_out, _ = graph.tensors[node.outputs[0]].shape
+                mode = str(node.attrs.get("mode", "nearest")).lower()
+                coord_mode = str(node.attrs.get("coord_mode", "asymmetric")).lower()
+                align_corners = int(node.attrs.get("align_corners", 0))
+                scale_h, scale_w = (float(node.attrs["scales"][0]), float(node.attrs["scales"][1]))
+                out_dt = graph.tensors[node.outputs[0]].dtype
+                out = [0] * (n_b * h_out * w_out * c_in)
+                for ni in range(n_b):
+                    for oh in range(h_out):
+                        fy = _resize_coord(oh, h_in, h_out, scale_h, coord_mode, align_corners)
+                        for ow in range(w_out):
+                            fx = _resize_coord(ow, w_in, w_out, scale_w, coord_mode, align_corners)
+                            o_base = ((ni * h_out + oh) * w_out + ow) * c_in
+                            if mode == "nearest":
+                                iy = min(h_in - 1, max(0, int(math.floor(fy + (0.5 if coord_mode == "half_pixel" else 0.0)))))
+                                ix = min(w_in - 1, max(0, int(math.floor(fx + (0.5 if coord_mode == "half_pixel" else 0.0)))))
+                                x_base = ((ni * h_in + iy) * w_in + ix) * c_in
+                                out[o_base : o_base + c_in] = [int(v) for v in x[x_base : x_base + c_in]]
+                            else:
+                                fy_c = min(float(h_in - 1), max(0.0, fy))
+                                fx_c = min(float(w_in - 1), max(0.0, fx))
+                                y0 = int(math.floor(fy_c))
+                                x0 = int(math.floor(fx_c))
+                                y1 = min(h_in - 1, y0 + 1)
+                                x1 = min(w_in - 1, x0 + 1)
+                                wy = fy_c - y0
+                                wx = fx_c - x0
+                                b00 = ((ni * h_in + y0) * w_in + x0) * c_in
+                                b01 = ((ni * h_in + y0) * w_in + x1) * c_in
+                                b10 = ((ni * h_in + y1) * w_in + x0) * c_in
+                                b11 = ((ni * h_in + y1) * w_in + x1) * c_in
+                                for c in range(c_in):
+                                    v0 = int(x[b00 + c]) * (1.0 - wx) + int(x[b01 + c]) * wx
+                                    v1 = int(x[b10 + c]) * (1.0 - wx) + int(x[b11 + c]) * wx
+                                    out[o_base + c] = _clamp_dtype(int(round(v0 * (1.0 - wy) + v1 * wy)), out_dt)
+                env[node.outputs[0]] = out
+
+            elif op == "VecSfuLut":
+                x = env[node.inputs[0]]
+                lut_id = str(node.attrs["lut_const_id"])
+                lut_bytes = data.raw_bytes[lut_id]
+                dt = str(node.attrs.get("dtype", graph.tensors[node.outputs[0]].dtype))
+                # Zero-adder hardware direct lookup: idx = uint8(q_in & 0xFF)
+                env[node.outputs[0]] = [_raw_byte_to_q(lut_bytes[int(q) & 0xFF], dt) for q in x]
+
+            elif op == "Concat":
+                axis = int(node.attrs.get("axis", 3))
+                out_dt = graph.tensors[node.outputs[0]].dtype
+                req_luts = node.attrs.get("requant_lut_ids", ())
+                in_vals: List[List[Union[int, float]]] = []
+                for idx_i, t in enumerate(node.inputs):
+                    vals = [int(v) for v in env[t]]
+                    lut_id = req_luts[idx_i] if idx_i < len(req_luts) else None
+                    if lut_id:
+                        lut_bytes = data.raw_bytes[lut_id]
+                        vals = [_raw_byte_to_q(lut_bytes[v & 0xFF], out_dt) for v in vals]
+                    in_vals.append(vals)
+                in_shps = [graph.tensors[t].shape for t in node.inputs]
+                env[node.outputs[0]] = _concat_along_axis(in_vals, in_shps, axis)
+
+            elif op == "Split":
+                axis = int(node.attrs.get("axis", 3))
+                splits = [int(s) for s in node.attrs["split"]]
+                chunks = _split_along_axis(env[node.inputs[0]], graph.tensors[node.inputs[0]].shape, axis, splits)
+                for o_name, ch in zip(node.outputs, chunks):
+                    env[o_name] = [int(v) for v in ch]
+
+            elif op == "GlobalAveragePool":
+                x = env[node.inputs[0]]
+                n_b, h_in, w_in, c_in = graph.tensors[node.inputs[0]].shape
+                area = h_in * w_in
+                z_x = int(node.attrs.get("act_zp", 0))
+                scale_u16 = int(node.attrs["quant_scale_u16"])
+                shift_amt = int(node.attrs["quant_shift"])
+                z_y = int(node.attrs.get("quant_zp_i16", 0))
+                round_mode = int(node.attrs.get("round_mode", ENUMS["round_mode"]["RNE"]))
+                out_dt = graph.tensors[node.outputs[0]].dtype
+                out = [0] * (n_b * c_in)
+                for ni in range(n_b):
+                    for c in range(c_in):
+                        acc = 0
+                        for ih in range(h_in):
+                            for iw in range(w_in):
+                                acc += int(x[((ni * h_in + ih) * w_in + iw) * c_in + c])
+                        v = acc - z_x * area
+                        q = shift_round_signed(v * scale_u16, shift_amt, round_mode) + z_y
+                        out[ni * c_in + c] = _clamp_dtype(q, out_dt)
+                env[node.outputs[0]] = out
+
+            elif op == "Flatten":
+                env[node.outputs[0]] = list(env[node.inputs[0]])
 
             elif op == "BiasAdd":
                 x = env[node.inputs[0]]
                 b = env[node.inputs[1]]
-                m, n_dim = graph.tensors[node.inputs[0]].shape
-                env[node.outputs[0]] = [_clamp_i8(x[mi * n_dim + ni] + b[ni]) for mi in range(m) for ni in range(n_dim)]
+                c_dim = graph.tensors[node.inputs[0]].shape[-1]
+                out_dt = graph.tensors[node.outputs[0]].dtype
+                env[node.outputs[0]] = [_clamp_dtype(int(v) + int(b[i % c_dim]), out_dt) for i, v in enumerate(x)]
 
             elif op == "Relu":
                 x = env[node.inputs[0]]
                 out_td = graph.tensors[node.outputs[0]]
                 zp = out_td.quant.zero_point[0] if out_td.quant is not None else 0
-                env[node.outputs[0]] = [v if v > zp else zp for v in x]
+                env[node.outputs[0]] = [int(v) if int(v) > zp else zp for v in x]
 
             elif op == "ResidualAdd":
                 a = env[node.inputs[0]]
                 r = env[node.inputs[1]]
-                env[node.outputs[0]] = [_clamp_i8(av + rv) for av, rv in zip(a, r)]
+                out_dt = graph.tensors[node.outputs[0]].dtype
+                env[node.outputs[0]] = [_clamp_dtype(int(av) + int(rv), out_dt) for av, rv in zip(a, r)]
 
             else:
                 raise CompilerError("E_FE_UNSUPPORTED_OP", "midend", f"INT8 interpreter unsupported op {op!r}")

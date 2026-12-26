@@ -1,6 +1,6 @@
 /* sw/runtime/core/npu_runtime.c — Host Runtime C API (Frozen sw/runtime/include/npu_hal.h)
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
- * Sections: §1.2, §2.2, §3.1, §3.2, §7.1, §7.3
+ * Sections: §1.2, §2.2, §2.3, §3.1, §3.2, §5.3, §7.1, §7.3
  * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/include/npu_isa_v1.h
  */
 #include "npu_hal.h"
@@ -300,6 +300,12 @@ npu_status_t npu_model_load(npu_runtime_ctx_t *ctx, const void *npub_data, size_
     if (rc != NPU_OK) {
         return rc;
     }
+    /* Explicit Step 2 capability gate (p1_runtime_hal_lld.md §2.3):
+     * reject missing CAP_IM2COL (0x20) / CAP_FP16 (0x02) with zero alloc_dma, zero MMIO,
+     * zero Doorbell/Ring writes, and clean READY context preserved. */
+    if ((hdr.req_cap_mask & ~ctx->hw_caps.cap_mask) != 0ULL) {
+        return NPU_ERR_CAP_MISMATCH;
+    }
 
     npu_model_t *model = (npu_model_t *)calloc(1u, sizeof(npu_model_t));
     if (model == NULL) {
@@ -389,7 +395,7 @@ npu_status_t npu_model_load(npu_runtime_ctx_t *ctx, const void *npub_data, size_
         goto fail;
     }
 
-    /* (f) EXT_BASE_6: Static Const / LUT */
+    /* (f) EXT_BASE_6: Static ConstBlob (incl. Phase 2A-2 deduplicated 256B LUT tables, §5.3) */
     if (hdr.const_size > 0ULL) {
         rc = ops->alloc_dma(hctx, (size_t)hdr.const_size, NPU_DMA_MIN_ALIGN, &model->const_buf);
         if (rc != NPU_OK) {
@@ -472,6 +478,13 @@ npu_status_t npu_session_run(npu_model_t *model, const npu_dma_buf_t *input_buf,
 
     npu_status_t rc = NPU_OK;
 
+    /* Defense-in-depth pre-submit capability assertion (p1_runtime_hal_lld.md §2.3 Plan C):
+     * abort with zero ctrl_slot / cache / MMIO / Doorbell writes on capability mismatch. */
+    if ((model->hdr.req_cap_mask & ~ctx->hw_caps.cap_mask) != 0ULL) {
+        rc = NPU_ERR_CAP_MISMATCH;
+        goto unlock;
+    }
+
     /* Guard bound KV-Cache seq_pos against max_seq_len (p1_runtime_hal_lld.md §3.1 / §7.1) */
     if (model->kv_max_seq_len > 0u && seq_pos >= model->kv_max_seq_len) {
         rc = NPU_ERR_INVALID_ARG;
@@ -511,20 +524,27 @@ npu_status_t npu_session_run(npu_model_t *model, const npu_dma_buf_t *input_buf,
         goto unlock;
     }
 
-    /* 3. Clean user input tensor cache (CPU -> NPU DMA) */
+    /* 3. Clean user input tensor cache (CPU -> NPU DMA) and flush any dirty host lines
+     *    in output_buf before ringing Doorbell so non-coherent eviction/CIVAC cannot clobber DDR. */
     rc = ops->sync_cache(hctx, input_buf, NPU_CACHE_CLEAN);
     if (rc != NPU_OK) {
         goto unlock;
     }
+    rc = ops->sync_cache(hctx, output_buf, NPU_CACHE_CLEAN);
+    if (rc != NPU_OK) {
+        goto unlock;
+    }
 
-    /* 4. Submit and wait */
+    /* 4. Submit and wait (ALL_DONE IRQ + RW1C clear completes inside HAL before return) */
     rc = ops->submit_and_wait(hctx, &job, out_res);
     if (rc != NPU_OK) {
         goto unlock;
     }
 
-    /* 5. Invalidate user output tensor cache (NPU DMA -> CPU) */
-    rc = ops->sync_cache(hctx, output_buf, NPU_CACHE_INVALIDATE);
+    /* 5. Post-IRQ dma_sync_for_cpu on EXT_BASE[5] output buffer (p1_runtime_hal_lld.md §5.1 / §5.3):
+     *    ARM64 EL0 executes DC CIVAC + dsb sy before exposing 64B-aligned FP16 (0x8) / INT8
+     *    multi-output tensors to Host DFL/NMS. */
+    rc = ops->sync_cache(hctx, output_buf, NPU_CACHE_CLEAN_INVAL);
 
 unlock:
     pthread_mutex_unlock(&ctx->submit_lock);

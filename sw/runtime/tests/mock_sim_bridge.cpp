@@ -1,6 +1,6 @@
-/* sw/runtime/tests/mock_sim_bridge.cpp — Behavioral Mock of npu_sim_bridge.h for Wave 2A Self-Tests
+/* sw/runtime/tests/mock_sim_bridge.cpp — Behavioral Mock of npu_sim_bridge.h for Wave 2A/4 Self-Tests
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
- * Sections: §4.2, §5.2, §8.1
+ * Sections: §2.3, §4.2, §5.2, §5.3, §8.1
  * Contracts: sw/runtime/hal/npu_sim_bridge.h, sw/runtime/include/npu_isa_v1.h
  * Simulates Global CSU MMIO registers, 48-bit DMA callbacks, RESET_DRAIN -> RUN -> IDLE FSM,
  * PMU counters, fault injection, and timeout behavior.
@@ -15,13 +15,15 @@
 
 namespace {
 
-static constexpr uint64_t MOCK_CMD_RUN_MAGIC     = 0xDEADBEEF00000001ULL;
-static constexpr uint64_t MOCK_CMD_FAULT_BASE    = 0xFA00000000000000ULL;
-static constexpr uint64_t MOCK_CMD_HANG_MAGIC    = 0xFA000000000000FFULL;
-static constexpr uint64_t MOCK_CMD_OOB_DMA_MAGIC = 0xFA000000000000EEULL;
+static constexpr uint64_t MOCK_CMD_RUN_MAGIC           = 0xDEADBEEF00000001ULL;
+static constexpr uint64_t MOCK_CMD_LUT_MULTI_OUT_MAGIC = 0xDEADBEEF00000021ULL;
+static constexpr uint64_t MOCK_CMD_FAULT_BASE          = 0xFA00000000000000ULL;
+static constexpr uint64_t MOCK_CMD_HANG_MAGIC          = 0xFA000000000000FFULL;
+static constexpr uint64_t MOCK_CMD_OOB_DMA_MAGIC       = 0xFA000000000000EEULL;
 
 struct mock_sim_t {
     uint32_t              phys_k0;
+    uint32_t              cap_mask_lo;
     uint32_t              axi_violations;
     uint32_t              seed;
     uint32_t              max_stall;
@@ -176,6 +178,62 @@ static void mock_execute_pending_job(mock_sim_t *s) {
         return;
     }
 
+    if (op == MOCK_CMD_LUT_MULTI_OUT_MAGIC) {
+        /* Phase 2A-2 Vision mock: reads 256B LUT from EXT_BASE[6] and 64B input from EXT_BASE[4],
+         * writes 192B contiguous 64B-aligned multi-output to EXT_BASE[5]:
+         *   [0..127]   64 x uint16_t FP16 (0x8) branch: 0x3C00 | lut[in[i]]
+         *   [128..191] 64 x uint8_t  INT8 (0x0) branch: lut[in[i]] */
+        if ((s->cap_mask_lo & CAP_IM2COL) == 0u) {
+            s->irq_status |= NPU_IRQ_BIT_ILLEGAL_INSN;
+            s->core_status = (3u << 30u) | 0x20u;
+            return;
+        }
+        uint64_t in_paddr    = join48(s->ext_base_lo[4], s->ext_base_hi[4]);
+        uint64_t out_paddr   = join48(s->ext_base_lo[5], s->ext_base_hi[5]);
+        uint64_t const_paddr = join48(s->ext_base_lo[6], s->ext_base_hi[6]);
+        if (const_paddr == 0ULL) {
+            s->irq_status |= NPU_IRQ_BIT_AXI_BUS_ERR;
+            s->core_status = (3u << 30u) | 0x06u;
+            return;
+        }
+
+        uint8_t lut[256];
+        uint8_t in_data[64];
+        uint8_t out_data[192];
+        if (s->rd_fn(s->mem_ctx, const_paddr, lut, sizeof(lut)) != NPU_SIM_AXI_OKAY ||
+            s->rd_fn(s->mem_ctx, in_paddr, in_data, sizeof(in_data)) != NPU_SIM_AXI_OKAY) {
+            s->irq_status |= NPU_IRQ_BIT_AXI_BUS_ERR;
+            s->core_status = (3u << 30u) | 0x06u;
+            return;
+        }
+        for (size_t i = 0u; i < 64u; ++i) {
+            uint8_t v = lut[in_data[i]];
+            uint16_t fp16_bits = static_cast<uint16_t>(0x3C00u | static_cast<uint16_t>(v));
+            out_data[i * 2u]      = static_cast<uint8_t>(fp16_bits & 0xFFu);
+            out_data[i * 2u + 1u] = static_cast<uint8_t>((fp16_bits >> 8u) & 0xFFu);
+            out_data[128u + i]    = v;
+        }
+        if (s->wr_fn(s->mem_ctx, out_paddr, out_data, sizeof(out_data)) != NPU_SIM_AXI_OKAY) {
+            s->irq_status |= NPU_IRQ_BIT_AXI_BUS_ERR;
+            s->core_status = (3u << 30u) | 0x05u;
+            return;
+        }
+        if (s->bresp_fn != nullptr) {
+            s->bresp_fn(s->bresp_ctx, out_paddr, out_data, sizeof(out_data));
+        }
+
+        s->comp_code         = 0x2A02u;
+        s->perf_cycle        = (s->phys_k0 == 2u) ? 240ULL : 120ULL;
+        s->perf_pipe_busy[0] = 16u;
+        s->perf_pipe_busy[1] = 18u;
+        s->perf_pipe_busy[2] = (s->phys_k0 == 2u) ? 160u : 40u;
+        s->perf_pipe_busy[3] = 24u;
+        s->perf_pipe_busy[4] = 32u;
+        s->core_status       = (2u << 30u) | 4u; /* HALT */
+        s->irq_status       |= NPU_IRQ_BIT_ALL_DONE;
+        return;
+    }
+
     s->irq_status |= NPU_IRQ_BIT_ILLEGAL_INSN;
     s->core_status = (3u << 30u) | 0u;
 }
@@ -193,8 +251,15 @@ int npu_sim_create(const char *cfg, void **out_h) {
         return static_cast<int>(NPU_ERR_NO_MEM);
     }
     s->phys_k0 = 8u;
-    if (cfg != nullptr && std::strstr(cfg, "phys_k0=2") != nullptr) {
-        s->phys_k0 = 2u;
+    s->cap_mask_lo = 0x00000001u;
+    if (cfg != nullptr) {
+        if (std::strstr(cfg, "phys_k0=2") != nullptr) {
+            s->phys_k0 = 2u;
+        }
+        const char *cap_tok = std::strstr(cfg, "cap_mask=");
+        if (cap_tok != nullptr) {
+            s->cap_mask_lo = static_cast<uint32_t>(std::strtoul(cap_tok + 9, nullptr, 0));
+        }
     }
     *out_h = s;
     return 0;
@@ -286,7 +351,7 @@ int npu_sim_mmio_read32(void *h, uint32_t offset, uint32_t *out_val) {
     }
     auto *s = static_cast<mock_sim_t *>(h);
     if (offset == CSU_ISA_VER)        { *out_val = 0x01010000u; return 0; }
-    if (offset == CSU_CAP_MASK_LO)    { *out_val = 0x00000001u; return 0; }
+    if (offset == CSU_CAP_MASK_LO)    { *out_val = s->cap_mask_lo; return 0; }
     if (offset == CSU_CAP_MASK_HI)    { *out_val = 0x00000000u; return 0; }
     if (offset == CSU_SKU_GEOM)       { *out_val = 0x10400448u; return 0; }
     if (offset == CSU_IRQ_STATUS)     { *out_val = s->irq_status; return 0; }

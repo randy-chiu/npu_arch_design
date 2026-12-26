@@ -1,6 +1,6 @@
 /* sw/runtime/hal/sim_backend.cpp — Polymorphic SimBackend (Verilator C ABI Bridge + 48b DDR)
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
- * Sections: §4.1, §4.2
+ * Sections: §4.1, §4.2, §5.3
  * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/hal/npu_sim_bridge.h
  * Implements frozen npu_hal_ops_t (sw/runtime/include/npu_hal.h) over canonical npu_sim_bridge.h.
  */
@@ -79,6 +79,9 @@ extern "C" int sim_ddr_write_cb(void *user_ctx, uint64_t paddr48, const uint8_t 
     uint8_t *base = static_cast<uint8_t *>(
         ctx->strict_cache ? r->dev_shadow : r->cpu_vaddr);
     std::memcpy(base + (paddr48 - r->dma_paddr), src, len);
+    if (ctx->strict_cache) {
+        r->dev_written = true;
+    }
     pthread_mutex_unlock(&ctx->base.dma_lock);
     return NPU_SIM_AXI_OKAY;
 }
@@ -321,8 +324,9 @@ static npu_status_t sim_alloc_dma(npu_hal_ctx_t *hctx, size_t size_bytes, size_t
 
     uint64_t handle = ++ctx->next_handle;
     npu_dma_region_t *r = &ctx->regions[slot];
-    r->in_use     = true;
-    r->handle     = handle;
+    r->in_use      = true;
+    r->dev_written = false;
+    r->handle      = handle;
     r->dma_paddr  = paddr;
     r->size_bytes = alloc_size;
     r->cpu_vaddr  = cpu_va;
@@ -392,11 +396,21 @@ static npu_status_t sim_sync_cache(npu_hal_ctx_t *hctx, const npu_dma_buf_t *buf
         pthread_mutex_unlock(&ctx->base.dma_lock);
         return NPU_ERR_INVALID_ARG;
     }
-    if (dir == NPU_CACHE_CLEAN || dir == NPU_CACHE_CLEAN_INVAL) {
+    if (dir == NPU_CACHE_CLEAN) {
         std::memcpy(r->dev_shadow, r->cpu_vaddr, r->size_bytes);
-    }
-    if (dir == NPU_CACHE_INVALIDATE || dir == NPU_CACHE_CLEAN_INVAL) {
+        r->dev_written = false;
+    } else if (dir == NPU_CACHE_INVALIDATE) {
         std::memcpy(r->cpu_vaddr, r->dev_shadow, r->size_bytes);
+        r->dev_written = false;
+    } else { /* NPU_CACHE_CLEAN_INVAL (ARM64 EL0 DC CIVAC + dsb sy) */
+        if (r->dev_written) {
+            /* Post-IRQ dma_sync_for_cpu: clean CPU lines invalidated to observe fresh NPU DDR write */
+            std::memcpy(r->cpu_vaddr, r->dev_shadow, r->size_bytes);
+            r->dev_written = false;
+        } else {
+            /* Pre-DMA clean+inval: flush host-written buffer to device-visible DDR shadow */
+            std::memcpy(r->dev_shadow, r->cpu_vaddr, r->size_bytes);
+        }
     }
     pthread_mutex_unlock(&ctx->base.dma_lock);
     return NPU_OK;

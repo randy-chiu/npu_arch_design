@@ -1,35 +1,60 @@
 #!/usr/bin/env python3
-"""Unit tests for Frozen G1/SW-ECO-01..03 Software Contracts (GraphIR, TileSpec, EventBudget, .npub).
+"""Unit tests for Frozen G1/SW-ECO-01..03/Phase 2A-2 Software Contracts (shape_key, GraphIR, TileSpec/L1Plan, EventBudget, .npub).
 
-Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md, sw/compiler/docs/3.2c_codegen_npub_lld.md
-Sections: §4.2, §4.3, §4.4, §5.1, §6.1, §6.2.2
-Contracts: sw/compiler/ir/graph_ir.py, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/op_contract.py, sw/compiler/ir/machine_ir.py, sw/compiler/ir/npub_format.py
+Design-Doc: docs/software_design_master.md, sw/compiler/docs/3.2_compiler_overview_lld.md, sw/compiler/docs/3.2c_codegen_npub_lld.md, sw/kernels/docs/p1_kernels_lld.md
+Sections: §4.2, §4.3, §4.4, §4.5, §4.6, §5.1, §5.3, §5.4.1, §6.1, §6.2.2
+Contracts: sw/common/shape_key.py, sw/compiler/ir/graph_ir.py, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/op_contract.py, sw/compiler/ir/machine_ir.py, sw/compiler/ir/npub_format.py, sw/runtime/include/npu_hal.h
 
-Maps to 3.2 Appendix B Table B-1 (TC-IR-01..10) plus SW-ECO-01..03 white-box assertions.
+Maps to 3.2 Appendix B Table B-1 (TC-IR-01..10) plus SW-ECO-01..03 & Phase 2A-2 white-box assertions.
 """
 import pathlib
 import struct
 import sys
+import tempfile
 import unittest
 import zlib
+from types import SimpleNamespace
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT))
 
+from sw.common.shape_key import (
+    CANONICAL_OP_KINDS,
+    canonical_op_kind,
+    canonical_shape_key,
+    compute_canonical_jsonc_sha256,
+    strip_jsonc_comments,
+)
 from sw.compiler.ir import (
     ALL_EVENT_SLOTS,
+    CAP_FP16,
+    CAP_IM2COL,
+    CAP_INT8,
     INSTRUCTIONS,
+    ITER1_ACTIVE_INSNS,
+    LUT_ENTRY_BYTES,
+    LUT_SRAM_BASE,
     NPUB_HEADER_SIZE,
+    PHASE2A2_ACTIVE_INSNS,
+    PHASE2A2_CAP_MASK,
+    PHASE2A2_DELTA_INSNS,
+    PHASE2A2_HW_CAP_MASK,
     SKUS,
     TACTIC_POOL,
+    TMA_LD_AUX_CSRS,
+    BufferAlloc,
     BufferDemand,
+    CsrId,
+    DType,
     EventSlotBudget,
     FusionShardingSpec,
     GraphIR,
     InsnClass,
     KernelSegment,
+    L1Plan,
     L1Slice,
     LayoutDtypeSpec,
+    LutSyncEdge,
     MachineInsn,
     MachineProgram,
     NpubHeader,
@@ -38,6 +63,7 @@ from sw.compiler.ir import (
     OpTrait,
     PipeCycleBreakdown,
     ResourceDemand,
+    ScheduleIR,
     Subgraph,
     SyncAnchor,
     TacticBudget,
@@ -50,9 +76,14 @@ from sw.compiler.ir import (
     TensorShapeSpec,
     TileSpec,
     is_valid_pp_xor,
+    lut_bank_base_line,
     make_resource_demand,
+    pack_ext_base5_outputs,
+    pack_lut_const_blob,
     pack_npub,
     unpack_npub,
+    validate_const_blob_lut_fence,
+    validate_req_cap_mask,
 )
 
 
@@ -831,6 +862,521 @@ class TestSwEcoContracts(unittest.TestCase):
             pack_npub(cmd_4, ext_io_min_bytes=(384, 256))  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
             pack_npub(cmd_4, ext_io_min_bytes=(-1, 0, 0))
+
+
+class TestShapeKeyAndJsoncSha256(unittest.TestCase):
+    def test_canonical_op_kind_all_families_and_aliases(self):
+        self.assertEqual(len(CANONICAL_OP_KINDS), 10)
+        for kind in CANONICAL_OP_KINDS:
+            self.assertEqual(canonical_op_kind(kind), kind)
+            self.assertEqual(canonical_op_kind(f"  {kind.upper()}  "), kind)
+
+        alias_cases = {
+            "gemm": "gemm_int8",
+            "conv2d": "conv2d_int8",
+            "Conv2D": "conv2d_int8",
+            "dwconv": "dwconv_int8",
+            "maxpool2d": "maxpool2d_int8",
+            "resize": "resize_int8",
+            "vec_sfu_lut": "silu_lut_int8",
+            "silu_lut": "silu_lut_int8",
+            "lut_act_int8": "silu_lut_int8",
+            "concat": "concat_int8",
+            "bias_add": "bias_add_int8",
+            "relu": "relu_int8",
+            "residual_add": "residual_add_int8",
+        }
+        for alias, expected in alias_cases.items():
+            self.assertEqual(canonical_op_kind(alias), expected)
+
+        for bad in ("", "   ", None, 123, True):
+            with self.assertRaises(ValueError):
+                canonical_op_kind(bad)  # type: ignore[arg-type]
+
+    def test_canonical_shape_key_all_grammars_positive(self):
+        # 1. gemm_int8
+        self.assertEqual(
+            canonical_shape_key("gemm_int8", {"M": 64, "K": 192, "N": 192}),
+            "64x192x192",
+        )
+        self.assertEqual(
+            canonical_shape_key("gemm", {"M": 64, "K": 192, "N": 192, "out_dtype": "FP16"}),
+            "64x192x192_dt=i8_i8_f16",
+        )
+        self.assertEqual(
+            canonical_shape_key("gemm_int8", {"M": 16, "K": 64, "N": 64, "act_dtype": "UINT8"}),
+            "16x64x64_dt=u8_i8_i8",
+        )
+
+        # 2. conv2d_int8 (symmetric, asymmetric pads/strides, dilation, FP16 out)
+        self.assertEqual(
+            canonical_shape_key(
+                "conv2d",
+                {"N": 1, "H": 80, "W": 80, "C": 128, "kernel_hw": (3, 3), "OC": 128, "strides": 1, "pads": 1},
+            ),
+            "1x80x80x128_k3x3_oc128_s1_p1",
+        )
+        self.assertEqual(
+            canonical_shape_key(
+                "conv2d_int8",
+                {
+                    "N": 1, "H": 80, "W": 80, "C": 128,
+                    "kernel_hw": (3, 3), "OC": 128,
+                    "strides": (1, 2), "pads": (1, 0, 1, 0), "dilations": 2,
+                },
+            ),
+            "1x80x80x128_k3x3_oc128_s1x2_p1x0x1x0_d2",
+        )
+        self.assertEqual(
+            canonical_shape_key(
+                "conv2d_int8",
+                {
+                    "nhwc": (1, 40, 40, 256),
+                    "kernel_hw": (1, 1), "OC": 64,
+                    "strides": (1, 1), "pads": (0, 0, 0, 0), "dilations": (1, 2),
+                    "out_dtype": "FP16",
+                },
+            ),
+            "1x40x40x256_k1x1_oc64_s1_p0_d1x2_dt=i8_i8_f16",
+        )
+
+        # 3. dwconv_int8
+        self.assertEqual(
+            canonical_shape_key(
+                "dwconv",
+                {"N": 1, "H": 80, "W": 80, "C": 128, "groups": 128, "kernel_hw": (3, 3), "strides": 1, "pads": 1},
+            ),
+            "1x80x80x128_k3x3_s1_p1",
+        )
+        self.assertEqual(
+            canonical_shape_key(
+                "dwconv_int8",
+                {
+                    "N": 1, "H": 16, "W": 16, "C": 32,
+                    "kernel_hw": (3, 3), "strides": (2, 1), "pads": (1, 0, 0, 1), "out_dtype": "INT32",
+                },
+            ),
+            "1x16x16x32_k3x3_s2x1_p1x0x0x1_dt=i8_i8_i32",
+        )
+
+        # 4. maxpool2d_int8
+        self.assertEqual(
+            canonical_shape_key(
+                "maxpool2d",
+                {"N": 1, "H": 20, "W": 20, "C": 256, "kernel_hw": (5, 5), "strides": 1, "pads": 2},
+            ),
+            "1x20x20x256_k5x5_s1_p2",
+        )
+        self.assertEqual(
+            canonical_shape_key(
+                "maxpool2d_int8",
+                {"N": 1, "H": 20, "W": 20, "C": 256, "kernel_hw": (5, 5), "strides": 1, "pads": 2, "dtype": "UINT8"},
+            ),
+            "1x20x20x256_k5x5_s1_p2_dt=u8",
+        )
+
+        # 5. resize_int8
+        self.assertEqual(
+            canonical_shape_key(
+                "resize",
+                {
+                    "N": 1, "IH": 20, "IW": 20, "C": 256,
+                    "OH": 40, "OW": 40, "mode": "nearest", "coord_mode": "asymmetric",
+                },
+            ),
+            "1x20x20x256_to_40x40_nearest_asymmetric",
+        )
+        self.assertEqual(
+            canonical_shape_key(
+                "resize_int8",
+                {
+                    "N": 1, "IH": 20, "IW": 20, "C": 256,
+                    "OH": 40, "OW": 40, "mode": "bilinear", "coord_mode": "asymmetric",
+                    "align_corners": 1, "dtype": "UINT8",
+                },
+            ),
+            "1x20x20x256_to_40x40_linear_asymmetric_ac1_dt=u8",
+        )
+        self.assertEqual(
+            canonical_shape_key(
+                "resize_int8",
+                {
+                    "N": 1, "IH": 20, "IW": 20, "C": 256,
+                    "OH": 40, "OW": 40, "mode": "linear", "coord_mode": "half_pixel",
+                },
+            ),
+            "1x20x20x256_to_40x40_linear_half_pixel",
+        )
+
+        # 6. silu_lut_int8 (all aliases, 4D & 2D, UINT8)
+        self.assertEqual(
+            canonical_shape_key("vec_sfu_lut", {"N": 1, "H": 80, "W": 80, "C": 128, "func_id": "SiLU"}),
+            "1x80x80x128_silu",
+        )
+        self.assertEqual(
+            canonical_shape_key("silu_lut", {"N": 1, "H": 80, "W": 80, "C": 128, "dtype": "UINT8"}),
+            "1x80x80x128_silu_dt=u8",
+        )
+        self.assertEqual(
+            canonical_shape_key("lut_act_int8", {"M": 64, "C": 128, "func_id": "affine_requant"}),
+            "64x128_affine_requant",
+        )
+
+        # 7. concat_int8 (preserves channel order)
+        self.assertEqual(
+            canonical_shape_key("concat", {"N": 1, "H": 20, "W": 20, "channels": [256, 256, 256, 256], "axis": 3}),
+            "1x20x20_c256+256+256+256_ax3",
+        )
+        k_ab = canonical_shape_key("concat_int8", {"N": 1, "H": 40, "W": 40, "channels": [64, 128]})
+        k_ba = canonical_shape_key("concat_int8", {"N": 1, "H": 40, "W": 40, "channels": [128, 64]})
+        self.assertNotEqual(k_ab, k_ba)
+
+        # 8. bias_add_int8 / relu_int8 / residual_add_int8 (2D & 4D)
+        self.assertEqual(canonical_shape_key("bias_add_int8", {"M": 64, "N": 192}), "64x192")
+        self.assertEqual(canonical_shape_key("relu_int8", {"N": 1, "H": 80, "W": 80, "C": 128}), "1x80x80x128")
+        self.assertEqual(
+            canonical_shape_key("residual_add_int8", {"M": 64, "N": 192, "dtype": "UINT8"}),
+            "64x192_dt=u8",
+        )
+
+    def test_canonical_shape_key_rejects_bool_nonpos_and_invalid_combos(self):
+        # Bool poisoning rejected across every numeric parameter
+        bool_cases = [
+            ("gemm_int8", {"M": True, "K": 64, "N": 64}),
+            ("gemm_int8", {"M": 16, "K": False, "N": 64}),
+            ("conv2d_int8", {"N": True, "H": 8, "W": 8, "C": 16, "kernel_hw": (3, 3), "OC": 16}),
+            ("conv2d_int8", {"N": 1, "H": 8, "W": 8, "C": 16, "kernel_hw": (3, 3), "OC": 16, "strides": True}),
+            ("conv2d_int8", {"N": 1, "H": 8, "W": 8, "C": 16, "kernel_hw": (3, 3), "OC": 16, "pads": (True, 0, 0, 0)}),
+            ("conv2d_int8", {"N": 1, "H": 8, "W": 8, "C": 16, "kernel_hw": (3, 3), "OC": 16, "dilations": True}),
+            ("concat_int8", {"N": 1, "H": 8, "W": 8, "channels": [True, 16], "axis": 3}),
+            ("concat_int8", {"N": 1, "H": 8, "W": 8, "channels": [16, 16], "axis": True}),
+            ("dwconv_int8", {"N": 1, "H": 8, "W": 8, "C": 16, "groups": True, "kernel_hw": (3, 3)}),
+        ]
+        for op, params in bool_cases:
+            with self.assertRaises(ValueError, msg=f"Should reject bool in {op}: {params}"):
+                canonical_shape_key(op, params)
+
+        # Non-positive dims, negative pads, mismatched groups, resize mutual exclusion, bad dtype/op
+        invalid_cases = [
+            ("gemm_int8", {"M": 0, "K": 64, "N": 64}),
+            ("gemm_int8", {"M": 16, "K": -8, "N": 64}),
+            ("conv2d_int8", {"N": 1, "H": 8, "W": 8, "C": 16, "kernel_hw": (3, 3), "OC": 16, "pads": -1}),
+            ("dwconv_int8", {"N": 1, "H": 8, "W": 8, "C": 16, "groups": 8, "kernel_hw": (3, 3)}),
+            (
+                "resize_int8",
+                {"N": 1, "IH": 20, "IW": 20, "C": 16, "OH": 40, "OW": 40, "mode": "linear", "coord_mode": "half_pixel", "align_corners": 1},
+            ),
+            ("concat_int8", {"N": 1, "H": 8, "W": 8, "channels": [16], "axis": 3}),
+            ("concat_int8", {"N": 1, "H": 8, "W": 8, "channels": [16, 16], "axis": 4}),
+            ("silu_lut_int8", {"M": 16, "C": 16, "func_id": "bad func!"}),
+            ("gemm_int8", {"M": 16, "K": 16, "N": 16, "out_dtype": "INVALID_DT"}),
+            ("unknown_op_xyz", {"M": 16, "K": 16, "N": 16}),
+        ]
+        for op, params in invalid_cases:
+            with self.assertRaises(ValueError, msg=f"Should reject invalid {op}: {params}"):
+                canonical_shape_key(op, params)
+
+    def test_compute_canonical_jsonc_sha256_comment_insensitive_and_string_safe(self):
+        sku_sha = compute_canonical_jsonc_sha256(REPO_ROOT / "arch/configs/npu_sku_params.jsonc")
+        isa_sha = compute_canonical_jsonc_sha256(REPO_ROOT / "arch/configs/npu_isa_v1.jsonc")
+        for digest in (sku_sha, isa_sha):
+            self.assertEqual(len(digest), 64)
+            self.assertEqual(digest, digest.lower())
+            int(digest, 16)
+        self.assertNotEqual(sku_sha, isa_sha)
+
+        # String literal containing // and /* must survive comment stripping intact
+        stripped = strip_jsonc_comments('{\n  // header comment\n  "url": "https://a.b/*keep*/" /* trailing */\n}\n')
+        self.assertIn("https://a.b/*keep*/", stripped)
+
+        with tempfile.TemporaryDirectory() as td:
+            p1 = pathlib.Path(td) / "a.jsonc"
+            p2 = pathlib.Path(td) / "b.jsonc"
+            p3 = pathlib.Path(td) / "c.jsonc"
+            p1.write_text('// comment A\n{"b": 2, "a": 1, "note": "x//y"}\n', encoding="utf-8")
+            p2.write_text('/* block\ncomment */\n{\n  "note": "x//y",\n  "a": 1,\n  "b": 2 // inline\n}\n', encoding="utf-8")
+            p3.write_text('{"b": 3, "a": 1, "note": "x//y"}\n', encoding="utf-8")
+            self.assertEqual(compute_canonical_jsonc_sha256(p1), compute_canonical_jsonc_sha256(p2))
+            self.assertNotEqual(compute_canonical_jsonc_sha256(p1), compute_canonical_jsonc_sha256(p3))
+
+
+class TestPhase2A2IrContracts(unittest.TestCase):
+    def test_op_contract_4d_nhwc_lut_and_cost_cache_injection(self):
+        # 1. TensorShapeSpec 4D NHWC + halo + cascadable_strip_axes
+        x_nhwc = TensorShapeSpec.nhwc(
+            "fmap_in", 1, 80, 80, 128, dtype="INT8", halo={"H": (1, 1), "W": (1, 1)}, cascadable_strip_axes=("H",)
+        )
+        self.assertTrue(x_nhwc.is_nhwc_4d)
+        self.assertEqual(x_nhwc.nhwc_dims, (1, 80, 80, 128))
+        self.assertEqual(x_nhwc.halo_for("H"), (1, 1))
+        self.assertEqual(x_nhwc.effective_axis_size("H", tile_size=8), 10)
+        self.assertEqual(x_nhwc.cascadable_strip_axes, ("H",))
+
+        with self.assertRaises(ValueError):
+            TensorShapeSpec.nhwc("bad", 1, True, 80, 128)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            TensorShapeSpec.nhwc("bad_halo", 1, 80, 80, 128, halo={"H": (-1, 1)})
+
+        # 2. BufferDemand / ResourceDemand / TacticBudget LUT tracking & resident dedup
+        lut_dem = make_resource_demand(
+            {"a": BufferDemand(64, bank_group=0, lut_bytes=256, lut_const_id="lut_silu_0")},
+            uses_acc=False, acc_banks=0, acc_bytes=0, intra_event_count=2,
+        )
+        self.assertEqual(lut_dem.lut_bytes, 256)
+        self.assertEqual(lut_dem.lut_const_id, "lut_silu_0")
+        self.assertEqual(lut_dem.lut_const_ids, ("lut_silu_0",))
+
+        no_lut_budget = TacticBudget(avail_lut_bytes=0, avail_lut_banks=0)
+        self.assertFalse(lut_dem.fits_budget(no_lut_budget))
+        resident_budget = TacticBudget(avail_lut_bytes=0, avail_lut_banks=0, resident_lut_const_ids=("lut_silu_0",))
+        self.assertTrue(lut_dem.fits_budget(resident_budget))
+
+        # 3. TacticEnv cost_cache, ca_preset, sha256, lut_bank_state & anti-poisoning in TacticPool
+        class _FakeCache7:
+            def __init__(self, cyc):
+                self.cyc = cyc
+                self.last_call = None
+
+            def get(self, sku_name, op_kind, tactic_id, shape_key, *, sku_sha256="", isa_sha256="", ca_preset="asic"):
+                self.last_call = (sku_name, op_kind, tactic_id, shape_key, sku_sha256, isa_sha256, ca_preset)
+                if tactic_id == "t_fast_cached":
+                    return SimpleNamespace(ca_cycles=self.cyc, est_mfu=0.74)
+                return None
+
+        good_cache = _FakeCache7(623930)
+        sku_sha = compute_canonical_jsonc_sha256(REPO_ROOT / "arch/configs/npu_sku_params.jsonc")
+        isa_sha = compute_canonical_jsonc_sha256(REPO_ROOT / "arch/configs/npu_isa_v1.jsonc")
+        env = TacticEnv(
+            sku_name="GEN1_4T",
+            sku_params=SKUS["GEN1_4T"],
+            m_total=64, k_total=128, n_total=64,
+            cost_cache=good_cache,
+            ca_preset="asic",
+            sku_sha256=sku_sha,
+            isa_sha256=isa_sha,
+            lut_bank_state=("lut_silu_0", None, None, None, None, None, None, None),
+        )
+        self.assertEqual(env.find_resident_lut_bank("lut_silu_0"), 0)
+        self.assertIsNone(env.find_resident_lut_bank("lut_other"))
+        with self.assertRaises(ValueError):
+            TacticEnv(sku_name="GEN1_4T", sku_params=SKUS["GEN1_4T"], lut_bank_state=(None,) * 4)
+
+        pool = TacticPool()
+        dem = make_resource_demand({"a": BufferDemand(32, 0)}, uses_acc=True, acc_banks=1, acc_bytes=4096)
+        pool.register_fn(
+            "conv2d", "t_fast_cached",
+            lambda _e, _c: [
+                TacticProposal("conv2d_int8", "t_fast_cached", 2, 32, 64, 32, 2, 2, 2, "MN", False, dem, (), PipeCycleBreakdown(1, 1, 1, 0, 0, 999999), 4096, 0.3)
+            ],
+        )
+        props = pool.query("conv2d_int8", env)
+        self.assertEqual(len(props), 1)
+        self.assertEqual(props[0].pipe_cycles.cost_source, "ca_cache")
+        self.assertEqual(props[0].pipe_cycles.total_cycles, 623930)
+        self.assertAlmostEqual(props[0].est_mfu, 0.74)
+        self.assertEqual(good_cache.last_call[1], "conv2d_int8")
+        self.assertEqual(good_cache.last_call[4:7], (sku_sha, isa_sha, "asic"))
+
+        # Bool / non-positive ca_cycles poisoning is ignored (falls back to analytical)
+        for poisoned in (True, False, 0, -100, 623930.0):
+            bad_env = TacticEnv(
+                sku_name="GEN1_4T", sku_params=SKUS["GEN1_4T"],
+                m_total=64, k_total=128, n_total=64,
+                cost_cache=_FakeCache7(poisoned),
+            )
+            p_fb = pool.query("conv2d_int8", bad_env)[0]
+            self.assertEqual(p_fb.pipe_cycles.cost_source, "analytical")
+            self.assertEqual(p_fb.pipe_cycles.total_cycles, 999999)
+
+    def test_schedule_ir_lut_plan_resize_non_overlap_and_multi_output_ext_base5(self):
+        # 1. LutSyncEdge & L1Plan & TileSpec LUT fields
+        self.assertEqual(lut_bank_base_line(0), LUT_SRAM_BASE)
+        self.assertEqual(lut_bank_base_line(7), 0xE070)
+        with self.assertRaises(ValueError):
+            lut_bank_base_line(8)
+        with self.assertRaises(ValueError):
+            lut_bank_base_line(True)  # type: ignore[arg-type]
+
+        raw_edge = LutSyncEdge("RAW_LUT", 0, "lut_silu_0", "TMA_LD", "VEC", 0, 0)
+        war_edge = LutSyncEdge("WAR_LUT", 0, "lut_silu_1", "VEC", "TMA_LD", 0, 1)
+        raw_edge.validate()
+        war_edge.validate()
+        with self.assertRaises(ValueError):
+            LutSyncEdge("RAW_LUT", 0, "lut_silu_0", "VEC", "TMA_LD").validate()
+
+        plan = L1Plan(
+            l1_bufs={"a": L1Slice(0x0000, 64, bank_group=0), "out": L1Slice(0x1000, 64, bank_group=2)},
+            lut_const_id="lut_silu_0",
+            lut_bank_id=0,
+            lut_already_loaded=False,
+            lut_sync_edges=(raw_edge,),
+        )
+        plan.validate()
+        self.assertEqual(plan.lut_base_line, 0xE000)
+
+        lut_tile = TileSpec(
+            op_kind="silu_lut_int8", m_tile=16, n_tile=128, k_tile=1, k_chunks=1,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs=plan.l1_bufs, acc_bank_id=0, ext_base_ids={"a": 4, "out": 5, "lut": 6},
+            l1_plan=plan,
+        )
+        self.assertEqual(lut_tile.lut_const_id, "lut_silu_0")
+        self.assertEqual(lut_tile.lut_bank_id, 0)
+        self.assertEqual(lut_tile.lut_sync_edges, (raw_edge,))
+        lut_tile.validate()
+
+        # lut_already_loaded=True requires non-empty lut_const_id and valid lut_bank_id
+        with self.assertRaises(ValueError):
+            TileSpec(
+                op_kind="silu_lut_int8", m_tile=16, n_tile=128, k_tile=1, k_chunks=1,
+                act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+                l1_bufs={"a": L1Slice(0, 64)}, acc_bank_id=0, ext_base_ids={"a": 4},
+                lut_already_loaded=True,
+            ).validate()
+
+        # 2. TMA_RESIZE strict non-overlap & align_corners/half_pixel mutual exclusion
+        good_resize = TileSpec(
+            op_kind="resize_int8", m_tile=16, n_tile=256, k_tile=1, k_chunks=1,
+            act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+            l1_bufs={"a": L1Slice(0x0000, 320, bank_group=0), "out": L1Slice(0x1000, 1280, bank_group=2)},
+            acc_bank_id=0, ext_base_ids={"a": 4, "out": 5},
+            extra={"resize_cfg": {"l1_src": 0x0000, "in_lines": 320, "l1_dst": 0x1000, "out_lines": 1280, "coord_mode": "asymmetric", "align_corners": 0}},
+        )
+        good_resize.validate()
+
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            TileSpec(
+                op_kind="resize_int8", m_tile=16, n_tile=256, k_tile=1, k_chunks=1,
+                act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+                l1_bufs={"a": L1Slice(0x0000, 320, bank_group=0)},
+                acc_bank_id=0, ext_base_ids={"a": 4, "out": 5},
+                extra={"resize_cfg": {"l1_src": 0x0000, "in_lines": 320, "l1_dst": 0x0100, "out_lines": 320}},
+            ).validate()
+
+        with self.assertRaisesRegex(ValueError, "align_corners"):
+            TileSpec(
+                op_kind="resize_int8", m_tile=16, n_tile=256, k_tile=1, k_chunks=1,
+                act_dtype="INT8", wgt_dtype="INT8", out_dtype="INT8",
+                l1_bufs={"a": L1Slice(0x0000, 320, bank_group=0), "out": L1Slice(0x1000, 1280, bank_group=2)},
+                acc_bank_id=0, ext_base_ids={"a": 4, "out": 5},
+                extra={"resize_cfg": {"coord_mode": "half_pixel", "align_corners": 1}},
+            ).validate()
+
+        # 3. Multi-output EXT_BASE[5] 64 B aligned concatenation
+        out_allocs, total_b = pack_ext_base5_outputs([
+            ("p3_bbox", 1000),
+            ("p3_cls", 500),
+            ("p4_bbox", 256),
+        ])
+        self.assertEqual([a.ext_offset_bytes for a in out_allocs], [0, 1024, 1536])
+        self.assertEqual(total_b, 1792)
+        sched = ScheduleIR("yolo_head", tiles=[lut_tile], ddr_allocs=out_allocs)
+        sched.validate()
+        self.assertEqual(sched.ext_base5_output_offsets(), {"p3_bbox": 0, "p3_cls": 1024, "p4_bbox": 1536})
+        self.assertEqual(sched.ext_base5_total_bytes(), 1792)
+
+        # Unaligned or overlapping EXT_BASE[5] outputs rejected
+        bad_unaligned = ScheduleIR("bad1", tiles=[], ddr_allocs=[BufferAlloc("y0", 5, 32, 64)])
+        with self.assertRaises(ValueError):
+            bad_unaligned.validate_outputs()
+        bad_overlap = ScheduleIR(
+            "bad2", tiles=[], ddr_allocs=[BufferAlloc("y0", 5, 0, 128), BufferAlloc("y1", 5, 64, 64)]
+        )
+        with self.assertRaises(ValueError):
+            bad_overlap.validate_outputs()
+
+    def test_machine_ir_24_active_insns_aux_csrs_and_npub_cap_lut_fence(self):
+        # 1. Phase 2A-2 24 active instructions & CSR_TMA_LD_AUX0..2 (0x1B..0x1D)
+        self.assertEqual(len(ITER1_ACTIVE_INSNS), 19)
+        self.assertEqual(len(PHASE2A2_DELTA_INSNS), 5)
+        self.assertEqual(len(PHASE2A2_ACTIVE_INSNS), 24)
+        self.assertTrue(PHASE2A2_ACTIVE_INSNS.issubset(INSTRUCTIONS.keys()))
+        self.assertEqual(TMA_LD_AUX_CSRS, frozenset({0x1B, 0x1C, 0x1D}))
+        self.assertEqual(int(CsrId.CSR_IM2COL_FMAP), 0x1B)
+        self.assertEqual(int(CsrId.CSR_IM2COL_KERNEL), 0x1C)
+        self.assertEqual(int(CsrId.CSR_IM2COL_TILE), 0x1D)
+        self.assertEqual(CAP_INT8, 0x01)
+        self.assertEqual(CAP_FP16, 0x02)
+        self.assertEqual(CAP_IM2COL, 0x20)
+        self.assertEqual(PHASE2A2_HW_CAP_MASK, 0x21)
+        self.assertEqual(PHASE2A2_CAP_MASK, 0x21)
+
+        # Baseline program infers 0x01; vision/LUT/FP16-PPU programs infer 0x21 (never CAP_FP16)
+        prog_base = MachineProgram("base", [
+            MachineInsn("MXU_GEMM", InsnClass.MXU, 0x00, flags=0x20),
+            MachineInsn("PPU_STORE", InsnClass.PPU, 0x00, flags=int(DType.INT8)),
+            MachineInsn("HALT", InsnClass.SYS, 0x3F),
+        ])
+        prog_base.validate_phase2a2_active()
+        self.assertEqual(prog_base.infer_req_cap_mask(), CAP_INT8)
+
+        for vis_insn in (
+            MachineInsn("TMA_LOAD_IM2COL", InsnClass.TMA_LD, 0x01),
+            MachineInsn("TMA_RESIZE", InsnClass.TMA_LD, 0x02),
+            MachineInsn("VEC_FMA", InsnClass.VEC, 0x03, flags=int(DType.INT32)),
+            MachineInsn("VEC_CAST", InsnClass.VEC, 0x09, flags=int(DType.INT32)),
+            MachineInsn("VEC_SFU", InsnClass.VEC_EXT, 0x08, flags=int(DType.INT8), src1=8),
+            MachineInsn("TMA_LOAD_2D", InsnClass.TMA_LD, 0x00, dst=LUT_SRAM_BASE),
+            MachineInsn("PPU_STORE", InsnClass.PPU, 0x00, flags=int(DType.FP16)),
+            MachineInsn("CFG_SETI", InsnClass.CFG, 0x00, flags=int(CsrId.CSR_TMA_LD_AUX0)),
+        ):
+            p_vis = MachineProgram("vis", [vis_insn, MachineInsn("HALT", InsnClass.SYS, 0x3F)])
+            p_vis.validate_phase2a2_active()
+            self.assertEqual(p_vis.infer_req_cap_mask(), PHASE2A2_HW_CAP_MASK)
+            self.assertEqual(p_vis.infer_req_cap_mask() & CAP_FP16, 0)
+
+        # Inactive Phase 2/3 ops rejected by validate_phase2a2_active()
+        for bad_op in ("VEC_REDUCE", "VEC_QUANT", "TMA_GATHER"):
+            cls_id, op_id, _, _ = INSTRUCTIONS[bad_op]
+            with self.assertRaises(ValueError):
+                MachineProgram("bad", [MachineInsn(bad_op, cls_id, op_id)]).validate_phase2a2_active()
+
+        # 2. npub_format req_cap_mask validation & EXT_BASE[6] ConstBlob 256B LUT fence
+        validate_req_cap_mask(CAP_INT8, hw_cap_mask=0x01)
+        validate_req_cap_mask(PHASE2A2_CAP_MASK, hw_cap_mask=0x21)
+        with self.assertRaisesRegex(ValueError, "NPU_ERR_CAP_MISMATCH"):
+            validate_req_cap_mask(PHASE2A2_CAP_MASK, hw_cap_mask=0x01)
+        with self.assertRaises(ValueError):
+            validate_req_cap_mask(True)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            validate_req_cap_mask(0)
+        with self.assertRaises(ValueError):
+            validate_req_cap_mask(1 << 60)
+
+        lut0 = bytes(range(LUT_ENTRY_BYTES))
+        lut1 = bytes((255 - i) for i in range(LUT_ENTRY_BYTES))
+        const_blob, lut_offs = pack_lut_const_blob([("silu_0", lut0), ("silu_0", lut0), ("silu_1", lut1)])
+        self.assertEqual(len(const_blob), 512)
+        self.assertEqual(lut_offs, {"silu_0": 0, "silu_1": 256})
+
+        blob = pack_npub(
+            prog_base.to_bytes(),
+            const_bytes=const_blob,
+            req_cap_mask=PHASE2A2_CAP_MASK,
+            ext_io_min_bytes=(1024, 1792, 0),
+            lut_offsets=tuple(lut_offs.values()),
+        )
+        hdr, _, _, u_const = unpack_npub(blob)
+        self.assertEqual(hdr.req_cap_mask, 0x21)
+        self.assertEqual(hdr.const_size, 512)
+        self.assertEqual(u_const, const_blob)
+        self.assertTrue(hdr.check_hw_cap_compat(0x21))
+        self.assertFalse(hdr.check_hw_cap_compat(0x01))
+        hdr.validate_const_lut_fence(tuple(lut_offs.values()))
+
+        # ConstBlob LUT fence rejects unaligned offset or OOB read
+        with self.assertRaises(ValueError):
+            validate_const_blob_lut_fence(512, (32,))
+        with self.assertRaises(ValueError):
+            validate_const_blob_lut_fence(512, (320,))
+        with self.assertRaises(ValueError):
+            pack_lut_const_blob([("short_lut", b"\x00" * 128)])
+
+        # 3. Verify sw/runtime/include/npu_hal.h exposes NPU_ERR_CAP_MISMATCH (-3) & CAP_IM2COL (1u << 5)
+        hal_h = (REPO_ROOT / "sw/runtime/include/npu_hal.h").read_text(encoding="utf-8")
+        self.assertIn("NPU_ERR_CAP_MISMATCH    = -3", hal_h)
+        self.assertIn("#define CAP_IM2COL", hal_h)
+        self.assertIn("(1u << 5u)", hal_h)
 
 
 if __name__ == "__main__":

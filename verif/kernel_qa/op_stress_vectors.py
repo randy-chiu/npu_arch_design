@@ -1,14 +1,14 @@
-"""Boundary, non-aligned tail, extreme-value, and RNE tie stress vector factory (4.2 Kernel QA).
+"""Boundary, non-aligned tail, extreme-value, RNE tie & Vision CNN stress vector factory (4.2 Kernel QA).
 
 Design-Doc: verif/docs/4.2_kernel_qa_lld.md
-Sections: §4.1, §4.2, §4.3, §4.4
+Sections: §3.4, §4.1, §4.2, §4.3, §4.4, 附录 A
 Contracts: sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc
 """
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass
-from typing import List, Optional
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
 
 
 @dataclass(frozen=True)
@@ -351,3 +351,190 @@ def build_gemm_kernel_rtl_cases() -> List[GemmKernelRtlCase]:
     )
 
     return cases
+
+
+@dataclass(frozen=True)
+class VisionOpOracleCase:
+    """Phase 2A-2 Vision CNN 6-op + PPU extension + ResNet-18 Option A blind oracle case (LLD §3.4 / Table A-2)."""
+
+    case_id: str
+    op_kind: str  # conv2d_int8 | dwconv_int8 | maxpool2d_int8 | resize_int8 | silu_lut_int8 | concat_int8 | ppu_ext | resnet18_opt_a
+    params: Dict[str, Any] = field(default_factory=dict)
+    expected_pad_val: Optional[int] = None
+    expect_error: bool = False
+    expected_error_code: Optional[str] = None
+    notes: str = ""
+
+
+def build_vision_op_oracle_cases() -> List[VisionOpOracleCase]:
+    """Deterministic Vision CNN 6-op, PPU UINT8/FP16, and ResNet-18 Option A stress vectors (§3.4)."""
+    rng = random.Random(20261226)
+    cases: List[VisionOpOracleCase] = []
+
+    # 1. Conv2D + BN fold with asymmetric act_zp = -117 (3x3 s=1/2 p=1 + 1x1 fastpath)
+    x_c3 = [[[[rng.randint(-128, 127) for _ in range(8)] for _ in range(6)] for _ in range(6)]]
+    w_c3_f = [
+        [[[rng.uniform(-0.8, 0.8) for _ in range(8)] for _ in range(3)] for _ in range(3)]
+        for _ in range(16)
+    ]
+    cases.append(
+        VisionOpOracleCase(
+            case_id="vision_conv2d_bn_asym_actzp_neg117_s1_p1",
+            op_kind="conv2d_int8",
+            params={
+                "x_nhwc": x_c3,
+                "w_f64": w_c3_f,
+                "bias_f64": [rng.uniform(-0.5, 0.5) for _ in range(16)],
+                "gamma": [rng.uniform(0.5, 1.5) for _ in range(16)],
+                "beta": [rng.uniform(-0.3, 0.3) for _ in range(16)],
+                "mean": [rng.uniform(-0.2, 0.2) for _ in range(16)],
+                "var": [rng.uniform(0.2, 1.2) for _ in range(16)],
+                "eps": 1e-5,
+                "s_in": 0.026,
+                "z_in": -117,
+                "s_out": 0.05,
+                "z_out": -12,
+                "strides": (1, 1),
+                "pads": (1, 1, 1, 1),
+            },
+            expected_pad_val=(-117) & 0xFF,
+            notes="Conv2D+BN fold + 4-side act_zp=-117 padding zero-bias proof",
+        )
+    )
+    cases.append(
+        VisionOpOracleCase(
+            case_id="vision_conv2d_1x1_fastpath_s1_p0",
+            op_kind="conv2d_int8",
+            params={
+                "x_nhwc": [[[[rng.randint(-60, 60) for _ in range(16)] for _ in range(4)] for _ in range(4)]],
+                "w_q_i8": [[[[rng.randint(-40, 40) for _ in range(16)]] for _ in range(1)] for _ in range(16)],
+                "strides": (1, 1),
+                "pads": (0, 0, 0, 0),
+                "act_zp": -20,
+                "scale_u16": [128],
+                "shift_u8": 12,
+                "zp_i16": [5],
+            },
+            expected_pad_val=(-20) & 0xFF,
+            notes="1x1 s=1 p=0 Conv2D fastpath equivalence",
+        )
+    )
+
+    # 2. DWConv 3x3 (+/-147,456) & 5x5 (+/-409,600) + large channel C=128 (non-aligned tail C=19)
+    cases.append(
+        VisionOpOracleCase(
+            case_id="vision_dwconv_3x3_extreme_147456",
+            op_kind="dwconv_int8",
+            params={
+                "x_nhwc": [[[[-128] * 16 for _ in range(4)] for _ in range(4)]],
+                "w_kh_kw_c": [[[-128 if (c % 2 == 0) else 127 for c in range(16)] for _ in range(3)] for _ in range(3)],
+                "strides": (1, 1),
+                "pads": (1, 1, 1, 1),
+                "act_zp": -128,
+            },
+            expected_pad_val=(-128) & 0xFF,
+            notes="3x3 DWConv extreme +/-147,456 exceeds INT16; requires INT32 (INT64-fused) VEC_FMA",
+        )
+    )
+    cases.append(
+        VisionOpOracleCase(
+            case_id="vision_dwconv_5x5_extreme_409600",
+            op_kind="dwconv_int8",
+            params={
+                "x_nhwc": [[[[-128] * 16 for _ in range(5)] for _ in range(5)]],
+                "w_kh_kw_c": [[[-128] * 16 for _ in range(5)] for _ in range(5)],
+                "strides": (1, 1),
+                "pads": (2, 2, 2, 2),
+                "act_zp": -128,
+            },
+            expected_pad_val=(-128) & 0xFF,
+            notes="5x5 DWConv extreme +409,600 far exceeds INT16",
+        )
+    )
+
+    # 3. MaxPool2d all-negative window ([-90, -40], act_zp=-10 -> must pad with q_min=-128) + 5x5 separable
+    cases.append(
+        VisionOpOracleCase(
+            case_id="vision_maxpool2d_all_neg_qmin_worked_example",
+            op_kind="maxpool2d_int8",
+            params={
+                "x_nhwc": [[
+                    [[-90] * 16, [-72] * 16, [-65] * 16, [-80] * 16],
+                    [[-55] * 16, [-40] * 16, [-60] * 16, [-70] * 16],
+                    [[-85] * 16, [-62] * 16, [-45] * 16, [-58] * 16],
+                    [[-78] * 16, [-68] * 16, [-52] * 16, [-42] * 16],
+                ]],
+                "kernel_hw": (3, 3),
+                "strides": (1, 1),
+                "pads": (1, 1, 1, 1),
+                "act_zp": -10,
+                "dtype": "INT8",
+            },
+            expected_pad_val=0x80,
+            notes="Worked Example A: corner max(-128,-90,-72,-55,-40) == -40 (never -10)",
+        )
+    )
+
+    # 4. Resize Q16.16 worked example B (scale=3.0 -> 21846; bilinear half_pixel 2x -> -2) + negative overlap
+    cases.append(
+        VisionOpOracleCase(
+            case_id="vision_resize_bilinear_worked_example_b",
+            op_kind="resize_int8",
+            params={
+                "x_nhwc": [[
+                    [[-10] * 16, [20] * 16],
+                    [[4] * 16, [-8] * 16],
+                ]],
+                "out_h": 4,
+                "out_w": 4,
+                "scale_h": 2.0,
+                "scale_w": 2.0,
+                "mode": "bilinear",
+                "coord_mode": "half_pixel",
+                "align_corners": 0,
+                "dtype": "INT8",
+            },
+            notes="Worked Example B: pixel (1,1) Q16.16 Bilinear RNE == -2 (not -1 RTZ)",
+        )
+    )
+    cases.append(
+        VisionOpOracleCase(
+            case_id="vision_resize_negative_src_dst_overlap",
+            op_kind="resize_int8",
+            params={"l1_src": 0x0100, "l1_dst": 0x0108, "in_h": 4, "in_w": 4, "out_h": 8, "out_w": 8, "c_lines": 1},
+            expect_error=True,
+            expected_error_code="E_KRN_L1_OOB_OR_OVERLAP",
+            notes="Negative boundary: overlapping l1_src and l1_dst must be rejected",
+        )
+    )
+
+    # 5. LUT256 SiLU all 256 codewords (Worked Example C: idx=0xE6 -> -128)
+    cases.append(
+        VisionOpOracleCase(
+            case_id="vision_lut256_silu_all_256_codewords",
+            op_kind="silu_lut_int8",
+            params={"s_in": 0.05, "z_in": 0, "s_out": 0.026, "z_out": -117, "dtype": "INT8", "func_id": "silu"},
+            notes="Worked Example C: valley q_in=-26 (idx=0xE6) -> -128 (0x80), 0-ULP across all 256 entries",
+        )
+    )
+
+    # 6. PPU UINT8 (0x1) & FP16 (0x8) 5-step non-fused FP32 RNE + ResNet-18 Option A discrimination
+    cases.append(
+        VisionOpOracleCase(
+            case_id="vision_ppu_fp16_edge_inf_nan_rtz",
+            op_kind="ppu_ext",
+            params={"out_dtype": "FP16", "q_edges": [65520, -65520, 65504, -65504, 0]},
+            notes="PPU FP16 (0x8) RNE +/-Inf vs RTZ +/-65504 and NaN -> 0x7E00",
+        )
+    )
+    cases.append(
+        VisionOpOracleCase(
+            case_id="vision_resnet18_option_a_discrimination",
+            op_kind="resnet18_opt_a",
+            params={"q_val": -10, "res_val": 3, "zp": 0, "expected_split": 0, "expected_opt_a": 3},
+            notes="ResNet-18 Option A reverse discrimination: split ReLU(-10+3)=0 != single-pass ReLU(-10)+3=+3",
+        )
+    )
+
+    return cases
+

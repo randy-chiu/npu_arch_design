@@ -1,8 +1,8 @@
 """Base classes, 5-item OpFamily white-box contracts (re-exported from op_contract), TensorBinding parser & CSR packers.
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §2.1, §3.1, §3.2, §3.3, §5.3
-Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
+Sections: §2.1, §2.2, §3.1, §3.2, §3.3, §4.4, §4.5, §4.6, §4.7, §4.8, §4.9
+Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, sw/common/shape_key.py, arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 
 Strictly consumes frozen `sw.compiler.ir.op_contract` and `sw.compiler.ir.schedule_ir`
 (never modifies `sw/compiler/ir/*`).
@@ -11,10 +11,12 @@ All constants derived from frozen `sw.compiler.ir.npu_isa_v1` & `npu_sku_params`
 from __future__ import annotations
 
 import math
+import struct
 from abc import abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from sw.common.shape_key import canonical_op_kind
 from sw.compiler.ir.npu_isa_v1 import CsrId, DType, ENUMS, ONCHIP_ADDR_MAP, PipeId
 from sw.compiler.ir.npu_sku_params import COMMON_PARAMS
 from sw.compiler.ir.op_contract import (
@@ -43,7 +45,18 @@ from sw.compiler.ir.op_contract import (
     make_resource_demand,
     register_tactic,
 )
-from sw.compiler.ir.schedule_ir import ACC_BANK_BYTES, TensorBinding, TileSpec, is_valid_pp_xor
+from sw.compiler.ir.schedule_ir import (
+    ACC_BANK_BYTES,
+    LUT_BANK_ACTIVE_LINES,
+    LUT_BANK_STRIDE_LINES,
+    LUT_NUM_BANKS,
+    LUT_SRAM_BASE,
+    LUT_SRAM_END,
+    TensorBinding,
+    TileSpec,
+    is_valid_pp_xor,
+    lut_bank_base_line,
+)
 from .tactic_cost_cache import TacticCostCache
 
 M0 = COMMON_PARAMS["M0"]
@@ -54,6 +67,72 @@ AGU_ALIAS_BASE = ONCHIP_ADDR_MAP["AGU_ALIAS_BASE"]
 SCALAR_BASE = ONCHIP_ADDR_MAP["SCALAR_BASE"]
 ACC_BANK0_BASE = ONCHIP_ADDR_MAP["ACC_BANK0_BASE"]
 ACC_BANK1_BASE = ONCHIP_ADDR_MAP["ACC_BANK1_BASE"]
+
+DTYPE_NAME_TO_ENUM: Dict[str, DType] = {
+    "INT8": DType.INT8,
+    "UINT8": DType.UINT8,
+    "INT16": DType.INT16,
+    "INT32": DType.INT32,
+    "Q15": DType.Q15,
+    "INT4": DType.INT4,
+    "UINT4": DType.UINT4,
+    "FP16": DType.FP16,
+    "BF16": DType.BF16,
+    "FP32": DType.FP32,
+    "FP8_E4M3": DType.FP8_E4M3,
+    "FP8_E5M2": DType.FP8_E5M2,
+}
+
+DTYPE_BYTE_WIDTH: Dict[str, int] = {
+    "INT8": 1,
+    "UINT8": 1,
+    "INT16": 2,
+    "Q15": 2,
+    "FP16": 2,
+    "BF16": 2,
+    "INT32": 4,
+    "FP32": 4,
+    "FP8_E4M3": 1,
+    "FP8_E5M2": 1,
+}
+
+
+def dtype_from_name(name: str) -> DType:
+    key = name.strip().upper() if isinstance(name, str) else ""
+    if key not in DTYPE_NAME_TO_ENUM:
+        raise KernelValidationError("E_KRN_DTYPE_UNSUPPORTED", f"Unsupported dtype name: {name!r}")
+    return DTYPE_NAME_TO_ENUM[key]
+
+
+def dtype_bytes(name: str) -> int:
+    key = name.strip().upper() if isinstance(name, str) else ""
+    if key not in DTYPE_BYTE_WIDTH:
+        raise KernelValidationError("E_KRN_DTYPE_UNSUPPORTED", f"Unsupported byte width for dtype: {name!r}")
+    return DTYPE_BYTE_WIDTH[key]
+
+
+def dtype_qmin_byte(name: str) -> int:
+    """Return 8-bit quantization domain lower bound q_min byte (INT8: 0x80, UINT8: 0x00)."""
+    key = name.strip().upper() if isinstance(name, str) else ""
+    if key == "INT8":
+        return 0x80
+    if key == "UINT8":
+        return 0x00
+    raise KernelValidationError(
+        "E_KRN_DTYPE_UNSUPPORTED",
+        f"q_min byte only defined for INT8/UINT8, got {name!r}",
+    )
+
+
+def float_to_fp16_bits(val: float) -> int:
+    """Convert finite Python float to IEEE-754 binary16 uint16 bit pattern."""
+    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+        raise KernelValidationError("E_KRN_CSR_RANGE_ERR", f"FP16 value must be finite number, got {val!r}")
+    try:
+        raw = struct.pack("<e", float(val))
+    except OverflowError as exc:
+        raise KernelValidationError("E_KRN_CSR_RANGE_ERR", f"Value {val!r} overflows IEEE-754 FP16") from exc
+    return int(struct.unpack("<H", raw)[0])
 
 
 def ceil_div(a: int, b: int) -> int:
@@ -274,6 +353,7 @@ class KernelExtraConfig:
 
         # SW-ECO-01: support virtual local events 0..k-1 for 3.2c full 16-slot graph coloring
         # while retaining smooth backward compatibility with legacy default / explicit extra["events"].
+        canon_op = canonical_op_kind(spec.op_kind)
         raw_evts = ex.get("events")
         use_virtual_events = bool(ex.get("virtual_events", False)) or (raw_evts == "virtual")
         if isinstance(raw_evts, dict):
@@ -282,10 +362,10 @@ class KernelExtraConfig:
         elif use_virtual_events:
             events = {}
             nxt_evt = 0
-            if spec.op_kind == "gemm_int8":
+            if canon_op in ("gemm_int8", "conv2d_int8"):
                 events["tma_to_mxu"] = nxt_evt
                 nxt_evt += 1
-                if spec.k_chunks >= 3:
+                if spec.k_chunks >= 3 or (canon_op == "conv2d_int8" and spec.k_chunks >= 2):
                     events["mxu_to_tma"] = nxt_evt
                     nxt_evt += 1
                 events["mxu_to_ppu"] = nxt_evt
@@ -298,15 +378,31 @@ class KernelExtraConfig:
                 if needs_aux:
                     events["tma_to_ppu"] = nxt_evt
                     nxt_evt += 1
+                if canon_op == "conv2d_int8" and ex.get("residual_order") == "add_then_relu":
+                    events["ppu_to_vec"] = nxt_evt
+                    nxt_evt += 1
                 if out_to_ddr:
                     events["ppu_to_st"] = nxt_evt
                     nxt_evt += 1
+            elif canon_op == "resize_int8":
+                if out_to_ddr:
+                    events["tma_ld_to_st"] = nxt_evt
+                    nxt_evt += 1
+            elif canon_op == "concat_int8":
+                events["tma_ld_to_st"] = nxt_evt
+                nxt_evt += 1
+                events["tma_st_to_ld"] = nxt_evt
+                nxt_evt += 1
             else:
                 needs_vec_ld = (not a_in_l1)
-                if spec.op_kind == "bias_add_int8":
+                if canon_op == "bias_add_int8":
                     needs_vec_ld = needs_vec_ld or (not bias_in_l1)
-                elif spec.op_kind == "residual_add_int8":
+                elif canon_op == "residual_add_int8":
                     needs_vec_ld = needs_vec_ld or (not res_in_l1)
+                elif canon_op == "dwconv_int8":
+                    needs_vec_ld = needs_vec_ld or (not b_in_l1) or (spec.bias_en and not bias_in_l1)
+                elif canon_op == "silu_lut_int8":
+                    needs_vec_ld = needs_vec_ld or (not bool(spec.lut_already_loaded))
                 if needs_vec_ld:
                     events["tma_to_vec"] = nxt_evt
                     nxt_evt += 1
@@ -314,7 +410,7 @@ class KernelExtraConfig:
                     events["vec_to_st"] = nxt_evt
                     nxt_evt += 1
         else:
-            if spec.op_kind == "gemm_int8":
+            if canon_op in ("gemm_int8", "conv2d_int8"):
                 events = {
                     "tma_to_mxu": 0,
                     "mxu_to_tma": 1,
@@ -322,6 +418,12 @@ class KernelExtraConfig:
                     "ppu_to_st": 3,
                     "tma_to_ppu": 4,
                 }
+                if canon_op == "conv2d_int8" and ex.get("residual_order") == "add_then_relu":
+                    events["ppu_to_vec"] = 5
+            elif canon_op == "resize_int8":
+                events = {"tma_ld_to_st": 0}
+            elif canon_op == "concat_int8":
+                events = {"tma_ld_to_st": 0, "tma_st_to_ld": 1}
             else:
                 # Legacy VEC default slots (retained until 3.2c W4-2C activates full 16-slot coloring)
                 events = {"tma_to_vec": 5, "vec_to_st": 13}
@@ -439,6 +541,96 @@ def pack_csr_vec_shape(
         | ((rows & 0x7FFF) << 32)
         | ((vec_len & 0xFFFF) << 16)
         | (row_stride_lines & 0xFFFF)
+    )
+
+
+def pack_csr_im2col_fmap(
+    in_h: int,
+    in_w: int,
+    in_c: int,
+    dtype: int = DType.INT8,
+    layout: int = 0,
+) -> int:
+    """Pack CSR_IM2COL_FMAP (0x1B): [47]rsvd(0), [46]layout, [45:42]dtype, [41:28]in_h, [27:14]in_w, [13:0]in_c."""
+    return (
+        ((layout & 0x1) << 46)
+        | ((int(dtype) & 0xF) << 42)
+        | ((in_h & 0x3FFF) << 28)
+        | ((in_w & 0x3FFF) << 14)
+        | (in_c & 0x3FFF)
+    )
+
+
+def pack_csr_im2col_kernel(
+    kh: int,
+    kw: int,
+    stride_h: int = 1,
+    stride_w: int = 1,
+    pad_top: int = 0,
+    pad_bottom: int = 0,
+    pad_left: int = 0,
+    pad_right: int = 0,
+    dil_h: int = 1,
+    dil_w: int = 1,
+    deconv_zero_ins: int = 0,
+) -> int:
+    """Pack CSR_IM2COL_KERNEL (0x1C) with val-1 encoding for dil/kh/kw/stride."""
+    return (
+        ((deconv_zero_ins & 0x1) << 40)
+        | (((dil_h - 1) & 0xF) << 36)
+        | (((dil_w - 1) & 0xF) << 32)
+        | (((kh - 1) & 0xF) << 28)
+        | (((kw - 1) & 0xF) << 24)
+        | (((stride_h - 1) & 0xF) << 20)
+        | (((stride_w - 1) & 0xF) << 16)
+        | ((pad_top & 0xF) << 12)
+        | ((pad_bottom & 0xF) << 8)
+        | ((pad_left & 0xF) << 4)
+        | (pad_right & 0xF)
+    )
+
+
+def pack_csr_im2col_tile(
+    out_w: int,
+    oh_start: int,
+    ow_start: int,
+    out_pix_cnt: int,
+    ic_tile_bytes: int,
+) -> int:
+    """Pack CSR_IM2COL_TILE (0x1D): [47:37]out_w, [36:26]oh_start, [25:15]ow_start, [14:8]pix_m1, [7:0]ic_m1."""
+    return (
+        ((out_w & 0x7FF) << 37)
+        | ((oh_start & 0x7FF) << 26)
+        | ((ow_start & 0x7FF) << 15)
+        | (((out_pix_cnt - 1) & 0x7F) << 8)
+        | ((ic_tile_bytes - 1) & 0xFF)
+    )
+
+
+def pack_csr_resize_shape(in_h: int, in_w: int, out_h: int, out_w: int) -> int:
+    """Pack CSR_RESIZE_SHAPE (0x1B): [47:36]in_h, [35:24]in_w, [23:12]out_h, [11:0]out_w."""
+    return (
+        ((in_h & 0xFFF) << 36)
+        | ((in_w & 0xFFF) << 24)
+        | ((out_h & 0xFFF) << 12)
+        | (out_w & 0xFFF)
+    )
+
+
+def pack_csr_resize_ctrl(
+    y_off: int,
+    x_off: int,
+    c_lines: int,
+    coord_mode: int = 0,
+    layout: int = 0,
+) -> int:
+    """Pack CSR_RESIZE_CTRL (0x1C): [47:36]y_off, [35:24]x_off, [23:12]c_lines, [11:2]rsvd(0), [1]coord_mode, [0]layout."""
+    return (
+        ((y_off & 0xFFF) << 36)
+        | ((x_off & 0xFFF) << 24)
+        | ((c_lines & 0xFFF) << 12)
+        | ((coord_mode & 0x1) << 1)
+        | (layout & 0x1)
     )
 
 
@@ -655,6 +847,25 @@ def vec_add(
     )
 
 
+def vec_sub(
+    dst: int,
+    src0: int,
+    src1: int,
+    dtype: int = DType.INT8,
+    src1_scalar: int = 0,
+    sat_en: int = 1,
+    comment: str = "",
+) -> KernelOp:
+    return KernelOp(
+        mnemonic="VEC_SUB",
+        flags={"dtype": int(dtype) & 0xF, "src1_scalar": src1_scalar & 1, "sat_en": sat_en & 1},
+        dst=dst & 0xFFFF,
+        src0=src0 & 0xFFFF,
+        src1=src1 & 0xFFFF,
+        comment=comment,
+    )
+
+
 def vec_max(
     dst: int,
     src0: int,
@@ -669,6 +880,136 @@ def vec_max(
         dst=dst & 0xFFFF,
         src0=src0 & 0xFFFF,
         src1=src1 & 0xFFFF,
+        comment=comment,
+    )
+
+
+def tma_load_im2col(
+    base_id: int,
+    l1_dst: int,
+    oh_off: int = 0,
+    ic_tile_off: int = 0,
+    *,
+    pad_en: int = 1,
+    out_layout: int = 0,
+    comment: str = "",
+) -> KernelOp:
+    """Normative ISA §5.14 TMA_LOAD_IM2COL."""
+    return KernelOp(
+        mnemonic="TMA_LOAD_IM2COL",
+        flags={
+            "base_id": base_id & 0x7,
+            "pad_en": pad_en & 1,
+            "out_layout": out_layout & 1,
+        },
+        dst=l1_dst & 0xFFFF,
+        src0=oh_off & 0xFFFF,
+        src1=ic_tile_off & 0xFFFF,
+        comment=comment,
+    )
+
+
+def tma_resize(
+    l1_dst: int,
+    l1_src: int,
+    scale_sreg_addr: int,
+    *,
+    dtype: int = DType.INT8,
+    mode: int = 0,
+    align_corners: int = 0,
+    comment: str = "",
+) -> KernelOp:
+    """Normative ISA §5.15 TMA_RESIZE (mode: 0=Nearest, 1=Bilinear)."""
+    return KernelOp(
+        mnemonic="TMA_RESIZE",
+        flags={
+            "dtype": int(dtype) & 0xF,
+            "mode": mode & 1,
+            "align_corners": align_corners & 1,
+        },
+        dst=l1_dst & 0xFFFF,
+        src0=l1_src & 0xFFFF,
+        src1=scale_sreg_addr & 0xFFFF,
+        comment=comment,
+    )
+
+
+def tma_copy_l1(
+    l1_dst: int,
+    l1_src: int,
+    line_cnt_or_src_stride: int,
+    *,
+    mode_2d: int = 0,
+    comment: str = "",
+) -> KernelOp:
+    """Normative ISA §5.19 TMA_COPY_L1 (mode_2d=0: SRC1=line_cnt; mode_2d=1: SRC1=src_l1_stride_lines)."""
+    return KernelOp(
+        mnemonic="TMA_COPY_L1",
+        flags={"mode_2d": mode_2d & 1},
+        dst=l1_dst & 0xFFFF,
+        src0=l1_src & 0xFFFF,
+        src1=line_cnt_or_src_stride & 0xFFFF,
+        comment=comment,
+    )
+
+
+def vec_fma(
+    dst: int,
+    src0: int,
+    src1: int,
+    *,
+    dtype: int = DType.INT32,
+    src1_scalar: int = 0,
+    sat_en: int = 1,
+    comment: str = "",
+) -> KernelOp:
+    """Normative ISA §5.28 VEC_FMA (DST = SRC0 * SRC1 + DST)."""
+    return KernelOp(
+        mnemonic="VEC_FMA",
+        flags={"dtype": int(dtype) & 0xF, "src1_scalar": src1_scalar & 1, "sat_en": sat_en & 1},
+        dst=dst & 0xFFFF,
+        src0=src0 & 0xFFFF,
+        src1=src1 & 0xFFFF,
+        comment=comment,
+    )
+
+
+def vec_cast(
+    dst: int,
+    src0: int,
+    *,
+    src_dtype: int = DType.INT8,
+    dst_dtype: int = DType.INT32,
+    round_mode: int = 0,
+    sat_en: int = 1,
+    comment: str = "",
+) -> KernelOp:
+    """Normative ISA §5.34 VEC_CAST (SRC1[3:0]=src_dtype, SRC1[4]=sat_en, SRC1[15:5]=0)."""
+    return KernelOp(
+        mnemonic="VEC_CAST",
+        flags={"dst_dtype": int(dst_dtype) & 0xF, "round_mode": round_mode & 0x3},
+        dst=dst & 0xFFFF,
+        src0=src0 & 0xFFFF,
+        src1=((sat_en & 1) << 4) | (int(src_dtype) & 0xF),
+        comment=comment,
+    )
+
+
+def vec_sfu(
+    dst: int,
+    src0: int,
+    sfu_func_id: int,
+    *,
+    dtype: int = DType.INT8,
+    comment: str = "",
+) -> KernelOp:
+    """Normative ISA §5.39 VEC_SFU (SRC1[3:0]=sfu_func_id: 8..15 = Custom LUT Bank 0..7)."""
+    return KernelOp(
+        mnemonic="VEC_SFU",
+        flags={"dtype": int(dtype) & 0xF},
+        dst=dst & 0xFFFF,
+        src0=src0 & 0xFFFF,
+        src1=sfu_func_id & 0xF,
         comment=comment,
     )
 
@@ -712,15 +1053,17 @@ class MicroKernelTemplate(OpFamily):
         return seg
 
     def validate(self, spec: TileSpec) -> KernelExtraConfig:
-        if spec.op_kind != self.op_kind:
+        if canonical_op_kind(spec.op_kind) != self.op_kind:
             raise KernelValidationError(
                 "E_KRN_UNSUPPORTED_OP",
                 f"Template {self.op_kind!r} cannot emit op_kind={spec.op_kind!r}",
             )
-        if spec.act_dtype != "INT8" or spec.wgt_dtype != "INT8" or spec.out_dtype != "INT8":
+        dtype_triple = (spec.act_dtype, spec.wgt_dtype, spec.out_dtype)
+        supported_dtypes = self.layout_dtype().supported_dtypes
+        if dtype_triple not in supported_dtypes:
             raise KernelValidationError(
                 "E_KRN_DTYPE_UNSUPPORTED",
-                f"Iter-1 P1 supports INT8 only, got ({spec.act_dtype}, {spec.wgt_dtype}, {spec.out_dtype})",
+                f"{self.op_kind} does not support dtype triple {dtype_triple}; supported={supported_dtypes}",
             )
         if spec.m_tile <= 0 or spec.n_tile <= 0 or spec.k_tile <= 0 or spec.k_chunks <= 0:
             raise KernelValidationError(
@@ -772,7 +1115,12 @@ class MicroKernelTemplate(OpFamily):
         try:
             spec.validate(l1_max_lines=l1_max_lines)
         except ValueError as exc:
-            raise KernelValidationError("E_KRN_L1_OOB_OR_OVERLAP", str(exc)) from exc
+            msg = str(exc)
+            if "align_corners" in msg or "half_pixel" in msg or "lut_bank_id" in msg:
+                raise KernelValidationError("E_KRN_CSR_RANGE_ERR", msg) from exc
+            if "lut_const_id" in msg:
+                raise KernelValidationError("E_KRN_BUF_MISSING", msg) from exc
+            raise KernelValidationError("E_KRN_L1_OOB_OR_OVERLAP", msg) from exc
 
         # External base IDs
         for name, bid in spec.ext_base_ids.items():

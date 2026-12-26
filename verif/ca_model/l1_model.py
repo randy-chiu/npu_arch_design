@@ -1,14 +1,17 @@
-"""L1 16-Bank / 4-Bank-Group Address Mapping & Piecewise-Constant Contention Arbiter.
+"""L1 16-Bank / 4-Bank-Group Address Mapping, Piecewise-Constant Contention & Port M1 2:1 RR Arbiter.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §4.1, §4.2.1, §4.3, 附录 A
+Sections: §4.1, §4.2.1, §4.2.3, §4.3, 附录 A
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
-Aligned with @sw-compiler (#12), @chip-rtl (#14), PM ruling (#15), and Red-Team P2-3 (#23):
+Aligned with @sw-compiler (#12), @chip-rtl (#14), PM ruling (#15), Red-Team P2-3 (#23),
+and Phase 2A-2 tma_top Port M1 2:1 RR sharing (TMA_RESIZE || TMA_ST/COPY_L1):
 - block_bg mapping: BG = line_addr[L1_ADDR_W-1 : L1_ADDR_W-2], bank_in_bg = line_addr[1:0],
   bank_id = (BG << 2) | bank_in_bg.
 - Per-Bank Round-Robin (default) or Fixed-Priority arbitration.
-- Pipes with rem_work <= 1e-9 (waiting purely on AXI BRESP) are excluded from L1 contention.
+- Port M1 2:1 RR sharing between Pipe 0 (TMA_RESIZE) and Pipe 1 (TMA_ST / TMA_COPY_L1).
+- Pipes with rem_work <= 1e-9 (waiting purely on AXI BRESP) are immediately excluded from both
+  16-Bank L1 contention and Port M1 contention.
 """
 from __future__ import annotations
 
@@ -29,6 +32,7 @@ class ActiveCmdView(Protocol):
     bank_rate: Optional[Tuple[float, ...]]
     rho_self: float
     atomic_group_bgs: int
+    port_m1_rd_rate: float
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,7 @@ class L1AccessProfile:
     bank_rate: Tuple[float, ...] # average requests/nominal-cycle per bank
     rho_self: float = 1.0        # p1_ca_model_lld.md §4.2.1: D_base / (D_base + N_self_overlap)
     atomic_group_bgs: int = 0    # bitmask of BGs accessed via 4-line all-or-nothing group reads (M3/M4)
+    port_m1_rd_rate: float = 0.0 # p1_ca_model_lld.md §4.2.3: Port M1 L1-read demand rate (TMA_RESIZE / TMA_ST / COPY_L1)
 
     @classmethod
     def empty(cls, num_banks: int = 16) -> "L1AccessProfile":
@@ -51,6 +56,7 @@ class L1AccessProfile:
             bank_rate=zeros_f,
             rho_self=1.0,
             atomic_group_bgs=0,
+            port_m1_rd_rate=0.0,
         )
 
 
@@ -205,6 +211,7 @@ def make_l1_profile(
     *,
     self_overlap_lines: int = 0,
     atomic_group_bgs: int = 0,
+    port_m1_rd_rate: float = 0.0,
 ) -> L1AccessProfile:
     denom = max(1.0, float(nominal_cycles))
     bank_hits = tuple(int(h) for h in hits)
@@ -218,22 +225,24 @@ def make_l1_profile(
         bank_rate=bank_rate,
         rho_self=rho_self,
         atomic_group_bgs=atomic_group_bgs,
+        port_m1_rd_rate=max(0.0, float(port_m1_rd_rate)),
     )
 
 
-def compute_l1_arb_rates(
+def compute_l1_arb_rates_detailed(
     active: Sequence[Optional[ActiveCmdView]],
     sku: SkuHardwareConfig,
     prof: MicroarchTimingProfile,
-) -> List[float]:
-    """Compute effective progress rate rho[p] in (0, 1] for each of the 5 pipes.
+) -> Tuple[List[float], List[float]]:
+    """Compute `(rho_eff[0..4], rho_bank[0..4])` combining 16-Bank L1 arbitration and Port M1 2:1 RR.
 
-    Implements p1_ca_model_lld.md §4.2.1:
-      rho_p = min(1.0, rho_self_p, min_{b: r_{p,b}>0} (1.0 / R_b), min_{g: R_{p,g}>0} (C_bg / R_g))
-    plus l1_xbar.sv 4-line all-or-nothing atomic group-read contention (M3/M4) when multiple active
-    pipes contend on the same Bank Group, while excluding BRESP-only pipes (rem_work <= 1e-9).
+    Implements `p1_ca_model_lld.md` §4.2.1 & §4.2.3:
+      rho_bank_p = min(1.0, rho_self_p, min_{b}(1.0/R_b), min_{g}(C_bg/R_g), atomic_bg_cap)
+      rho_M1_p   = min(1.0, 1.0 / (r_{M1,0} + r_{M1,1}))  for p in {0, 1} with r_{M1,p} > 0
+      rho_eff_p  = min(rho_bank_p, rho_M1_p)
+    BRESP-only pipes (`rem_work <= 1e-9`) are immediately excluded from both 16-Bank and Port M1 contention.
     """
-    rho = [1.0, 1.0, 1.0, 1.0, 1.0]
+    rho_bank = [1.0, 1.0, 1.0, 1.0, 1.0]
     num_banks = sku.l1_num_banks
     num_bgs = sku.l1_bank_groups
     bpg = sku.banks_per_group
@@ -260,10 +269,8 @@ def compute_l1_arb_rates(
                 bg_contenders[g] += 1
                 if (ag_mask >> g) & 1:
                     bg_has_atomic[g] = True
-                    # 4-line atomic group read consumes 1 full BG cycle slot per 4 bank hits
                     bg_excl_demand[g] += min(1.0, bg_req / float(bpg))
                 else:
-                    # Single-line master hitting any 1 of the 4 banks blocks atomic 4-line grant
                     bg_excl_demand[g] += min(1.0, bg_req)
 
     if prof.l1_arb_policy == "round_robin":
@@ -293,7 +300,7 @@ def compute_l1_arb_rates(
                         cand = 1.0 / bg_excl_demand[g]
                         if cand < rate:
                             rate = cand
-            rho[p] = rate
+            rho_bank[p] = rate
     else:
         # Fixed-priority order: MXU(2) > PPU(3) > TMA_LD(0) > TMA_ST(1) > VEC(4)
         rem_cap = [1.0] * num_banks
@@ -333,7 +340,7 @@ def compute_l1_arb_rates(
                             if cand < rate:
                                 rate = cand
             rate = max(0.0, min(1.0, rate))
-            rho[p] = rate
+            rho_bank[p] = rate
             for b in range(num_banks):
                 rem_cap[b] = max(0.0, rem_cap[b] - br[b] * rate)
             for g in range(num_bgs):
@@ -351,4 +358,35 @@ def compute_l1_arb_rates(
                             else min(1.0, bg_req_p)
                         )
                         rem_bg_excl[g] = max(0.0, rem_bg_excl[g] - excl_p * rate)
-    return rho
+
+    rho_eff = list(rho_bank)
+    if prof.port_m1_rr_arbitration:
+        r_m1_0 = (
+            float(getattr(active[0], "port_m1_rd_rate", 0.0))
+            if (active[0] is not None and active[0].rem_work > 1e-9)
+            else 0.0
+        )
+        r_m1_1 = (
+            float(getattr(active[1], "port_m1_rd_rate", 0.0))
+            if (active[1] is not None and active[1].rem_work > 1e-9)
+            else 0.0
+        )
+        r_m1_tot = r_m1_0 + r_m1_1
+        if r_m1_0 > 0.0 and r_m1_1 > 0.0 and r_m1_tot > 1.0:
+            rho_m1 = 1.0 / r_m1_tot
+            if rho_m1 < rho_eff[0]:
+                rho_eff[0] = rho_m1
+            if rho_m1 < rho_eff[1]:
+                rho_eff[1] = rho_m1
+
+    return rho_eff, rho_bank
+
+
+def compute_l1_arb_rates(
+    active: Sequence[Optional[ActiveCmdView]],
+    sku: SkuHardwareConfig,
+    prof: MicroarchTimingProfile,
+) -> List[float]:
+    """Compute effective progress rate rho[p] in (0, 1] for each of the 5 pipes."""
+    rho_eff, _ = compute_l1_arb_rates_detailed(active, sku, prof)
+    return rho_eff

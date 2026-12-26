@@ -1,8 +1,8 @@
-"""3.1 NPU Micro-Kernel Templates & 5-Item White-Box OpFamily Contracts v2 (Iter-1 P1).
+"""3.1 NPU Micro-Kernel Templates, 10 Standard OpFamilies & Auto-Tuning Infrastructure (Phase 2A-2).
 
 Design-Doc: sw/kernels/docs/p1_kernels_lld.md
-Sections: §2.1, §4.1, §5.1
-Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py
+Sections: §2.1, §4.1, §4.3, §4.4, §4.5, §4.6, §4.7, §4.8, §4.9, §5.2, §5.3, §5.4
+Contracts: sw/compiler/ir/op_contract.py, sw/compiler/ir/schedule_ir.py, sw/common/shape_key.py
 """
 from .base import (
     TACTIC_POOL,
@@ -28,21 +28,56 @@ from .base import (
     TacticProposal,
     TensorRoleSpec,
     TensorShapeSpec,
+    dtype_bytes,
+    dtype_from_name,
+    dtype_qmin_byte,
+    float_to_fp16_bits,
+    pack_csr_im2col_fmap,
+    pack_csr_im2col_kernel,
+    pack_csr_im2col_tile,
     pack_csr_mxu_shape,
     pack_csr_postop,
     pack_csr_ppu_attr,
     pack_csr_quant,
+    pack_csr_resize_ctrl,
+    pack_csr_resize_shape,
     pack_csr_tma_ld_attr,
     pack_csr_tma_shape,
     pack_csr_tma_st_attr,
     pack_csr_tma_stride,
     pack_csr_vec_shape,
-    register_tactic,
+    tma_copy_l1,
+    tma_load_im2col,
+    tma_resize,
     validate_segment_events,
+    vec_cast,
+    vec_fma,
+    vec_sfu,
+    vec_sub,
 )
+from .concat_int8 import ConcatInt8Kernel
+from .conv2d_int8 import (
+    Conv2dInt8Kernel,
+    compute_conv2d_halo,
+    max_ibuf_a_ic_tile_bytes,
+    pack_conv2d_ic_sliced_weight_int8,
+    pack_conv2d_weight_int8,
+)
+from .dwconv_int8 import DwConvInt8Kernel
 from .gemm_int8 import GemmInt8Kernel, pack_fractal_weight_int8
+from .maxpool2d_int8 import (
+    MaxPool2dInt8Kernel,
+    maxpool2d_2d_ref,
+    maxpool2d_separable_5x5_ref,
+)
 from .registry import (
     KERNEL_REGISTRY,
+    TACTIC_REGISTRY,
+    IsolatedTacticSession,
+    TacticEntry,
+    TacticLoadResult,
+    TacticPluginError,
+    TacticRegistry,
     emit_kernel,
     emit_kernel_ops,
     emit_kernel_segment,
@@ -50,8 +85,20 @@ from .registry import (
     get_op_family,
     list_supported_kernels,
     query_op_tactics,
+    register_tactic,
 )
-from .tactic_cost_cache import CalibratedTacticCost, TacticCostCache
+from .resize_int8 import ResizeInt8Kernel, compute_resize_strip_y_off
+from .silu_lut_int8 import SiluLutInt8Kernel, estimate_t_sfu
+from .tactic_cost_cache import (
+    CACHE_SCHEMA_VERSION,
+    VALID_BOTTLENECK_CLASSES,
+    CalibratedTacticCost,
+    TacticCostCache,
+    TacticCostCacheError,
+    format_cache_disk_key,
+    get_default_isa_sha256,
+    get_default_sku_sha256,
+)
 from .vec_p1 import BiasAddInt8Kernel, ReluInt8Kernel, ResidualAddInt8Kernel
 
 __all__ = [
@@ -76,16 +123,45 @@ __all__ = [
     "FusionShardingSpec",
     "TacticPool",
     "TACTIC_POOL",
+    "TacticRegistry",
+    "TACTIC_REGISTRY",
+    "TacticEntry",
+    "TacticLoadResult",
+    "TacticPluginError",
+    "IsolatedTacticSession",
     "register_tactic",
     "OpFamily",
     "MicroKernelTemplate",
+    # 10 Standard OpFamilies (4 P1 + 6 Vision CNN)
     "GemmInt8Kernel",
     "pack_fractal_weight_int8",
     "BiasAddInt8Kernel",
     "ReluInt8Kernel",
     "ResidualAddInt8Kernel",
+    "Conv2dInt8Kernel",
+    "compute_conv2d_halo",
+    "max_ibuf_a_ic_tile_bytes",
+    "pack_conv2d_weight_int8",
+    "pack_conv2d_ic_sliced_weight_int8",
+    "DwConvInt8Kernel",
+    "MaxPool2dInt8Kernel",
+    "maxpool2d_2d_ref",
+    "maxpool2d_separable_5x5_ref",
+    "ResizeInt8Kernel",
+    "compute_resize_strip_y_off",
+    "SiluLutInt8Kernel",
+    "estimate_t_sfu",
+    "ConcatInt8Kernel",
+    # TacticCostCache v1.0
+    "CACHE_SCHEMA_VERSION",
+    "VALID_BOTTLENECK_CLASSES",
     "CalibratedTacticCost",
     "TacticCostCache",
+    "TacticCostCacheError",
+    "format_cache_disk_key",
+    "get_default_sku_sha256",
+    "get_default_isa_sha256",
+    # Registry & Emission Entrypoints
     "KERNEL_REGISTRY",
     "get_kernel",
     "get_op_family",
@@ -94,6 +170,11 @@ __all__ = [
     "emit_kernel_ops",
     "emit_kernel_segment",
     "list_supported_kernels",
+    # CSR Packers & Op Builders
+    "dtype_from_name",
+    "dtype_bytes",
+    "dtype_qmin_byte",
+    "float_to_fp16_bits",
     "pack_csr_quant",
     "pack_csr_postop",
     "pack_csr_tma_stride",
@@ -103,5 +184,17 @@ __all__ = [
     "pack_csr_mxu_shape",
     "pack_csr_ppu_attr",
     "pack_csr_vec_shape",
+    "pack_csr_im2col_fmap",
+    "pack_csr_im2col_kernel",
+    "pack_csr_im2col_tile",
+    "pack_csr_resize_shape",
+    "pack_csr_resize_ctrl",
+    "tma_load_im2col",
+    "tma_resize",
+    "tma_copy_l1",
+    "vec_fma",
+    "vec_cast",
+    "vec_sfu",
+    "vec_sub",
     "validate_segment_events",
 ]

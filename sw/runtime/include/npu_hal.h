@@ -1,6 +1,6 @@
-/* Edge-AI NPU Job-Level HAL & Host Runtime C ABI Contract (Frozen G1/SW-ECO-03 SSOT)
+/* Edge-AI NPU Job-Level HAL & Host Runtime C ABI Contract (Frozen G1/SW-ECO-03/Phase 2A-2 SSOT)
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md, docs/software_design_master.md, arch/specs/npu_isa_v1.md
- * Sections: §1.2, §2.2, §3.1, §4.1, §5.1, §7.1, §7.3
+ * Sections: §1.2, §2.2, §2.3, §3.1, §4.1, §5.1, §5.3, §7.1, §7.3
  * Contracts: sw/runtime/include/npu_isa_v1.h, sw/runtime/include/npu_sku_params.h
  * Authority: docs/software_design_master.md (Ch. 3) & docs/architecture_rationale_4t_20t.md (Ch. 3)
  * Polymorphic Backends: PVBackend (Mac/KV260) | SimBackend (Mac Verilator) | LinuxUioBackend (KV260) | Future DRM
@@ -15,6 +15,18 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Phase 2A-2 capability mask constants (aligned with 3.3 §2.3 & CSU_CAP_MASK_LO) */
+#ifndef CAP_INT8
+#define CAP_INT8                (1u << 0u)   /* 0x01u: Baseline INT8 */
+#endif
+#ifndef CAP_FP16
+#define CAP_FP16                (1u << 1u)   /* 0x02u: Full FP16 pipeline (Iter-2B) */
+#endif
+#ifndef CAP_IM2COL
+#define CAP_IM2COL              (1u << 5u)   /* 0x20u: Phase 2A-2 Vision CNN / 256-entry LUT */
+#endif
+#define NPU_CAP_PHASE2A2_MASK   (NPU_CAP_BIT_INT8 | NPU_CAP_BIT_IM2COL) /* 0x21ULL */
 
 typedef enum {
     NPU_OK                  =  0,

@@ -1,10 +1,13 @@
-"""Discrete-Event 5-Pipe Timing Simulation Engine with Piecewise-Constant L1/AXI Arbitration.
+"""Discrete-Event 5-Pipe Timing Simulation Engine with Piecewise-Constant L1/Port-M1/AXI Arbitration.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §2.2, §2.3, §3.1, §3.2, §3.3, §5.2, 附录 A, 附录 C
+Sections: §2.2, §2.3, §3.1, §3.2, §3.3, §4.2.3, §5.2, §6.2.3, 附录 A, 附录 C
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
-Implements verif/ca_model/p1_ca_model_lld.md §2–§5 & Appendix C verbatim.
+Implements verif/ca_model/p1_ca_model_lld.md §2–§6 & Appendix A/C verbatim, including Phase 2A-2
+Vision CNN paths (TMA_LOAD_IM2COL, TMA_RESIZE + Port M1 2:1 RR, LUT_SRAM direct bypass + write-snoop
+invalidation, VEC_FMA/VEC_CAST 3-stage, VEC_SFU 8-lane active cache, PPU_STORE UINT8/FP16=0x8)
+and OPT-EVAL-AI-LOOP 7-enum bottleneck classification & telemetry export.
 Zero dependency on verif/pv_model/ or third-party packages.
 """
 from __future__ import annotations
@@ -26,8 +29,7 @@ from .decoder import (
 from .l1_model import (
     L1AccessProfile,
     accumulate_2d_bank_hits,
-    bank_of,
-    compute_l1_arb_rates,
+    compute_l1_arb_rates_detailed,
     make_l1_profile,
     validate_acc_range,
     validate_l1_range,
@@ -49,6 +51,7 @@ from .sku_config import (
 
 _SCALAR_BASE = ONCHIP_ADDR_MAP["SCALAR_BASE"]  # 0xF000
 _SCALAR_END = ONCHIP_ADDR_MAP["SCALAR_END"]    # 0xF0FF
+_LUT_SRAM_BASE = ONCHIP_ADDR_MAP["LUT_SRAM_BASE"]  # 0xE000
 _CSR_POSTOP_RESET_VAL = 0x0000_007F_FF80       # clamp_max=+127 (0x007F), clamp_min=-128 (0xFF80)
 _EPS = 1e-9
 
@@ -94,12 +97,16 @@ class FifoItem:
     # Execution payload
     nominal_work: float = 0.0
     l1_profile: Optional[L1AccessProfile] = None
-    # TMA deferred AXI submission parameters (populated only for TMA_LOAD_2D / TMA_STORE_2D)
-    axi_op: Optional[str] = None  # "LOAD" | "STORE"
+    # TMA deferred AXI submission parameters (TMA_LOAD_2D / TMA_STORE_2D / TMA_LOAD_IM2COL)
+    axi_op: Optional[str] = None  # "LOAD" | "STORE" | "IM2COL"
     ext_start: int = 0
     rows: int = 0
     row_bytes: int = 0
     ext_stride_b: int = 0
+    im2col_spans: Optional[Tuple[Tuple[int, int], ...]] = None
+    # LUT_SRAM write-snoop & VEC_SFU active cache fields
+    lut_wr_bank_mask: int = 0
+    sfu_lut_bank: int = -1  # 0..7 for INT8/UINT8 256-entry LUT lookup, -1 otherwise
     hw_macs: int = 0
 
 
@@ -112,6 +119,7 @@ class ActiveCmd:
     bank_rate: Optional[Tuple[float, ...]]
     rho_self: float = 1.0
     atomic_group_bgs: int = 0
+    port_m1_rd_rate: float = 0.0
 
     def is_complete(self, now: float) -> bool:
         return self.rem_work <= _EPS and now >= self.axi_min_end_cycle - _EPS
@@ -164,6 +172,10 @@ class CoreTimingState:
         # 16x4-bit Event Scoreboard
         self.evt_cnt: List[int] = [0] * sku.event_slots
 
+        # VEC_SFU 256B active LUT cache state mirror (cleared on DOORBELL reset, §5.2.2)
+        self.active_lut_valid: bool = False
+        self.active_lut_bank: int = 0
+
         # 5-Pipe Command FIFOs & active slots
         self.fifos: List[Deque[FifoItem]] = [deque() for _ in range(5)]
         self.active: List[Optional[ActiveCmd]] = [None] * 5
@@ -184,6 +196,7 @@ class CoreTimingState:
         self.pipe_busy: List[float] = [0.0] * 5
         self.wait_stall: List[float] = [0.0] * 5
         self.l1_conflict_stall: List[float] = [0.0] * 5
+        self.port_m1_stall: List[float] = [0.0] * 5
         self.axi_stall: List[float] = [0.0] * 5
         self.issued_cmds: List[int] = [0] * 5
         self.retired_cmds: List[int] = [0] * 5
@@ -223,8 +236,32 @@ def _vec_eff_lanes(dtype_id: int, sku: SkuHardwareConfig, prof: MicroarchTimingP
     return max(1, min(sku.vec_lanes, int(sku.l1_line_bytes // eb)))
 
 
+def _fp16_resize_div_info(fp16_u16: int) -> Tuple[int, int]:
+    """Decode IEEE-754 FP16 scale -> `(step_q16, div_cycles)` per ISA §5.15.1 & LLD §4.2.3.
+
+    Raises ValueError if scale is <= 0, NaN, Inf, or underflows (step_q16 >= 2^32).
+    """
+    s = (fp16_u16 >> 15) & 0x1
+    e = (fp16_u16 >> 10) & 0x1F
+    m = fp16_u16 & 0x3FF
+    if s != 0 or e == 31 or (e == 0 and m == 0):
+        raise ValueError(f"Illegal FP16 resize scale 0x{fp16_u16:04x}")
+    if e >= 1:
+        num = 1 << (41 - e)
+        den = 1024 + m
+        step_q16 = (num + den - 1) // den
+        div_cyc = 1 if m == 0 else (32 - e)
+    else:
+        num = 1 << 40
+        step_q16 = (num + m - 1) // m
+        div_cyc = 33
+    if step_q16 >= (1 << 32):
+        raise ValueError(f"FP16 resize scale 0x{fp16_u16:04x} overflows Q16.16 step_q16={step_q16}")
+    return step_q16, div_cyc
+
+
 # ---------------------------------------------------------------------------
-# Per-Instruction Snapshot & Formula Builders (All 23 P1 Instructions)
+# Per-Instruction Snapshot & Formula Builders (All 24 Phase 2A-2 + P1 Instructions)
 # ---------------------------------------------------------------------------
 
 def _build_tma_load_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
@@ -266,25 +303,357 @@ def _build_tma_load_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
 
     total_lines = rows * row_lines
     hits = [0] * sku.l1_num_banks
+    lut_wr_bank_mask = 0
     if region == "L1":
         accumulate_2d_bank_hits(
             hits, l1_dst, rows, row_lines, eff_l1_stride, sku, prof.l1_bank_map_mode, weight=1
         )
-        l1_prof = make_l1_profile(hits, read_lines=0, write_lines=total_lines, nominal_cycles=total_lines)
+        nominal = float(total_lines)
+        l1_prof = make_l1_profile(hits, read_lines=0, write_lines=total_lines, nominal_cycles=nominal)
     else:
+        # §4.2.3: 0xE000..0xE07F bypasses l1_xbar (0 L1 bank hits / 0 Port M0), 2 + L_tot direct 256b write
+        nominal = float(prof.lut_sram_wr_setup_cycles + total_lines)
         l1_prof = L1AccessProfile.empty(sku.l1_num_banks)
+        for r in range(rows):
+            row_base = l1_dst + r * eff_l1_stride
+            for c in range(row_lines):
+                bank_idx = ((row_base + c) - _LUT_SRAM_BASE) >> 4
+                if 0 <= bank_idx < 8:
+                    lut_wr_bank_mask |= (1 << bank_idx)
 
     return FifoItem(
         kind="EXEC_CMD",
         pc=insn.pc,
         mnemonic=insn.mnemonic,
-        nominal_work=float(total_lines),
+        nominal_work=nominal,
         l1_profile=l1_prof,
         axi_op="LOAD",
         ext_start=ext_start,
         rows=rows,
         row_bytes=row_bytes,
         ext_stride_b=ext_stride_b,
+        lut_wr_bank_mask=lut_wr_bank_mask,
+    )
+
+
+def _build_tma_im2col_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
+    """Build TMA_LOAD_IM2COL timing & valid-tap AXI/L1 profile (ISA §5.14 & LLD §4.2.3)."""
+    sku = state.sku
+    prof = state.prof
+
+    base_id = insn.flags & 0x7
+    out_layout = (insn.flags >> 4) & 0x1
+
+    l1_dst = state.resolve_operand(insn.dst)
+    oh_off = state.resolve_operand(insn.src0)
+    ic_tile_off = state.resolve_operand(insn.src1)
+
+    ext_base = state.shadow_csr[base_id]
+    ld_stride = state.shadow_csr[int(CsrId.CSR_TMA_LD_STRIDE)]
+    fmap_ext_off32 = (ld_stride >> 16) & 0xFFFF_FFFF
+    l1_stride_lines = ld_stride & 0xFFFF
+
+    fmap_csr = state.shadow_csr[int(CsrId.CSR_IM2COL_FMAP)]
+    fmap_rsvd = (fmap_csr >> 47) & 0x1
+    layout = (fmap_csr >> 46) & 0x1
+    dtype = (fmap_csr >> 42) & 0xF
+    in_h = (fmap_csr >> 28) & 0x3FFF
+    in_w = (fmap_csr >> 14) & 0x3FFF
+    in_c = fmap_csr & 0x3FFF
+
+    kern_csr = state.shadow_csr[int(CsrId.CSR_IM2COL_KERNEL)]
+    kern_rsvd = (kern_csr >> 41) & 0x7F
+    deconv_zero_ins = (kern_csr >> 40) & 0x1
+    dil_h = ((kern_csr >> 36) & 0xF) + 1
+    dil_w = ((kern_csr >> 32) & 0xF) + 1
+    kh = ((kern_csr >> 28) & 0xF) + 1
+    kw = ((kern_csr >> 24) & 0xF) + 1
+    sh = ((kern_csr >> 20) & 0xF) + 1
+    sw = ((kern_csr >> 16) & 0xF) + 1
+    pad_top = (kern_csr >> 12) & 0xF
+    pad_left = (kern_csr >> 4) & 0xF
+
+    tile_csr = state.shadow_csr[int(CsrId.CSR_IM2COL_TILE)]
+    out_w = (tile_csr >> 37) & 0x7FF
+    oh_start = (tile_csr >> 26) & 0x7FF
+    ow_start = (tile_csr >> 15) & 0x7FF
+    out_pix_cnt = ((tile_csr >> 8) & 0x7F) + 1
+    ic_tile_bytes = (tile_csr & 0xFF) + 1
+
+    # Strict zero-dirty-write legality checks (ISA §5.14.4)
+    if fmap_rsvd != 0 or layout != 0:
+        raise CaIllegalInsnError(insn.pc, insn.raw_u64, "TMA_LOAD_IM2COL illegal CSR_IM2COL_FMAP rsvd/layout")
+    allowed_dt = (
+        (int(DType.INT8), int(DType.UINT8))
+        if prof.isa_subset_mode == "phase2a_24"
+        else (int(DType.INT8), int(DType.UINT8), int(DType.FP16), int(DType.BF16))
+    )
+    if dtype not in allowed_dt:
+        raise CaIllegalInsnError(insn.pc, insn.raw_u64, f"TMA_LOAD_IM2COL unsupported dtype={dtype:#x}")
+    if in_h == 0 or in_w == 0 or in_c == 0:
+        raise CaIllegalInsnError(insn.pc, insn.raw_u64, "TMA_LOAD_IM2COL requires in_h/in_w/in_c > 0")
+    if kern_rsvd != 0 or (prof.isa_subset_mode == "phase2a_24" and deconv_zero_ins != 0):
+        raise CaIllegalInsnError(insn.pc, insn.raw_u64, "TMA_LOAD_IM2COL illegal CSR_IM2COL_KERNEL rsvd/deconv")
+    if out_w == 0 or ow_start >= out_w:
+        raise CaIllegalInsnError(insn.pc, insn.raw_u64, f"TMA_LOAD_IM2COL illegal out_w={out_w}, ow_start={ow_start}")
+    eb = int(elem_bytes(dtype))
+    if ic_tile_off + ic_tile_bytes > in_c * eb:
+        raise CaIllegalInsnError(
+            insn.pc,
+            insn.raw_u64,
+            f"TMA_LOAD_IM2COL ic_tile_off({ic_tile_off})+ic_tile_bytes({ic_tile_bytes}) > in_c*eb({in_c * eb})",
+        )
+
+    if out_layout == 0:
+        s_min = math.ceil((kh * kw * ic_tile_bytes) / sku.l1_line_bytes)
+        if l1_stride_lines != 0 and l1_stride_lines < s_min:
+            raise CaIllegalInsnError(
+                insn.pc, insn.raw_u64, f"TMA_LOAD_IM2COL l1_stride_lines({l1_stride_lines}) < S_min({s_min})"
+            )
+        s_line = l1_stride_lines if l1_stride_lines != 0 else s_min
+        validate_l1_range(insn.pc, l1_dst, out_pix_cnt, s_min, s_line, sku, allow_lut=False)
+        l_wr = out_pix_cnt * s_min
+        wr_rows, wr_row_lines, wr_stride = out_pix_cnt, s_min, s_line
+    else:
+        s_fmin = math.ceil(ic_tile_bytes / sku.l1_line_bytes)
+        if l1_stride_lines != 0 and l1_stride_lines < s_fmin:
+            raise CaIllegalInsnError(
+                insn.pc, insn.raw_u64, f"TMA_LOAD_IM2COL l1_stride_lines({l1_stride_lines}) < S_fmin({s_fmin})"
+            )
+        s_flat = l1_stride_lines if l1_stride_lines != 0 else s_fmin
+        n_flat_rows = kh * kw * out_pix_cnt
+        validate_l1_range(insn.pc, l1_dst, n_flat_rows, s_fmin, s_flat, sku, allow_lut=False)
+        l_wr = n_flat_rows * s_fmin
+        wr_rows, wr_row_lines, wr_stride = n_flat_rows, s_fmin, s_flat
+
+    # Division-free (oh, ow) rolling coordinates; OOB pad_val taps generate 0 AXI reads
+    oh = oh_start + oh_off
+    ow = ow_start
+    row_stride_ext = in_c * eb
+    base_fmap_addr = ext_base + fmap_ext_off32
+    addr_mask = (1 << sku.ext_addr_bits) - 1
+    valid_spans: List[Tuple[int, int]] = []
+
+    for _ in range(out_pix_cnt):
+        for r in range(kh):
+            ih = oh * sh - pad_top + r * dil_h
+            if 0 <= ih < in_h:
+                ih_w = ih * in_w
+                for s in range(kw):
+                    iw = ow * sw - pad_left + s * dil_w
+                    if 0 <= iw < in_w:
+                        ext_a = (base_fmap_addr + (ih_w + iw) * row_stride_ext + ic_tile_off) & addr_mask
+                        valid_spans.append((ext_a, ic_tile_bytes))
+        if ow + 1 == out_w:
+            ow = 0
+            oh += 1
+        else:
+            ow += 1
+
+    nominal = float(prof.im2col_init_cycles + l_wr + prof.im2col_out_pipe_cycles)
+    if prof.tma_im2col_rfifo_beat_model:
+        # tma_top.sv: AXI_DATA_W-wide ld_rfifo streams both valid & synthetic OOB pad taps
+        # at ceil(ic_tile_bytes / axi_beat_bytes) beats/tap + CHK0..3(4) + S0a/b(2) + S1/S2 drain(tma_l1_tail_cycles=7)
+        n_taps = kh * kw * out_pix_cnt
+        beats_per_tap = math.ceil(ic_tile_bytes / sku.axi_beat_bytes)
+        rfifo_cycles = float(4 + 2 + prof.tma_l1_tail_cycles + n_taps * beats_per_tap)
+        if rfifo_cycles > nominal:
+            nominal = rfifo_cycles
+    hits = [0] * sku.l1_num_banks
+    accumulate_2d_bank_hits(
+        hits, l1_dst, wr_rows, wr_row_lines, wr_stride, sku, prof.l1_bank_map_mode, weight=1
+    )
+    l1_prof = make_l1_profile(hits, read_lines=0, write_lines=l_wr, nominal_cycles=nominal)
+
+    return FifoItem(
+        kind="EXEC_CMD",
+        pc=insn.pc,
+        mnemonic=insn.mnemonic,
+        nominal_work=nominal,
+        l1_profile=l1_prof,
+        axi_op="IM2COL",
+        im2col_spans=tuple(valid_spans),
+    )
+
+
+def _build_tma_resize_item(state: CoreTimingState, insn: DecodedInsn, t_now: float) -> FifoItem:
+    """Build TMA_RESIZE timing, restoring divider latency & Port M1 2:1 RR profile (ISA §5.15 & LLD §4.2.3)."""
+    sku = state.sku
+    prof = state.prof
+
+    mode = (insn.flags >> 4) & 0x1  # 0: Nearest, 1: Bilinear
+    align_corners = (insn.flags >> 5) & 0x1
+
+    l1_dst = state.resolve_operand(insn.dst)
+    l1_src = state.resolve_operand(insn.src0)
+    scale_u32 = state.read_sreg(insn.src1, t_now)
+    scale_h_fp16 = (scale_u32 >> 16) & 0xFFFF
+    scale_w_fp16 = scale_u32 & 0xFFFF
+
+    rsz_shape = state.shadow_csr[int(CsrId.CSR_RESIZE_SHAPE)]
+    in_h = (rsz_shape >> 36) & 0xFFF
+    in_w = (rsz_shape >> 24) & 0xFFF
+    out_h = (rsz_shape >> 12) & 0xFFF
+    out_w = rsz_shape & 0xFFF
+
+    rsz_ctrl = state.shadow_csr[int(CsrId.CSR_RESIZE_CTRL)]
+    y_off = (rsz_ctrl >> 36) & 0xFFF
+    x_off = (rsz_ctrl >> 24) & 0xFFF
+    c_lines = (rsz_ctrl >> 12) & 0xFFF
+    ctrl_rsvd = (rsz_ctrl >> 2) & 0x3FF
+    coord_mode = (rsz_ctrl >> 1) & 0x1
+    layout = rsz_ctrl & 0x1
+
+    # Strict zero-dirty-write legality checks (ISA §5.15.3)
+    if in_h == 0 or in_w == 0 or out_h == 0 or out_w == 0 or c_lines == 0:
+        raise CaIllegalInsnError(insn.pc, insn.raw_u64, "TMA_RESIZE requires in_h/in_w/out_h/out_w/c_lines > 0")
+    if ctrl_rsvd != 0 or layout != 0:
+        raise CaIllegalInsnError(insn.pc, insn.raw_u64, "TMA_RESIZE illegal CSR_RESIZE_CTRL rsvd/layout")
+    if align_corners == 1 and coord_mode == 1:
+        raise CaIllegalInsnError(insn.pc, insn.raw_u64, "TMA_RESIZE forbids align_corners=1 with coord_mode=1")
+
+    try:
+        step_y, div_h = _fp16_resize_div_info(scale_h_fp16)
+        step_x, div_w = _fp16_resize_div_info(scale_w_fp16)
+    except ValueError as exc:
+        raise CaIllegalInsnError(insn.pc, insn.raw_u64, str(exc)) from exc
+
+    src_lines = in_h * in_w * c_lines
+    dst_lines = out_h * out_w * c_lines
+    if l1_src < l1_dst + dst_lines and l1_dst < l1_src + src_lines:
+        raise CaIllegalInsnError(
+            insn.pc,
+            insn.raw_u64,
+            f"TMA_RESIZE overlapping L1 src=[0x{l1_src:04x},+{src_lines}) and dst=[0x{l1_dst:04x},+{dst_lines})",
+        )
+    validate_l1_range(insn.pc, l1_src, 1, src_lines, src_lines, sku, allow_lut=False)
+    validate_l1_range(insn.pc, l1_dst, 1, dst_lines, dst_lines, sku, allow_lut=False)
+
+    # Restoring divider latency: time-multiplexed across H/W; isotropic copies 2nd axis in 1 cycle (§4.2.3)
+    l_div = div_h + (1 if scale_h_fp16 == scale_w_fp16 else div_w)
+    l_out = dst_lines
+
+    if prof.tma_resize_per_pixel_fsm:
+        # tma_top.sv exact per-pixel FSM:
+        # CHK0..3 (4) + DIV_INIT/RUN/CEIL (isotropic 2nd axis copied same cycle) + INIT0..3 (4) + per-pixel + DRAIN (1)
+        def _rtl_div_axis(fp16_u16: int) -> int:
+            e = (fp16_u16 >> 10) & 0x1F
+            m = fp16_u16 & 0x3FF
+            if e >= 1 and m == 0:
+                return 1
+            if e >= 1:
+                return 33 - e
+            return 34
+
+        l_div_rtl = _rtl_div_axis(scale_h_fp16) + (
+            0 if scale_h_fp16 == scale_w_fp16 else _rtl_div_axis(scale_w_fp16)
+        )
+        setup_and_drain = 4 + l_div_rtl + 4 + 1
+        if mode == 0:
+            nominal = float(setup_and_drain + out_h * out_w * (c_lines + 4))
+            rd_lines = l_out
+        else:
+            max_uy = (in_h - 1) << 16
+            max_ux = (in_w - 1) << 16
+            y_counts: List[int] = []
+            for yl in range(out_h):
+                yg = y_off + yl
+                if align_corners == 1 and in_h == 1:
+                    uy = 0
+                elif align_corners == 0 and coord_mode == 1:
+                    uy = yg * step_y + (step_y >> 1) - 32768
+                else:
+                    uy = yg * step_y
+                uy_c = 0 if uy < 0 else (max_uy if uy > max_uy else uy)
+                y0 = uy_c >> 16
+                y1 = min(y0 + 1, in_h - 1)
+                y_counts.append(1 if y0 == y1 else 2)
+            x_counts: List[int] = []
+            for xl in range(out_w):
+                xg = x_off + xl
+                if align_corners == 1 and in_w == 1:
+                    ux = 0
+                elif align_corners == 0 and coord_mode == 1:
+                    ux = xg * step_x + (step_x >> 1) - 32768
+                else:
+                    ux = xg * step_x
+                ux_c = 0 if ux < 0 else (max_ux if ux > max_ux else ux)
+                x0 = ux_c >> 16
+                x1 = min(x0 + 1, in_w - 1)
+                x_counts.append(1 if x0 == x1 else 2)
+            rd_lines = sum(y_counts) * sum(x_counts) * c_lines
+            # Per-pixel BI_RUN: PIX_PREP0/1(2) + l=0 fetch+handoff(n_nbr+2)
+            #                   + (c_lines-1)*max(4, n_nbr+2) + final 4-chunk + B1a/B1b/exit(7)
+            pix_cycles = 0
+            for cy in y_counts:
+                for cx in x_counts:
+                    n_nbr = cy * cx
+                    line_step = max(4, n_nbr + 2)
+                    pix_cycles += 2 + (n_nbr + 2) + (c_lines - 1) * line_step + 7
+            nominal = float(setup_and_drain + pix_cycles)
+    elif mode == 0:
+        # Target Nearest: II = 1 Line/cyc
+        nominal = float(prof.resize_oob_precheck_cycles + l_div + l_out + 1)
+        rd_lines = l_out
+    else:
+        # Target Bilinear 8-Lane 2-stage: II = 4 cyc/Line; exact separable deduplicated neighbor read count
+        nominal = float(prof.resize_oob_precheck_cycles + l_div + 4 * l_out + 2)
+        max_uy = (in_h - 1) << 16
+        max_ux = (in_w - 1) << 16
+        ny = 0
+        for yl in range(out_h):
+            yg = y_off + yl
+            if align_corners == 1 and in_h == 1:
+                uy = 0
+            elif align_corners == 0 and coord_mode == 1:
+                uy = yg * step_y + (step_y >> 1) - 32768
+            else:
+                uy = yg * step_y
+            uy_c = 0 if uy < 0 else (max_uy if uy > max_uy else uy)
+            y0 = uy_c >> 16
+            y1 = min(y0 + 1, in_h - 1)
+            ny += 1 if y0 == y1 else 2
+        nx = 0
+        for xl in range(out_w):
+            xg = x_off + xl
+            if align_corners == 1 and in_w == 1:
+                ux = 0
+            elif align_corners == 0 and coord_mode == 1:
+                ux = xg * step_x + (step_x >> 1) - 32768
+            else:
+                ux = xg * step_x
+            ux_c = 0 if ux < 0 else (max_ux if ux > max_ux else ux)
+            x0 = ux_c >> 16
+            x1 = min(x0 + 1, in_w - 1)
+            nx += 1 if x0 == x1 else 2
+        rd_lines = ny * nx * c_lines
+
+    # 16-Bank L1 hit profile + intra-pipe self-collision + Port M1 read demand rate
+    src_base_hits = [0] * sku.l1_num_banks
+    accumulate_2d_bank_hits(src_base_hits, l1_src, 1, src_lines, src_lines, sku, prof.l1_bank_map_mode, 1)
+    scale_rd = rd_lines / max(1, src_lines)
+    rd_hits = [int(round(h * scale_rd)) for h in src_base_hits]
+    wr_hits = [0] * sku.l1_num_banks
+    accumulate_2d_bank_hits(wr_hits, l1_dst, 1, dst_lines, dst_lines, sku, prof.l1_bank_map_mode, 1)
+    hits = [rd_hits[b] + wr_hits[b] for b in range(sku.l1_num_banks)]
+    self_overlap = sum(min(rd_hits[b], wr_hits[b]) for b in range(sku.l1_num_banks))
+    port_m1_rate = min(1.0, float(rd_lines) / max(1.0, nominal))
+
+    l1_prof = make_l1_profile(
+        hits,
+        read_lines=rd_lines,
+        write_lines=dst_lines,
+        nominal_cycles=nominal,
+        self_overlap_lines=self_overlap,
+        port_m1_rd_rate=port_m1_rate,
+    )
+
+    return FifoItem(
+        kind="EXEC_CMD",
+        pc=insn.pc,
+        mnemonic=insn.mnemonic,
+        nominal_work=nominal,
+        l1_profile=l1_prof,
     )
 
 
@@ -330,7 +699,13 @@ def _build_tma_store_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem
     accumulate_2d_bank_hits(
         hits, l1_src, rows, row_lines, eff_l1_stride, sku, prof.l1_bank_map_mode, weight=1
     )
-    l1_prof = make_l1_profile(hits, read_lines=total_lines, write_lines=0, nominal_cycles=total_lines)
+    l1_prof = make_l1_profile(
+        hits,
+        read_lines=total_lines,
+        write_lines=0,
+        nominal_cycles=total_lines,
+        port_m1_rd_rate=1.0,
+    )
 
     return FifoItem(
         kind="EXEC_CMD",
@@ -388,8 +763,6 @@ def _build_tma_copy_l1_item(state: CoreTimingState, insn: DecodedInsn) -> FifoIt
     hits = [rd_hits[b] + wr_hits[b] for b in range(sku.l1_num_banks)]
 
     nominal = float(prof.tma_copy_l1_pipe_stages + total_lines * max(1, prof.tma_copy_l1_cycles_per_line))
-    # Generic intra-pipe read/write self-collision (p1_ca_model_lld.md §4.2.1):
-    # Applies when pipelined 1 line/cyc copy drives M1 read and M2 write simultaneously on overlapping banks.
     self_overlap = (
         sum(min(rd_hits[b], wr_hits[b]) for b in range(sku.l1_num_banks))
         if prof.tma_copy_l1_cycles_per_line == 1
@@ -401,6 +774,7 @@ def _build_tma_copy_l1_item(state: CoreTimingState, insn: DecodedInsn) -> FifoIt
         write_lines=total_lines,
         nominal_cycles=nominal,
         self_overlap_lines=self_overlap,
+        port_m1_rd_rate=min(1.0, float(total_lines) / max(1.0, nominal)),
     )
 
     return FifoItem(
@@ -428,9 +802,11 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
     k_tiles = mxu_shape & 0x3FFF
 
     eff_wgt_dtype = act_dtype if wgt_same else wgt_dtype_csr
-    if prof.isa_subset_mode == "iter1_19" and eff_wgt_dtype != int(DType.INT8):
+    if prof.isa_subset_mode in ("iter1_19", "phase2a_24") and eff_wgt_dtype != int(DType.INT8):
         raise CaIllegalInsnError(
-            insn.pc, insn.raw_u64, f"Iter-1 MXU_GEMM requires eff_wgt_dtype=INT8, got {eff_wgt_dtype}"
+            insn.pc,
+            insn.raw_u64,
+            f"{prof.isa_subset_mode} MXU_GEMM requires eff_wgt_dtype=INT8, got {eff_wgt_dtype}",
         )
 
     acc_dst = state.resolve_operand(insn.dst)
@@ -448,7 +824,6 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
             l1_profile=L1AccessProfile.empty(sku.l1_num_banks),
         )
 
-    # Validate ACC and L1 A/B bounds per canonical layouts (#15)
     validate_acc_range(insn.pc, acc_dst, n_out, sku)
     eb_a = elem_bytes(act_dtype)
     eb_b = elem_bytes(eff_wgt_dtype)
@@ -457,11 +832,10 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
     a_row_lines = math.ceil((k_tiles * sku.k0 * eb_a) / sku.l1_line_bytes)
     validate_l1_range(insn.pc, l1_a, a_rows, a_row_lines, a_row_lines, sku, allow_lut=False)
 
-    b_lines_per_block = math.ceil((sku.k0 * sku.n0 * eb_b) / sku.l1_line_bytes)  # 4 for INT8, 2 for INT4
+    b_lines_per_block = math.ceil((sku.k0 * sku.n0 * eb_b) / sku.l1_line_bytes)
     b_total_lines = k_tiles * n_tiles * b_lines_per_block
     validate_l1_range(insn.pc, l1_b, 1, b_total_lines, b_total_lines, sku, allow_lut=False)
 
-    # Exact closed-form T_mxu aligned with @chip-rtl #24 (P1-2)
     f_k = sku.k_fold_factor
     d_type = 1 if eb_a <= 1.0 else 2
     l_a_tile = math.ceil((sku.m0 * sku.k0 * eb_a) / sku.l1_line_bytes)
@@ -474,7 +848,7 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
     if gemv_fold == 1 and m_tiles == 1:
         n_out_eff = n_tiles
         k_eff = math.ceil(k_tiles / sku.m0)
-        hw_macs = n_tiles * k_tiles * sku.k0 * sku.n0  # M=1 effective row
+        hw_macs = n_tiles * k_tiles * sku.k0 * sku.n0
     else:
         n_out_eff = n_out
         k_eff = k_tiles
@@ -484,22 +858,13 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
     t_flush = prof.mxu_acc_flush_cycles
     t_preload = prof.mxu_acc_preload_cycles
     d_pipe = prof.mxu_pipe_drain_cycles
-    # 3-stage mac_pe pipeline (rtl/mxu/mac_pe.sv + mxu_top.sv):
-    #   acc_en == 0: last_k_can_fire (flush_row_q >= 12) hides D_pipe=3 on intermediate tiles -> t_acc_rw = 16;
-    #                command tail adds +D_pipe (3) cycles.
-    #   acc_en == 1: single-port ACC must finish D_pipe + 16 = 19 cyc drain+flush before 16-cyc preload ->
-    #                target background lower bound = 32 + D_pipe = 35 cyc; Iter-1 serial MXU_PRELOAD_ACC FSM
-    #                serializes (D_pipe + 16) flush wait + (16 + 1) preload + T_comp per tile.
     t_acc_rw = (t_flush + t_preload + d_pipe) if acc_en else t_flush
     w4_extra = prof.mxu_w4_dequant_fill if eff_wgt_dtype in (int(DType.INT4), int(DType.UINT4)) else 0
 
-    # CONTRACT-ECO-21C-04: Phase 2A-1 4KB diagonal-interleaved 8x(32x128b) 1R1W IBUF_A (rtl/mxu/mxu_top.sv)
-    #   slots = sku.ibuf_a_slots (4 slots = 4 KB, covering K_t <= 256 zero-eviction reuse across n_tiles)
     if prof.mxu_ibuf_a_diag_sram:
         slots = sku.ibuf_a_slots
         num_slices = math.ceil(k_eff / 8)
         slice_fill = 8 if a_row_lines <= 2 else 16
-        # MXU_CHK_BOUNDS(1) + initial slice fill(8 or 16) + 1-cyc M3 sync rsp / IBUF_A read align(1)
         t_cold = slice_fill + 2 + w4_extra
         full_s_comp = 8 * c_step
         last_s_k = k_eff - 8 * (num_slices - 1)
@@ -528,9 +893,6 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
                     + prof.mxu_drain_cycles
                 )
         elif num_slices <= slots:
-            # Regime A (2 <= num_slices <= 4): all slices of row-band m stay resident across n_tiles;
-            # free slots (slots - num_slices) early-prefetch m+1 slices during earlier n_tiles, and
-            # cur_slice_done_rd releases finished slots of m during the last column (k >= 6).
             t_m0_n0 = (num_slices - 1) * max(full_s_comp, slice_fill) + last_s_comp
             tile_steady = max(t_comp, t_acc_rw)
             free_slots = slots - num_slices
@@ -539,10 +901,8 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
             if rem_slices <= 0:
                 t_m_next_n0 = tile_steady
             else:
-                # Overlap window during final column of m after k=6 releases slot 0
                 overlap_budget = max(0, tile_steady - 6 * c_step)
                 refill_span = rem_slices * slice_fill + last_s_comp - overlap_budget
-                # When refill extends past tile_steady on K8, add 3-cyc M3 rsp + sync read alignment
                 m_switch_sync = 3 if (refill_span > tile_steady and full_s_comp < slice_fill) else 0
                 t_m_next_n0 = max(tile_steady, refill_span + m_switch_sync)
 
@@ -568,7 +928,6 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
                     )
                 nominal = float(t_cold + tile_sum + t_flush + d_pipe + prof.mxu_drain_cycles)
         else:
-            # Regime B (num_slices >= 5): 4-slot sliding-window streaming with 3-slice lookahead
             full_s_cyc = max(full_s_comp, slice_fill)
             tile_nonlast = (num_slices - 1) * full_s_cyc + max(last_s_comp, slice_fill)
             tile_last = (num_slices - 1) * full_s_cyc + last_s_comp
@@ -592,9 +951,7 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
                     + d_pipe
                     + prof.mxu_drain_cycles
                 )
-    # Iter-1 legacy 2KB IBUF_A capacity threshold (a_row_lines <= 4)
     elif prof.mxu_ibuf_a_fast_max_stride > 0 and a_row_lines > prof.mxu_ibuf_a_fast_max_stride:
-        # Slow mode: per output tile fetches 16 lines at 1 line/cyc for each 4-k_t block
         k_blocks = math.ceil(k_eff / 4)
         t_tile_slow = k_blocks * prof.mxu_slow_a_block_cycles + t_comp
         if acc_en and prof.mxu_serial_acc_preload:
@@ -656,7 +1013,6 @@ def _build_mxu_gemm_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
                 + prof.mxu_drain_cycles
             )
 
-    # L1 bank hits: A reused N_tiles times across output columns, B reused M_tiles times across rows
     hits = [0] * sku.l1_num_banks
     accumulate_2d_bank_hits(
         hits, l1_a, a_rows, a_row_lines, a_row_lines, sku, prof.l1_bank_map_mode, weight=n_tiles
@@ -709,10 +1065,45 @@ def _build_ppu_store_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem
 
     quant_csr = state.shadow_csr[int(CsrId.CSR_QUANT_0) + quant_id]
     postop_csr = state.shadow_csr[int(CsrId.CSR_POSTOP_0) + postop_id]
+    scale_is_fp16 = (quant_csr >> 42) & 0x1
     gran = (quant_csr >> 40) & 0x3
+    shift_amt = (quant_csr >> 32) & 0xFF
     scale_l1_addr = (quant_csr >> 16) & 0xFFFF
     zp_l1_addr = quant_csr & 0xFFFF
     res_add_en = (postop_csr >> 37) & 0x1
+
+    # Strict bidirectional scale_is_fp16 / out_dtype=FP16(0x8) / shift_amt==0 / res_dtype legality checks (§5.2.2)
+    if scale_is_fp16 == 1:
+        if out_dtype != int(DType.FP16) or shift_amt != 0:
+            raise CaIllegalInsnError(
+                insn.pc,
+                insn.raw_u64,
+                f"PPU_STORE(scale_is_fp16=1) requires out_dtype=FP16(0x8) & shift_amt=0, "
+                f"got out_dtype=0x{out_dtype:x}, shift_amt={shift_amt}",
+            )
+        if res_add_en == 1 and res_dtype != int(DType.FP16):
+            raise CaIllegalInsnError(
+                insn.pc,
+                insn.raw_u64,
+                f"PPU_STORE(FP16, res_add=1) requires res_dtype=FP16(0x8), got 0x{res_dtype:x}",
+            )
+    else:
+        if out_dtype == int(DType.FP16):
+            raise CaIllegalInsnError(
+                insn.pc,
+                insn.raw_u64,
+                "PPU_STORE(out_dtype=FP16) requires CSR_QUANT.scale_is_fp16=1",
+            )
+        if (
+            res_add_en == 1
+            and out_dtype in (int(DType.INT8), int(DType.UINT8))
+            and res_dtype not in (int(DType.INT8), int(DType.UINT8))
+        ):
+            raise CaIllegalInsnError(
+                insn.pc,
+                insn.raw_u64,
+                f"PPU_STORE(INT8/UINT8, res_add=1) requires res_dtype in {{INT8,UINT8}}, got 0x{res_dtype:x}",
+            )
 
     l1_dst = state.resolve_operand(insn.dst)
     acc_src = state.resolve_operand(insn.src0)
@@ -757,7 +1148,7 @@ def _build_ppu_store_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem
     # Per #15 ruling: gran=1 ALWAYS reads both scale (N_t lines) & zp (N_t lines); NEVER special-case zp_l1_addr==0
     l_qparam = 0
     if gran == 1:
-        q_lines = n_tiles  # N_t * 16 * 2B / 32B
+        q_lines = n_tiles  # N_t * 16 * 2B / 32B (both fixed-point U16/I16 and FP16/FP16)
         validate_l1_range(insn.pc, scale_l1_addr, 1, q_lines, q_lines, sku, allow_lut=False)
         validate_l1_range(insn.pc, zp_l1_addr, 1, q_lines, q_lines, sku, allow_lut=False)
         accumulate_2d_bank_hits(hits, scale_l1_addr, 1, q_lines, q_lines, sku, prof.l1_bank_map_mode, 1)
@@ -779,13 +1170,14 @@ def _build_ppu_store_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem
         read_lines += out_rows * res_row_lines
         l_res = 0 if prof.ppu_overlap_res_read else 1
 
+    # §5.2.2: INT8/UINT8 3-stage half-line (16 B), FP16(0x8) 4..5-stage full 32 B line (II=1, 16 elems/cyc)
     w_ppu = max(1, min(prof.ppu_elems_per_cyc, int((prof.ppu_wr_lines_per_cyc * sku.l1_line_bytes) // eb_out)))
     row_cyc = prof.ppu_cycles_per_row + (prof.ppu_res_extra_cycles_per_row if res_add_en else 0)
     stream_cycles = n_out * math.ceil((sku.m0 * sku.n0) / w_ppu) * row_cyc
     preload_tail = prof.ppu_preload_tail_cycles if (l_bias + l_qparam) > 0 else 0
-    nominal = float(l_bias + l_qparam + preload_tail + l_res + stream_cycles + prof.ppu_pipe_stages)
+    pipe_drain = prof.ppu_fp16_pipe_stages if out_dtype == int(DType.FP16) else prof.ppu_pipe_stages
+    nominal = float(l_bias + l_qparam + preload_tail + l_res + stream_cycles + pipe_drain)
 
-    # Generic intra-pipe read/write self-collision when pipelined M5 residual & M6 output share banks
     self_overlap = (
         sum(min(res_rd_hits[b], wr_hits[b]) for b in range(sku.l1_num_banks))
         if (res_add_en and prof.ppu_cycles_per_row == 1)
@@ -798,6 +1190,7 @@ def _build_ppu_store_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem
         nominal_cycles=nominal,
         self_overlap_lines=self_overlap,
     )
+
     return FifoItem(
         kind="EXEC_CMD",
         pc=insn.pc,
@@ -822,7 +1215,6 @@ def _build_vec_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
     src0 = state.resolve_operand(insn.src0)
     src1 = state.resolve_operand(insn.src1)
 
-    # Check illegal scalar addresses > 0xF0FF (P0-4)
     for op_val in (dst, src0):
         if op_val > _SCALAR_END:
             raise CaIllegalInsnError(insn.pc, insn.raw_u64, f"{mnem} operand 0x{op_val:04x} > 0xF0FF")
@@ -837,27 +1229,53 @@ def _build_vec_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
                 insn.pc, insn.raw_u64, f"{mnem}(src1_scalar=1) SRC1=0x{src1:04x} outside [0xF000,0xF0FF]"
             )
 
-    # 1-lane scalar degradation check
-    if uses_src1_addr:
-        all_scalar = is_sreg_addr(dst) and is_sreg_addr(src0) and is_sreg_addr(src1)
-    elif mnem in ("VEC_CAST", "VEC_SFU"):
-        all_scalar = is_sreg_addr(dst) and is_sreg_addr(src0)
-    else:
-        all_scalar = False
+    # ISA §5.34 & §5.39: VEC_CAST & VEC_SFU strictly require row_bcast_en == 0
+    if mnem in ("VEC_CAST", "VEC_SFU") and row_bcast_en != 0:
+        raise CaIllegalInsnError(insn.pc, insn.raw_u64, f"{mnem} forbids CSR_VEC_SHAPE.row_bcast_en=1")
 
-    if all_scalar:
+    sfu_lut_bank = -1
+    if mnem == "VEC_SFU":
+        sfu_dt = insn.flags & 0xF
+        sfu_func = insn.src1 & 0xF
+        if sfu_dt in (int(DType.INT8), int(DType.UINT8)) and sfu_func >= 8:
+            sfu_lut_bank = sfu_func - 8
+
+    # 1-lane scalar degradation check (ISA §2.3 / vector_top.sv: triggered by dst_is_sreg for non-VEC_REDUCE)
+    if mnem != "VEC_REDUCE" and is_sreg_addr(dst):
         if dst < _SCALAR_BASE + 4:
             raise CaIllegalInsnError(insn.pc, insn.raw_u64, f"{mnem} cannot write read-only S0..S3")
-        lat = float(prof.vec_sfu_pipe_stages if mnem == "VEC_SFU" else prof.vec_scalar_latency)
+        sc_hits = [0] * sku.l1_num_banks
+        sc_rd_lines = 0
+        if not is_sreg_addr(src0):
+            validate_l1_range(insn.pc, src0, 1, 1, 1, sku)
+            accumulate_2d_bank_hits(sc_hits, src0, 1, 1, 1, sku, prof.l1_bank_map_mode, 1)
+            sc_rd_lines += 1
+        if uses_src1_addr:
+            src1_scalar_flag = (insn.flags >> 4) & 0x1
+            if src1_scalar_flag == 0 and not is_sreg_addr(src1):
+                validate_l1_range(insn.pc, src1, 1, 1, 1, sku)
+                accumulate_2d_bank_hits(sc_hits, src1, 1, 1, 1, sku, prof.l1_bank_map_mode, 1)
+                sc_rd_lines += 1
+        if mnem == "VEC_SFU":
+            lat = float(prof.vec_sfu_pipe_stages + (1 if sc_rd_lines > 0 else 0))
+        elif mnem in ("VEC_FMA", "VEC_CAST"):
+            lat = float(prof.vec_fma_cast_stages + sc_rd_lines)
+        else:
+            lat = float(prof.vec_scalar_latency + sc_rd_lines)
+        sc_l1_prof = (
+            make_l1_profile(sc_hits, read_lines=sc_rd_lines, write_lines=0, nominal_cycles=lat)
+            if sc_rd_lines > 0
+            else L1AccessProfile.empty(sku.l1_num_banks)
+        )
         return FifoItem(
             kind="EXEC_CMD",
             pc=insn.pc,
             mnemonic=mnem,
             nominal_work=lat,
-            l1_profile=L1AccessProfile.empty(sku.l1_num_banks),
+            l1_profile=sc_l1_prof,
+            sfu_lut_bank=sfu_lut_bank,
         )
 
-    # Special rule: VEC_REDUCE writing S4..S255 requires rows == 1
     if mnem == "VEC_REDUCE" and is_sreg_addr(dst):
         if dst < _SCALAR_BASE + 4:
             raise CaIllegalInsnError(insn.pc, insn.raw_u64, "VEC_REDUCE cannot write read-only S0..S3")
@@ -873,37 +1291,61 @@ def _build_vec_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
             mnemonic=mnem,
             nominal_work=1.0,
             l1_profile=L1AccessProfile.empty(sku.l1_num_banks),
+            sfu_lut_bank=sfu_lut_bank,
         )
 
     hits = [0] * sku.l1_num_banks
     read_lines = 0
     write_lines = 0
+    self_overlap = 0
 
     if mnem == "VEC_CAST":
         dst_dt = insn.flags & 0xF
         src_dt = insn.src1 & 0xF
         eb_src = elem_bytes(src_dt)
         eb_dst = elem_bytes(dst_dt)
-        w_eff = min(_vec_eff_lanes(src_dt, sku, prof), _vec_eff_lanes(dst_dt, sku, prof))
+        w_eff = (
+            prof.vec_cast_lanes_override
+            if prof.vec_cast_lanes_override is not None
+            else min(_vec_eff_lanes(src_dt, sku, prof), _vec_eff_lanes(dst_dt, sku, prof))
+        )
         b_row = math.ceil(vec_len / w_eff)
-        nominal = float(prof.vec_alu_pipe_stages + rows * b_row)
+        # §5.2.2: 3-stage balanced VEC_CAST pipeline (+ VEC_CHK_BOUNDS/M7 fill when calibrated)
+        extra_ovh = max(0, prof.vec_chk_and_fetch_overhead - 1) if prof.vec_chk_and_fetch_overhead > 0 else 0
+        nominal = float(prof.vec_fma_cast_stages + extra_ovh + rows * b_row)
         src_rl = math.ceil((vec_len * eb_src) / sku.l1_line_bytes)
         dst_rl = math.ceil((vec_len * eb_dst) / sku.l1_line_bytes)
+        if row_stride_raw != 0 and row_stride_raw < max(src_rl, dst_rl):
+            raise CaIllegalInsnError(
+                insn.pc,
+                insn.raw_u64,
+                f"VEC_CAST row_stride_lines({row_stride_raw}) < max(src_rl={src_rl}, dst_rl={dst_rl})",
+            )
         s_stride = row_stride_raw if row_stride_raw != 0 else src_rl
         d_stride = row_stride_raw if row_stride_raw != 0 else dst_rl
+        if eb_src != eb_dst and (not is_sreg_addr(src0)) and (not is_sreg_addr(dst)):
+            src_span = (rows - 1) * s_stride + src_rl
+            dst_span = (rows - 1) * d_stride + dst_rl
+            if src0 < dst + dst_span and dst < src0 + src_span:
+                raise CaIllegalInsnError(
+                    insn.pc, insn.raw_u64, "VEC_CAST forbids overlapping src0/dst when elem widths differ"
+                )
+        rd_hits = [0] * sku.l1_num_banks
+        wr_hits = [0] * sku.l1_num_banks
         if not is_sreg_addr(src0):
             validate_l1_range(insn.pc, src0, rows, src_rl, s_stride, sku)
-            accumulate_2d_bank_hits(hits, src0, rows, src_rl, s_stride, sku, prof.l1_bank_map_mode, 1)
+            accumulate_2d_bank_hits(rd_hits, src0, rows, src_rl, s_stride, sku, prof.l1_bank_map_mode, 1)
             read_lines += rows * src_rl
         if not is_sreg_addr(dst):
             validate_l1_range(insn.pc, dst, rows, dst_rl, d_stride, sku)
-            accumulate_2d_bank_hits(hits, dst, rows, dst_rl, d_stride, sku, prof.l1_bank_map_mode, 1)
+            accumulate_2d_bank_hits(wr_hits, dst, rows, dst_rl, d_stride, sku, prof.l1_bank_map_mode, 1)
             write_lines += rows * dst_rl
+        hits = [rd_hits[b] + wr_hits[b] for b in range(sku.l1_num_banks)]
+        self_overlap = sum(min(rd_hits[b], wr_hits[b]) for b in range(sku.l1_num_banks))
     else:
         dt = insn.flags & 0xF
         eb = elem_bytes(dt)
         row_lines = math.ceil((vec_len * eb) / sku.l1_line_bytes)
-        # P1-3: row_stride_lines == 0 defaults to ceil(vec_len * elem_B / 32)
         eff_stride = row_stride_raw if row_stride_raw != 0 else row_lines
         w_eff = _vec_eff_lanes(dt, sku, prof)
         b_row = math.ceil(vec_len / w_eff)
@@ -911,35 +1353,46 @@ def _build_vec_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
         if mnem in ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_MAX"):
             src1_is_s = ((insn.flags >> 4) & 0x1) == 1 or is_sreg_addr(src1)
             cyc_per_beat = prof.vec_scalar_src1_cycles_per_beat if src1_is_s else prof.vec_cycles_per_beat
-            if (
-                prof.vec_single_m7_i32_ii2
-                and eb >= 4.0
-                and not src1_is_s
-                and not is_sreg_addr(src0)
-                and not row_bcast_en
-            ):
-                cyc_per_beat = max(cyc_per_beat, 2)
+            row_beats = b_row * cyc_per_beat
+            if prof.vec_single_m7_i32_ii2:
+                # vector_top.sv single Port M7 (1 line/cyc): each line-group fetches src0 then src1 sequentially,
+                # so per-row cycles are bounded below by total L1 read lines per row (covers INT32 II=2 & INT8 vlen<=16 II=2)
+                src0_rd_rl = 0 if is_sreg_addr(src0) else row_lines
+                src1_rd_rl = 0 if (src1_is_s or row_bcast_en) else row_lines
+                row_beats = max(row_beats, src0_rd_rl + src1_rd_rl)
             extra_ovh = (
                 max(0, prof.vec_chk_and_fetch_overhead - (1 if src1_is_s else 0))
                 if prof.vec_chk_and_fetch_overhead > 0
                 else 0
             )
-            nominal = float(prof.vec_alu_pipe_stages + extra_ovh + rows * b_row * cyc_per_beat)
+            nominal = float(prof.vec_alu_pipe_stages + extra_ovh + rows * row_beats)
         elif mnem == "VEC_FMA":
-            nominal = float(prof.vec_fma_pipe_stages + rows * b_row)
+            # §5.2.2: 3-stage balanced VEC_FMA + single Port M7 (32 B/cyc) 3-src/2-src read floor
+            src0_rd_rl = 0 if is_sreg_addr(src0) else row_lines
+            dst_rd_rl = 0 if is_sreg_addr(dst) else row_lines
+            src1_is_s = ((insn.flags >> 4) & 0x1) == 1 or is_sreg_addr(src1)
+            src1_rd_rl = 0 if (src1_is_s or row_bcast_en) else row_lines
+            n_rd_row = src0_rd_rl + src1_rd_rl + dst_rd_rl
+            extra_ovh = max(0, prof.vec_chk_and_fetch_overhead - 1) if prof.vec_chk_and_fetch_overhead > 0 else 0
+            nominal = float(prof.vec_fma_cast_stages + extra_ovh + rows * max(b_row, n_rd_row))
         elif mnem == "VEC_REDUCE":
             acc_to_dst = (insn.flags >> 4) & 0x1
             nominal = float(1 + rows * b_row + prof.vec_reduce_tree_stages + (1 if acc_to_dst else 0))
         elif mnem == "VEC_SFU":
+            # Dynamic L_lut_miss (0 hit vs +8 cold/snoop reload) is added in _start_exec_cmd
             sfu_lanes = max(1, prof.vec_sfu_lanes)
-            nominal = float(prof.vec_sfu_pipe_stages + rows * math.ceil(vec_len / sfu_lanes))
+            extra_ovh = max(0, prof.vec_chk_and_fetch_overhead - 1) if prof.vec_chk_and_fetch_overhead > 0 else 0
+            nominal = float(prof.vec_sfu_pipe_stages + extra_ovh + rows * math.ceil(vec_len / sfu_lanes))
         else:
             raise CaIllegalInsnError(insn.pc, insn.raw_u64, f"Unhandled VEC op {mnem}")
+
+        src_rd_hits = [0] * sku.l1_num_banks
+        dst_wr_hits = [0] * sku.l1_num_banks
 
         # SRC0 L1 read (unless scalar S0..S255)
         if not is_sreg_addr(src0):
             validate_l1_range(insn.pc, src0, rows, row_lines, eff_stride, sku)
-            accumulate_2d_bank_hits(hits, src0, rows, row_lines, eff_stride, sku, prof.l1_bank_map_mode, 1)
+            accumulate_2d_bank_hits(src_rd_hits, src0, rows, row_lines, eff_stride, sku, prof.l1_bank_map_mode, 1)
             read_lines += rows * row_lines
 
         # SRC1 L1 read (for binary/ternary ALU ops)
@@ -947,42 +1400,53 @@ def _build_vec_item(state: CoreTimingState, insn: DecodedInsn) -> FifoItem:
             src1_scalar = (insn.flags >> 4) & 0x1
             if src1_scalar == 0 and not is_sreg_addr(src1):
                 if row_bcast_en:
-                    # P1-4: packed 1D [rows] vector at byte offset src1 * 32 + r * elem_B
                     bcast_lines = math.ceil((rows * eb) / sku.l1_line_bytes)
                     validate_l1_range(insn.pc, src1, 1, bcast_lines, bcast_lines, sku)
-                    accumulate_2d_bank_hits(hits, src1, 1, bcast_lines, bcast_lines, sku, prof.l1_bank_map_mode, 1)
+                    accumulate_2d_bank_hits(src_rd_hits, src1, 1, bcast_lines, bcast_lines, sku, prof.l1_bank_map_mode, 1)
                     read_lines += bcast_lines
                 else:
                     validate_l1_range(insn.pc, src1, rows, row_lines, eff_stride, sku)
-                    accumulate_2d_bank_hits(hits, src1, rows, row_lines, eff_stride, sku, prof.l1_bank_map_mode, 1)
+                    accumulate_2d_bank_hits(src_rd_hits, src1, rows, row_lines, eff_stride, sku, prof.l1_bank_map_mode, 1)
                     read_lines += rows * row_lines
 
         # DST L1 write (and RMW read for VEC_FMA)
         if not is_sreg_addr(dst):
             if mnem == "VEC_REDUCE":
                 red_func = insn.src1 & 0xF
-                out_eb = (eb + 2.0) if red_func in (4, 5) else eb  # ARGMAX/ARGMIN outputs (val, u16)
+                out_eb = (eb + 2.0) if red_func in (4, 5) else eb
                 out_lines = math.ceil((rows * out_eb) / sku.l1_line_bytes)
                 validate_l1_range(insn.pc, dst, 1, out_lines, out_lines, sku)
-                accumulate_2d_bank_hits(hits, dst, 1, out_lines, out_lines, sku, prof.l1_bank_map_mode, 1)
+                accumulate_2d_bank_hits(dst_wr_hits, dst, 1, out_lines, out_lines, sku, prof.l1_bank_map_mode, 1)
                 write_lines += out_lines
             else:
                 validate_l1_range(insn.pc, dst, rows, row_lines, eff_stride, sku)
-                w_mult = 2 if mnem == "VEC_FMA" else 1
                 accumulate_2d_bank_hits(
-                    hits, dst, rows, row_lines, eff_stride, sku, prof.l1_bank_map_mode, w_mult
+                    dst_wr_hits, dst, rows, row_lines, eff_stride, sku, prof.l1_bank_map_mode, 1
                 )
                 write_lines += rows * row_lines
                 if mnem == "VEC_FMA":
                     read_lines += rows * row_lines
 
-    l1_prof = make_l1_profile(hits, read_lines=read_lines, write_lines=write_lines, nominal_cycles=nominal)
+        for b in range(sku.l1_num_banks):
+            hits[b] = src_rd_hits[b] + dst_wr_hits[b] * (2 if mnem == "VEC_FMA" else 1)
+        if mnem == "VEC_FMA":
+            # §5.2.2: if DST shares banks/BG with SRC0/SRC1, overlay §4.2.1 intra-pipe self-collision
+            self_overlap = sum(min(src_rd_hits[b], dst_wr_hits[b]) for b in range(sku.l1_num_banks))
+
+    l1_prof = make_l1_profile(
+        hits,
+        read_lines=read_lines,
+        write_lines=write_lines,
+        nominal_cycles=nominal,
+        self_overlap_lines=self_overlap,
+    )
     return FifoItem(
         kind="EXEC_CMD",
         pc=insn.pc,
         mnemonic=mnem,
         nominal_work=nominal,
         l1_profile=l1_prof,
+        sfu_lut_bank=sfu_lut_bank,
     )
 
 
@@ -1020,7 +1484,6 @@ def _try_issue_one_insn(
     insn = insns[state.pc]
     mnem = insn.mnemonic
 
-    # Check FIFO availability BEFORE mutating state if the instruction enqueues to a pipe FIFO
     target_pipe: Optional[int] = None
     if mnem == "SET_EVENT":
         target_pipe = insn.flags & 0x7
@@ -1034,7 +1497,6 @@ def _try_issue_one_insn(
     if target_pipe is not None and len(state.fifos[target_pipe]) >= prof.pipe_fifo_depth:
         return "FIFO_FULL_STALL"
 
-    # Space is guaranteed -> commit issue
     state.dynamic_insn_count += 1
     state.frontend_issue_cycles += 1
 
@@ -1099,7 +1561,6 @@ def _try_issue_one_insn(
                 raise CaLoopStackError(insn.pc, lvl, len(state.loop_stack), "LOOP_BEGIN end_pc_off OOB")
             state.pc = target_pc
             return "ISSUED"
-        # Snapshot base_acc at LOOP_BEGIN entry for nested reset_on_exit (P1-1)
         for agu in state.agus:
             if agu.reset_on_exit and agu.reset_lvl == lvl:
                 agu.init_saved = agu.base_acc
@@ -1152,7 +1613,6 @@ def _try_issue_one_insn(
         dst_pipe = insn.flags & 0x7
         consume_en = (insn.flags >> 3) & 0x1
         if dst_pipe == int(PipeId.ISSUE):
-            # Frontend ISSUE-level sync
             bits = _iter_mask_bits(insn.dst)
             if all(state.evt_cnt[i] > 0 for i in bits):
                 if consume_en:
@@ -1188,6 +1648,10 @@ def _try_issue_one_insn(
     assert target_pipe is not None
     if mnem == "TMA_LOAD_2D":
         item = _build_tma_load_item(state, insn)
+    elif mnem == "TMA_LOAD_IM2COL":
+        item = _build_tma_im2col_item(state, insn)
+    elif mnem == "TMA_RESIZE":
+        item = _build_tma_resize_item(state, insn, t_now)
     elif mnem == "TMA_STORE_2D":
         item = _build_tma_store_item(state, insn)
     elif mnem == "TMA_COPY_L1":
@@ -1217,12 +1681,26 @@ def _start_exec_cmd(state: CoreTimingState, p: int, item: FifoItem, t_now: float
         axi_end = state.axi.schedule_tma_load(
             item.ext_start, item.rows, item.row_bytes, item.ext_stride_b, t_now
         )
+    elif item.axi_op == "IM2COL":
+        axi_end = state.axi.schedule_tma_im2col(item.im2col_spans or (), t_now)
     elif item.axi_op == "STORE":
         axi_end = state.axi.schedule_tma_store(
             item.ext_start, item.rows, item.row_bytes, item.ext_stride_b, t_now
         )
 
+    eff_nominal = item.nominal_work
     l1p = item.l1_profile
+    bank_rate = l1p.bank_rate if l1p is not None else None
+
+    # §5.2.2: VEC_SFU(LUT) 256B active cache hit (0 cyc) vs cold/bank-switch/write-snoop miss (+8 cyc)
+    if item.sfu_lut_bank >= 0:
+        if not (state.active_lut_valid and state.active_lut_bank == item.sfu_lut_bank):
+            eff_nominal += float(state.prof.lut_cache_load_cycles)
+            state.active_lut_valid = True
+            state.active_lut_bank = item.sfu_lut_bank
+            if l1p is not None and eff_nominal > 0.0:
+                bank_rate = tuple(h / eff_nominal for h in l1p.bank_hits)
+
     if l1p is not None:
         state.l1_read_lines += l1p.read_lines
         state.l1_write_lines += l1p.write_lines
@@ -1233,33 +1711,47 @@ def _start_exec_cmd(state: CoreTimingState, p: int, item: FifoItem, t_now: float
     return ActiveCmd(
         item=item,
         start_cycle=t_now,
-        rem_work=item.nominal_work,
+        rem_work=eff_nominal,
         axi_min_end_cycle=axi_end,
-        bank_rate=l1p.bank_rate if l1p is not None else None,
+        bank_rate=bank_rate,
         rho_self=l1p.rho_self if l1p is not None else 1.0,
         atomic_group_bgs=l1p.atomic_group_bgs if l1p is not None else 0,
+        port_m1_rd_rate=l1p.port_m1_rd_rate if l1p is not None else 0.0,
     )
 
 
 def _classify_bottleneck(
-    total_cycles: int,
-    pipe_utils: List[float],
-    l1_conflict_total: int,
-    frontend_stall_total: int,
+    pipe_utils: Sequence[float],
+    l1_conflict_pct: float,
+    frontend_fifo_stall_cycles: int,
+    total_wait_event_stall_cycles: int,
     axi_bw_util: float,
 ) -> BottleneckClass:
-    cyc = max(1, total_cycles)
-    if (l1_conflict_total / cyc) > 0.10:
+    """Exact 7-enum bottleneck priority decision tree (p1_ca_model_lld.md §6.2.3).
+
+    Rule 1: l1_conflict_pct > 10.0 -> L1_CONFLICT_BOUND
+    Rule 2: max(pipe_utils) >= 0.45 -> dominant pipe:
+            - TMA_LD/TMA_ST -> AXI_BW_BOUND (axi_bw_util >= 0.50) else AXI_LATENCY_BOUND
+            - MXU -> COMPUTE_BOUND
+            - PPU/VEC -> PPU_VEC_BOUND
+    Rule 3: all pipes < 0.45 -> FRONTEND_ISSUE_BOUND if fe_fifo_stall > sum(wait_stall) else SYNC_BUBBLE_BOUND
+    """
+    if l1_conflict_pct > 10.0:
         return BottleneckClass.L1_CONFLICT_BOUND
-    if (frontend_stall_total / cyc) > 0.30 and max(pipe_utils) < 0.40:
-        return BottleneckClass.FRONTEND_ISSUE_BOUND
+
     u_ld, u_st, u_mxu, u_ppu, u_vec = pipe_utils
-    if u_mxu >= max(u_ld, u_st, u_ppu, u_vec) and u_mxu >= 0.45:
-        return BottleneckClass.COMPUTE_BOUND
-    if max(u_ld, u_st) >= 0.45:
-        return BottleneckClass.AXI_BW_BOUND if axi_bw_util >= 0.50 else BottleneckClass.AXI_LATENCY_BOUND
-    if max(u_ppu, u_vec) >= 0.45:
+    r_max = max(pipe_utils)
+    if r_max >= 0.45:
+        u_tma = max(u_ld, u_st)
+        u_pv = max(u_ppu, u_vec)
+        if u_tma >= u_mxu and u_tma >= u_pv:
+            return BottleneckClass.AXI_BW_BOUND if axi_bw_util >= 0.50 else BottleneckClass.AXI_LATENCY_BOUND
+        if u_mxu >= u_pv:
+            return BottleneckClass.COMPUTE_BOUND
         return BottleneckClass.PPU_VEC_BOUND
+
+    if frontend_fifo_stall_cycles > total_wait_event_stall_cycles:
+        return BottleneckClass.FRONTEND_ISSUE_BOUND
     return BottleneckClass.SYNC_BUBBLE_BOUND
 
 
@@ -1271,7 +1763,7 @@ def run_simulation(
     *,
     record_trace: bool = False,
 ) -> CaSimResult:
-    """Run piecewise-constant discrete-event timing simulation on decoded P1 instructions."""
+    """Run piecewise-constant discrete-event timing simulation on decoded instructions."""
     if meta is None:
         meta = WorkloadMeta()
     state = CoreTimingState(sku, prof, meta)
@@ -1291,11 +1783,15 @@ def run_simulation(
         while progressed:
             progressed = False
 
-            # A1. Retire completed active commands
+            # A1. Retire completed active commands (including LUT_SRAM same-bank write-snoop invalidation)
             for p in range(5):
                 act = state.active[p]
                 if act is not None and act.is_complete(t_now):
                     state.retired_cmds[p] += 1
+                    # §4.2.3: TMA_LOAD_2D -> LUT_SRAM same-bank write snoop invalidates active LUT cache
+                    if act.item.lut_wr_bank_mask != 0 and state.active_lut_valid:
+                        if (act.item.lut_wr_bank_mask >> state.active_lut_bank) & 1:
+                            state.active_lut_valid = False
                     if record_trace:
                         state.trace_events.append(
                             {
@@ -1397,8 +1893,8 @@ def run_simulation(
             final_cycles = max(1, math.ceil(t_now - _EPS) + prof.halt_drain_overhead)
             return _build_result(state, final_cycles)
 
-        # ── Step C: Compute piecewise-constant L1 arbitration rates rho[0..4] (P2-3) ──
-        rho = compute_l1_arb_rates(state.active, sku, prof)
+        # ── Step C: Compute piecewise-constant L1 + Port M1 arbitration rates rho[0..4] ──
+        rho, rho_bank = compute_l1_arb_rates_detailed(state.active, sku, prof)
 
         # ── Step D: Find earliest next event timestamp t_next ──
         candidates: List[float] = []
@@ -1412,7 +1908,6 @@ def run_simulation(
                 if state.fifos[p] and state.pipe_ready_cycle[p] > t_now + _EPS:
                     candidates.append(state.pipe_ready_cycle[p])
                 continue
-            # Include BOTH work-finish time (to drop L1 demand per P2-3 immediately!) AND axi_min_end_cycle
             if act.rem_work > _EPS:
                 if rho[p] > 0.0:
                     candidates.append(t_now + (act.rem_work / rho[p]))
@@ -1440,15 +1935,15 @@ def run_simulation(
             act = state.active[p]
             if act is None:
                 continue
-            # CSU_PERF_PIPE_BUSY[p]: excludes WAIT_EVENT, includes active L1/AXI stalls (#14)
             state.pipe_busy[p] += dt
             if act.rem_work > _EPS:
                 work_done = min(act.rem_work, rho[p] * dt)
                 act.rem_work = max(0.0, act.rem_work - work_done)
                 if rho[p] < 1.0 - _EPS:
                     state.l1_conflict_stall[p] += (1.0 - rho[p]) * dt
+                if rho[p] < rho_bank[p] - _EPS:
+                    state.port_m1_stall[p] += (rho_bank[p] - rho[p]) * dt
             else:
-                # L1 work finished; waiting solely on AXI completion / BRESP
                 state.axi_stall[p] += dt
         t_now = t_next
 
@@ -1482,7 +1977,9 @@ def _build_result(state: CoreTimingState, total_cycles: int) -> CaSimResult:
         sum(state.l1_bank_hits[g * bpg : (g + 1) * bpg]) for g in range(sku.l1_bank_groups)
     )
     total_l1_conflict = sum(int(round(x)) for x in state.l1_conflict_stall)
+    total_port_m1_stall = sum(int(round(x)) for x in state.port_m1_stall)
     sum_busy = sum(pipe_busy_ints)
+    conflict_rate = total_l1_conflict / max(1, sum_busy)
     l1_metrics = L1Metrics(
         total_read_lines=state.l1_read_lines,
         total_write_lines=state.l1_write_lines,
@@ -1490,7 +1987,8 @@ def _build_result(state: CoreTimingState, total_cycles: int) -> CaSimResult:
         bg_access_counts=bg_counts,
         total_conflict_stall_cycles=total_l1_conflict,
         critical_conflict_stall_cycles=total_l1_conflict,
-        conflict_rate=(total_l1_conflict / max(1, sum_busy)),
+        conflict_rate=conflict_rate,
+        port_m1_stall_cycles=total_port_m1_stall,
     )
 
     axi_metrics = state.axi.build_metrics(total_cycles)
@@ -1507,11 +2005,12 @@ def _build_result(state: CoreTimingState, total_cycles: int) -> CaSimResult:
 
     fe_fifo_stall = int(round(state.frontend_fifo_stall))
     fe_evt_stall = int(round(state.frontend_event_stall))
+    total_wait_stall = sum(int(round(w)) for w in state.wait_stall) + fe_evt_stall
     bottleneck = _classify_bottleneck(
-        total_cycles,
         pipe_utils,
-        total_l1_conflict,
-        fe_fifo_stall + fe_evt_stall,
+        conflict_rate * 100.0,
+        fe_fifo_stall,
+        total_wait_stall,
         axi_metrics.axi_bw_utilization,
     )
 
@@ -1539,4 +2038,7 @@ def _build_result(state: CoreTimingState, total_cycles: int) -> CaSimResult:
         dynamic_insn_count=state.dynamic_insn_count,
         completion_code=state.completion_code,
         trace_events=tuple(state.trace_events),
+        ca_preset=prof.ca_preset,
+        active_lut_valid=state.active_lut_valid,
+        active_lut_bank=state.active_lut_bank,
     )

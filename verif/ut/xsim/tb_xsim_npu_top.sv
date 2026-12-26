@@ -148,7 +148,7 @@ module tb_xsim_npu_top;
         axil_read(CSU_ISA_VER, rd);
         if (rd !== 32'h0101_0000) $fatal(1, "CSU_ISA_VER mismatch: 0x%08x", rd);
         axil_read(CSU_CAP_MASK_LO, rd);
-        if (rd !== 32'h0000_0001) $fatal(1, "CSU_CAP_MASK_LO mismatch: 0x%08x", rd);
+        if (rd !== 32'h0000_0021) $fatal(1, "CSU_CAP_MASK_LO mismatch: 0x%08x", rd);
         axil_read(CSU_SKU_GEOM, rd);
         if (rd !== 32'h1040_0448) $fatal(1, "CSU_SKU_GEOM mismatch: 0x%08x", rd);
 

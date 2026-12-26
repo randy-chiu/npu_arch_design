@@ -1,12 +1,15 @@
-"""3.2c Cross-Tile/Layer Static Linker & Full 16-Slot EVT[0..15] Interference-Graph Colorer (SW-ECO-01).
+"""3.2c Cross-Tile/Layer Static Linker & Full 16-Slot EVT[0..15] Interference-Graph Colorer (SW-ECO-01 & Phase 2A-2).
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md
-Sections: §3.2, §3.3, §5.2, §5.3
+Sections: §3.2, §3.2.4, §3.3, §5.2, §5.3
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc, sw/compiler/ir/schedule_ir.py, sw/compiler/ir/op_contract.py, sw/compiler/ir/machine_ir.py
 
 Implements:
   - Explicit `SyncAnchor`-driven cross-tile/layer dependency edge synthesis (RAW-1/2, WAR-1a/1b/2/3/4)
     with loop-exterior alignment invariant (`loop_depth == 0`).
+  - Phase 2A-2 `LUT_SRAM` 8-bank bidirectional synchronization (`RAW-LUT: TMA_LD -> VEC` & `WAR-LUT: VEC -> TMA_LD`),
+    consuming both explicit `TileSpec.lut_sync_edges` and per-bank write/read ledgers with opposite-direction
+    interference-graph isolation.
   - SW-ECO-01 unified full 16-slot `EVT[0..15]` live-range interference-graph coloring across both
     intra-tile (virtual local events `0..k-1` or legacy slots) and inter-tile sync channels,
     enforcing the Happens-Before `prec_hb` Condition A/B co-coloring theorem, unlocking `EVT 15`,
@@ -18,9 +21,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
-from sw.compiler.ir.npu_isa_v1 import PipeId
+from sw.compiler.ir.npu_isa_v1 import ONCHIP_ADDR_MAP, PipeId
 from sw.compiler.ir.op_contract import KernelSegment
-from sw.compiler.ir.schedule_ir import L1Slice, TensorBinding, TileSpec
+from sw.compiler.ir.schedule_ir import (
+    LUT_BANK_STRIDE_LINES,
+    LUT_NUM_BANKS,
+    LUT_SRAM_BASE,
+    LUT_SRAM_END,
+    L1Slice,
+    LutSyncEdge,
+    TensorBinding,
+    TileSpec,
+)
 from sw.compiler.isa_spec import CompilerError
 from sw.kernels.base import KernelOp, halt_op, set_event, wait_event
 
@@ -41,8 +53,10 @@ from .static_gate import (
 
 # Semantic affinity hint slots (SW-ECO-01: all 16 slots EVT[0..15] are unified in the coloring pool;
 # hint-first preserves canonical slot placement on homogeneous chains while re-coloring freely on conflict)
+EVT_LUT_RAW = 5       # RAW-LUT hint: TMA_LD -> VEC on LUT_SRAM bank load (3.2c LLD §3.2.4)
 EVT_ST2PPU = 6        # WAR/WAW hint: TMA_ST/MXU/VEC -> PPU on L1_out / L1 strip reuse
-EVT_MXU2LD_TILE = 7   # WAR hint: MXU/VEC -> TMA_LD on L1_a/b reuse
+EVT_MXU2LD_TILE = 7   # WAR hint: MXU/VEC -> TMA_LD on L1_a/b or LUT_SRAM bank reuse
+EVT_LUT_WAR = 7       # WAR-LUT hint: VEC -> TMA_LD on LUT_SRAM bank eviction (recolors if conflicting)
 EVT_PPU2LD_AUX = 8    # WAR/WAW hint: PPU/VEC -> TMA_LD on L1_aux / L1 reuse
 EVT_PPU2MXU_ACC0 = 9  # WAR hint: PPU -> MXU on ACC_BANK0 reuse
 EVT_PPU2MXU_ACC1 = 10 # WAR hint: PPU -> MXU on ACC_BANK1 reuse
@@ -62,7 +76,8 @@ _ANCHOR_PIPE_TO_ID: Dict[str, int] = {
 }
 _COMPUTE_READ_PIPES = frozenset({"MXU", "PPU", "VEC"})
 _COMPUTE_WRITE_PIPES = frozenset({"PPU", "VEC"})
-_VEC_MNEMS = ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_FMA", "VEC_MAX", "VEC_MIN")
+_TMA_LD_MNEMS = ("TMA_LOAD_2D", "TMA_LOAD_IM2COL", "TMA_RESIZE")
+_VEC_MNEMS = ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_FMA", "VEC_MAX", "VEC_MIN", "VEC_CAST", "VEC_SFU")
 
 
 def _slice_lines(sl: L1Slice) -> Set[int]:
@@ -137,11 +152,64 @@ def _find_op_idx(ops: List[KernelOp], mnemonics: Tuple[str, ...], first: bool = 
 
 def _find_first_load_idx(ops: List[KernelOp], target_lines: Set[int], include_agu: bool = False) -> int:
     for i, op in enumerate(ops):
-        if op.mnemonic == "TMA_LOAD_2D" and (
+        if op.mnemonic in _TMA_LD_MNEMS and (
             op.dst in target_lines or (include_agu and AGU_ALIAS_BASE <= op.dst <= AGU_ALIAS_END)
         ):
             return i
     return -1
+
+
+def _lut_bank_of_tma_load(op: KernelOp) -> Optional[int]:
+    if op.mnemonic != "TMA_LOAD_2D":
+        return None
+    if LUT_SRAM_BASE <= op.dst <= LUT_SRAM_END:
+        return (op.dst - LUT_SRAM_BASE) // LUT_BANK_STRIDE_LINES
+    return None
+
+
+def _lut_bank_of_vec_sfu(op: KernelOp) -> Optional[int]:
+    if op.mnemonic != "VEC_SFU":
+        return None
+    func_id = op.src1 & 0xF
+    if 8 <= func_id <= 15:
+        return func_id - 8
+    return None
+
+
+def _find_lut_load_idx(ops: Sequence[KernelOp], bank_id: int, *, first: bool = True) -> int:
+    indices = [i for i, op in enumerate(ops) if _lut_bank_of_tma_load(op) == bank_id]
+    if not indices:
+        return -1
+    return indices[0] if first else indices[-1]
+
+
+def _find_lut_sfu_idx(ops: Sequence[KernelOp], bank_id: int, *, first: bool = True) -> int:
+    indices = [i for i, op in enumerate(ops) if _lut_bank_of_vec_sfu(op) == bank_id]
+    if not indices:
+        return -1
+    return indices[0] if first else indices[-1]
+
+
+def _has_intra_tile_pipe_sync(
+    ops: Sequence[KernelOp],
+    start_idx: int,
+    end_idx: int,
+    src_pipe: int,
+    dst_pipe: int,
+) -> bool:
+    """Return True if ops[start_idx+1:end_idx] already contains a matched SET(src_pipe) -> WAIT(dst_pipe)."""
+    set_mask = 0
+    for idx in range(start_idx + 1, end_idx):
+        op = ops[idx]
+        if op.mnemonic == "SET_EVENT" and int(op.flags.get("src_pipe_id", -1)) == src_pipe:
+            set_mask |= op.dst & 0xFFFF
+        elif (
+            op.mnemonic == "WAIT_EVENT"
+            and int(op.flags.get("dst_pipe_id", -1)) == dst_pipe
+            and (op.dst & set_mask) != 0
+        ):
+            return True
+    return False
 
 
 def _compute_outermost_loops(ops: Sequence[KernelOp]) -> List[Optional[Tuple[int, int]]]:
@@ -184,6 +252,7 @@ def _tile_role_accesses(
     spec: TileSpec,
     seg: Optional[KernelSegment],
     tb_map: Dict[str, TensorBinding],
+    ops: Optional[Sequence[KernelOp]] = None,
 ) -> Tuple[
     Dict[str, Set[int]],
     List[Tuple[int, str, Set[int]]],
@@ -192,18 +261,28 @@ def _tile_role_accesses(
 ]:
     """Extract (tma_ld_writes, compute_reads, compute_writes, tma_st_reads) for a tile.
 
-    Prefers explicit `KernelSegment.anchors` when present; falls back cleanly to `TensorBinding` /
-    legacy `TileSpec.extra` switches for external legacy kernels without `SyncAnchor`.
+    Prefers explicit `KernelSegment.anchors` when present, AND supplements any `spec.l1_bufs`
+    roles omitted from partial anchor lists (e.g., `bias`/`scale`/`zp`/`res` aux buffers read by
+    `PPU_STORE` and loaded by `TMA_LOAD_2D`) so cross-tile WAR/RAW barriers are never missed.
+    Falls back cleanly to `TensorBinding` / legacy `TileSpec.extra` switches when anchors are absent.
     """
     tma_ld_writes: Dict[str, Set[int]] = {}
     compute_reads: List[Tuple[int, str, Set[int]]] = []
     compute_writes: List[Tuple[int, str, Set[int]]] = []
     tma_st_reads: List[Tuple[str, Set[int]]] = []
 
+    is_gemm = spec.uses_acc()
+    ab_pipe = PipeId.MXU if is_gemm else PipeId.VEC
+    aux_pipe = PipeId.PPU if is_gemm else PipeId.VEC
+    wr_pipe = PipeId.PPU if is_gemm else PipeId.VEC
+    out_to_ddr = _is_out_to_ddr(spec, tb_map)
+
     if seg is not None and seg.anchors:
         seen_ld: Set[str] = set()
         seen_cr: Set[Tuple[int, str]] = set()
+        seen_cr_roles: Set[str] = set()
         seen_cw: Set[Tuple[int, str]] = set()
+        seen_cw_roles: Set[str] = set()
         seen_st: Set[str] = set()
         for a in seg.anchors:
             sl = spec.l1_bufs.get(a.role)
@@ -218,26 +297,55 @@ def _tile_role_accesses(
                 key = (pid, a.role)
                 if key not in seen_cr:
                     seen_cr.add(key)
+                    seen_cr_roles.add(a.role)
                     compute_reads.append((pid, a.role, _slice_lines(sl)))
             elif a.kind == "l1_write_start" and a.pipe in _COMPUTE_WRITE_PIPES:
                 pid = _ANCHOR_PIPE_TO_ID[a.pipe]
                 key = (pid, a.role)
                 if key not in seen_cw:
                     seen_cw.add(key)
+                    seen_cw_roles.add(a.role)
                     compute_writes.append((pid, a.role, _slice_lines(sl)))
             elif a.kind == "l1_read_start" and a.pipe == "TMA_ST":
                 if a.role not in seen_st:
                     seen_st.add(a.role)
                     tma_st_reads.append((a.role, _slice_lines(sl)))
+
+        # Supplement any roles in spec.l1_bufs omitted by partial SyncAnchors (e.g., Conv2D aux bias/scale/zp/res)
+        seg_ops = ops if ops is not None else seg.ops
+        tma_ld_dsts: Set[int] = {
+            op.dst for op in seg_ops if op.mnemonic in _TMA_LD_MNEMS
+        }
+        has_agu_ld = any(AGU_ALIAS_BASE <= d <= AGU_ALIAS_END for d in tma_ld_dsts)
+        has_ppu = any(op.mnemonic == "PPU_STORE" for op in seg_ops)
+        for role, sl in spec.l1_bufs.items():
+            lines = _slice_lines(sl)
+            if role == "out":
+                if "out" not in seen_cw_roles:
+                    seen_cw_roles.add("out")
+                    compute_writes.append((wr_pipe, "out", lines))
+                if out_to_ddr and "out" not in seen_st:
+                    seen_st.add("out")
+                    tma_st_reads.append(("out", lines))
+            else:
+                # Track TMA_LD write if this tile actually emits a TMA_LD targeting this role's L1 slice
+                if role not in seen_ld and (
+                    bool(tma_ld_dsts & lines)
+                    or (has_agu_ld and not _is_role_already_loaded(spec, role, tb_map))
+                ):
+                    seen_ld.add(role)
+                    tma_ld_writes[role] = lines
+                # Track compute read (especially PPU_STORE reads of bias/scale/zp/res)
+                if role not in seen_cr_roles:
+                    if is_gemm:
+                        rd_pipe = PipeId.MXU if role in ("a", "b") else (PipeId.PPU if has_ppu else aux_pipe)
+                    else:
+                        rd_pipe = ab_pipe if role in ("a", "b") else aux_pipe
+                    seen_cr_roles.add(role)
+                    compute_reads.append((rd_pipe, role, lines))
         return tma_ld_writes, compute_reads, compute_writes, tma_st_reads
 
     # Legacy fallback when kernel only implements emit() without explicit SyncAnchors
-    is_gemm = spec.uses_acc()
-    ab_pipe = PipeId.MXU if is_gemm else PipeId.VEC
-    aux_pipe = PipeId.PPU if is_gemm else PipeId.VEC
-    wr_pipe = PipeId.PPU if is_gemm else PipeId.VEC
-    out_to_ddr = _is_out_to_ddr(spec, tb_map)
-
     for role, sl in spec.l1_bufs.items():
         lines = _slice_lines(sl)
         if role == "out":
@@ -833,6 +941,7 @@ def schedule_tiles(
         roles: Optional[Set[str]] = None,
         *,
         pick_first: bool = True,
+        strict_roles: bool = False,
     ) -> int:
         seg = segments[t_idx]
         if seg is None or not seg.anchors:
@@ -844,7 +953,7 @@ def schedule_tiles(
             and _ANCHOR_PIPE_TO_ID.get(a.pipe) == pipe_id
             and (roles is None or a.role in roles)
         ]
-        if not matches and roles is not None:
+        if not matches and roles is not None and not strict_roles:
             matches = [
                 a.op_index
                 for a in seg.anchors
@@ -860,7 +969,7 @@ def schedule_tiles(
             return idx
         ops = norm_ops[t_idx]
         if pipe_id == PipeId.TMA_LD:
-            return _find_op_idx(ops, ("TMA_LOAD_2D",), first=False)
+            return _find_op_idx(ops, _TMA_LD_MNEMS, first=False)
         if pipe_id == PipeId.TMA_ST:
             return _find_op_idx(ops, ("TMA_STORE_2D",), first=False)
         if pipe_id == PipeId.MXU:
@@ -880,16 +989,23 @@ def schedule_tiles(
         conflict_lines: Optional[Set[int]] = None,
         include_agu: bool = False,
     ) -> int:
-        idx = _find_anchor_idx(t_idx, pipe_id, kind, roles, pick_first=True)
+        # 1) Prefer exact-role SyncAnchor match first
+        idx = _find_anchor_idx(t_idx, pipe_id, kind, roles, pick_first=True, strict_roles=True)
         if idx >= 0:
             return idx
         ops = norm_ops[t_idx]
+        # 2) For TMA_LD with known conflicting lines (e.g., partial anchors omitting bias/scale/zp),
+        #    pin WAIT_EVENT right before the exact conflicting load so independent loads still overlap
+        if pipe_id == PipeId.TMA_LD and conflict_lines:
+            found = _find_first_load_idx(ops, conflict_lines, include_agu=include_agu)
+            if found >= 0:
+                return found
+        # 3) Fallback to pipe-level anchor, then mnemonic scan
+        idx = _find_anchor_idx(t_idx, pipe_id, kind, roles, pick_first=True, strict_roles=False)
+        if idx >= 0:
+            return idx
         if pipe_id == PipeId.TMA_LD:
-            if conflict_lines:
-                found = _find_first_load_idx(ops, conflict_lines, include_agu=include_agu)
-                if found >= 0:
-                    return found
-            return _find_op_idx(ops, ("TMA_LOAD_2D",), first=True)
+            return _find_op_idx(ops, _TMA_LD_MNEMS, first=True)
         if pipe_id == PipeId.TMA_ST:
             return _find_op_idx(ops, ("TMA_STORE_2D",), first=True)
         if pipe_id == PipeId.MXU:
@@ -907,6 +1023,64 @@ def schedule_tiles(
     last_acc_ppu: Dict[int, int] = {}                                     # acc_bank_id -> last tile_idx whose PPU read it
     ddr_writers: Dict[str, List[int]] = {}                                # tensor_name -> tile indices writing EXT_BASE_1
     last_synced: Dict[Tuple[int, int, int], int] = {}                     # (prod_pipe, cons_pipe, hint_slot) -> prod_t
+
+    # Phase 2A-2 LUT_SRAM 8-bank bidirectional RAW-LUT (TMA_LD -> VEC) & WAR-LUT (VEC -> TMA_LD) ledger
+    last_lut_writer: Dict[int, Tuple[int, int]] = {}                      # bank_id -> (tile_idx, load_op_idx)
+    last_lut_reader: Dict[int, Tuple[int, int]] = {}                      # bank_id -> (tile_idx, sfu_op_idx)
+    synced_lut_raw: Set[Tuple[int, int, int]] = set()                     # (bank_id, prod_t, prod_op_idx)
+    synced_lut_war: Set[Tuple[int, int, int]] = set()                     # (bank_id, prev_t, prev_op_idx)
+
+    def _emit_lut_sync_edge(
+        kind: str,
+        bank_id: int,
+        prod_t: int,
+        prod_op_idx: int,
+        cons_t: int,
+        cons_op_idx: int,
+        label: str,
+    ) -> None:
+        nonlocal inter_seq
+        if prod_t < 0 or cons_t < 0 or prod_op_idx < 0 or cons_op_idx < 0:
+            return
+        if prod_t == cons_t and prod_op_idx >= cons_op_idx:
+            return
+        if kind == "RAW_LUT":
+            dedup_key = (bank_id, prod_t, prod_op_idx)
+            if dedup_key in synced_lut_raw:
+                return
+            if prod_t == cons_t and _has_intra_tile_pipe_sync(
+                norm_ops[prod_t], prod_op_idx, cons_op_idx, PipeId.TMA_LD, PipeId.VEC
+            ):
+                synced_lut_raw.add(dedup_key)
+                return
+            prod_pipe, cons_pipe, hint = PipeId.TMA_LD, PipeId.VEC, EVT_LUT_RAW
+            synced_lut_raw.add(dedup_key)
+        else:
+            dedup_key = (bank_id, prod_t, prod_op_idx)
+            if dedup_key in synced_lut_war:
+                return
+            if prod_t == cons_t and _has_intra_tile_pipe_sync(
+                norm_ops[prod_t], prod_op_idx, cons_op_idx, PipeId.VEC, PipeId.TMA_LD
+            ):
+                synced_lut_war.add(dedup_key)
+                return
+            prod_pipe, cons_pipe, hint = PipeId.VEC, PipeId.TMA_LD, EVT_LUT_WAR
+            synced_lut_war.add(dedup_key)
+
+        cid = ("inter_lut", inter_seq)
+        inter_seq += 1
+        inter_hints[cid] = hint
+        inter_wmax[cid] = 1
+        _add_after(
+            prod_t,
+            prod_op_idx,
+            _TaggedOp(set_event(prod_pipe, 1 << hint, label), prod_t, (cid,)),
+        )
+        _add_before(
+            cons_t,
+            cons_op_idx,
+            _TaggedOp(wait_event(cons_pipe, 1 << hint, consume=1, comment=f"Wait {label}"), cons_t, (cid,)),
+        )
 
     def _emit_sync_if_newer(
         prod_t: int,
@@ -958,7 +1132,9 @@ def schedule_tiles(
 
     for t, (spec, seg) in enumerate(zip(tiles, segments)):
         tb_map = _tile_binding_map(spec)
-        tma_ld_writes, compute_reads, compute_writes, tma_st_reads = _tile_role_accesses(spec, seg, tb_map)
+        tma_ld_writes, compute_reads, compute_writes, tma_st_reads = _tile_role_accesses(
+            spec, seg, tb_map, ops=norm_ops[t]
+        )
         loaded_ab_lines: Set[int] = set()
         for r, ls in tma_ld_writes.items():
             if r in ("a", "b"):
@@ -1140,6 +1316,77 @@ def schedule_tiles(
                     f"WAR ACC{b}",
                 )
             last_acc_ppu[b] = t
+
+        # ── Phase 2A-2 LUT_SRAM 8-Bank Bidirectional RAW-LUT / WAR-LUT Sync (3.2c LLD §3.2.4) ──
+        cur_ops = norm_ops[t]
+        tile_lut_load_idxs: Dict[int, List[int]] = {}
+        tile_lut_sfu_idxs: Dict[int, List[int]] = {}
+        for op_i, op in enumerate(cur_ops):
+            b_ld = _lut_bank_of_tma_load(op)
+            if b_ld is not None:
+                tile_lut_load_idxs.setdefault(b_ld, []).append(op_i)
+            b_sfu = _lut_bank_of_vec_sfu(op)
+            if b_sfu is not None:
+                tile_lut_sfu_idxs.setdefault(b_sfu, []).append(op_i)
+
+        # 1) Consume explicit TileSpec.lut_sync_edges (validated against LutSyncEdge contract)
+        for edge in spec.lut_sync_edges:
+            edge.validate()
+            b = edge.lut_bank_id
+            if edge.kind == "WAR_LUT":
+                prev_t = edge.producer_tile_idx if edge.producer_tile_idx >= 0 else (
+                    last_lut_reader[b][0] if b in last_lut_reader else -1
+                )
+                cons_t = edge.consumer_tile_idx if edge.consumer_tile_idx >= 0 else t
+                if 0 <= prev_t < len(norm_ops) and 0 <= cons_t < len(norm_ops):
+                    p_idx = (
+                        last_lut_reader[b][1]
+                        if (b in last_lut_reader and last_lut_reader[b][0] == prev_t)
+                        else _find_lut_sfu_idx(norm_ops[prev_t], b, first=False)
+                    )
+                    c_idx = _find_lut_load_idx(norm_ops[cons_t], b, first=True)
+                    _emit_lut_sync_edge(
+                        "WAR_LUT", b, prev_t, p_idx, cons_t, c_idx, f"WAR-LUT bank{b} {edge.lut_const_id}"
+                    )
+            elif edge.kind == "RAW_LUT":
+                prod_t = edge.producer_tile_idx if edge.producer_tile_idx >= 0 else (
+                    t if b in tile_lut_load_idxs else (last_lut_writer[b][0] if b in last_lut_writer else -1)
+                )
+                cons_t = edge.consumer_tile_idx if edge.consumer_tile_idx >= 0 else t
+                if 0 <= prod_t < len(norm_ops) and 0 <= cons_t < len(norm_ops):
+                    p_idx = (
+                        tile_lut_load_idxs[b][-1]
+                        if (prod_t == t and b in tile_lut_load_idxs)
+                        else (
+                            last_lut_writer[b][1]
+                            if (b in last_lut_writer and last_lut_writer[b][0] == prod_t)
+                            else _find_lut_load_idx(norm_ops[prod_t], b, first=False)
+                        )
+                    )
+                    c_idx = _find_lut_sfu_idx(norm_ops[cons_t], b, first=True)
+                    _emit_lut_sync_edge(
+                        "RAW_LUT", b, prod_t, p_idx, cons_t, c_idx, f"RAW-LUT bank{b} {edge.lut_const_id}"
+                    )
+
+        # 2) Ledger-driven LUT_SRAM bidirectional sync (closes any bank load/read/eviction in exact op order)
+        for op_i, op in enumerate(cur_ops):
+            b_ld = _lut_bank_of_tma_load(op)
+            if b_ld is not None:
+                if b_ld in last_lut_reader:
+                    prev_t, prev_sfu_idx = last_lut_reader[b_ld]
+                    _emit_lut_sync_edge(
+                        "WAR_LUT", b_ld, prev_t, prev_sfu_idx, t, op_i, f"WAR-LUT bank{b_ld}"
+                    )
+                last_lut_writer[b_ld] = (t, op_i)
+                last_lut_reader.pop(b_ld, None)
+            b_sfu = _lut_bank_of_vec_sfu(op)
+            if b_sfu is not None:
+                if b_sfu in last_lut_writer:
+                    wt, w_idx = last_lut_writer[b_sfu]
+                    _emit_lut_sync_edge(
+                        "RAW_LUT", b_sfu, wt, w_idx, t, op_i, f"RAW-LUT bank{b_sfu}"
+                    )
+                last_lut_reader[b_sfu] = (t, op_i)
 
         # ── Update line-granular state in exact intra-tile execution order ──
         for role, lines in tma_ld_writes.items():

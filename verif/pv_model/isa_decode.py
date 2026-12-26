@@ -1,7 +1,7 @@
-"""Strict 64-bit ISA v1.0 decoder, rsvd(0) checker, and Iter-1 P1 feature gate (#23 P0-4).
+"""Strict 64-bit ISA v1.0 decoder, rsvd(0) checker, and Iter-1 / Phase 2A-2 feature gates.
 
 Design-Doc: verif/pv_model/p1_pv_model_lld.md, arch/specs/npu_isa_v1.md
-Sections: §3.1, §3.2.4, 附录 A.3
+Sections: §3.1, §3.2.4, §4.2.5, §4.2.6, §4.2.7, §4.2.8, 附录 A.3
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
@@ -46,6 +46,15 @@ ITER1_P1_MNEMONICS: Set[str] = {
     "VEC_MAX",
 }
 
+# Phase 2A-2 24 active vision-pipeline instructions (19 Iter-1 + 5 vision/vector ops)
+PHASE2A2_VISION_MNEMONICS: Set[str] = ITER1_P1_MNEMONICS | {
+    "TMA_LOAD_IM2COL",
+    "TMA_RESIZE",
+    "VEC_FMA",
+    "VEC_CAST",
+    "VEC_SFU",
+}
+
 # All 23 P1 instructions from npu_isa_v1.jsonc
 ALL_P1_MNEMONICS: Set[str] = {
     mnem for mnem, (_, _, phase, _) in INSTRUCTIONS.items() if phase == "P1"
@@ -74,6 +83,33 @@ ITER1_WRITABLE_CSRS: Set[int] = {
     int(CsrId.CSR_VEC_SHAPE),
 }
 
+# Writable CSRs in Phase 2A-2 (adds CSR_TMA_LD_AUX0..2: 0x1B..0x1D)
+PHASE2A2_WRITABLE_CSRS: Set[int] = ITER1_WRITABLE_CSRS | {
+    int(CsrId.CSR_TMA_LD_AUX0),
+    int(CsrId.CSR_TMA_LD_AUX1),
+    int(CsrId.CSR_TMA_LD_AUX2),
+}
+
+_VALID_ISA_DTYPES: Set[int] = {int(dt) for dt in DType}
+_PHASE2A2_CAST_DTYPES: Set[int] = {
+    int(DType.INT8),
+    int(DType.UINT8),
+    int(DType.INT16),
+    int(DType.INT32),
+    int(DType.FP16),
+}
+_PHASE2A2_FMA_DTYPES: Set[int] = {
+    int(DType.INT8),
+    int(DType.UINT8),
+    int(DType.INT16),
+    int(DType.INT32),
+}
+_PHASE2A2_PPU_OUT_DTYPES: Set[int] = {
+    int(DType.INT8),
+    int(DType.UINT8),
+    int(DType.FP16),
+}
+
 IRQ_ILLEGAL_INSN = CSU_IRQ_BITS["ILLEGAL_INSN"]
 
 
@@ -86,14 +122,17 @@ def _is_scalar_addr(addr: int) -> bool:
 
 
 def validate_cfg_seti(csr_id: int, imm48: int, cfg: PvConfig, pc: int) -> None:
-    """Validate CFG_SETI CSR ownership, reserved bits, and Iter-1 unsupported feature bits (#23 P0-4)."""
+    """Validate CFG_SETI CSR ownership, reserved bits, and Iter-1 / Phase 2A-2 feature gates."""
     if 0x00 <= csr_id <= 0x07:
         raise PvFault(IRQ_ILLEGAL_INSN, pc, f"CFG_SETI cannot write Host-only G0 CSR {csr_id:#x}")
-    if csr_id not in ITER1_WRITABLE_CSRS:
+    writable_csrs = ITER1_WRITABLE_CSRS if cfg.iter1_p1_profile else PHASE2A2_WRITABLE_CSRS
+    if csr_id not in writable_csrs:
         raise PvFault(IRQ_ILLEGAL_INSN, pc, f"CFG_SETI undefined/unsupported CSR {csr_id:#x}")
 
     if not cfg.strict_rsvd_zero:
         return
+
+    gated = bool(cfg.iter1_p1_profile or cfg.phase2a2_vision_profile)
 
     if csr_id in (0x08, 0x09, 0x0A, 0x0B):  # CSR_QUANT_0..3
         if (imm48 >> 43) != 0:
@@ -108,6 +147,11 @@ def validate_cfg_seti(csr_id: int, imm48: int, cfg: PvConfig, pc: int) -> None:
                 raise PvFault(IRQ_ILLEGAL_INSN, pc, "Iter-1 forbids CSR_QUANT.scale_is_fp16=1")
             if gran >= 2:
                 raise PvFault(IRQ_ILLEGAL_INSN, pc, f"Iter-1 forbids CSR_QUANT.gran={gran}")
+            if shift_amt > 47:
+                raise PvFault(IRQ_ILLEGAL_INSN, pc, f"CSR_QUANT.shift_amt={shift_amt} > 47")
+        elif cfg.phase2a2_vision_profile:
+            if gran >= 2:
+                raise PvFault(IRQ_ILLEGAL_INSN, pc, f"Phase 2A-2 forbids CSR_QUANT.gran={gran}")
             if shift_amt > 47:
                 raise PvFault(IRQ_ILLEGAL_INSN, pc, f"CSR_QUANT.shift_amt={shift_amt} > 47")
     elif csr_id in (0x0C, 0x0D, 0x0E, 0x0F):  # CSR_POSTOP_0..3
@@ -128,24 +172,26 @@ def validate_cfg_seti(csr_id: int, imm48: int, cfg: PvConfig, pc: int) -> None:
     elif csr_id == 0x1A:  # CSR_TMA_LD_ATTR
         if (imm48 >> 5) != 0:
             raise PvFault(IRQ_ILLEGAL_INSN, pc, "CSR_TMA_LD_ATTR rsvd[47:5] non-zero")
-        if cfg.iter1_p1_profile and ((imm48 >> 4) & 1) != 0:
-            raise PvFault(IRQ_ILLEGAL_INSN, pc, "Iter-1 forbids CSR_TMA_LD_ATTR.sparse_24_en=1")
+        if gated and ((imm48 >> 4) & 1) != 0:
+            raise PvFault(IRQ_ILLEGAL_INSN, pc, "CSR_TMA_LD_ATTR.sparse_24_en=1 unsupported")
     elif csr_id == 0x22:  # CSR_TMA_ST_ATTR
         if (imm48 >> 4) != 0:
             raise PvFault(IRQ_ILLEGAL_INSN, pc, "CSR_TMA_ST_ATTR rsvd[47:4] non-zero")
     elif csr_id == 0x28:  # CSR_MXU_SHAPE
-        if cfg.iter1_p1_profile:
+        if gated:
             if ((imm48 >> 47) & 1) != 0:
-                raise PvFault(IRQ_ILLEGAL_INSN, pc, "Iter-1 forbids CSR_MXU_SHAPE.sparse=1")
+                raise PvFault(IRQ_ILLEGAL_INSN, pc, "CSR_MXU_SHAPE.sparse=1 unsupported")
             if ((imm48 >> 46) & 1) != 0:
-                raise PvFault(IRQ_ILLEGAL_INSN, pc, "Iter-1 forbids CSR_MXU_SHAPE.gemv_fold=1")
+                raise PvFault(IRQ_ILLEGAL_INSN, pc, "CSR_MXU_SHAPE.gemv_fold=1 unsupported")
     elif csr_id == 0x29:  # CSR_PPU_ATTR
         if ((imm48 >> 4) & 0xFF) != 0:
             raise PvFault(IRQ_ILLEGAL_INSN, pc, "CSR_PPU_ATTR rsvd[11:4] non-zero")
+    # Note: CSR_TMA_LD_AUX0..2 (0x1B..0x1D) are shared aliases between Im2Col & Resize;
+    # mode-specific reserved bits are validated in TMA_LOAD_IM2COL / TMA_RESIZE pre-checks.
 
 
 def decode_u64(word: int, cfg: PvConfig, pc: int = 0) -> DecodedInsn:
-    """Decode a 64-bit instruction word and enforce all SSOT rsvd(0) & Iter-1 P1 checks."""
+    """Decode a 64-bit instruction word and enforce all SSOT rsvd(0) & profile feature gates."""
     word &= 0xFFFF_FFFF_FFFF_FFFF
     class_id = (word >> 60) & 0xF
     opcode = (word >> 54) & 0x3F
@@ -164,12 +210,18 @@ def decode_u64(word: int, cfg: PvConfig, pc: int = 0) -> DecodedInsn:
         )
     mnemonic, _phase, pipe = entry
 
-    allowed = ITER1_P1_MNEMONICS if cfg.iter1_p1_profile else ALL_P1_MNEMONICS
+    if cfg.iter1_p1_profile:
+        allowed = ITER1_P1_MNEMONICS
+    elif cfg.phase2a2_vision_profile:
+        allowed = PHASE2A2_VISION_MNEMONICS
+    else:
+        allowed = ALL_P1_MNEMONICS | PHASE2A2_VISION_MNEMONICS
+
     if mnemonic not in allowed:
         raise PvFault(
             IRQ_ILLEGAL_INSN,
             pc,
-            f"Instruction {mnemonic} disabled under iter1_p1_profile={cfg.iter1_p1_profile}",
+            f"Instruction {mnemonic} disabled under iter1={cfg.iter1_p1_profile}, phase2a2={cfg.phase2a2_vision_profile}",
         )
 
     if cfg.strict_rsvd_zero:
@@ -246,14 +298,35 @@ def _check_insn_fields(
     elif mnemonic == "TMA_LOAD_2D":
         use_agu_ext = (flags >> 3) & 1
         bcast_en = (flags >> 4) & 1
-        if cfg.iter1_p1_profile and bcast_en != 0:
-            raise PvFault(IRQ_ILLEGAL_INSN, pc, "Iter-1 forbids TMA_LOAD_2D.bcast_en=1 (#23 P0-4)")
+        if (cfg.iter1_p1_profile or cfg.phase2a2_vision_profile) and bcast_en != 0:
+            raise PvFault(IRQ_ILLEGAL_INSN, pc, "TMA_LOAD_2D.bcast_en=1 unsupported")
         if use_agu_ext == 1 and (src1 != 0 or not _is_agu_alias(src0)):
             raise PvFault(
                 IRQ_ILLEGAL_INSN,
                 pc,
                 f"TMA_LOAD_2D use_agu_ext=1 requires src0=@AGU and src1=0, got {src0:#x}/{src1:#x}",
             )
+    elif mnemonic == "TMA_LOAD_IM2COL":
+        if (flags >> 5) != 0:
+            raise PvFault(IRQ_ILLEGAL_INSN, pc, "TMA_LOAD_IM2COL flags[5] must be 0")
+    elif mnemonic == "TMA_RESIZE":
+        dtype = flags & 0xF
+        mode = (flags >> 4) & 1
+        if not _is_scalar_addr(src1):
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                pc,
+                f"TMA_RESIZE SRC1 must be scalar S0..S255 [0xF000,0xF0FF], got {src1:#x}",
+            )
+        if cfg.phase2a2_vision_profile:
+            if dtype not in _VALID_ISA_DTYPES:
+                raise PvFault(IRQ_ILLEGAL_INSN, pc, f"TMA_RESIZE invalid dtype {dtype:#x}")
+            if mode == 1 and dtype not in (int(DType.INT8), int(DType.UINT8)):
+                raise PvFault(
+                    IRQ_ILLEGAL_INSN,
+                    pc,
+                    f"Phase 2A-2 TMA_RESIZE Bilinear requires INT8/UINT8, got {dtype:#x}",
+                )
     elif mnemonic == "TMA_STORE_2D":
         use_agu_ext = (flags >> 3) & 1
         if (flags >> 5) != 0:
@@ -269,8 +342,8 @@ def _check_insn_fields(
             raise PvFault(IRQ_ILLEGAL_INSN, pc, "TMA_COPY_L1 flags[5:1] must be 0")
     elif mnemonic == "MXU_GEMM":
         act_dtype = flags & 0xF
-        if cfg.iter1_p1_profile and act_dtype != int(DType.INT8):
-            raise PvFault(IRQ_ILLEGAL_INSN, pc, f"Iter-1 MXU_GEMM requires INT8, got {act_dtype}")
+        if (cfg.iter1_p1_profile or cfg.phase2a2_vision_profile) and act_dtype != int(DType.INT8):
+            raise PvFault(IRQ_ILLEGAL_INSN, pc, f"MXU_GEMM requires INT8, got {act_dtype}")
     elif mnemonic == "PPU_STORE":
         out_dtype = flags & 0xF
         acc_is_fp32 = (flags >> 5) & 1
@@ -283,6 +356,15 @@ def _check_insn_fields(
                 )
             if acc_is_fp32 != 0:
                 raise PvFault(IRQ_ILLEGAL_INSN, pc, "Iter-1 PPU_STORE forbids acc_is_fp32=1")
+        elif cfg.phase2a2_vision_profile:
+            if out_dtype not in _PHASE2A2_PPU_OUT_DTYPES:
+                raise PvFault(
+                    IRQ_ILLEGAL_INSN,
+                    pc,
+                    f"Phase 2A-2 PPU_STORE requires INT8(0)/UINT8(1)/FP16(8), got {out_dtype:#x}",
+                )
+            if acc_is_fp32 != 0:
+                raise PvFault(IRQ_ILLEGAL_INSN, pc, "Phase 2A-2 PPU_STORE forbids acc_is_fp32=1")
     elif mnemonic in ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_MAX"):
         dtype = flags & 0xF
         if mnemonic == "VEC_MAX" and ((flags >> 5) & 1) != 0:
@@ -291,3 +373,62 @@ def _check_insn_fields(
             raise PvFault(
                 IRQ_ILLEGAL_INSN, pc, f"Iter-1 {mnemonic} requires INT8/INT32, got {dtype}"
             )
+        elif cfg.phase2a2_vision_profile and dtype not in (
+            int(DType.INT8),
+            int(DType.UINT8),
+            int(DType.INT32),
+        ):
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                pc,
+                f"Phase 2A-2 {mnemonic} requires INT8/UINT8/INT32, got {dtype:#x}",
+            )
+    elif mnemonic == "VEC_FMA":
+        dtype = flags & 0xF
+        if cfg.phase2a2_vision_profile and dtype not in _PHASE2A2_FMA_DTYPES:
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                pc,
+                f"Phase 2A-2 VEC_FMA requires INT8/UINT8/INT16/INT32, got {dtype:#x}",
+            )
+    elif mnemonic == "VEC_CAST":
+        dst_dtype = flags & 0xF
+        round_mode = (flags >> 4) & 0x3
+        src_dtype = src1 & 0xF
+        if (src1 >> 5) != 0:
+            raise PvFault(IRQ_ILLEGAL_INSN, pc, f"VEC_CAST SRC1[15:5] rsvd non-zero: {src1:#x}")
+        if cfg.phase2a2_vision_profile:
+            if round_mode not in (0, 1):
+                raise PvFault(
+                    IRQ_ILLEGAL_INSN,
+                    pc,
+                    f"Phase 2A-2 VEC_CAST requires round_mode RNE(0)/RTZ(1), got {round_mode}",
+                )
+            if dst_dtype not in _PHASE2A2_CAST_DTYPES or src_dtype not in _PHASE2A2_CAST_DTYPES:
+                raise PvFault(
+                    IRQ_ILLEGAL_INSN,
+                    pc,
+                    f"Phase 2A-2 VEC_CAST unsupported dtype src={src_dtype:#x} dst={dst_dtype:#x}",
+                )
+    elif mnemonic == "VEC_SFU":
+        dtype = flags & 0xF
+        sfu_func_id = src1 & 0xF
+        if (flags >> 4) != 0 or (src1 >> 4) != 0:
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                pc,
+                f"VEC_SFU non-zero reserved bits flags={flags:#x} src1={src1:#x}",
+            )
+        if cfg.phase2a2_vision_profile:
+            if dtype not in (int(DType.INT8), int(DType.UINT8)):
+                raise PvFault(
+                    IRQ_ILLEGAL_INSN,
+                    pc,
+                    f"Phase 2A-2 VEC_SFU requires INT8/UINT8, got {dtype:#x}",
+                )
+            if sfu_func_id < 8:
+                raise PvFault(
+                    IRQ_ILLEGAL_INSN,
+                    pc,
+                    f"Phase 2A-2 VEC_SFU requires sfu_func_id in 8..15, got {sfu_func_id}",
+                )

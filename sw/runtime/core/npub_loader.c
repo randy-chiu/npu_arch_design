@@ -1,6 +1,6 @@
 /* sw/runtime/core/npub_loader.c — Frozen 128B .npub Parser & Integrity Validator
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
- * Sections: §2.1, §2.2
+ * Sections: §2.1, §2.2, §2.3
  * Contracts: sw/compiler/ir/npub_format.py, sw/runtime/include/npu_hal.h
  */
 #include "npub_loader.h"
@@ -91,7 +91,8 @@ npu_status_t npub_parse_and_validate(const void *npub_data, size_t npub_size,
         }
     }
 
-    /* 2. Three-axis negotiation: ISA major/minor, capability mask, and geometry */
+    /* 2. Three-axis negotiation: ISA major/minor, capability mask (incl. CAP_IM2COL 0x20 / CAP_FP16 0x02),
+     *    and geometry (p1_runtime_hal_lld.md §2.1 & §2.3: zero-dirty-write gate before any DMA/MMIO). */
     uint32_t hw_major = (hw_caps->isa_ver >> 16u) & 0xFFu;
     uint32_t hw_minor = (hw_caps->isa_ver >> 8u) & 0xFFu;
     if ((uint32_t)hdr.isa_major != hw_major || (uint32_t)hdr.isa_minor > hw_minor) {

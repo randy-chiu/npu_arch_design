@@ -1,6 +1,6 @@
 /* sw/runtime/hal/csu_mmio_helper.c — Shared Global CSU MMIO, IRQ RW1C & Soft-Reset Engine
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md, arch/specs/npu_isa_v1.md
- * Sections: §4.1, §5, §5.1, §5.2
+ * Sections: §2.3, §4.1, §5, §5.1, §5.2
  * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/include/npu_isa_v1.h
  * Shared by SimBackend (Mac Verilator) and LinuxUioBackend (KV260 ARM64).
  */
@@ -123,6 +123,11 @@ npu_status_t csu_helper_submit_and_wait(const csu_mmio_ops_t *ops, void *priv,
         return NPU_ERR_INVALID_ARG;
     }
     memset(out_res, 0, sizeof(*out_res));
+
+    /* 0. Defense-in-depth baseline capability assertion before any MMIO / Doorbell write (§2.3) */
+    if ((caps->cap_mask & NPU_CAP_BIT_INT8) == 0ULL) {
+        return NPU_ERR_CAP_MISMATCH;
+    }
 
     /* 1. Strict argument, 48-bit address, 64B alignment & 8B instruction length checks */
     uint32_t valid_core_mask = (caps->num_cores >= 32u) ? 0xFFFFFFFFu : ((1u << caps->num_cores) - 1u);

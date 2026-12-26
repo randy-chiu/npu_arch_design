@@ -1,8 +1,8 @@
 """CLI entrypoint (`npuc`) for Edge-AI NPU Compiler: `compile`, `disasm`, and `inspect`.
 
 Design-Doc: sw/compiler/docs/3.2c_codegen_npub_lld.md, sw/compiler/docs/3.2_compiler_overview_lld.md
-Sections: §6.2, §7.2.1
-Contracts: sw/compiler/ir/npub_format.py, arch/configs/npu_isa_v1.jsonc
+Sections: §6.2, §7.2.1, §7.2.2
+Contracts: sw/compiler/ir/npub_format.py, arch/configs/npu_isa_v1.jsonc, sw/common/shape_key.py
 """
 from __future__ import annotations
 
@@ -11,14 +11,281 @@ import json
 import math
 import pathlib
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
+from sw.common.shape_key import canonical_op_kind, compute_canonical_jsonc_sha256
 from sw.compiler.backend.codegen import CompileArtifacts, compile_onnx_to_npub, disassemble_u64
 from sw.compiler.frontend.onnx_importer import import_onnx
 from sw.compiler.ir.npu_isa_v1 import CSU_CAP_BITS
 from sw.compiler.ir.npub_format import NpubHeader, unpack_npub
-from sw.compiler.isa_spec import CompilerError, IsaSpec
+from sw.compiler.isa_spec import CompilerError, ISA_JSONC_PATH, IsaSpec, SKU_JSONC_PATH
 from sw.compiler.midend.quantizer import QuantConfig
+from sw.kernels.tactic_cost_cache import CACHE_SCHEMA_VERSION, CacheKey7, CalibratedTacticCost, TacticCostCache
+
+
+class _TrackingCostCache(TacticCostCache):
+    """Read-only Level-2 TacticCostCache v1.0 adapter with hit/fallback telemetry & stale-hash accounting."""
+
+    def __init__(
+        self,
+        *,
+        sku_name: str,
+        sku_sha256: str,
+        isa_sha256: str,
+        ca_preset: str,
+        entries: Optional[Dict[CacheKey7, CalibratedTacticCost]] = None,
+        stale_hash_count: int = 0,
+        invalid_field_count: int = 0,
+        entries_total: int = 0,
+        entries_valid: int = 0,
+        entries_skipped: int = 0,
+    ) -> None:
+        super().__init__(entries=entries, stale_hash_count=stale_hash_count)
+        self.sku_name = sku_name
+        self.sku_sha256 = sku_sha256
+        self.isa_sha256 = isa_sha256
+        self.ca_preset = ca_preset
+        self.invalid_field_count = int(invalid_field_count)
+        self.entries_total = int(entries_total)
+        self.entries_valid = int(entries_valid)
+        self.entries_skipped = int(entries_skipped)
+        self.hit_count = 0
+        self.fallback_count = 0
+        self._hit_records_by_key: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+
+    def _lookup_raw(
+        self,
+        sku_name: str,
+        op_kind: str,
+        tactic_id: str,
+        shape_key: str,
+        *,
+        sku_sha256: str = "",
+        isa_sha256: str = "",
+        ca_preset: str = "",
+    ) -> Optional[CalibratedTacticCost]:
+        eff_sku_sha = sku_sha256 if sku_sha256 else self.sku_sha256
+        eff_isa_sha = isa_sha256 if isa_sha256 else self.isa_sha256
+        eff_preset = ca_preset if ca_preset else self.ca_preset
+        if eff_sku_sha != self.sku_sha256 or eff_isa_sha != self.isa_sha256 or eff_preset != self.ca_preset:
+            return None
+        return super().get(
+            sku_name,
+            op_kind,
+            tactic_id,
+            shape_key,
+            sku_sha256=eff_sku_sha,
+            isa_sha256=eff_isa_sha,
+            ca_preset=eff_preset,
+        )
+
+    def _record_result(self, hit: Optional[CalibratedTacticCost]) -> None:
+        if hit is not None:
+            self.hit_count += 1
+            dedup = (hit.op_kind, hit.shape_key, hit.tactic_id)
+            if dedup not in self._hit_records_by_key:
+                self._hit_records_by_key[dedup] = {
+                    "op_kind": hit.op_kind,
+                    "shape_key": hit.shape_key,
+                    "tactic_id": hit.tactic_id,
+                    "ca_cycles": int(hit.ca_cycles),
+                    "verified_backends": list(hit.verified_backends),
+                }
+        else:
+            self.fallback_count += 1
+
+    def get(
+        self,
+        sku_name: str,
+        op_kind: str,
+        tactic_id: str,
+        shape_key: str,
+        *,
+        sku_sha256: str = "",
+        isa_sha256: str = "",
+        ca_preset: str = "",
+    ) -> Optional[CalibratedTacticCost]:
+        hit = self._lookup_raw(
+            sku_name,
+            op_kind,
+            tactic_id,
+            shape_key,
+            sku_sha256=sku_sha256,
+            isa_sha256=isa_sha256,
+            ca_preset=ca_preset,
+        )
+        self._record_result(hit)
+        return hit
+
+    def resolve_cycles(
+        self,
+        sku_name: str,
+        op_kind: str,
+        tactic_id: str,
+        shape_key: str,
+        analytical_cycles: int,
+        *,
+        sku_sha256: str = "",
+        isa_sha256: str = "",
+        ca_preset: str = "",
+    ) -> Tuple[int, str]:
+        hit = self._lookup_raw(
+            sku_name,
+            op_kind,
+            tactic_id,
+            shape_key,
+            sku_sha256=sku_sha256,
+            isa_sha256=isa_sha256,
+            ca_preset=ca_preset,
+        )
+        self._record_result(hit)
+        if hit is not None:
+            return hit.ca_cycles, "ca_cache"
+        return analytical_cycles, "analytical"
+
+    @property
+    def hit_entries(self) -> List[Dict[str, Any]]:
+        return [self._hit_records_by_key[k] for k in sorted(self._hit_records_by_key)]
+
+
+def load_cost_cache_for_compile(
+    cache_path: Optional[str],
+    *,
+    sku_name: str,
+    sku_sha256: str,
+    isa_sha256: str,
+    ca_preset: str = "asic",
+) -> Tuple[Optional[_TrackingCostCache], Dict[str, Any]]:
+    """Load TacticCostCache v1.0 JSON via `TacticCostCache.load` with structured warnings & Level-1 fallback (3.2c LLD §7.2.2)."""
+    summary: Dict[str, Any] = {
+        "cache_path": str(cache_path) if cache_path is not None else None,
+        "load_status": "disabled",
+        "sku_sha256": sku_sha256,
+        "isa_sha256": isa_sha256,
+        "ca_preset": ca_preset,
+        "entries_total": 0,
+        "entries_valid": 0,
+        "entries_skipped": 0,
+        "stale_hash_count": 0,
+        "hit_count": 0,
+        "fallback_count": 0,
+        "hit_entries": [],
+        "warnings": [],
+    }
+    if cache_path is None:
+        return None, summary
+
+    p = pathlib.Path(cache_path)
+    try:
+        raw_text = p.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        summary["load_status"] = "corrupt_fallback"
+        summary["warnings"].append("CACHE_JSON_CORRUPT")
+        print(
+            f"[npuc] warning: corrupt non-UTF-8 cost cache file ({cache_path}: {exc}); "
+            "falling back to Level-1 analytical cost model",
+            file=sys.stderr,
+        )
+        return None, summary
+    except OSError as exc:
+        summary["load_status"] = "missing_fallback"
+        summary["warnings"].append("CACHE_FILE_NOT_FOUND")
+        print(
+            f"[npuc] warning: cost cache file not found or unreadable ({cache_path}: {exc}); "
+            "falling back to Level-1 analytical cost model",
+            file=sys.stderr,
+        )
+        return None, summary
+
+    try:
+        raw = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        summary["load_status"] = "corrupt_fallback"
+        summary["warnings"].append("CACHE_JSON_CORRUPT")
+        print(
+            f"[npuc] warning: corrupt cost cache JSON at {cache_path} (line {exc.lineno}, col {exc.colno}); "
+            "falling back to Level-1 analytical cost model",
+            file=sys.stderr,
+        )
+        return None, summary
+
+    if not isinstance(raw, dict):
+        summary["load_status"] = "corrupt_fallback"
+        summary["warnings"].append("CACHE_JSON_CORRUPT")
+        print(
+            f"[npuc] warning: cost cache top-level JSON must be an object ({cache_path}); "
+            "falling back to Level-1 analytical cost model",
+            file=sys.stderr,
+        )
+        return None, summary
+
+    if raw.get("schema_version") != CACHE_SCHEMA_VERSION or not isinstance(raw.get("entries"), dict):
+        summary["load_status"] = "corrupt_fallback"
+        summary["warnings"].append("CACHE_SCHEMA_MISMATCH")
+        print(
+            f"[npuc] warning: cost cache schema_version={raw.get('schema_version')!r} != {CACHE_SCHEMA_VERSION!r} ({cache_path}); "
+            "falling back to Level-1 analytical cost model",
+            file=sys.stderr,
+        )
+        return None, summary
+
+    entries_total = len(raw["entries"])
+    # Delegate per-entry strict poison defense & stale-hash counting to TacticCostCache.load (emit_stderr_warnings=False!)
+    loaded = TacticCostCache.load(
+        p,
+        sku_name=sku_name,
+        sku_sha256=sku_sha256,
+        isa_sha256=isa_sha256,
+        ca_preset=ca_preset,
+        emit_stderr_warnings=False,
+    )
+    stale_hash_count = int(loaded.stale_hash_count)
+    invalid_field_count = sum(1 for w in loaded.load_warnings if "[CACHE_POISON_SKIPPED]" in w)
+
+    # Filter loaded entries to strictly active (sku_name, sku_sha256, isa_sha256, ca_preset)
+    active_entries: Dict[CacheKey7, CalibratedTacticCost] = {
+        k: rec
+        for k, rec in loaded.entries.items()
+        if (
+            rec.sku_name == sku_name
+            and rec.sku_sha256 == sku_sha256
+            and rec.isa_sha256 == isa_sha256
+            and rec.ca_preset == ca_preset
+        )
+    }
+    entries_valid = len(active_entries)
+    entries_skipped = entries_total - entries_valid
+
+    warnings: List[str] = []
+    if stale_hash_count > 0:
+        # Aggregated single warning in cost_cache_summary.warnings (zero per-entry stderr spam)
+        warnings.append("CACHE_ENTRY_STALE_HASH")
+    if invalid_field_count > 0:
+        warnings.append("CACHE_ENTRY_INVALID_FIELD")
+
+    cache = _TrackingCostCache(
+        sku_name=sku_name,
+        sku_sha256=sku_sha256,
+        isa_sha256=isa_sha256,
+        ca_preset=ca_preset,
+        entries=active_entries,
+        stale_hash_count=stale_hash_count,
+        invalid_field_count=invalid_field_count,
+        entries_total=entries_total,
+        entries_valid=entries_valid,
+        entries_skipped=entries_skipped,
+    )
+    summary.update(
+        {
+            "load_status": "loaded",
+            "entries_total": entries_total,
+            "entries_valid": entries_valid,
+            "entries_skipped": entries_skipped,
+            "stale_hash_count": stale_hash_count,
+            "warnings": warnings,
+        }
+    )
+    return cache, summary
 
 
 def _flatten_floats(obj: Any) -> List[float]:
@@ -79,6 +346,7 @@ def _build_compile_report(
     quant_cfg: QuantConfig,
     npub_blob: bytes,
     art: CompileArtifacts,
+    cost_cache_summary: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     sg = art.graph_ir.subgraphs[0]
     hdr = art.npub_header
@@ -90,22 +358,26 @@ def _build_compile_report(
             "inputs": list(node.inputs),
             "outputs": list(node.outputs),
         }
-        if node.op_type == "Linear":
+        if node.op_type in ("Linear", "Conv2D", "DWConv"):
             entry["act_type"] = str(node.attrs.get("act_type", "NONE"))
             entry["bias_en"] = bool(node.attrs.get("bias_en", False))
             entry["res_add_en"] = bool(node.attrs.get("res_add_en", False))
+            entry["out_dtype"] = str(node.attrs.get("out_dtype", "INT8"))
+            entry["scale_is_fp16"] = bool(node.attrs.get("scale_is_fp16", False))
             gran_id = int(node.attrs.get("quant_gran", 0))
             sh_u8 = int(node.attrs.get("quant_shift", 0))
             entry["shift_u8"] = sh_u8
             if gran_id == 0:
                 entry["quant_granularity"] = "per_tensor"
-                entry["scale_u16"] = int(node.attrs["quant_scale_u16"])
-                entry["zp_i16"] = int(node.attrs["quant_zp_i16"])
+                if "quant_scale_u16" in node.attrs:
+                    entry["scale_u16"] = int(node.attrs["quant_scale_u16"])
+                if "quant_zp_i16" in node.attrs:
+                    entry["zp_i16"] = int(node.attrs["quant_zp_i16"])
             else:
-                sc_tensor = str(node.attrs["quant_scale_tensor"])
-                zp_tensor = str(node.attrs["quant_zp_tensor"])
-                scales = [int(v) for v in art.quant_data.int_tensors[sc_tensor]]
-                zps = [int(v) for v in art.quant_data.int_tensors[zp_tensor]]
+                sc_tensor = str(node.attrs.get("quant_scale_tensor", ""))
+                zp_tensor = str(node.attrs.get("quant_zp_tensor", ""))
+                scales = [int(v) for v in art.quant_data.int_tensors.get(sc_tensor, [])]
+                zps = [int(v) for v in art.quant_data.int_tensors.get(zp_tensor, [])]
                 entry["quant_granularity"] = "per_channel"
                 entry["num_channels"] = len(scales)
                 entry["scale_u16_min"] = min(scales) if scales else 0
@@ -159,6 +431,7 @@ def _build_compile_report(
             "calib_method": quant_cfg.calib_method,
             "calib_percentile": quant_cfg.calib_percentile,
             "round_mode": quant_cfg.round_mode,
+            "fp16_output_nodes": list(quant_cfg.fp16_output_nodes),
         },
         "activations": activations,
         "layers": layers,
@@ -178,6 +451,21 @@ def _build_compile_report(
             "payload_crc32": f"0x{hdr.payload_crc32:08x}",
             "header_crc32_u32": hdr.header_crc32,
             "payload_crc32_u32": hdr.payload_crc32,
+        },
+        "cost_cache_summary": cost_cache_summary if cost_cache_summary is not None else {
+            "cache_path": None,
+            "load_status": "disabled",
+            "sku_sha256": compute_canonical_jsonc_sha256(SKU_JSONC_PATH),
+            "isa_sha256": compute_canonical_jsonc_sha256(ISA_JSONC_PATH),
+            "ca_preset": "asic",
+            "entries_total": 0,
+            "entries_valid": 0,
+            "entries_skipped": 0,
+            "stale_hash_count": 0,
+            "hit_count": 0,
+            "fallback_count": 0,
+            "hit_entries": [],
+            "warnings": [],
         },
     }
 
@@ -247,7 +535,18 @@ def main(argv: List[str] | None = None) -> int:
         default="RNE",
         help="PPU fixed-point shift rounding mode (default: RNE)",
     )
+    p_cmp.add_argument(
+        "--fp16-output-nodes",
+        default=None,
+        help="Optional comma-separated node or output tensor names to export as FP16 (0x8) via PPU_STORE",
+    )
     p_cmp.add_argument("--calib-json", default=None, help="Optional JSON file with calibration samples")
+    p_cmp.add_argument("--cost-cache", default=None, help="Optional TacticCostCache v1.0 JSON path (default: None)")
+    p_cmp.add_argument(
+        "--ca-preset",
+        default="asic",
+        help="CA model preset name for TacticCostCache key matching (default: asic)",
+    )
     p_cmp.add_argument("--report-json", default=None, help="Optional output path for structured JSON compile report")
 
     p_dis = sub.add_parser("disasm", help="Disassemble 64-bit command stream inside .npub")
@@ -263,24 +562,59 @@ def main(argv: List[str] | None = None) -> int:
             calib = _load_calib_json(args.calib_json)
         else:
             calib = _default_calib_from_onnx(args.onnx_path)
+        fp16_nodes: Tuple[str, ...] = ()
+        if args.fp16_output_nodes:
+            fp16_nodes = tuple(tok.strip() for tok in args.fp16_output_nodes.split(",") if tok.strip())
         quant_cfg = QuantConfig(
             weight_granularity=args.wgt_quant,
             act_symmetric=(args.act_quant == "symmetric"),
             round_mode=args.round_mode,
             calib_percentile=args.percentile,
             calib_method=args.calib_method,
+            fp16_output_nodes=fp16_nodes,
+        )
+        sku_sha256 = compute_canonical_jsonc_sha256(SKU_JSONC_PATH)
+        isa_sha256 = compute_canonical_jsonc_sha256(ISA_JSONC_PATH)
+        cost_cache, cost_cache_summary = load_cost_cache_for_compile(
+            args.cost_cache,
+            sku_name=args.sku,
+            sku_sha256=sku_sha256,
+            isa_sha256=isa_sha256,
+            ca_preset=args.ca_preset,
         )
         blob, art = compile_onnx_to_npub(
             args.onnx_path,
             calib,
             sku_name=args.sku,
             quant_cfg=quant_cfg,
+            cost_cache=cost_cache,
+            ca_preset=args.ca_preset,
         )
+        if cost_cache is not None:
+            cost_cache_summary["hit_count"] = cost_cache.hit_count
+            cost_cache_summary["fallback_count"] = cost_cache.fallback_count
+            cost_cache_summary["hit_entries"] = cost_cache.hit_entries
+        if args.cost_cache is not None:
+            print(
+                f"[npuc] cost_cache status={cost_cache_summary['load_status']} "
+                f"hits={cost_cache_summary['hit_count']} "
+                f"fallbacks={cost_cache_summary['fallback_count']} "
+                f"skipped={cost_cache_summary['entries_skipped']}",
+                file=sys.stderr,
+            )
         out_p = pathlib.Path(args.output)
         out_p.parent.mkdir(parents=True, exist_ok=True)
         out_p.write_bytes(blob)
         if args.report_json:
-            rep = _build_compile_report(args.onnx_path, args.output, args.sku, quant_cfg, blob, art)
+            rep = _build_compile_report(
+                args.onnx_path,
+                args.output,
+                args.sku,
+                quant_cfg,
+                blob,
+                art,
+                cost_cache_summary=cost_cache_summary,
+            )
             rep_p = pathlib.Path(args.report_json)
             rep_p.parent.mkdir(parents=True, exist_ok=True)
             rep_p.write_text(json.dumps(rep, indent=2) + "\n", encoding="utf-8")

@@ -1,6 +1,6 @@
 /* sw/runtime/hal/npu_hal_internal.h — Shared Internal HAL Definitions & Global CSU Helper API
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md, arch/specs/npu_isa_v1.md
- * Sections: §1.2, §2.2, §3.2, §4.1, §5
+ * Sections: §1.2, §2.2, §3.2, §4.1, §5, §5.3
  * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/include/npu_isa_v1.h, sw/runtime/include/npu_sku_params.h
  */
 #ifndef NPU_HAL_INTERNAL_H
@@ -87,6 +87,7 @@ struct npu_hal_ctx {
 /* Shared 48-bit DMA region metadata (PVBackend & SimBackend) */
 typedef struct {
     bool     in_use;
+    bool     dev_written;  /* SimBackend strict_cache=1: device wrote DDR since last sync */
     uint64_t handle;
     uint64_t dma_paddr;
     size_t   size_bytes;

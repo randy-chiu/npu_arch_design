@@ -65,7 +65,7 @@ def _csr_may_be_read_by(cid: int, op: KernelOp) -> bool:
     if 0x08 <= cid <= 0x0F:
         return m in ("PPU_STORE", "VEC_QUANT")
     if cid == 0x10:
-        return m in ("TMA_LOAD_2D", "TMA_LOAD_IM2COL", "TMA_GATHER", "TMA_STORE_2D", "TMA_KV_APPEND", "TMA_SCATTER")
+        return m.startswith("TMA_")
     if cid == 0x11:
         return m == "MXU_GEMM"
     if cid in (0x12, 0x13):
@@ -83,13 +83,15 @@ def _csr_may_be_read_by(cid: int, op: KernelOp) -> bool:
     return True
 
 
-def optimize_csrs(ops: List[KernelOp], isa: IsaSpec) -> List[KernelOp]:
-    """Run G0 host-only write check + Pass A (LICM) + Pass B (Kill-set differential elimination)."""
-    # 0. Strict G0 / Iter-1 CSR legality check before any transformation
+def optimize_csrs(ops: List[KernelOp], isa: IsaSpec, *, phase2a2: bool = True) -> List[KernelOp]:
+    """Run G0 host-only & Phase 2A-2 CSR check + Pass A (LICM) + Pass B (Kill-set differential elimination)."""
+    # 0. Strict G0 / Phase 2A-2 CSR legality check before any transformation
+    #    - CSR_QUANT_0..3 allows scale_is_fp16 == 1 && shift_amt == 0
+    #    - CSR_TMA_LD_AUX0..2 (0x1B..0x1D) allows full 48-bit at CFG_SETI beat
     for i, op in enumerate(ops):
         if op.mnemonic == "CFG_SETI":
             cid = op.csr_id if op.csr_id is not None else int(op.flags.get("csr_id", -1))
-            isa.validate_csr_iter1_payload(cid, op.imm48)
+            isa.validate_csr_payload(cid, op.imm48, phase2a2=phase2a2)
 
     cur = list(ops)
 

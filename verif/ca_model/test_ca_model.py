@@ -1,10 +1,10 @@
-"""Comprehensive Pure-Stdlib Unit Test Suite for CA Model (TC-CA-UT-01 .. TC-CA-UT-17).
+"""Comprehensive Pure-Stdlib Unit Test Suite for CA Model (TC-CA-UT-01 .. TC-CA-UT-23).
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §6.2, §6.4, 附录 B
+Sections: §4.2.3, §5.2.2, §5.2.3, §5.2.4, §6.2, §6.2.3, §6.4, 附录 A, 附录 B, 附录 C
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
-Runs natively under Python 3.14.6 stdlib unittest (zero numpy/pytest dependency):
+Runs natively under Python 3 stdlib unittest (zero numpy/pytest dependency):
     python3 -m unittest verif/ca_model/test_ca_model.py -v
 """
 from __future__ import annotations
@@ -37,6 +37,7 @@ from sw.compiler.ir.npub_format import pack_npub
 
 from verif.ca_model.npu_ca_model import (
     BottleneckClass,
+    CA_PRESETS,
     CaDeadlockError,
     CaEventOverflowError,
     CaIllegalInsnError,
@@ -44,7 +45,9 @@ from verif.ca_model.npu_ca_model import (
     CaLoopStackError,
     CaModel,
     CaNpubFormatError,
+    CaTelemetrySnapshot,
     MicroarchTimingProfile,
+    PHASE2A_24_MNEMONICS,
     PRESET_ASIC_GEN1_4T,
     PRESET_ITER1_RTL_CALIBRATED,
     PRESET_ITER1_VERILATOR,
@@ -563,10 +566,12 @@ class TestCaModelP1(unittest.TestCase):
         self.assertEqual(r_sc.pipe_busy[int(PipeId.VEC)], 2)
         self.assertEqual(r_sc.l1.total_read_lines + r_sc.l1.total_write_lines, 0)
 
-        # VEC_FMA (3 + 4*4 = 19), VEC_CAST (2 + 4*4 = 18), VEC_REDUCE (1 + 1*4 + 2 = 7), VEC_SFU (3 + 2*(64/8) = 19)
+        # VEC_FMA (3 + 4*4 = 19), VEC_CAST (3-stage, row_bcast=0: 3 + 4*4 = 19),
+        # VEC_REDUCE (1 + 1*4 + 2 = 7), VEC_SFU (3 + 2*(64/8) = 19)
         p_ext = [
             _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(4, 64, row_bcast=1)),
             _enc("VEC_FMA", flags=int(DType.INT8), dst=0x1000, src0=0x0000, src1=0x1800),
+            _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(4, 64, row_bcast=0)),
             _enc("VEC_CAST", flags=int(DType.FP16), dst=0x1200, src0=0x0000, src1=int(DType.INT8)),
             _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(1, 64)),
             _enc("VEC_REDUCE", flags=int(DType.FP16), dst=0xF004, src0=0x1200, src1=0),
@@ -574,7 +579,7 @@ class TestCaModelP1(unittest.TestCase):
             _enc("VEC_SFU", flags=int(DType.FP16), dst=0x1400, src0=0x1200, src1=0),
             _enc("HALT", flags=1, dst=0),
         ]
-        self.assertEqual(model.simulate_insns(p_ext).pipe_busy[int(PipeId.VEC)], 19 + 18 + 7 + 19)
+        self.assertEqual(model.simulate_insns(p_ext).pipe_busy[int(PipeId.VEC)], 19 + 19 + 7 + 19)
 
         # VEC_REDUCE writing S4 with rows=2 -> CaIllegalInsnError
         p_bad_red = [
@@ -930,6 +935,785 @@ class TestCaModelP1(unittest.TestCase):
         rf_fp16 = compute_roofline("GEN1_4T", "gemm", (256, 512, 256), dtype="FP16")
         # FP16 halves MAC throughput (D_type=2) -> 2x compute_bound_cycles of INT8
         self.assertAlmostEqual(rf_fp16.compute_bound_cycles, 2.0 * rf_4t_comp.compute_bound_cycles, places=1)
+
+    def test_tc_ca_ut_18_phase2a_24_decoder_and_tma_im2col(self) -> None:
+        """TC-CA-UT-18: 24 active Phase 2A-2 vision instructions, orthogonal ca_preset & TMA_LOAD_IM2COL (§4.2.3)."""
+        self.assertEqual(len(PHASE2A_24_MNEMONICS), 24)
+        for preset_name, prof_obj in CA_PRESETS.items():
+            self.assertEqual(prof_obj.ca_preset, preset_name)
+        self.assertEqual(PRESET_ITER1_VERILATOR.isa_subset_mode, "phase2a_24")
+        self.assertEqual(PRESET_PHASE2A_RTL_CALIBRATED.isa_subset_mode, "phase2a_24")
+        self.assertEqual(PRESET_KV260_BOARD.isa_subset_mode, "phase2a_24")
+        self.assertEqual(PRESET_ASIC_GEN1_4T.isa_subset_mode, "p1_full")
+
+        # Orthogonal sku_name x ca_preset construction
+        m_ortho = CaModel.from_sku("KV260_ITER1_K2", ca_preset="asic")
+        self.assertEqual(m_ortho.sku.sku_name, "KV260_ITER1_K2")
+        self.assertEqual(m_ortho.profile.ca_preset, "asic")
+
+        # VEC_REDUCE and FP16 VEC_SFU remain gated off in phase2a_24, enabled in p1_full (asic)
+        w_red = _enc("VEC_REDUCE", flags=int(DType.INT8), dst=0xF004, src0=0x0000, src1=0)
+        w_sfu_fp16 = _enc("VEC_SFU", flags=int(DType.FP16), dst=0x1000, src0=0x0000, src1=4)
+        with self.assertRaises(CaIllegalInsnError):
+            decode_u64(w_red, 0, "phase2a_24")
+        with self.assertRaises(CaIllegalInsnError):
+            decode_u64(w_sfu_fp16, 0, "phase2a_24")
+        self.assertEqual(decode_u64(w_red, 0, "p1_full").mnemonic, "VEC_REDUCE")
+        self.assertEqual(decode_u64(w_sfu_fp16, 0, "p1_full").mnemonic, "VEC_SFU")
+
+        # Helper to pack CSR_IM2COL_FMAP / KERNEL / TILE
+        def _im2col_fmap(in_h: int, in_w: int, in_c: int, dtype: int = 0) -> int:
+            return ((dtype & 0xF) << 42) | ((in_h & 0x3FFF) << 28) | ((in_w & 0x3FFF) << 14) | (in_c & 0x3FFF)
+
+        def _im2col_kernel(kh: int, kw: int, sh: int = 1, sw: int = 1, pt: int = 0, pb: int = 0, pl: int = 0, pr: int = 0, dh: int = 1, dw: int = 1) -> int:
+            return (
+                (((dh - 1) & 0xF) << 36)
+                | (((dw - 1) & 0xF) << 32)
+                | (((kh - 1) & 0xF) << 28)
+                | (((kw - 1) & 0xF) << 24)
+                | (((sh - 1) & 0xF) << 20)
+                | (((sw - 1) & 0xF) << 16)
+                | ((pt & 0xF) << 12)
+                | ((pb & 0xF) << 8)
+                | ((pl & 0xF) << 4)
+                | (pr & 0xF)
+            )
+
+        def _im2col_tile(out_w: int, oh_start: int, ow_start: int, out_pix_cnt: int, ic_tile_bytes: int) -> int:
+            return (
+                ((out_w & 0x7FF) << 37)
+                | ((oh_start & 0x7FF) << 26)
+                | ((ow_start & 0x7FF) << 15)
+                | (((out_pix_cnt - 1) & 0x7F) << 8)
+                | ((ic_tile_bytes - 1) & 0xFF)
+            )
+
+        # LLD §4.3 Ex 3 exact numerical check: 4x4x16 INT8, 3x3 s=1 p=1, 2 edge pixels (0,3) & (1,0), ic=16B
+        # 8 OOB pad taps -> 0 AXI reads; 10 valid taps -> 160 B AXI read!
+        # out_layout=0: L_wr=10, D=3+10+2=15; out_layout=1: L_wr=18, D=3+18+2=23
+        prof_zero_axi = replace(PRESET_ITER1_VERILATOR, model_ifetch_axi=False, axi_rd_latency_cycles=0)
+        model = CaModel.from_sku("GEN1_4T", profile=prof_zero_axi)
+
+        def _run_im2col(out_layout: int, oh_start: int = 0, ow_start: int = 3, pad_top: int = 1, pad_left: int = 1):
+            prog = [
+                _cfg(CsrId.CSR_TMA_LD_STRIDE, _tma_stride(0, 0)),
+                _cfg(CsrId.CSR_IM2COL_FMAP, _im2col_fmap(4, 4, 16, int(DType.INT8))),
+                _cfg(CsrId.CSR_IM2COL_KERNEL, _im2col_kernel(3, 3, 1, 1, pad_top, 1, pad_left, 1)),
+                _cfg(CsrId.CSR_IM2COL_TILE, _im2col_tile(4, oh_start, ow_start, 2, 16)),
+                _enc("TMA_LOAD_IM2COL", flags=(out_layout << 4) | (1 << 3) | 0, dst=0x0000, src0=0, src1=0),
+                _enc("HALT", flags=1, dst=0),
+            ]
+            return model.simulate_insns(prog)
+
+        r_mxu = _run_im2col(out_layout=0)
+        r_flat = _run_im2col(out_layout=1)
+        self.assertEqual(r_mxu.axi.read_bytes, 160)
+        self.assertEqual(r_flat.axi.read_bytes, 160)
+        self.assertEqual(r_mxu.l1.total_write_lines, 10)
+        self.assertEqual(r_flat.l1.total_write_lines, 18)
+        self.assertEqual(r_mxu.pipe_busy[int(PipeId.TMA_LD)], 15)
+        self.assertEqual(r_flat.pipe_busy[int(PipeId.TMA_LD)], 23)
+
+        # All-OOB pad tile (pad_top=5 on 1x1x16 -> all 9 taps OOB): strictly 0 AXI read bytes/bursts
+        prog_all_oob = [
+            _cfg(CsrId.CSR_TMA_LD_STRIDE, _tma_stride(0, 0)),
+            _cfg(CsrId.CSR_IM2COL_FMAP, _im2col_fmap(1, 1, 16, int(DType.INT8))),
+            _cfg(CsrId.CSR_IM2COL_KERNEL, _im2col_kernel(3, 3, 1, 1, 5, 0, 5, 0)),
+            _cfg(CsrId.CSR_IM2COL_TILE, _im2col_tile(1, 0, 0, 1, 16)),
+            _enc("TMA_LOAD_IM2COL", flags=(1 << 3), dst=0x0000, src0=0, src1=0),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        r_oob_pad = model.simulate_insns(prog_all_oob)
+        self.assertEqual(r_oob_pad.axi.read_bytes, 0)
+        self.assertEqual(r_oob_pad.axi.read_bursts, 0)
+        self.assertEqual(r_oob_pad.pipe_busy[int(PipeId.TMA_LD)], 3 + 5 + 2)
+
+        # Illegal Im2Col cases: ow_start >= out_w, l1_stride < s_min, L1 OOB
+        bad_ow = [
+            _cfg(CsrId.CSR_IM2COL_FMAP, _im2col_fmap(4, 4, 16)),
+            _cfg(CsrId.CSR_IM2COL_KERNEL, _im2col_kernel(3, 3)),
+            _cfg(CsrId.CSR_IM2COL_TILE, _im2col_tile(4, 0, 4, 1, 16)),
+            _enc("TMA_LOAD_IM2COL", flags=0, dst=0x0000, src0=0, src1=0),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        with self.assertRaises(CaIllegalInsnError):
+            model.simulate_insns(bad_ow)
+
+        bad_oob_l1 = [
+            _cfg(CsrId.CSR_IM2COL_FMAP, _im2col_fmap(4, 4, 16)),
+            _cfg(CsrId.CSR_IM2COL_KERNEL, _im2col_kernel(3, 3)),
+            _cfg(CsrId.CSR_IM2COL_TILE, _im2col_tile(4, 0, 0, 2, 16)),
+            _enc("TMA_LOAD_IM2COL", flags=0, dst=0x1FFC, src0=0, src1=0),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        with self.assertRaises(CaL1OobError):
+            model.simulate_insns(bad_oob_l1)
+
+    def test_tc_ca_ut_19_tma_resize_divider_and_port_m1_rr_contention(self) -> None:
+        """TC-CA-UT-19: TMA_RESIZE restoring divider (m==0 / non-pow2 / subnormal) & Port M1 2:1 RR (§4.2.3)."""
+        def _rsz_shape(in_h: int, in_w: int, out_h: int, out_w: int) -> int:
+            return ((in_h & 0xFFF) << 36) | ((in_w & 0xFFF) << 24) | ((out_h & 0xFFF) << 12) | (out_w & 0xFFF)
+
+        def _rsz_ctrl(c_lines: int, y_off: int = 0, x_off: int = 0, coord_mode: int = 0) -> int:
+            return ((y_off & 0xFFF) << 36) | ((x_off & 0xFFF) << 24) | ((c_lines & 0xFFF) << 12) | ((coord_mode & 0x1) << 1)
+
+        prof = replace(PRESET_ITER1_VERILATOR, model_ifetch_axi=False, axi_wr_bresp_latency_cycles=2)
+        model = CaModel.from_sku("GEN1_4T", profile=prof)
+
+        # 1. Nearest 2.0x (0x4000: e=16, m=0 -> L_div=1+1=2), 128 output lines (8x8x2): 2 + 2 + 128 + 1 = 133 cyc
+        prog_nn = [
+            _enc("MOVI", flags=0, dst=0xF004, src0=0x4000, src1=0x4000),
+            _cfg(CsrId.CSR_RESIZE_SHAPE, _rsz_shape(4, 4, 8, 8)),
+            _cfg(CsrId.CSR_RESIZE_CTRL, _rsz_ctrl(c_lines=2, coord_mode=0)),
+            _enc("TMA_RESIZE", flags=int(DType.INT8), dst=0x0800, src0=0x0000, src1=0xF004),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        r_nn = model.simulate_insns(prog_nn)
+        self.assertEqual(r_nn.pipe_busy[int(PipeId.TMA_LD)], 133)
+        self.assertEqual(r_nn.l1.total_conflict_stall_cycles, 0)
+        self.assertEqual(r_nn.l1.port_m1_stall_cycles, 0)
+
+        # 2. Bilinear 3.0x isotropic (0x4200: e=16, m=512 -> L_div=16+1=17), 128 lines: 2 + 17 + 512 + 2 = 533 cyc
+        prog_bi = [
+            _enc("MOVI", flags=0, dst=0xF004, src0=0x4200, src1=0x4200),
+            _cfg(CsrId.CSR_RESIZE_SHAPE, _rsz_shape(4, 4, 8, 8)),
+            _cfg(CsrId.CSR_RESIZE_CTRL, _rsz_ctrl(c_lines=2, coord_mode=1)),
+            _enc("TMA_RESIZE", flags=(1 << 4) | int(DType.INT8), dst=0x0800, src0=0x0000, src1=0xF004),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        r_bi = model.simulate_insns(prog_bi)
+        self.assertEqual(r_bi.pipe_busy[int(PipeId.TMA_LD)], 533)
+
+        # 3. Subnormal scale (e=0, m=512 -> 0x0200 -> L_div = 33 + 1 = 34), 16 output lines Nearest: 2 + 34 + 16 + 1 = 53 cyc
+        prog_sub = [
+            _enc("MOVI", flags=0, dst=0xF004, src0=0x0200, src1=0x0200),
+            _cfg(CsrId.CSR_RESIZE_SHAPE, _rsz_shape(4, 4, 4, 4)),
+            _cfg(CsrId.CSR_RESIZE_CTRL, _rsz_ctrl(c_lines=1, coord_mode=0)),
+            _enc("TMA_RESIZE", flags=int(DType.INT8), dst=0x0800, src0=0x0000, src1=0xF004),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        self.assertEqual(model.simulate_insns(prog_sub).pipe_busy[int(PipeId.TMA_LD)], 53)
+
+        # 4. Port M1 2:1 RR contention: TMA_RESIZE (BG0->BG1, 128 lines) || TMA_STORE_2D (BG2, 128 lines)
+        # Disjoint BGs (0 16-bank conflict) yet shared Port M1 slows both to ~0.50 Line/cyc (~260 cyc)!
+        prog_m1_rr = [
+            _enc("MOVI", flags=0, dst=0xF004, src0=0x4000, src1=0x4000),
+            _cfg(CsrId.CSR_RESIZE_SHAPE, _rsz_shape(4, 4, 8, 8)),
+            _cfg(CsrId.CSR_RESIZE_CTRL, _rsz_ctrl(c_lines=2, coord_mode=0)),
+            _cfg(CsrId.CSR_TMA_ST_SHAPE, _tma_shape(1, 4096)),
+            _cfg(CsrId.CSR_TMA_ST_STRIDE, _tma_stride(4096, 128)),
+            _enc("TMA_RESIZE", flags=int(DType.INT8), dst=0x0800, src0=0x0000, src1=0xF004),
+            _enc("TMA_STORE_2D", flags=5, dst=0, src0=0, src1=0x1000),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        r_m1 = model.simulate_insns(prog_m1_rr)
+        self.assertGreater(r_m1.l1.port_m1_stall_cycles, 100)
+        self.assertGreaterEqual(r_m1.pipe_busy[int(PipeId.TMA_LD)], 240)
+        self.assertLessEqual(r_m1.pipe_busy[int(PipeId.TMA_LD)], 270)
+
+        # 5. BRESP-only immediate exit from Port M1 contention: short TMA_ST (16 lines) + 200-cyc BRESP latency
+        prof_long_bresp = replace(prof, axi_wr_bresp_latency_cycles=200)
+        m_bresp = CaModel.from_sku("GEN1_4T", profile=prof_long_bresp)
+        prog_bresp_exit = [
+            _enc("MOVI", flags=0, dst=0xF004, src0=0x4000, src1=0x4000),
+            _cfg(CsrId.CSR_RESIZE_SHAPE, _rsz_shape(4, 4, 8, 8)),
+            _cfg(CsrId.CSR_RESIZE_CTRL, _rsz_ctrl(c_lines=2, coord_mode=0)),
+            _cfg(CsrId.CSR_TMA_ST_SHAPE, _tma_shape(1, 512)),
+            _cfg(CsrId.CSR_TMA_ST_STRIDE, _tma_stride(512, 16)),
+            _enc("TMA_RESIZE", flags=int(DType.INT8), dst=0x0800, src0=0x0000, src1=0xF004),
+            _enc("TMA_STORE_2D", flags=5, dst=0, src0=0, src1=0x1000),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        r_bresp = m_bresp.simulate_insns(prog_bresp_exit)
+        # Only ~16 cycles of overlap with TMA_ST L1 read, NOT 200+ cycles of BRESP wait
+        self.assertLess(r_bresp.pipe_busy[int(PipeId.TMA_LD)], 165)
+
+        # 6. Illegal TMA_RESIZE: src/dst overlap, negative scale, align_corners=1 & coord_mode=1
+        prog_ovlp = [
+            _enc("MOVI", flags=0, dst=0xF004, src0=0x4000, src1=0x4000),
+            _cfg(CsrId.CSR_RESIZE_SHAPE, _rsz_shape(4, 4, 8, 8)),
+            _cfg(CsrId.CSR_RESIZE_CTRL, _rsz_ctrl(c_lines=2)),
+            _enc("TMA_RESIZE", flags=int(DType.INT8), dst=0x0010, src0=0x0000, src1=0xF004),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        with self.assertRaises(CaIllegalInsnError):
+            model.simulate_insns(prog_ovlp)
+
+        prog_bad_scale = [
+            _enc("MOVI", flags=0, dst=0xF004, src0=0xC000, src1=0x4000),  # -2.0 negative FP16
+            _cfg(CsrId.CSR_RESIZE_SHAPE, _rsz_shape(4, 4, 8, 8)),
+            _cfg(CsrId.CSR_RESIZE_CTRL, _rsz_ctrl(c_lines=2)),
+            _enc("TMA_RESIZE", flags=int(DType.INT8), dst=0x0800, src0=0x0000, src1=0xF004),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        with self.assertRaises(CaIllegalInsnError):
+            model.simulate_insns(prog_bad_scale)
+
+    def test_tc_ca_ut_20_lut_sram_direct_bypass_and_vec_sfu_snoop(self) -> None:
+        """TC-CA-UT-20: TMA_LOAD_2D->LUT_SRAM bypass write (2+8=10) & VEC_SFU active cache + write-snoop reload."""
+        prof = replace(PRESET_ITER1_VERILATOR, model_ifetch_axi=False, axi_rd_latency_cycles=0)
+        model = CaModel.from_sku("GEN1_4T", profile=prof)
+        lut_base = ONCHIP_ADDR_MAP["LUT_SRAM_BASE"]  # 0xE000
+
+        # 1. Load 256 B table into Bank 0 (0xE000): 0 L1 bank hits, 256 B AXI read, 2+8=10 cyc direct write
+        #    Then 1st VEC_SFU(Bank 0) cold miss (+8 + 3 + 2*8 = 27), 2nd VEC_SFU(Bank 0) hit (0 + 3 + 16 = 19),
+        #    load Bank 1 (0xE010) -> Bank 0 still valid -> 3rd VEC_SFU(Bank 0) hit (19),
+        #    overwrite Bank 0 (0xE000) -> snoop invalidates Bank 0 -> 4th VEC_SFU(Bank 0) reload (+8 -> 27),
+        #    switch to Bank 1 -> miss (+8 -> 27).
+        prog = [
+            _cfg(CsrId.CSR_TMA_LD_SHAPE, _tma_shape(1, 256)),
+            _cfg(CsrId.CSR_TMA_LD_STRIDE, _tma_stride(256, 8)),
+            _enc("TMA_LOAD_2D", flags=0, dst=lut_base, src0=0, src1=0),          # Bank 0 load (10 cyc)
+            _enc("SET_EVENT", flags=int(PipeId.TMA_LD), dst=1 << 0),
+            _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(2, 64)),
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.VEC), dst=1 << 0),
+            _enc("VEC_SFU", flags=int(DType.INT8), dst=0x1000, src0=0x0000, src1=8),   # Bank 0 miss: 27 cyc
+            _enc("VEC_SFU", flags=int(DType.INT8), dst=0x1000, src0=0x0000, src1=8),   # Bank 0 hit:  19 cyc
+            _enc("SET_EVENT", flags=int(PipeId.VEC), dst=1 << 1),
+            # Load Bank 1 (different bank: must NOT invalidate Bank 0!)
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.TMA_LD), dst=1 << 1),
+            _enc("TMA_LOAD_2D", flags=0, dst=lut_base + 16, src0=0, src1=256),         # Bank 1 load (10 cyc)
+            _enc("SET_EVENT", flags=int(PipeId.TMA_LD), dst=1 << 2),
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.VEC), dst=1 << 2),
+            _enc("VEC_SFU", flags=int(DType.INT8), dst=0x1000, src0=0x0000, src1=8),   # Bank 0 STILL hit: 19 cyc
+            _enc("SET_EVENT", flags=int(PipeId.VEC), dst=1 << 3),
+            # Overwrite Bank 0 (same bank: MUST trigger write-snoop invalidation!)
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.TMA_LD), dst=1 << 3),
+            _enc("TMA_LOAD_2D", flags=0, dst=lut_base, src0=0, src1=512),              # Bank 0 overwrite (10 cyc)
+            _enc("SET_EVENT", flags=int(PipeId.TMA_LD), dst=1 << 4),
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.VEC), dst=1 << 4),
+            _enc("VEC_SFU", flags=int(DType.INT8), dst=0x1000, src0=0x0000, src1=8),   # Snoop reload: 27 cyc
+            _enc("VEC_SFU", flags=int(DType.UINT8), dst=0x1000, src0=0x0000, src1=9),  # Bank 1 switch: 27 cyc
+            _enc("HALT", flags=1, dst=0),
+        ]
+        res = model.simulate_insns(prog)
+        self.assertEqual(res.axi.read_bytes, 3 * 256)
+        self.assertEqual(res.pipe_busy[int(PipeId.TMA_LD)], 3 * 10)
+        self.assertEqual(res.pipe_busy[int(PipeId.VEC)], 27 + 19 + 19 + 27 + 27)
+        self.assertTrue(res.active_lut_valid)
+        self.assertEqual(res.active_lut_bank, 1)
+
+        # LUT_SRAM direct bypass leaves L1 write lines strictly from VEC_SFU only (5 * 4 = 20 lines, 0 from TMA_LD)
+        self.assertEqual(res.l1.total_write_lines, 5 * 4)
+
+        # LUT_SRAM OOB (> 0xE07F) raises CaL1OobError
+        prog_lut_oob = [
+            _cfg(CsrId.CSR_TMA_LD_SHAPE, _tma_shape(1, 256)),
+            _cfg(CsrId.CSR_TMA_LD_STRIDE, _tma_stride(256, 8)),
+            _enc("TMA_LOAD_2D", flags=0, dst=lut_base + 124, src0=0, src1=0),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        with self.assertRaises(CaL1OobError):
+            model.simulate_insns(prog_lut_oob)
+
+    def test_tc_ca_ut_21_vec_fma_cast_and_ppu_uint8_fp16(self) -> None:
+        """TC-CA-UT-21: VEC_FMA (INT32->INT64 II=3/2), VEC_CAST (5x5 3-stage), VEC UINT8 & PPU UINT8/FP16=0x8."""
+        prof = replace(PRESET_ITER1_VERILATOR, model_ifetch_axi=False)
+        model = CaModel.from_sku("GEN1_4T", profile=prof)
+
+        # 1. VEC_ADD/MAX UINT8 (0x1) active in phase2a_24
+        prog_u8 = [
+            _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(2, 32)),
+            _enc("VEC_ADD", flags=int(DType.UINT8), dst=0x1000, src0=0x0000, src1=0x0800),
+            _enc("VEC_MAX", flags=int(DType.UINT8), dst=0x1000, src0=0x0000, src1=0x0800),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        self.assertEqual(model.simulate_insns(prog_u8).pipe_busy[int(PipeId.VEC)], 2 * (2 + 2 * 2))
+
+        # 1b. [P1-3] 1-Lane scalar degradation triggered by is_sreg_addr(dst) even with L1 src0/src1
+        # Must reject read-only S0..S3 dst even when src0/src1 are L1 addresses
+        with self.assertRaises(CaIllegalInsnError):
+            model.simulate_insns([
+                _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(4, 64)),
+                _enc("VEC_ADD", flags=int(DType.INT8), dst=0xF000, src0=0x0000, src1=0x0800),
+                _enc("HALT", flags=1, dst=0),
+            ])
+        # Writable S4 dst with L1 src0+src1: reads strictly 1 line per L1 source (2 lines total, not 2D span)
+        r_mix_sc = model.simulate_insns([
+            _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(16, 64)),
+            _enc("VEC_ADD", flags=int(DType.INT8), dst=0xF004, src0=0x0000, src1=0x0800),
+            _enc("HALT", flags=1, dst=0),
+        ])
+        self.assertEqual(r_mix_sc.l1.total_read_lines, 2)
+        self.assertEqual(r_mix_sc.l1.total_write_lines, 0)
+        self.assertEqual(r_mix_sc.pipe_busy[int(PipeId.VEC)], 4)  # vec_scalar_latency(2) + 2 L1 reads
+        # L1 OOB on src0 still trapped in 1-lane scalar mode
+        with self.assertRaises(CaL1OobError):
+            model.simulate_insns([
+                _enc("VEC_CAST", flags=int(DType.INT32), dst=0xF004, src0=0x2000, src1=int(DType.INT8)),
+                _enc("HALT", flags=1, dst=0),
+            ])
+
+        # 2. VEC_FMA INT32->INT64: 3 L1 sources -> Port M7 II=3 (3 + 4*3 = 15); src1_scalar -> II=2 (3 + 4*2 = 11)
+        prog_fma_3src = [
+            _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(4, 8)),
+            _enc("VEC_FMA", flags=int(DType.INT32), dst=0x1000, src0=0x0000, src1=0x0800),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        self.assertEqual(model.simulate_insns(prog_fma_3src).pipe_busy[int(PipeId.VEC)], 15)
+
+        prog_fma_scalar = [
+            _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(4, 8)),
+            _enc("VEC_FMA", flags=(1 << 4) | int(DType.INT32), dst=0x1000, src0=0x0000, src1=0xF004),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        self.assertEqual(model.simulate_insns(prog_fma_scalar).pipe_busy[int(PipeId.VEC)], 11)
+
+        # VEC_FMA same-BG self-collision (DST & SRC0 both in BG0)
+        prog_fma_col = [
+            _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(4, 8)),
+            _enc("VEC_FMA", flags=int(DType.INT32), dst=0x0040, src0=0x0000, src1=0x0800),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        r_fma_col = model.simulate_insns(prog_fma_col)
+        self.assertGreater(r_fma_col.l1.total_conflict_stall_cycles, 0)
+        self.assertGreater(r_fma_col.pipe_busy[int(PipeId.VEC)], 15)
+
+        # 3. VEC_CAST 5x5 3-stage: INT8->INT32 (W_cast=8: 3+2*2=7) & UINT8->FP16 (W_cast=16: 3+2*1=5)
+        prog_cast = [
+            _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(2, 16)),
+            _enc("VEC_CAST", flags=int(DType.INT32), dst=0x1000, src0=0x0000, src1=int(DType.INT8)),
+            _enc("VEC_CAST", flags=int(DType.FP16), dst=0x1200, src0=0x0000, src1=int(DType.UINT8)),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        self.assertEqual(model.simulate_insns(prog_cast).pipe_busy[int(PipeId.VEC)], 7 + 5)
+
+        # VEC_CAST illegal row_bcast=1 and unequal-width overlap
+        with self.assertRaises(CaIllegalInsnError):
+            model.simulate_insns([
+                _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(2, 16, row_bcast=1)),
+                _enc("VEC_CAST", flags=int(DType.INT32), dst=0x1000, src0=0x0000, src1=int(DType.INT8)),
+                _enc("HALT", flags=1, dst=0),
+            ])
+        with self.assertRaises(CaIllegalInsnError):
+            model.simulate_insns([
+                _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(2, 16)),
+                _enc("VEC_CAST", flags=int(DType.INT32), dst=0x0000, src0=0x0000, src1=int(DType.INT8)),
+                _enc("HALT", flags=1, dst=0),
+            ])
+
+        # 4. PPU_STORE UINT8 (0x1, 3-stage half-line) & FP16 (0x8, 5-stage full 32B line, II=1)
+        prog_ppu_u8 = [
+            _cfg(CsrId.CSR_MXU_SHAPE, _mxu_shape(4, 4, 8)),
+            _cfg(CsrId.CSR_QUANT_0, _quant_csr(scale_or_addr=128, zp_or_addr=0, shift=8, fp16=0)),
+            _enc("PPU_STORE", flags=int(DType.UINT8), dst=0x1000, src0=0xC000, src1=0),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        r_u8 = model.simulate_insns(prog_ppu_u8)
+        self.assertEqual(r_u8.pipe_busy[int(PipeId.PPU)], 259)
+        self.assertEqual(r_u8.l1.total_write_lines, 128)
+
+        prog_ppu_fp16 = [
+            _cfg(CsrId.CSR_MXU_SHAPE, _mxu_shape(4, 4, 8)),
+            _cfg(CsrId.CSR_QUANT_0, _quant_csr(scale_or_addr=0x3C00, zp_or_addr=0x0000, shift=0, fp16=1)),
+            _cfg(CsrId.CSR_POSTOP_0, _postop_csr(res_add=1)),
+            _cfg(CsrId.CSR_PPU_ATTR, _ppu_attr(res_l1=0x0000, dst_stride=0, res_dt=int(DType.FP16))),
+            _enc("PPU_STORE", flags=int(DType.FP16), dst=0x1000, src0=0xC000, src1=0),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        r_fp16 = model.simulate_insns(prog_ppu_fp16)
+        self.assertEqual(r_fp16.pipe_busy[int(PipeId.PPU)], 261)  # 256 + 5-stage FP16 pipe
+        self.assertEqual(r_fp16.l1.total_write_lines, 256)       # 32B full-line = 2x INT8
+        self.assertEqual(r_fp16.l1.total_read_lines, 256)        # FP16 residual = 2x INT8
+
+        # Configurable 4-stage FP16 pipe
+        m_fp16_4 = CaModel.from_sku("GEN1_4T", profile=replace(prof, ppu_fp16_pipe_stages=4))
+        self.assertEqual(m_fp16_4.simulate_insns(prog_ppu_fp16).pipe_busy[int(PipeId.PPU)], 260)
+
+        # Illegal PPU FP16 mismatches (scale_is_fp16=0 with FP16, or shift_amt!=0 with scale_is_fp16=1)
+        with self.assertRaises(CaIllegalInsnError):
+            model.simulate_insns([
+                _cfg(CsrId.CSR_MXU_SHAPE, _mxu_shape(1, 1, 8)),
+                _cfg(CsrId.CSR_QUANT_0, _quant_csr(scale_or_addr=128, shift=8, fp16=0)),
+                _enc("PPU_STORE", flags=int(DType.FP16), dst=0x1000, src0=0xC000, src1=0),
+                _enc("HALT", flags=1, dst=0),
+            ])
+        with self.assertRaises(CaIllegalInsnError):
+            model.simulate_insns([
+                _cfg(CsrId.CSR_MXU_SHAPE, _mxu_shape(1, 1, 8)),
+                _cfg(CsrId.CSR_QUANT_0, _quant_csr(scale_or_addr=0x3C00, shift=1, fp16=1)),
+                _enc("PPU_STORE", flags=int(DType.FP16), dst=0x1000, src0=0xC000, src1=0),
+                _enc("HALT", flags=1, dst=0),
+            ])
+
+    def test_tc_ca_ut_22_eval_telemetry_and_7enum_bottleneck_tree(self) -> None:
+        """TC-CA-UT-22: 7-enum bottleneck priority tree & frozen OPT-EVAL-AI-LOOP CaTelemetrySnapshot (§6.2.3)."""
+        from sw.common.shape_key import compute_canonical_jsonc_sha256
+        from verif.ca_model.engine import _classify_bottleneck
+        from verif.ca_model.roofline import compute_roofline
+
+        # 1. Exhaustive 7-enum priority decision tree verification (§6.2.3)
+        self.assertEqual(
+            _classify_bottleneck([0.9, 0.0, 0.9, 0.0, 0.0], 10.5, 0, 0, 0.9),
+            BottleneckClass.L1_CONFLICT_BOUND,
+        )
+        self.assertEqual(
+            _classify_bottleneck([0.3, 0.1, 0.85, 0.2, 0.1], 3.5, 0, 0, 0.3),
+            BottleneckClass.COMPUTE_BOUND,
+        )
+        self.assertEqual(
+            _classify_bottleneck([0.8, 0.1, 0.4, 0.1, 0.0], 2.0, 0, 0, 0.65),
+            BottleneckClass.AXI_BW_BOUND,
+        )
+        self.assertEqual(
+            _classify_bottleneck([0.8, 0.1, 0.4, 0.1, 0.0], 2.0, 0, 0, 0.25),
+            BottleneckClass.AXI_LATENCY_BOUND,
+        )
+        self.assertEqual(
+            _classify_bottleneck([0.5, 0.1, 0.4, 0.8, 0.1], 1.0, 0, 0, 0.6),
+            BottleneckClass.PPU_VEC_BOUND,
+        )
+        self.assertEqual(
+            _classify_bottleneck([0.2, 0.1, 0.3, 0.1, 0.0], 0.0, 120, 40, 0.1),
+            BottleneckClass.FRONTEND_ISSUE_BOUND,
+        )
+        self.assertEqual(
+            _classify_bottleneck([0.2, 0.1, 0.3, 0.1, 0.0], 0.0, 20, 120, 0.1),
+            BottleneckClass.SYNC_BUBBLE_BOUND,
+        )
+
+        # 2. Real simulation -> CaTelemetrySnapshot contract check
+        model = CaModel.from_sku("GEN1_4T", ca_preset="asic")
+        res = model.simulate_insns(_build_2layer_mlp_insns(), meta=WorkloadMeta(effective_macs=2 * 16 * 64 * 64))
+        rf = compute_roofline("GEN1_4T", "gemm", (16, 64, 64), dtype="INT8")
+        snap = res.to_eval_telemetry(rf, op_kind="gemm", shape_key="16x64x64", tactic_id="mlp_demo_tactic")
+        self.assertIsInstance(snap, CaTelemetrySnapshot)
+        d = snap.to_dict()
+        self.assertEqual(d["sku_name"], "GEN1_4T")
+        self.assertEqual(d["ca_preset"], "asic")
+        self.assertEqual(d["op_kind"], "gemm_int8")
+        self.assertEqual(d["shape_key"], "16x64x64")
+        self.assertEqual(d["tactic_id"], "mlp_demo_tactic")
+        self.assertIs(type(d["ca_cycles"]), int)
+        self.assertGreater(d["ca_cycles"], 0)
+        self.assertEqual(set(d["pipe_cycles"].keys()), {"tma_ld", "tma_st", "mxu", "ppu", "vec"})
+        self.assertAlmostEqual(d["l1_conflict_pct"], res.l1.conflict_rate * 100.0, places=4)
+        self.assertEqual(d["ddr_read_bytes"], res.axi.read_bytes)
+        self.assertEqual(d["ddr_write_bytes"], res.axi.write_bytes)
+        self.assertEqual(d["ddr_total_bytes"], res.axi.read_bytes + res.axi.write_bytes)
+        self.assertEqual(d["bottleneck_class"], res.bottleneck_class.value)
+        self.assertEqual(d["sku_sha256"], compute_canonical_jsonc_sha256(_REPO_ROOT / "arch/configs/npu_sku_params.jsonc"))
+        self.assertEqual(d["isa_sha256"], compute_canonical_jsonc_sha256(_REPO_ROOT / "arch/configs/npu_isa_v1.jsonc"))
+
+        # Same-BG TMA_COPY_L1 triggers L1_CONFLICT_BOUND (> 10%) in real simulation
+        m_ver = CaModel.from_sku("GEN1_4T", profile=replace(PRESET_ITER1_VERILATOR, model_ifetch_axi=False))
+        r_l1c = m_ver.simulate_insns([
+            _enc("TMA_COPY_L1", flags=0, dst=0x0041, src0=0x0000, src1=64),
+            _enc("HALT", flags=1, dst=0),
+        ])
+        self.assertEqual(r_l1c.bottleneck_class, BottleneckClass.L1_CONFLICT_BOUND)
+        self.assertGreater(r_l1c.l1_conflict_pct, 10.0)
+
+    def test_tc_ca_ut_23_vision_roofline_yolov8s_and_shape_key_reexport(self) -> None:
+        """TC-CA-UT-23: Vision CNN Roofline (5 ops + aliases), YOLOv8s 4T projection & hw_cost_primitives re-exports."""
+        import io
+        from contextlib import redirect_stdout
+
+        from sw.common.hw_cost_primitives import (
+            canonical_op_kind,
+            canonical_shape_key,
+            compute_canonical_jsonc_sha256,
+            estimate_conv2d_io_bytes,
+            estimate_dwconv_cycles_and_bytes,
+            estimate_maxpool2d_cycles_and_bytes,
+            estimate_t_im2col,
+            estimate_t_lut_load,
+            estimate_t_ppu,
+            estimate_t_resize,
+            estimate_t_silu_lut,
+            estimate_t_vec_cast,
+            estimate_t_vec_fma,
+        )
+        from verif.ca_model.roofline import compute_roofline, main as roofline_main, project_yolov8s_int8_4t
+
+        # 1. hw_cost_primitives thin re-exports & vision analytical primitives
+        self.assertEqual(canonical_op_kind("conv2d"), "conv2d_int8")
+        self.assertEqual(
+            canonical_shape_key("conv2d", {"N": 1, "H": 80, "W": 80, "C": 128, "KH": 3, "KW": 3, "OC": 128, "strides": 1, "pads": 1}),
+            "1x80x80x128_k3x3_oc128_s1_p1",
+        )
+        self.assertEqual(len(compute_canonical_jsonc_sha256(_REPO_ROOT / "arch/configs/npu_isa_v1.jsonc")), 64)
+        self.assertEqual(estimate_t_ppu(4, 4, out_dtype="FP16"), 261)
+        self.assertEqual(estimate_t_im2col(2, 3, 3, 16, 32, out_layout=0, valid_taps=0), 15)
+        self.assertEqual(estimate_t_im2col(2, 3, 3, 16, 32, out_layout=1, valid_taps=0), 23)
+        self.assertEqual(estimate_t_resize(8, 8, 2, mode=0, div_cycles=2), 133)
+        self.assertEqual(estimate_t_resize(8, 8, 2, mode=1, div_cycles=17), 533)
+        self.assertEqual(estimate_t_vec_fma(4, 8, elem_bytes=4, src1_scalar=False), 15)
+        self.assertEqual(estimate_t_vec_fma(4, 8, elem_bytes=4, src1_scalar=True), 11)
+        self.assertEqual(estimate_t_vec_cast(2, 16, src_elem_bytes=1, dst_elem_bytes=4), 7)
+        self.assertEqual(estimate_t_silu_lut(2, 64, lut_cold_miss=True), 27)
+        self.assertEqual(estimate_t_silu_lut(2, 64, lut_cold_miss=False), 19)
+        self.assertGreaterEqual(estimate_t_lut_load(32, 1), 10)
+        min_b, im2_b = estimate_conv2d_io_bytes(1, 80, 80, 128, 128, 3, 3, 80, 80)
+        self.assertEqual(min_b, 1_786_880)
+        self.assertEqual(im2_b, 8_340_480)
+        dw_c, dw_b = estimate_dwconv_cycles_and_bytes(1, 80, 80, 128, 3, 3, 80, 80)
+        self.assertGreater(dw_c, 0)
+        self.assertGreater(dw_b, 0)
+        mp_c, mp_b = estimate_maxpool2d_cycles_and_bytes(1, 20, 20, 256, 5, 5, 20, 20, separable=True)
+        self.assertGreater(mp_c, 0)
+        self.assertEqual(mp_b, 2 * 20 * 20 * 256)
+
+        # 2. LLD §5.3 Ex 3 Conv2D exact Roofline check (canonical + short alias)
+        rf_conv = compute_roofline("GEN1_4T", "conv2d_int8", "1x80x80x128_k3x3_oc128_s1_p1")
+        rf_conv_alias = compute_roofline("GEN1_4T", "conv2d", "1x80x80x128_k3x3_oc128_s1_p1")
+        self.assertEqual(rf_conv, rf_conv_alias)
+        self.assertEqual(rf_conv.total_macs, 943_718_400)
+        self.assertEqual(rf_conv.total_ops, 1_887_436_800)
+        self.assertEqual(rf_conv.ext_io_min_bytes, 1_786_880)
+        self.assertAlmostEqual(rf_conv.compute_bound_cycles, 460_800.0, places=1)
+        self.assertAlmostEqual(rf_conv.memory_bound_cycles, 55_840.0, places=1)
+        self.assertAlmostEqual(rf_conv.roofline_cycles, 460_800.0, places=1)
+        self.assertEqual(rf_conv.im2col_stream_bytes, 8_340_480)
+        self.assertAlmostEqual(rf_conv.im2col_memory_bound_cycles, 260_640.0, places=1)
+        self.assertEqual(rf_conv.bound_type, "COMPUTE_BOUND")
+        self.assertAlmostEqual(rf_conv.pct_of_roofline(623_930), 73.85, places=2)
+
+        # 3. DWConv, MaxPool2d, Resize (Nearest vs Bilinear), SiLU_LUT (standalone vs on-chip)
+        rf_dw = compute_roofline("GEN1_4T", "dwconv", "1x80x80x128_k3x3_s1_p1")
+        self.assertEqual(rf_dw.op_kind, "dwconv_int8")
+        self.assertEqual(rf_dw.engine_name, "VEC_FMA")
+        self.assertEqual(rf_dw.total_macs, 80 * 80 * 128 * 9)
+
+        rf_mp = compute_roofline("GEN1_4T", "maxpool2d", "1x20x20x256_k5x5_s1_p2")
+        self.assertEqual(rf_mp.op_kind, "maxpool2d_int8")
+        self.assertEqual(rf_mp.engine_name, "VEC_MAX")
+        self.assertEqual(rf_mp.total_macs, 0)
+        self.assertEqual(rf_mp.total_ops, 20 * 20 * 256 * 24)
+
+        rf_rsz_nn = compute_roofline("GEN1_4T", "resize", "1x20x20x256_to_40x40_nearest_asymmetric")
+        rf_rsz_bi = compute_roofline("GEN1_4T", "resize_int8", "1x20x20x256_to_40x40_linear_half_pixel")
+        self.assertEqual(rf_rsz_nn.engine_name, "TMA_RESIZE")
+        self.assertAlmostEqual(rf_rsz_bi.compute_bound_cycles, 4.0 * rf_rsz_nn.compute_bound_cycles, places=1)
+
+        rf_silu_ext = compute_roofline("GEN1_4T", "silu_lut", "1x80x80x128_silu")
+        rf_silu_oc = compute_roofline("GEN1_4T", "vec_sfu_lut", "1x80x80x128_silu", onchip_input=True)
+        self.assertEqual(rf_silu_ext.op_kind, "silu_lut_int8")
+        self.assertEqual(rf_silu_ext.ext_io_min_bytes, 2 * 80 * 80 * 128 + 256)
+        self.assertEqual(rf_silu_oc.ext_io_min_bytes, 256)
+        self.assertAlmostEqual(rf_silu_oc.compute_bound_cycles, (80 * 80 * 128) / 8.0, places=1)
+
+        # 4. YOLOv8s INT8 4T analytical projection (§5.2.4 Table 5-1c) + CLI smoke check
+        proj = project_yolov8s_int8_4t("GEN1_4T")
+        self.assertEqual(proj["total_gops"], 28.6)
+        self.assertEqual(len(proj["stages"]), 4)
+        self.assertTrue(proj["passes_55pct_mfu_gate"])
+        self.assertGreaterEqual(proj["projected_mfu_range"][0], 0.58)
+        self.assertLessEqual(proj["projected_mfu_range"][1], 0.69)
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc1 = roofline_main(["--sku", "GEN1_4T", "--op", "conv2d_int8", "--shape", "1x80x80x128_k3x3_oc128_s1_p1", "--measured-cycles", "623930"])
+            rc2 = roofline_main(["--sku", "GEN1_4T", "--yolov8s-projection"])
+        self.assertEqual(rc1, 0)
+        self.assertEqual(rc2, 0)
+
+    def test_tc_perf_cal_phase2a2_vision_rtl_calibration(self) -> None:
+        """TC-PERF-CAL-07..12: Phase 2A-2 Vision 6-category Verilator RTL calibration (22 pts: MAE<=5%, Max<=10%)."""
+        lut_base = ONCHIP_ADDR_MAP["LUT_SRAM_BASE"]
+        acc0 = ONCHIP_ADDR_MAP["ACC_BANK0_BASE"]
+        ext_bases = tuple(0x100000 + i * 0x100000 for i in range(8))
+
+        def _im2col_fmap(in_h: int, in_w: int, in_c: int, dtype: int = 0) -> int:
+            return ((dtype & 0xF) << 42) | ((in_h & 0x3FFF) << 28) | ((in_w & 0x3FFF) << 14) | (in_c & 0x3FFF)
+
+        def _im2col_kernel(kh: int, kw: int, sh: int = 1, sw: int = 1, pt: int = 0, pb: int = 0, pl: int = 0, pr: int = 0, dh: int = 1, dw: int = 1) -> int:
+            return (
+                (((dh - 1) & 0xF) << 36) | (((dw - 1) & 0xF) << 32)
+                | (((kh - 1) & 0xF) << 28) | (((kw - 1) & 0xF) << 24)
+                | (((sh - 1) & 0xF) << 20) | (((sw - 1) & 0xF) << 16)
+                | ((pt & 0xF) << 12) | ((pb & 0xF) << 8) | ((pl & 0xF) << 4) | (pr & 0xF)
+            )
+
+        def _im2col_tile(out_w: int, oh_start: int, ow_start: int, out_pix_cnt: int, ic_tile_bytes: int) -> int:
+            return (
+                ((out_w & 0x7FF) << 37) | ((oh_start & 0x7FF) << 26) | ((ow_start & 0x7FF) << 15)
+                | (((out_pix_cnt - 1) & 0x7F) << 8) | ((ic_tile_bytes - 1) & 0xFF)
+            )
+
+        def _rsz_shape(in_h: int, in_w: int, out_h: int, out_w: int) -> int:
+            return ((in_h & 0xFFF) << 36) | ((in_w & 0xFFF) << 24) | ((out_h & 0xFFF) << 12) | (out_w & 0xFFF)
+
+        def _rsz_ctrl(c_lines: int, y_off: int = 0, x_off: int = 0, coord_mode: int = 0) -> int:
+            return ((y_off & 0xFFF) << 36) | ((x_off & 0xFFF) << 24) | ((c_lines & 0xFFF) << 12) | ((coord_mode & 0x1) << 1)
+
+        # Locked live Phase 2A-2 Verilator Vnpu_top (seed=17, max_stall=0, axi_check=1, 0 AXI violations)
+        # PMU baselines across 6 vision anchor categories x dual SKU (GEN1_4T K0=8 & KV260_ITER1_K2 K0=2) = 22 pts:
+        vision_rtl_baselines = [
+            (
+                "1a_im2col_mxu_3x3",
+                [
+                    _cfg(CsrId.CSR_TMA_LD_STRIDE, _tma_stride(0, 0)),
+                    _cfg(CsrId.CSR_IM2COL_FMAP, _im2col_fmap(16, 16, 32, int(DType.INT8))),
+                    _cfg(CsrId.CSR_IM2COL_KERNEL, _im2col_kernel(3, 3, 1, 1, 1, 1, 1, 1)),
+                    _cfg(CsrId.CSR_IM2COL_TILE, _im2col_tile(16, 0, 0, 32, 32)),
+                    _enc("TMA_LOAD_IM2COL", flags=(0 << 4) | (1 << 3) | 0, dst=0x0000, src0=0, src1=0),
+                    _enc("HALT", flags=1, dst=0),
+                ],
+                321, (301, 0, 0, 0, 0),
+                609, (588, 0, 0, 0, 0),
+            ),
+            (
+                "1b_im2col_flat_3x3",
+                [
+                    _cfg(CsrId.CSR_TMA_LD_STRIDE, _tma_stride(0, 0)),
+                    _cfg(CsrId.CSR_IM2COL_FMAP, _im2col_fmap(16, 16, 16, int(DType.INT8))),
+                    _cfg(CsrId.CSR_IM2COL_KERNEL, _im2col_kernel(3, 3, 1, 1, 1, 1, 1, 1)),
+                    _cfg(CsrId.CSR_IM2COL_TILE, _im2col_tile(16, 0, 0, 32, 16)),
+                    _enc("TMA_LOAD_IM2COL", flags=(1 << 4) | (1 << 3) | 0, dst=0x0000, src0=0, src1=0),
+                    _enc("HALT", flags=1, dst=0),
+                ],
+                321, (301, 0, 0, 0, 0),
+                322, (301, 0, 0, 0, 0),
+            ),
+            (
+                "2a_resize_nearest_2x",
+                [
+                    _enc("MOVI", flags=0, dst=0xF004, src0=0x4000, src1=0x4000),
+                    _cfg(CsrId.CSR_RESIZE_SHAPE, _rsz_shape(4, 4, 8, 8)),
+                    _cfg(CsrId.CSR_RESIZE_CTRL, _rsz_ctrl(c_lines=2, coord_mode=0)),
+                    _enc("TMA_RESIZE", flags=int(DType.INT8), dst=0x0800, src0=0x0000, src1=0xF004),
+                    _enc("HALT", flags=1, dst=0),
+                ],
+                412, (394, 0, 0, 0, 0),
+                413, (394, 0, 0, 0, 0),
+            ),
+            (
+                "2b_resize_bilinear_3x",
+                [
+                    _enc("MOVI", flags=0, dst=0xF004, src0=0x4200, src1=0x4200),
+                    _cfg(CsrId.CSR_RESIZE_SHAPE, _rsz_shape(4, 4, 8, 8)),
+                    _cfg(CsrId.CSR_RESIZE_CTRL, _rsz_ctrl(c_lines=2, coord_mode=1)),
+                    _enc("TMA_RESIZE", flags=(1 << 4) | int(DType.INT8), dst=0x0800, src0=0x0000, src1=0xF004),
+                    _enc("HALT", flags=1, dst=0),
+                ],
+                1388, (1370, 0, 0, 0, 0),
+                1389, (1370, 0, 0, 0, 0),
+            ),
+            (
+                "2c_resize_tma_st_m1rr",
+                [
+                    _enc("MOVI", flags=0, dst=0xF004, src0=0x4000, src1=0x4000),
+                    _cfg(CsrId.CSR_RESIZE_SHAPE, _rsz_shape(4, 4, 8, 8)),
+                    _cfg(CsrId.CSR_RESIZE_CTRL, _rsz_ctrl(c_lines=2, coord_mode=0)),
+                    _cfg(CsrId.CSR_TMA_ST_SHAPE, _tma_shape(1, 4096)),
+                    _cfg(CsrId.CSR_TMA_ST_STRIDE, _tma_stride(4096, 128)),
+                    _enc("TMA_RESIZE", flags=int(DType.INT8), dst=0x0800, src0=0x0000, src1=0xF004),
+                    _enc("TMA_STORE_2D", flags=5, dst=0, src0=0, src1=0x1000),
+                    _enc("HALT", flags=1, dst=0),
+                ],
+                441, (418, 184, 0, 0, 0),
+                450, (425, 279, 0, 0, 0),
+            ),
+            (
+                "3_lut_sram_sfu_snoop",
+                [
+                    _cfg(CsrId.CSR_TMA_LD_SHAPE, _tma_shape(1, 256)),
+                    _cfg(CsrId.CSR_TMA_LD_STRIDE, _tma_stride(256, 8)),
+                    _enc("TMA_LOAD_2D", flags=0, dst=lut_base, src0=0, src1=0),
+                    _enc("SET_EVENT", flags=int(PipeId.TMA_LD), dst=1 << 0),
+                    _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(8, 64)),
+                    _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.VEC), dst=1 << 0),
+                    _enc("VEC_SFU", flags=int(DType.INT8), dst=0x1000, src0=0x0000, src1=8),
+                    _enc("VEC_SFU", flags=int(DType.INT8), dst=0x1000, src0=0x0000, src1=8),
+                    _enc("SET_EVENT", flags=int(PipeId.VEC), dst=1 << 1),
+                    _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.TMA_LD), dst=1 << 1),
+                    _enc("TMA_LOAD_2D", flags=0, dst=lut_base, src0=0, src1=256),
+                    _enc("SET_EVENT", flags=int(PipeId.TMA_LD), dst=1 << 2),
+                    _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.VEC), dst=1 << 2),
+                    _enc("VEC_SFU", flags=int(DType.INT8), dst=0x1000, src0=0x0000, src1=8),
+                    _enc("HALT", flags=1, dst=0),
+                ],
+                297, (30, 0, 0, 0, 228),
+                317, (46, 0, 0, 0, 228),
+            ),
+            (
+                "4a_vec_fma_i32_3src",
+                [
+                    _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(16, 32)),
+                    _enc("VEC_FMA", flags=(1 << 5) | int(DType.INT32), dst=0x1000, src0=0x0000, src1=0x0800),
+                    _enc("HALT", flags=1, dst=0),
+                ],
+                211, (0, 0, 0, 0, 198),
+                212, (0, 0, 0, 0, 198),
+            ),
+            (
+                "4b_vec_fma_i32_scalar",
+                [
+                    _enc("MOVI", flags=0, dst=0xF004, src0=0, src1=3),
+                    _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(16, 32)),
+                    _enc("VEC_FMA", flags=(1 << 5) | (1 << 4) | int(DType.INT32), dst=0x1000, src0=0x0000, src1=0xF004),
+                    _enc("HALT", flags=1, dst=0),
+                ],
+                149, (0, 0, 0, 0, 134),
+                150, (0, 0, 0, 0, 134),
+            ),
+            (
+                "5_vec_cast_5x5",
+                [
+                    _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(16, 32)),
+                    _enc("VEC_CAST", flags=int(DType.INT32), dst=0x0800, src0=0x0000, src1=int(DType.INT8)),
+                    _enc("VEC_CAST", flags=int(DType.FP16), dst=0x1000, src0=0x0800, src1=int(DType.INT32)),
+                    _enc("VEC_CAST", flags=int(DType.UINT8), dst=0x1800, src0=0x1000, src1=(1 << 4) | int(DType.FP16)),
+                    _enc("HALT", flags=1, dst=0),
+                ],
+                228, (0, 0, 0, 0, 210),
+                229, (0, 0, 0, 0, 210),
+            ),
+            (
+                "6a_ppu_uint8_4x4",
+                [
+                    _cfg(CsrId.CSR_MXU_SHAPE, _mxu_shape(4, 4, 8)),
+                    _cfg(CsrId.CSR_QUANT_0, _quant_csr(scale_or_addr=0x1820, zp_or_addr=0x1840, shift=8, gran=1, fp16=0)),
+                    _cfg(CsrId.CSR_POSTOP_0, _postop_csr(res_add=0, rnd=0, act=0, cmax=255, cmin=0)),
+                    _cfg(CsrId.CSR_PPU_ATTR, _ppu_attr(res_l1=0, dst_stride=0, res_dt=0, postop_id=0, quant_id=0)),
+                    _enc("PPU_STORE", flags=(1 << 4) | int(DType.UINT8), dst=0x1000, src0=acc0, src1=0x1800),
+                    _enc("HALT", flags=1, dst=0),
+                ],
+                300, (0, 0, 0, 280, 0),
+                301, (0, 0, 0, 280, 0),
+            ),
+            (
+                "6b_ppu_fp16_4x4",
+                [
+                    _cfg(CsrId.CSR_MXU_SHAPE, _mxu_shape(4, 4, 8)),
+                    _cfg(CsrId.CSR_QUANT_0, _quant_csr(scale_or_addr=0x1820, zp_or_addr=0x1840, shift=0, gran=1, fp16=1)),
+                    _cfg(CsrId.CSR_POSTOP_0, _postop_csr(res_add=0, rnd=0, act=0, cmax=0x7BFF, cmin=0xFBFF)),
+                    _cfg(CsrId.CSR_PPU_ATTR, _ppu_attr(res_l1=0, dst_stride=0, res_dt=int(DType.FP16), postop_id=0, quant_id=0)),
+                    _enc("PPU_STORE", flags=(1 << 4) | int(DType.FP16), dst=0x1000, src0=acc0, src1=0x1800),
+                    _enc("HALT", flags=1, dst=0),
+                ],
+                304, (0, 0, 0, 284, 0),
+                305, (0, 0, 0, 284, 0),
+            ),
+        ]
+
+        m_k8 = CaModel.from_sku("GEN1_4T", profile=PRESET_PHASE2A_RTL_CALIBRATED)
+        m_k2 = CaModel.from_sku("KV260_ITER1_K2", profile=PRESET_PHASE2A_RTL_CALIBRATED)
+        rel_errs: List[float] = []
+        for name, insns, rtl8, pb8, rtl2, pb2 in vision_rtl_baselines:
+            meta = WorkloadMeta(name=name, ext_base_addrs=ext_bases)
+            ca8 = m_k8.simulate_insns(insns, meta=meta)
+            ca2 = m_k2.simulate_insns(insns, meta=meta)
+            rep8 = CaModel.calibrate_against_rtl(
+                ca8, RtlPerfSnapshot("GEN1_4T", 8, rtl8, pb8), workload_name=f"{name}_k8", error_gate=0.10
+            )
+            rep2 = CaModel.calibrate_against_rtl(
+                ca2, RtlPerfSnapshot("KV260_ITER1_K2", 2, rtl2, pb2), workload_name=f"{name}_k2", error_gate=0.10
+            )
+            rel_errs.extend([rep8.total_cycle_rel_error, rep2.total_cycle_rel_error])
+            self.assertTrue(rep8.passed_15pct_gate, f"{name} K8 failed <=10%: err={rep8.total_cycle_rel_error:.4f}")
+            self.assertTrue(rep2.passed_15pct_gate, f"{name} K2 failed <=10%: err={rep2.total_cycle_rel_error:.4f}")
+        self.assertLessEqual(sum(rel_errs) / len(rel_errs), 0.05)
+        self.assertLessEqual(max(rel_errs), 0.10)
+
+        # Bug #5 lock: single Port M7 dual-source L1 VEC_MAX(INT8, vlen=16) takes 2 cyc/row (exact RTL match)
+        prog_vmax_m7 = [
+            _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(16, 16, row_stride_lines=1)),
+            _enc("VEC_MAX", flags=int(DType.INT8), dst=0x1800, src0=0x0000, src1=0x0010),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        self.assertEqual(m_k8.simulate_insns(prog_vmax_m7).pipe_busy[int(PipeId.VEC)], 6 + 16 * 2)
 
 
 if __name__ == "__main__":

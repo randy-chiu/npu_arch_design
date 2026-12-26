@@ -1,6 +1,6 @@
 /* sw/runtime/tests/test_runtime_unit.cpp — Comprehensive 3.3 White-Box Unit & Parity Self-Tests
  * Design-Doc: sw/runtime/docs/p1_runtime_hal_lld.md
- * Sections: §2.1, §2.2, §3.2, §4.2, §5.1, §5.2, §8.1, §8.2
+ * Sections: §2.1, §2.2, §2.3, §3.2, §4.2, §5.1, §5.2, §5.3, §8.1, §8.2
  * Contracts: sw/runtime/include/npu_hal.h, sw/runtime/hal/npu_sim_bridge.h, sw/runtime/hal/npu_pv_ipc.h
  *
  * Covers:
@@ -23,6 +23,11 @@
  *             fault injection) & full NULL-pointer / invalid-argument crash defense
  *   UT-RT-10: SW-ECO-03 0x58-0x6F full 8-slot O(1) physical DMA fence (pass, undersized reject with
  *             zero HW writeback, 48-bit/u64-wrap/align reject, Slot 7 reject, legacy (0,0,0) compat)
+ *   UT-RT-11: Phase 2A-2 CAP_IM2COL (0x20) zero-dirty-write capability gate (hw_cap=0x21 pass,
+ *             hw_cap=0x01/0x00 reject with 0 alloc_dma / 0 submit / clean READY rerun, CAP_FP16 reject,
+ *             and submit_and_wait() defense-in-depth assertion)
+ *   UT-RT-12: Phase 2A-2 EXT_BASE[6] 256B LUT ConstBlob fence & EXT_BASE[5] contiguous 64B-aligned
+ *             multi-output (FP16 0x8 + INT8 0x0) post-IRQ dma_sync_for_cpu (NPU_CACHE_CLEAN_INVAL)
  */
 #include "npu_hal.h"
 #include "npu_crc32.h"
@@ -1625,6 +1630,340 @@ static void ut_rt_10_sw_eco_03_8slot_fence_and_legacy_compat() {
     ++g_pass;
 }
 
+/* ============================================================================
+ * UT-RT-11: Phase 2A-2 CAP_IM2COL (0x20) Zero-Dirty-Write Capability Gate (INV-6)
+ * ============================================================================ */
+struct CapGateSpy {
+    int            alloc_cnt      = 0;
+    int            free_cnt       = 0;
+    int            sync_cnt       = 0;
+    int            submit_cnt     = 0;
+    int            soft_reset_cnt = 0;
+    npu_job_desc_t last_job       = {};
+};
+
+static CapGateSpy g_cspy;
+
+static npu_status_t cspy_alloc_dma(npu_hal_ctx_t *ctx, size_t sz, size_t align, npu_dma_buf_t *buf) {
+    g_cspy.alloc_cnt++;
+    return npu_hal_sim_ops.alloc_dma(ctx, sz, align, buf);
+}
+static void cspy_free_dma(npu_hal_ctx_t *ctx, npu_dma_buf_t *buf) {
+    if (ctx != nullptr && buf != nullptr && buf->handle != 0ULL) {
+        g_cspy.free_cnt++;
+    }
+    npu_hal_sim_ops.free_dma(ctx, buf);
+}
+static npu_status_t cspy_sync_cache(npu_hal_ctx_t *ctx, const npu_dma_buf_t *buf, npu_cache_dir_t dir) {
+    g_cspy.sync_cnt++;
+    return npu_hal_sim_ops.sync_cache(ctx, buf, dir);
+}
+static npu_status_t cspy_submit_and_wait(npu_hal_ctx_t *ctx, const npu_job_desc_t *job, npu_job_result_t *res) {
+    g_cspy.submit_cnt++;
+    g_cspy.last_job = *job;
+    return npu_hal_sim_ops.submit_and_wait(ctx, job, res);
+}
+static npu_status_t cspy_soft_reset(npu_hal_ctx_t *ctx, uint32_t mask) {
+    g_cspy.soft_reset_cnt++;
+    return npu_hal_sim_ops.soft_reset(ctx, mask);
+}
+
+static void ut_rt_11_cap_im2col_zero_dirty_write_gate() {
+    EXPECT_EQ(CAP_INT8, 0x01u);
+    EXPECT_EQ(CAP_FP16, 0x02u);
+    EXPECT_EQ(CAP_IM2COL, 0x20u);
+    EXPECT_EQ(NPU_CAP_PHASE2A2_MASK, 0x21ULL);
+
+    npu_hal_ops_t cspy_ops = npu_hal_sim_ops;
+    cspy_ops.alloc_dma       = cspy_alloc_dma;
+    cspy_ops.free_dma        = cspy_free_dma;
+    cspy_ops.sync_cache      = cspy_sync_cache;
+    cspy_ops.submit_and_wait = cspy_submit_and_wait;
+    cspy_ops.soft_reset      = cspy_soft_reset;
+
+    auto vision_blob = build_npub(0xDEADBEEF00000001ULL, std::vector<uint8_t>(64u, 5u),
+                                  std::vector<uint8_t>(256u, 0x11u),
+                                  NPU_CAP_PHASE2A2_MASK, 0ULL, 0ULL, 1u, 0u, 64ULL, 64ULL, 0ULL);
+    auto mlp_blob    = build_npub(0xDEADBEEF00000001ULL, std::vector<uint8_t>(64u, 3u), {},
+                                  NPU_CAP_BIT_INT8, 0ULL, 0ULL, 1u, 0u, 64ULL, 64ULL, 0ULL);
+    auto fp16_blob   = build_npub(0xDEADBEEF00000001ULL, {}, {},
+                                  NPU_CAP_BIT_INT8 | NPU_CAP_BIT_FP16, 0ULL, 0ULL, 1u, 0u, 64ULL, 64ULL, 0ULL);
+
+    /* 1. Positive: Phase 2A-2 HW (hw_cap=0x21) admits req_cap_mask=0x21 vision package and executes cleanly */
+    {
+        g_cspy = CapGateSpy{};
+        npu_runtime_ctx_t *ctx = nullptr;
+        EXPECT_EQ(npu_ctx_create(&cspy_ops, "phys_k0=8,strict_cache=1,cap_mask=0x21", &ctx), NPU_OK);
+
+        npu_model_t *m_vis = nullptr;
+        EXPECT_EQ(npu_model_load(ctx, vision_blob.data(), vision_blob.size(), &m_vis), NPU_OK);
+        EXPECT_TRUE(m_vis != nullptr);
+
+        npu_hal_ctx_t *h = npu_runtime_get_hal_ctx(ctx);
+        npu_dma_buf_t inb, outb;
+        EXPECT_EQ(cspy_ops.alloc_dma(h, 64u, 64u, &inb), NPU_OK);
+        EXPECT_EQ(cspy_ops.alloc_dma(h, 64u, 64u, &outb), NPU_OK);
+        std::memset(inb.cpu_vaddr, 0x10, 64u);
+        std::memset(outb.cpu_vaddr, 0xEE, 64u);
+
+        npu_job_result_t res;
+        EXPECT_EQ(npu_session_run(m_vis, &inb, &outb, 1u, &res), NPU_OK);
+        EXPECT_EQ(static_cast<uint8_t *>(outb.cpu_vaddr)[0], static_cast<uint8_t>(0x10u + 5u + 1u));
+        EXPECT_EQ(npu_sim_backend_get_axi_violations(h), 0u);
+
+        /* Table 2-4 row 4: Iter-2B FP16 model (0x03) rejected on 0x21 HW with zero alloc/submit */
+        int alloc_before = g_cspy.alloc_cnt;
+        int sync_before  = g_cspy.sync_cnt;
+        int sub_before   = g_cspy.submit_cnt;
+        int rst_before   = g_cspy.soft_reset_cnt;
+        npu_model_t *m_fp16 = nullptr;
+        EXPECT_EQ(npu_model_load(ctx, fp16_blob.data(), fp16_blob.size(), &m_fp16), NPU_ERR_CAP_MISMATCH);
+        EXPECT_EQ(m_fp16, nullptr);
+        EXPECT_EQ(g_cspy.alloc_cnt, alloc_before);
+        EXPECT_EQ(g_cspy.sync_cnt, sync_before);
+        EXPECT_EQ(g_cspy.submit_cnt, sub_before);
+        EXPECT_EQ(g_cspy.soft_reset_cnt, rst_before);
+
+        cspy_ops.free_dma(h, &outb);
+        cspy_ops.free_dma(h, &inb);
+        npu_model_unload(m_vis);
+        npu_ctx_destroy(ctx);
+        EXPECT_EQ(g_cspy.alloc_cnt, g_cspy.free_cnt);
+    }
+
+    /* 2. Negative: Legacy Iter-1 HW (hw_cap=0x01) rejects req_cap_mask=0x21 with ZERO alloc/MMIO/submit,
+     *    and SAME context remains clean READY to load & run a 0x01 MLP package */
+    {
+        g_cspy = CapGateSpy{};
+        npu_runtime_ctx_t *ctx = nullptr;
+        EXPECT_EQ(npu_ctx_create(&cspy_ops, "phys_k0=8,strict_cache=1,cap_mask=0x01", &ctx), NPU_OK);
+
+        npu_model_t *m_vis = reinterpret_cast<npu_model_t *>(0x1);
+        EXPECT_EQ(npu_model_load(ctx, vision_blob.data(), vision_blob.size(), &m_vis), NPU_ERR_CAP_MISMATCH);
+        EXPECT_EQ(m_vis, nullptr);
+        EXPECT_EQ(g_cspy.alloc_cnt, 0);
+        EXPECT_EQ(g_cspy.sync_cnt, 0);
+        EXPECT_EQ(g_cspy.submit_cnt, 0);
+        EXPECT_EQ(g_cspy.soft_reset_cnt, 0);
+        EXPECT_EQ(npu_sim_backend_get_axi_violations(npu_runtime_get_hal_ctx(ctx)), 0u);
+
+        /* Same context immediately loads & executes 0x01 MLP cleanly */
+        npu_model_t *m_mlp = nullptr;
+        EXPECT_EQ(npu_model_load(ctx, mlp_blob.data(), mlp_blob.size(), &m_mlp), NPU_OK);
+        EXPECT_TRUE(m_mlp != nullptr);
+
+        npu_hal_ctx_t *h = npu_runtime_get_hal_ctx(ctx);
+        npu_dma_buf_t inb, outb;
+        EXPECT_EQ(cspy_ops.alloc_dma(h, 64u, 64u, &inb), NPU_OK);
+        EXPECT_EQ(cspy_ops.alloc_dma(h, 64u, 64u, &outb), NPU_OK);
+        std::memset(inb.cpu_vaddr, 0x22, 64u);
+        std::memset(outb.cpu_vaddr, 0xEE, 64u);
+
+        npu_job_result_t res;
+        EXPECT_EQ(npu_session_run(m_mlp, &inb, &outb, 4u, &res), NPU_OK);
+        EXPECT_EQ(res.irq_status, NPU_IRQ_BIT_ALL_DONE);
+        EXPECT_EQ(static_cast<uint8_t *>(outb.cpu_vaddr)[0], static_cast<uint8_t>(0x22u + 3u + 4u));
+        EXPECT_EQ(g_cspy.submit_cnt, 1);
+
+        cspy_ops.free_dma(h, &outb);
+        cspy_ops.free_dma(h, &inb);
+        npu_model_unload(m_mlp);
+        npu_ctx_destroy(ctx);
+        EXPECT_EQ(g_cspy.alloc_cnt, g_cspy.free_cnt);
+    }
+
+    /* 3. Negative: Zero-cap stub (hw_cap=0x00) rejects both 0x21 and 0x01 with ZERO alloc/submit */
+    {
+        g_cspy = CapGateSpy{};
+        npu_runtime_ctx_t *ctx = nullptr;
+        EXPECT_EQ(npu_ctx_create(&cspy_ops, "phys_k0=8,strict_cache=1,cap_mask=0x00", &ctx), NPU_OK);
+
+        npu_model_t *m_bad = nullptr;
+        EXPECT_EQ(npu_model_load(ctx, vision_blob.data(), vision_blob.size(), &m_bad), NPU_ERR_CAP_MISMATCH);
+        EXPECT_EQ(m_bad, nullptr);
+        EXPECT_EQ(npu_model_load(ctx, mlp_blob.data(), mlp_blob.size(), &m_bad), NPU_ERR_CAP_MISMATCH);
+        EXPECT_EQ(m_bad, nullptr);
+        EXPECT_EQ(g_cspy.alloc_cnt, 0);
+        EXPECT_EQ(g_cspy.sync_cnt, 0);
+        EXPECT_EQ(g_cspy.submit_cnt, 0);
+        EXPECT_EQ(g_cspy.soft_reset_cnt, 0);
+
+        npu_ctx_destroy(ctx);
+    }
+
+    /* 4. Defense-in-depth: direct HAL submit_and_wait() assertion on cap_mask=0x00 performs ZERO MMIO writes */
+    {
+        MmioSpy spy;
+        npu_hw_caps_t zero_caps = { 0x01010000u, 0x0ULL, 0x10400448u, 1u, 256u, 0u };
+        npu_job_desc_t job;
+        std::memset(&job, 0, sizeof(job));
+        job.core_mask     = 0x1u;
+        job.cmd_paddr     = 0x0000000100000000ULL;
+        job.cmd_len_bytes = 64u;
+        job.ext_base[4]   = 0x0000000100001000ULL;
+        job.ext_base[5]   = 0x0000000100002000ULL;
+
+        npu_job_result_t res;
+        EXPECT_EQ(csu_helper_submit_and_wait(&g_spy_ops, &spy, &zero_caps, &job, &res), NPU_ERR_CAP_MISMATCH);
+        EXPECT_EQ(spy.doorbell_cnt, 0u);
+        EXPECT_EQ(spy.armed_cnt, 0u);
+        EXPECT_EQ(spy.barrier_cnt, 0u);
+        EXPECT_EQ(spy.cmd_lo, 0u);
+        EXPECT_EQ(spy.cmd_hi, 0u);
+        EXPECT_EQ(spy.ext_lo[4], 0u);
+        EXPECT_EQ(spy.ext_lo[5], 0u);
+    }
+
+    ++g_pass;
+}
+
+/* ============================================================================
+ * UT-RT-12: EXT_BASE[6] 256B LUT ConstBlob Fence & EXT_BASE[5] Multi-Output Handoff (INV-7)
+ * ============================================================================ */
+struct LutSyncSpy {
+    int             alloc_cnt          = 0;
+    int             free_cnt           = 0;
+    int             submit_cnt         = 0;
+    int             post_out_clean_inv = 0;
+    bool            submitted_seen     = false;
+    uint64_t        tracked_out_paddr  = 0ULL;
+    npu_job_desc_t  last_job           = {};
+};
+
+static LutSyncSpy g_lspy;
+
+static npu_status_t lspy_alloc_dma(npu_hal_ctx_t *ctx, size_t sz, size_t align, npu_dma_buf_t *buf) {
+    g_lspy.alloc_cnt++;
+    return npu_hal_sim_ops.alloc_dma(ctx, sz, align, buf);
+}
+static void lspy_free_dma(npu_hal_ctx_t *ctx, npu_dma_buf_t *buf) {
+    if (ctx != nullptr && buf != nullptr && buf->handle != 0ULL) {
+        g_lspy.free_cnt++;
+    }
+    npu_hal_sim_ops.free_dma(ctx, buf);
+}
+static npu_status_t lspy_sync_cache(npu_hal_ctx_t *ctx, const npu_dma_buf_t *buf, npu_cache_dir_t dir) {
+    if (g_lspy.submitted_seen && buf != nullptr &&
+        buf->dma_paddr == g_lspy.tracked_out_paddr &&
+        dir == NPU_CACHE_CLEAN_INVAL) {
+        g_lspy.post_out_clean_inv++;
+    }
+    return npu_hal_sim_ops.sync_cache(ctx, buf, dir);
+}
+static npu_status_t lspy_submit_and_wait(npu_hal_ctx_t *ctx, const npu_job_desc_t *job, npu_job_result_t *res) {
+    g_lspy.submit_cnt++;
+    g_lspy.submitted_seen = true;
+    g_lspy.last_job = *job;
+    return npu_hal_sim_ops.submit_and_wait(ctx, job, res);
+}
+
+static void ut_rt_12_ext6_lut_const_fence_and_ext5_multi_output_sync() {
+    g_lspy = LutSyncSpy{};
+    npu_hal_ops_t lspy_ops = npu_hal_sim_ops;
+    lspy_ops.alloc_dma       = lspy_alloc_dma;
+    lspy_ops.free_dma        = lspy_free_dma;
+    lspy_ops.sync_cache      = lspy_sync_cache;
+    lspy_ops.submit_and_wait = lspy_submit_and_wait;
+
+    npu_runtime_ctx_t *ctx = nullptr;
+    EXPECT_EQ(npu_ctx_create(&lspy_ops, "phys_k0=8,strict_cache=1,cap_mask=0x21", &ctx), NPU_OK);
+    npu_hal_ctx_t *h = npu_runtime_get_hal_ctx(ctx);
+
+    /* 1. Build 256B deduplicated SiLU-like LUT for EXT_BASE[6] and 192B multi-output EXT_BASE[5]
+     *    (128B FP16 0x8 branch @ +0, 64B INT8 0x0 branch @ +128, both 64B aligned) */
+    std::vector<uint8_t> lut256(256u, 0u);
+    for (size_t i = 0u; i < 256u; ++i) {
+        lut256[i] = static_cast<uint8_t>((i * 5u + 17u) & 0xFFu);
+    }
+    auto vis_lut_blob = build_npub(0xDEADBEEF00000021ULL, std::vector<uint8_t>(64u, 1u), lut256,
+                                   NPU_CAP_PHASE2A2_MASK, 0ULL, 0ULL, 1u, 0u,
+                                   64ULL, 192ULL, 0ULL);
+
+    npu_model_t *m_lut = nullptr;
+    EXPECT_EQ(npu_model_load(ctx, vis_lut_blob.data(), vis_lut_blob.size(), &m_lut), NPU_OK);
+    EXPECT_TRUE(m_lut != nullptr);
+
+    npu_dma_buf_t in_64, out_192, out_small_128;
+    EXPECT_EQ(lspy_ops.alloc_dma(h, 64u, 64u, &in_64), NPU_OK);
+    EXPECT_EQ(lspy_ops.alloc_dma(h, 192u, 64u, &out_192), NPU_OK);
+    EXPECT_EQ(lspy_ops.alloc_dma(h, 128u, 64u, &out_small_128), NPU_OK);
+
+    for (size_t i = 0u; i < 64u; ++i) {
+        static_cast<uint8_t *>(in_64.cpu_vaddr)[i] = static_cast<uint8_t>((i * 3u + 7u) & 0xFFu);
+    }
+    /* Dirty output buffer before run to verify pre-doorbell CLEAN + post-IRQ CLEAN_INVAL (dma_sync_for_cpu) */
+    std::memset(out_192.cpu_vaddr, 0xEE, 192u);
+    g_lspy.tracked_out_paddr = out_192.dma_paddr;
+    g_lspy.submitted_seen = false;
+    g_lspy.post_out_clean_inv = 0;
+
+    npu_job_result_t res;
+    EXPECT_EQ(npu_session_run(m_lut, &in_64, &out_192, 0u, &res), NPU_OK);
+    EXPECT_EQ(res.irq_status, NPU_IRQ_BIT_ALL_DONE);
+    EXPECT_EQ(res.comp_code, 0x2A02u);
+
+    /* Verify EXT_BASE[6] (256B LUT ConstBlob) and EXT_BASE[5] (192B multi-output) 64B alignment */
+    EXPECT_TRUE(g_lspy.last_job.ext_base[6] != 0ULL);
+    EXPECT_EQ(g_lspy.last_job.ext_base[6] & 63ULL, 0ULL);
+    EXPECT_EQ(g_lspy.last_job.ext_base[5], out_192.dma_paddr);
+    EXPECT_EQ(g_lspy.last_job.ext_base[5] & 63ULL, 0ULL);
+    EXPECT_EQ(g_lspy.post_out_clean_inv, 1);
+
+    /* Verify 0-ULP bit-exact delivery of BOTH 64B-aligned output branches for Host DFL/NMS */
+    const auto *out_bytes = static_cast<const uint8_t *>(out_192.cpu_vaddr);
+    for (size_t i = 0u; i < 64u; ++i) {
+        uint8_t idx = static_cast<uint8_t>((i * 3u + 7u) & 0xFFu);
+        uint8_t exp_u8 = lut256[idx];
+        uint16_t exp_fp16 = static_cast<uint16_t>(0x3C00u | static_cast<uint16_t>(exp_u8));
+        uint16_t got_fp16 = static_cast<uint16_t>(out_bytes[i * 2u]) |
+                            static_cast<uint16_t>(static_cast<uint16_t>(out_bytes[i * 2u + 1u]) << 8u);
+        EXPECT_EQ(got_fp16, exp_fp16);
+        EXPECT_EQ(out_bytes[128u + i], exp_u8);
+    }
+
+    /* 2. Negative EXT_BASE[5] fence: undersized 128B buffer (< 192B multi-output min) rejected with 0 submit */
+    int sub_before = g_lspy.submit_cnt;
+    EXPECT_EQ(npu_session_run(m_lut, &in_64, &out_small_128, 0u, &res), NPU_ERR_INVALID_ARG);
+    EXPECT_EQ(g_lspy.submit_cnt, sub_before);
+
+    /* 3. Negative EXT_BASE[6] ConstBlob fence: unaligned const_offset & OOB const_size rejected with 0 alloc_dma */
+    {
+        int alloc_before = g_lspy.alloc_cnt;
+        auto bad_const_align = vis_lut_blob;
+        put_le64(bad_const_align.data() + 48u, 256ULL + 32ULL); /* not 64B aligned */
+        recompute_npub_crcs(bad_const_align);
+        npu_model_t *m_bad = nullptr;
+        EXPECT_EQ(npu_model_load(ctx, bad_const_align.data(), bad_const_align.size(), &m_bad), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(m_bad, nullptr);
+
+        auto bad_const_oob = vis_lut_blob;
+        put_le64(bad_const_oob.data() + 56u, 512ULL); /* exceeds file payload */
+        recompute_npub_crcs(bad_const_oob);
+        EXPECT_EQ(npu_model_load(ctx, bad_const_oob.data(), bad_const_oob.size(), &m_bad), NPU_ERR_INVALID_ARG);
+        EXPECT_EQ(m_bad, nullptr);
+        EXPECT_EQ(g_lspy.alloc_cnt, alloc_before);
+    }
+
+    /* 4. Unused ConstBlob (const_size == 0) forces EXT_BASE[6] == 0 */
+    {
+        auto no_const_blob = build_npub(0xDEADBEEF00000001ULL, std::vector<uint8_t>(64u, 2u), {},
+                                        NPU_CAP_PHASE2A2_MASK, 0ULL, 0ULL, 1u, 0u, 64ULL, 64ULL, 0ULL);
+        npu_model_t *m_nc = nullptr;
+        EXPECT_EQ(npu_model_load(ctx, no_const_blob.data(), no_const_blob.size(), &m_nc), NPU_OK);
+        EXPECT_EQ(npu_session_run(m_nc, &in_64, &out_192, 0u, &res), NPU_OK);
+        EXPECT_EQ(g_lspy.last_job.ext_base[6], 0ULL);
+        npu_model_unload(m_nc);
+    }
+
+    lspy_ops.free_dma(h, &out_small_128);
+    lspy_ops.free_dma(h, &out_192);
+    lspy_ops.free_dma(h, &in_64);
+    npu_model_unload(m_lut);
+    npu_ctx_destroy(ctx);
+    EXPECT_EQ(g_lspy.alloc_cnt, g_lspy.free_cnt);
+    ++g_pass;
+}
+
 int main(int argc, char **argv) {
     if (argc < 3) {
         std::fprintf(stderr, "Usage: %s <fixture_valid.npub> <mock_pv_worker.py>\n", argv[0]);
@@ -1644,6 +1983,8 @@ int main(int argc, char **argv) {
     ut_rt_08_cma_pool_and_uio_edges();
     ut_rt_09_multi_ctx_session_zero_leak_and_null_defense();
     ut_rt_10_sw_eco_03_8slot_fence_and_legacy_compat();
+    ut_rt_11_cap_im2col_zero_dirty_write_gate();
+    ut_rt_12_ext6_lut_const_fence_and_ext5_multi_output_sync();
 
     std::printf("SUMMARY: %d passed, %d failed\n", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;

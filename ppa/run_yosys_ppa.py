@@ -38,6 +38,7 @@ RTL_SOURCES: list[str] = [
     "rtl/mxu/ibuf_a_diag_8x256b.sv",
     "rtl/mxu/mxu_top.sv",
     "rtl/ppu/ppu_top.sv",
+    "rtl/vector/lut_sram_4kb.sv",
     "rtl/vector/vector_top.sv",
     "rtl/soc_top/async_fifo_gray.sv",
     "rtl/soc_top/npu_top.sv",
@@ -166,9 +167,9 @@ def run_yosys_case(
 
     read_cmds = " ".join(f"read_verilog -sv -Irtl/include -Irtl/common {s};" for s in RTL_SOURCES)
     # Same-basis mapping: expand async-read / small queue arrays in parameterized mxu_top,
-    # tma_top, and ppu_top into FFs/MUXes while strictly preserving the 28 true synchronous
+    # tma_top, and ppu_top into FFs/MUXes while strictly preserving the 36 true synchronous
     # SRAM macros (16x L1 256KB + 2x ACC 32KB + 1x InstBuf 4KB + 1x ScalarRF 1KB
-    # + 8x ibuf_a_diag_8x256b 32x128b = 4KB => 297 KB total).
+    # + 8x ibuf_a_diag_8x256b 32x128b 4KB + 8x lut_sram_4kb 16x256b 4KB => 301 KB total).
     map_cmd = "memory_map *mxu_top* *tma_top* *ppu_top*;" if same_basis_map_mxu else ""
     script = (
         f"{read_cmds} "
@@ -243,7 +244,7 @@ def main() -> int:
 
     for cdc in cdc_list:
         for map_mxu in modes:
-            label = "same-basis(28x$mem_v2, 297KB)" if map_mxu else "raw(memory -nomap)"
+            label = "same-basis(36x$mem_v2, 301KB)" if map_mxu else "raw(memory -nomap)"
             print(f"Running Yosys PPA: PHYS_K0={args.phys_k0}, ASYNC_AXI_CDC={cdc}, {label} ...", flush=True)
             res = run_yosys_case(yosys_bin, args.phys_k0, cdc, map_mxu)
             d = res["design"]

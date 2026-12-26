@@ -1,7 +1,7 @@
-"""Core 5-pipe asynchronous execution engine & Global CSU MMIO for Bit-Exact P1 PV Model.
+"""Core 5-pipe asynchronous execution engine & Global CSU MMIO for Bit-Exact PV Model.
 
 Design-Doc: verif/pv_model/p1_pv_model_lld.md, arch/specs/npu_isa_v1.md
-Sections: §3.2, §4.2, §5.2, 附录 A.2
+Sections: §3.2, §4.2.1, §4.2.3, §4.2.4, §4.2.5, §4.2.6, §4.2.7, §4.2.8, §5.2, 附录 A.2
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 """
 from __future__ import annotations
@@ -21,7 +21,27 @@ from sw.compiler.ir.npu_isa_v1 import (
 )
 
 from .isa_decode import decode_u64
-from .ppu_math import ppu_elem_int8, s8, s16, s32, sat_i8, sat_i32, wrap_i8, wrap_i32
+from .ppu_math import (
+    fp16_scale_to_step_q16,
+    fp16_to_int,
+    int_to_fp16_bits,
+    ppu_elem_fixed,
+    ppu_elem_fp16,
+    round_rne_u16,
+    s8,
+    s16,
+    s32,
+    sat_i8,
+    sat_i16,
+    sat_i32,
+    sat_u8,
+    shift_round_signed,
+    u8,
+    wrap_i8,
+    wrap_i16,
+    wrap_i32,
+    wrap_u8,
+)
 from .state import (
     AXI_RESP_OKAY,
     CSU_CAP_MASK_HI_VAL,
@@ -131,6 +151,22 @@ def _snapshot_csrs(core: PvCoreState, mnemonic: str) -> Dict[int, int]:
             int(CsrId.CSR_TMA_LD_ATTR),
         ):
             snap[cid] = core.csr[cid]
+    elif mnemonic == "TMA_LOAD_IM2COL":
+        for cid in range(8):
+            snap[cid] = core.csr[cid]
+        for cid in (
+            int(CsrId.CSR_EXT_AXI_ATTR),
+            int(CsrId.CSR_TMA_LD_STRIDE),
+            int(CsrId.CSR_TMA_LD_SHAPE),
+            int(CsrId.CSR_TMA_LD_ATTR),
+            int(CsrId.CSR_TMA_LD_AUX0),
+            int(CsrId.CSR_TMA_LD_AUX1),
+            int(CsrId.CSR_TMA_LD_AUX2),
+        ):
+            snap[cid] = core.csr[cid]
+    elif mnemonic == "TMA_RESIZE":
+        for cid in (int(CsrId.CSR_TMA_LD_AUX0), int(CsrId.CSR_TMA_LD_AUX1)):
+            snap[cid] = core.csr[cid]
     elif mnemonic == "TMA_STORE_2D":
         for cid in range(8):
             snap[cid] = core.csr[cid]
@@ -155,7 +191,15 @@ def _snapshot_csrs(core: PvCoreState, mnemonic: str) -> Dict[int, int]:
         pid = (ppu_attr >> 2) & 0x3
         snap[int(CsrId.CSR_QUANT_0) + qid] = core.csr[int(CsrId.CSR_QUANT_0) + qid]
         snap[int(CsrId.CSR_POSTOP_0) + pid] = core.csr[int(CsrId.CSR_POSTOP_0) + pid]
-    elif mnemonic in ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_MAX"):
+    elif mnemonic in (
+        "VEC_ADD",
+        "VEC_SUB",
+        "VEC_MUL",
+        "VEC_MAX",
+        "VEC_FMA",
+        "VEC_CAST",
+        "VEC_SFU",
+    ):
         snap[int(CsrId.CSR_VEC_SHAPE)] = core.csr[int(CsrId.CSR_VEC_SHAPE)]
     return snap
 
@@ -182,29 +226,392 @@ def _exec_tma_load_2d(core: PvCoreState, ddr: PvMemoryModel, op: PipeMicroOp) ->
         return
 
     row_lines = (row_bytes + 31) // 32
+    # Pre-check all rows in 17-bit non-wraparound space before any write (zero partial dirty write)
+    first_region = _check_l1_lines(core, dst_line, row_lines, op.pc, allow_lut=True)
+    eff_stride = (
+        (l1_stride_lines if l1_stride_lines != 0 else row_lines)
+        if first_region == "LUT"
+        else l1_stride_lines
+    )
+    for r in range(1, rows):
+        cur_line = dst_line + r * eff_stride
+        reg = _check_l1_lines(core, cur_line, row_lines, op.pc, allow_lut=True)
+        if reg != first_region:
+            raise PvFault(
+                IRQ_L1_OOB,
+                op.pc,
+                f"TMA_LOAD_2D crosses L1/LUT boundary at row {r} line {cur_line:#x}",
+            )
+
     for r in range(rows):
-        cur_line = dst_line + r * l1_stride_lines
-        region = _check_l1_lines(core, cur_line, row_lines, op.pc, allow_lut=True)
+        cur_line = dst_line + r * eff_stride
         ea = ext_base + ext_off32 + r * ext_stride_b
         if ea + row_bytes > EXT_ADDR_LIMIT:
             raise PvFault(IRQ_AXI_BUS_ERR, op.pc, f"TMA_LOAD_2D 48-bit overflow at {ea:#x}")
         resp, data = ddr.read(ea, row_bytes)
         if resp != AXI_RESP_OKAY:
             raise PvFault(IRQ_AXI_BUS_ERR, op.pc, f"TMA_LOAD_2D AXI resp={resp} at {ea:#x}")
-        if region == "L1":
+        if first_region == "L1":
             off = cur_line * 32
             core.l1[off : off + row_bytes] = data
             if zero_pad_en and (row_bytes % 32) != 0:
                 pad_len = row_lines * 32 - row_bytes
                 core.l1[off + row_bytes : off + row_bytes + pad_len] = bytes([pad_val]) * pad_len
         else:
+            # LUT_SRAM (0xE000..0xE07F): whole-line write, non-32B tail padded with pad_val[7:0]
             off = (cur_line - LUT_BASE) * 32
             core.lut_sram[off : off + row_bytes] = data
-            if zero_pad_en and (row_bytes % 32) != 0:
+            if (row_bytes % 32) != 0:
                 pad_len = row_lines * 32 - row_bytes
                 core.lut_sram[off + row_bytes : off + row_bytes + pad_len] = (
                     bytes([pad_val]) * pad_len
                 )
+
+
+def _exec_tma_load_im2col(core: PvCoreState, ddr: PvMemoryModel, op: PipeMicroOp) -> None:
+    """Bit-exact TMA_LOAD_IM2COL (ISA §5.14 / LLD §4.2.5)."""
+    flags = op.insn.flags
+    base_id = flags & 0x7
+    pad_en = (flags >> 3) & 1
+    out_layout = (flags >> 4) & 1
+
+    ext_base = op.csr_snap[base_id]
+    stride_csr = op.csr_snap[int(CsrId.CSR_TMA_LD_STRIDE)]
+    shape_csr = op.csr_snap[int(CsrId.CSR_TMA_LD_SHAPE)]
+    fmap_csr = op.csr_snap[int(CsrId.CSR_TMA_LD_AUX0)]
+    kern_csr = op.csr_snap[int(CsrId.CSR_TMA_LD_AUX1)]
+    tile_csr = op.csr_snap[int(CsrId.CSR_TMA_LD_AUX2)]
+
+    fmap_ext_off32 = (stride_csr >> 16) & 0xFFFF_FFFF
+    l1_stride_lines = stride_csr & 0xFFFF
+    pad_byte = (shape_csr & 0xFF) if pad_en else 0x00
+
+    # CSR_IM2COL_FMAP (0x1B)
+    fmap_rsvd = (fmap_csr >> 47) & 1
+    fmap_layout = (fmap_csr >> 46) & 1
+    fmap_dtype = (fmap_csr >> 42) & 0xF
+    in_h = (fmap_csr >> 28) & 0x3FFF
+    in_w = (fmap_csr >> 14) & 0x3FFF
+    in_c = fmap_csr & 0x3FFF
+
+    # CSR_IM2COL_KERNEL (0x1C)
+    kern_rsvd = kern_csr >> 41
+    deconv_zero_ins = (kern_csr >> 40) & 1
+    dil_h = ((kern_csr >> 36) & 0xF) + 1
+    dil_w = ((kern_csr >> 32) & 0xF) + 1
+    kh = ((kern_csr >> 28) & 0xF) + 1
+    kw = ((kern_csr >> 24) & 0xF) + 1
+    sh = ((kern_csr >> 20) & 0xF) + 1
+    sw = ((kern_csr >> 16) & 0xF) + 1
+    pad_top = (kern_csr >> 12) & 0xF
+    pad_left = (kern_csr >> 4) & 0xF
+
+    # CSR_IM2COL_TILE (0x1D)
+    out_w = (tile_csr >> 37) & 0x7FF
+    oh_start = (tile_csr >> 26) & 0x7FF
+    ow_start = (tile_csr >> 15) & 0x7FF
+    out_pix_cnt = ((tile_csr >> 8) & 0x7F) + 1
+    ic_tile_bytes = (tile_csr & 0xFF) + 1
+
+    l1_dst = op.resolved_dst
+    oh_off = op.resolved_src0
+    ic_tile_off = op.resolved_src1
+
+    # Zero-dirty-write entry pre-check: illegal params -> IRQ_ILLEGAL_INSN
+    if (
+        fmap_rsvd != 0
+        or fmap_layout != 0
+        or fmap_dtype not in (int(DType.INT8), int(DType.UINT8))
+        or in_h == 0
+        or in_w == 0
+        or in_c == 0
+        or kern_rsvd != 0
+        or deconv_zero_ins != 0
+        or out_w == 0
+        or ow_start >= out_w
+    ):
+        raise PvFault(
+            IRQ_ILLEGAL_INSN,
+            op.pc,
+            "TMA_LOAD_IM2COL illegal CSR_IM2COL_FMAP/KERNEL/TILE parameter",
+        )
+
+    elem_b = 1  # Phase 2A-2: INT8 / UINT8
+    row_c_bytes = in_c * elem_b
+    if ic_tile_off + ic_tile_bytes > row_c_bytes:
+        raise PvFault(
+            IRQ_ILLEGAL_INSN,
+            op.pc,
+            f"TMA_LOAD_IM2COL ic_tile_off({ic_tile_off}) + ic_tile_bytes({ic_tile_bytes}) > in_c({row_c_bytes})",
+        )
+
+    num_taps = kh * kw
+    if out_layout == 0:
+        k_eff = num_taps * ic_tile_bytes
+        s_min = (k_eff + 31) // 32
+        if l1_stride_lines != 0 and l1_stride_lines < s_min:
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                op.pc,
+                f"TMA_LOAD_IM2COL out_layout=0 l1_stride_lines({l1_stride_lines}) < S_min({s_min})",
+            )
+        s_line = l1_stride_lines if l1_stride_lines != 0 else s_min
+        l_tot = (out_pix_cnt - 1) * s_line + s_min
+    else:
+        s_fmin = (ic_tile_bytes + 31) // 32
+        if l1_stride_lines != 0 and l1_stride_lines < s_fmin:
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                op.pc,
+                f"TMA_LOAD_IM2COL out_layout=1 l1_stride_lines({l1_stride_lines}) < S_fmin({s_fmin})",
+            )
+        s_flat = l1_stride_lines if l1_stride_lines != 0 else s_fmin
+        s_tap = out_pix_cnt * s_flat
+        l_tot = (num_taps * out_pix_cnt - 1) * s_flat + s_fmin
+
+    # 17-bit non-wraparound L1 OOB pre-check -> IRQ_L1_OOB
+    if l1_dst < 0 or l1_dst >= core.cfg.l1_lines or (l1_dst + l_tot) > core.cfg.l1_lines:
+        raise PvFault(
+            IRQ_L1_OOB,
+            op.pc,
+            f"TMA_LOAD_IM2COL L1 OOB: l1_dst={l1_dst:#x}, l_tot={l_tot}",
+        )
+
+    base_fmap = ext_base + fmap_ext_off32
+    oh = oh_start + oh_off
+    ow = ow_start
+
+    # Stage output lines (pre-filled with pad_byte for both OOB taps and mandatory tail padding)
+    if out_layout == 0:
+        staged_rows = [bytearray([pad_byte] * (s_min * 32)) for _ in range(out_pix_cnt)]
+    else:
+        staged_taps = [
+            [bytearray([pad_byte] * (s_fmin * 32)) for _ in range(out_pix_cnt)]
+            for _ in range(num_taps)
+        ]
+
+    for p in range(out_pix_cnt):
+        for r in range(kh):
+            ih = oh * sh - pad_top + r * dil_h
+            for s in range(kw):
+                iw = ow * sw - pad_left + s * dil_w
+                if ih < 0 or ih >= in_h or iw < 0 or iw >= in_w:
+                    # Out-of-bounds: zero external DDR read; staged buffer already holds pad_byte
+                    continue
+                ea = base_fmap + (ih * in_w + iw) * row_c_bytes + ic_tile_off
+                if ea + ic_tile_bytes > EXT_ADDR_LIMIT:
+                    raise PvFault(
+                        IRQ_AXI_BUS_ERR,
+                        op.pc,
+                        f"TMA_LOAD_IM2COL 48-bit overflow at {ea:#x}",
+                    )
+                resp, data = ddr.read(ea, ic_tile_bytes)
+                if resp != AXI_RESP_OKAY:
+                    raise PvFault(
+                        IRQ_AXI_BUS_ERR,
+                        op.pc,
+                        f"TMA_LOAD_IM2COL AXI resp={resp} at {ea:#x}",
+                    )
+                t = r * kw + s
+                if out_layout == 0:
+                    off = t * ic_tile_bytes
+                    staged_rows[p][off : off + ic_tile_bytes] = data
+                else:
+                    staged_taps[t][p][0:ic_tile_bytes] = data
+
+        # Division-free (oh, ow) coordinate roll
+        if ow + 1 == out_w:
+            ow = 0
+            oh += 1
+        else:
+            ow += 1
+
+    # Commit staged data to L1
+    l1 = core.l1
+    if out_layout == 0:
+        row_span_b = s_min * 32
+        for p in range(out_pix_cnt):
+            dst_off = (l1_dst + p * s_line) * 32
+            l1[dst_off : dst_off + row_span_b] = staged_rows[p]
+    else:
+        flat_span_b = s_fmin * 32
+        for t in range(num_taps):
+            for p in range(out_pix_cnt):
+                dst_off = (l1_dst + t * s_tap + p * s_flat) * 32
+                l1[dst_off : dst_off + flat_span_b] = staged_taps[t][p]
+
+
+def _exec_tma_resize(core: PvCoreState, op: PipeMicroOp) -> None:
+    """Bit-exact TMA_RESIZE (ISA §5.15 / LLD §4.2.6)."""
+    flags = op.insn.flags
+    dtype = flags & 0xF
+    mode = (flags >> 4) & 1
+    align_corners = (flags >> 5) & 1
+
+    l1_dst = op.resolved_dst
+    l1_src = op.resolved_src0
+    scale_sreg = op.resolved_src1
+
+    if not _is_sreg(scale_sreg):
+        raise PvFault(
+            IRQ_ILLEGAL_INSN,
+            op.pc,
+            f"TMA_RESIZE SRC1 must be scalar S0..S255, got {scale_sreg:#x}",
+        )
+
+    shape_csr = op.csr_snap[int(CsrId.CSR_TMA_LD_AUX0)]
+    ctrl_csr = op.csr_snap[int(CsrId.CSR_TMA_LD_AUX1)]
+
+    in_h = (shape_csr >> 36) & 0xFFF
+    in_w = (shape_csr >> 24) & 0xFFF
+    out_h = (shape_csr >> 12) & 0xFFF
+    out_w = shape_csr & 0xFFF
+
+    y_off = (ctrl_csr >> 36) & 0xFFF
+    x_off = (ctrl_csr >> 24) & 0xFFF
+    c_lines = (ctrl_csr >> 12) & 0xFFF
+    ctrl_rsvd = (ctrl_csr >> 2) & 0x3FF
+    coord_mode = (ctrl_csr >> 1) & 1
+    layout = ctrl_csr & 1
+
+    if (
+        in_h == 0
+        or in_w == 0
+        or out_h == 0
+        or out_w == 0
+        or c_lines == 0
+        or ctrl_rsvd != 0
+        or layout != 0
+        or (align_corners == 1 and coord_mode == 1)
+    ):
+        raise PvFault(
+            IRQ_ILLEGAL_INSN,
+            op.pc,
+            "TMA_RESIZE illegal CSR_RESIZE_SHAPE/CTRL or align_corners+half_pixel",
+        )
+
+    if mode == 1 and dtype not in (int(DType.INT8), int(DType.UINT8)):
+        raise PvFault(
+            IRQ_ILLEGAL_INSN,
+            op.pc,
+            f"TMA_RESIZE Bilinear unsupported dtype {dtype:#x}",
+        )
+
+    scale_u32 = op.sreg_snap.get(scale_sreg, 0)
+    scale_h_fp16 = (scale_u32 >> 16) & 0xFFFF
+    scale_w_fp16 = scale_u32 & 0xFFFF
+    step_y = fp16_scale_to_step_q16(scale_h_fp16)
+    step_x = fp16_scale_to_step_q16(scale_w_fp16)
+    if step_y is None or step_x is None:
+        raise PvFault(
+            IRQ_ILLEGAL_INSN,
+            op.pc,
+            f"TMA_RESIZE illegal FP16 scale_h={scale_h_fp16:#06x} scale_w={scale_w_fp16:#06x}",
+        )
+
+    src_lines = in_h * in_w * c_lines
+    dst_lines = out_h * out_w * c_lines
+    l1_max = core.cfg.l1_lines
+
+    # 17-bit non-wraparound L1 OOB pre-check -> IRQ_L1_OOB
+    if (
+        l1_src < 0
+        or l1_src >= l1_max
+        or (l1_src + src_lines) > l1_max
+        or l1_dst < 0
+        or l1_dst >= l1_max
+        or (l1_dst + dst_lines) > l1_max
+    ):
+        raise PvFault(
+            IRQ_L1_OOB,
+            op.pc,
+            f"TMA_RESIZE L1 OOB: src=[{l1_src:#x},+{src_lines}) dst=[{l1_dst:#x},+{dst_lines})",
+        )
+
+    # Zero-dirty-write L1 src/dst overlap intercept -> IRQ_ILLEGAL_INSN
+    if core.cfg.strict_resize_non_overlap:
+        if l1_src < (l1_dst + dst_lines) and l1_dst < (l1_src + src_lines):
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                op.pc,
+                f"TMA_RESIZE L1 src/dst overlap: src=[{l1_src:#x},+{src_lines}) dst=[{l1_dst:#x},+{dst_lines})",
+            )
+
+    l1 = core.l1
+    c_bytes = c_lines * 32
+    max_uy = (in_h - 1) << 16
+    max_ux = (in_w - 1) << 16
+
+    for y_loc in range(out_h):
+        y_g = y_off + y_loc
+        if align_corners == 1:
+            u_y = 0 if in_h == 1 else (y_g * step_y)
+        elif coord_mode == 1:  # half_pixel
+            u_y = y_g * step_y + (step_y >> 1) - 32768
+        else:  # asymmetric
+            u_y = y_g * step_y
+
+        for x_loc in range(out_w):
+            x_g = x_off + x_loc
+            if align_corners == 1:
+                u_x = 0 if in_w == 1 else (x_g * step_x)
+            elif coord_mode == 1:  # half_pixel
+                u_x = x_g * step_x + (step_x >> 1) - 32768
+            else:  # asymmetric
+                u_x = x_g * step_x
+
+            dst_base = (l1_dst + (y_loc * out_w + x_loc) * c_lines) * 32
+
+            if mode == 0:  # Nearest: transparent 32B line copy
+                iy_c = u_y >> 16
+                if iy_c < 0:
+                    iy_c = 0
+                elif iy_c >= in_h:
+                    iy_c = in_h - 1
+                ix_c = u_x >> 16
+                if ix_c < 0:
+                    ix_c = 0
+                elif ix_c >= in_w:
+                    ix_c = in_w - 1
+                src_base = (l1_src + (iy_c * in_w + ix_c) * c_lines) * 32
+                l1[dst_base : dst_base + c_bytes] = l1[src_base : src_base + c_bytes]
+            else:  # Bilinear (INT8 / UINT8, Q0.8 + symmetric RNE >> 16)
+                uy_c = 0 if u_y < 0 else (max_uy if u_y > max_uy else u_y)
+                ux_c = 0 if u_x < 0 else (max_ux if u_x > max_ux else u_x)
+                y0 = uy_c >> 16
+                y1 = y0 + 1 if (y0 + 1) < in_h else (in_h - 1)
+                x0 = ux_c >> 16
+                x1 = x0 + 1 if (x0 + 1) < in_w else (in_w - 1)
+                wy = round_rne_u16(uy_c & 0xFFFF, 8)
+                wx = round_rne_u16(ux_c & 0xFFFF, 8)
+                w00 = (256 - wy) * (256 - wx)
+                w01 = (256 - wy) * wx
+                w10 = wy * (256 - wx)
+                w11 = wy * wx
+
+                b00 = (l1_src + (y0 * in_w + x0) * c_lines) * 32
+                b01 = (l1_src + (y0 * in_w + x1) * c_lines) * 32
+                b10 = (l1_src + (y1 * in_w + x0) * c_lines) * 32
+                b11 = (l1_src + (y1 * in_w + x1) * c_lines) * 32
+
+                if dtype == int(DType.INT8):
+                    for k in range(c_bytes):
+                        s_acc = (
+                            w00 * s8(l1[b00 + k])
+                            + w01 * s8(l1[b01 + k])
+                            + w10 * s8(l1[b10 + k])
+                            + w11 * s8(l1[b11 + k])
+                        )
+                        l1[dst_base + k] = sat_i8(shift_round_signed(s_acc, 16, 0)) & 0xFF
+                else:  # UINT8
+                    for k in range(c_bytes):
+                        s_acc = (
+                            w00 * l1[b00 + k]
+                            + w01 * l1[b01 + k]
+                            + w10 * l1[b10 + k]
+                            + w11 * l1[b11 + k]
+                        )
+                        l1[dst_base + k] = sat_u8(shift_round_signed(s_acc, 16, 0)) & 0xFF
 
 
 def _exec_tma_store_2d(core: PvCoreState, ddr: PvMemoryModel, op: PipeMicroOp) -> None:
@@ -286,8 +693,12 @@ def _exec_mxu_gemm(core: PvCoreState, op: PipeMicroOp) -> None:
     n_tiles = (mxu_shape >> 14) & 0x3FFF
     k_tiles = mxu_shape & 0x3FFF
 
-    if core.cfg.iter1_p1_profile and wgt_same_as_act == 0 and wgt_dtype != int(DType.INT8):
-        raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"Iter-1 MXU_GEMM wgt_dtype={wgt_dtype} != INT8")
+    if (
+        (core.cfg.iter1_p1_profile or core.cfg.phase2a2_vision_profile)
+        and wgt_same_as_act == 0
+        and wgt_dtype != int(DType.INT8)
+    ):
+        raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"MXU_GEMM wgt_dtype={wgt_dtype} != INT8")
 
     if m_tiles == 0 or n_tiles == 0 or k_tiles == 0:
         return
@@ -335,13 +746,12 @@ def _exec_mxu_gemm(core: PvCoreState, op: PipeMicroOp) -> None:
 
 def _exec_ppu_store(core: PvCoreState, op: PipeMicroOp) -> None:
     flags = op.insn.flags
+    out_dtype = flags & 0xF
     bias_en = (flags >> 4) & 1
 
     mxu_shape = op.csr_snap[int(CsrId.CSR_MXU_SHAPE)]
     m_tiles = (mxu_shape >> 28) & 0x3FFF
     n_tiles = (mxu_shape >> 14) & 0x3FFF
-    if m_tiles == 0 or n_tiles == 0:
-        return
 
     ppu_attr = op.csr_snap[int(CsrId.CSR_PPU_ATTR)]
     res_l1_addr = (ppu_attr >> 32) & 0xFFFF
@@ -353,6 +763,7 @@ def _exec_ppu_store(core: PvCoreState, op: PipeMicroOp) -> None:
     quant_csr = op.csr_snap[int(CsrId.CSR_QUANT_0) + quant_id]
     postop_csr = op.csr_snap[int(CsrId.CSR_POSTOP_0) + postop_id]
 
+    scale_is_fp16 = (quant_csr >> 42) & 1
     gran = (quant_csr >> 40) & 0x3
     shift_u8 = (quant_csr >> 32) & 0xFF
     scale_field = (quant_csr >> 16) & 0xFFFF
@@ -361,11 +772,61 @@ def _exec_ppu_store(core: PvCoreState, op: PipeMicroOp) -> None:
     res_add_en = bool((postop_csr >> 37) & 1)
     round_mode = (postop_csr >> 35) & 0x3
     act_type = (postop_csr >> 32) & 0x7
-    clamp_max_i16 = s16((postop_csr >> 16) & 0xFFFF)
-    clamp_min_i16 = s16(postop_csr & 0xFFFF)
+    clamp_max_u16 = (postop_csr >> 16) & 0xFFFF
+    clamp_min_u16 = postop_csr & 0xFFFF
+    clamp_max_i16 = s16(clamp_max_u16)
+    clamp_min_i16 = s16(clamp_min_u16)
 
-    if core.cfg.iter1_p1_profile and res_add_en and res_dtype != int(DType.INT8):
-        raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"Iter-1 PPU_STORE res_dtype={res_dtype} != INT8")
+    # Bidirectional strong validation for scale_is_fp16 / out_dtype / shift_amt / res_dtype
+    if scale_is_fp16 == 1:
+        if core.cfg.iter1_p1_profile:
+            raise PvFault(IRQ_ILLEGAL_INSN, op.pc, "Iter-1 PPU_STORE forbids scale_is_fp16=1")
+        if out_dtype != int(DType.FP16):
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                op.pc,
+                f"PPU_STORE scale_is_fp16=1 requires out_dtype=FP16(0x8), got {out_dtype:#x}",
+            )
+        if shift_u8 != 0:
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                op.pc,
+                f"PPU_STORE scale_is_fp16=1 requires shift_amt==0, got {shift_u8}",
+            )
+        if res_add_en and res_dtype != int(DType.FP16):
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                op.pc,
+                f"PPU_STORE FP16 with res_add_en=1 requires res_dtype=FP16(0x8), got {res_dtype:#x}",
+            )
+    else:
+        if out_dtype == int(DType.FP16):
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                op.pc,
+                "PPU_STORE out_dtype=FP16(0x8) requires scale_is_fp16=1",
+            )
+        if core.cfg.iter1_p1_profile:
+            if out_dtype != int(DType.INT8):
+                raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"Iter-1 PPU_STORE out_dtype={out_dtype:#x} != INT8")
+            if res_add_en and res_dtype != int(DType.INT8):
+                raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"Iter-1 PPU_STORE res_dtype={res_dtype:#x} != INT8")
+        else:
+            if out_dtype not in (int(DType.INT8), int(DType.UINT8)):
+                raise PvFault(
+                    IRQ_ILLEGAL_INSN,
+                    op.pc,
+                    f"PPU_STORE scale_is_fp16=0 requires out_dtype INT8/UINT8, got {out_dtype:#x}",
+                )
+            if res_add_en and res_dtype not in (int(DType.INT8), int(DType.UINT8)):
+                raise PvFault(
+                    IRQ_ILLEGAL_INSN,
+                    op.pc,
+                    f"PPU_STORE scale_is_fp16=0 requires res_dtype INT8/UINT8, got {res_dtype:#x}",
+                )
+
+    if m_tiles == 0 or n_tiles == 0:
+        return
 
     l1_dst = op.resolved_dst
     acc_src = op.resolved_src0
@@ -375,8 +836,10 @@ def _exec_ppu_store(core: PvCoreState, op: PipeMicroOp) -> None:
     n_total = n_tiles * 16
     m_total = m_tiles * 16
 
-    eff_stride_lines = dst_stride_csr if dst_stride_csr != 0 else ((n_total + 31) // 32)
-    row_lines = (n_total + 31) // 32
+    is_fp16 = out_dtype == int(DType.FP16)
+    out_elem_b = 2 if is_fp16 else 1
+    row_lines = (n_total * out_elem_b + 31) // 32
+    eff_stride_lines = dst_stride_csr if dst_stride_csr != 0 else row_lines
     for r in range(m_total):
         _check_l1_lines(core, l1_dst + r * eff_stride_lines, row_lines, op.pc)
         if res_add_en:
@@ -392,16 +855,55 @@ def _exec_ppu_store(core: PvCoreState, op: PipeMicroOp) -> None:
     # Load Scale / ZP (gran=0 PerTensor, gran=1 PerChannel; NEVER special-case l1_zp_addr==0!)
     if gran == 0:
         scale_vals = [scale_field] * n_total
-        zp_vals = [s16(zp_field)] * n_total
+        zp_vals = [zp_field] * n_total if is_fp16 else [s16(zp_field)] * n_total
     else:
         param_lines = (n_total * 2 + 31) // 32
         _check_l1_lines(core, scale_field, param_lines, op.pc)
         _check_l1_lines(core, zp_field, param_lines, op.pc)
         scale_vals = list(struct.unpack_from(f"<{n_total}H", core.l1, scale_field * 32))
-        zp_vals = list(struct.unpack_from(f"<{n_total}h", core.l1, zp_field * 32))
+        if is_fp16:
+            zp_vals = list(struct.unpack_from(f"<{n_total}H", core.l1, zp_field * 32))
+        else:
+            zp_vals = list(struct.unpack_from(f"<{n_total}h", core.l1, zp_field * 32))
 
     acc_mem = core.acc[bank_id]
     l1 = core.l1
+
+    if is_fp16:
+        for m_t in range(m_tiles):
+            for n_t in range(n_tiles):
+                tile_byte_base = (acc_bank_line_off + (m_t * n_tiles + n_t) * 32) * 32
+                acc_blk = struct.unpack_from("<256i", acc_mem, tile_byte_base)
+                for m0 in range(16):
+                    row = m_t * 16 + m0
+                    dst_row_off = (l1_dst + row * eff_stride_lines + n_t) * 32
+                    res_row_off = (res_l1_addr + row * eff_stride_lines + n_t) * 32
+                    res_line = (
+                        struct.unpack_from("<16H", l1, res_row_off)
+                        if res_add_en
+                        else (0,) * 16
+                    )
+                    out_line = [0] * 16
+                    for n0 in range(16):
+                        col = n_t * 16 + n0
+                        out_line[n0] = ppu_elem_fp16(
+                            acc_i32=acc_blk[m0 * 16 + n0],
+                            bias_i32=bias_vals[col],
+                            scale_fp16_u16=scale_vals[col],
+                            zp_fp16_u16=zp_vals[col],
+                            round_mode=round_mode,
+                            act_type=act_type,
+                            clamp_min_fp16_u16=clamp_min_u16,
+                            clamp_max_fp16_u16=clamp_max_u16,
+                            res_add_en=res_add_en,
+                            res_fp16_u16=res_line[n0],
+                        )
+                    struct.pack_into("<16H", l1, dst_row_off, *out_line)
+        return
+
+    out_is_uint8 = out_dtype == int(DType.UINT8)
+    # Stage 5 residual extension is STRICTLY and UNIQUELY determined by res_dtype (0x0->sext64, 0x1->zext64)
+    res_is_uint8 = res_dtype == int(DType.UINT8)
 
     for m_t in range(m_tiles):
         for n_t in range(n_tiles):
@@ -413,8 +915,12 @@ def _exec_ppu_store(core: PvCoreState, op: PipeMicroOp) -> None:
                 res_row_off = (res_l1_addr + row * eff_stride_lines) * 32 + n_t * 16
                 for n0 in range(16):
                     col = n_t * 16 + n0
-                    res_val = s8(l1[res_row_off + n0]) if res_add_en else 0
-                    out_v = ppu_elem_int8(
+                    if res_add_en:
+                        raw_res_b = l1[res_row_off + n0]
+                        res_val = u8(raw_res_b) if res_is_uint8 else s8(raw_res_b)
+                    else:
+                        res_val = 0
+                    out_v = ppu_elem_fixed(
                         acc_i32=acc_blk[m0 * 16 + n0],
                         bias_i32=bias_vals[col],
                         scale_u16=scale_vals[col],
@@ -425,7 +931,8 @@ def _exec_ppu_store(core: PvCoreState, op: PipeMicroOp) -> None:
                         clamp_min_i16=clamp_min_i16,
                         clamp_max_i16=clamp_max_i16,
                         res_add_en=res_add_en,
-                        res_i8=res_val,
+                        res_val=res_val,
+                        out_is_uint8=out_is_uint8,
                     )
                     l1[dst_row_off + n0] = out_v & 0xFF
 
@@ -444,7 +951,63 @@ def _vec_alu(mnemonic: str, a: int, b: int, dtype: int, sat_en: int) -> int:
 
     if dtype == int(DType.INT8):
         return sat_i8(raw) if sat_en else wrap_i8(raw)
+    if dtype == int(DType.UINT8):
+        return sat_u8(raw) if sat_en else wrap_u8(raw)
     return sat_i32(raw) if sat_en else wrap_i32(raw)
+
+
+def _dtype_elem_bytes(dtype: int) -> int:
+    if dtype in (int(DType.INT8), int(DType.UINT8)):
+        return 1
+    if dtype in (int(DType.INT16), int(DType.FP16)):
+        return 2
+    if dtype == int(DType.INT32):
+        return 4
+    raise ValueError(f"Unsupported dtype {dtype:#x}")
+
+
+def _read_elem_from_sreg(val32: int, dtype: int) -> int:
+    if dtype == int(DType.INT8):
+        return s8(val32)
+    if dtype == int(DType.UINT8):
+        return u8(val32)
+    if dtype == int(DType.INT16):
+        return s16(val32)
+    if dtype == int(DType.FP16):
+        return val32 & 0xFFFF
+    return s32(val32)
+
+
+def _read_elem_from_l1(l1: bytearray, byte_off: int, dtype: int) -> int:
+    if dtype == int(DType.INT8):
+        return s8(l1[byte_off])
+    if dtype == int(DType.UINT8):
+        return l1[byte_off] & 0xFF
+    if dtype == int(DType.INT16):
+        return struct.unpack_from("<h", l1, byte_off)[0]
+    if dtype == int(DType.FP16):
+        return struct.unpack_from("<H", l1, byte_off)[0]
+    return struct.unpack_from("<i", l1, byte_off)[0]
+
+
+def _pack_elem_into_buf(buf: bytearray, byte_off: int, val: int, dtype: int) -> None:
+    if dtype in (int(DType.INT8), int(DType.UINT8)):
+        buf[byte_off] = val & 0xFF
+    elif dtype == int(DType.INT16):
+        struct.pack_into("<h", buf, byte_off, s16(val))
+    elif dtype == int(DType.FP16):
+        struct.pack_into("<H", buf, byte_off, val & 0xFFFF)
+    else:
+        struct.pack_into("<i", buf, byte_off, s32(val))
+
+
+def _sreg_encode_result(val: int, dtype: int) -> int:
+    """Encode 1-lane scalar result for S4..S255 writeback (UINT8/FP16 zero-extended, signed sign-extended)."""
+    if dtype == int(DType.UINT8):
+        return val & 0xFF
+    if dtype == int(DType.FP16):
+        return val & 0xFFFF
+    return val & 0xFFFF_FFFF
 
 
 def _exec_vec_p1(core: PvCoreState, op: PipeMicroOp) -> None:
@@ -458,7 +1021,7 @@ def _exec_vec_p1(core: PvCoreState, op: PipeMicroOp) -> None:
     src0 = op.resolved_src0
     src1 = op.resolved_src1
 
-    # #23 P0-4 operand legality checks
+    # Operand legality checks
     for operand in (dst, src0, src1):
         if operand > SCALAR_END:
             raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"{mnemonic} operand {operand:#x} > 0xF0FF")
@@ -469,16 +1032,13 @@ def _exec_vec_p1(core: PvCoreState, op: PipeMicroOp) -> None:
             f"{mnemonic} src1_scalar=1 requires SRC1 in [0xF000,0xF0FF], got {src1:#x}",
         )
 
-    eb = 1 if dtype == int(DType.INT8) else 4
+    eb = _dtype_elem_bytes(dtype)
 
     def _read_first_elem(addr: int) -> int:
         if _is_sreg(addr):
-            v32 = core.read_sreg(addr)
-            return s8(v32) if eb == 1 else s32(v32)
+            return _read_elem_from_sreg(core.read_sreg(addr), dtype)
         _check_l1_lines(core, addr, 1, op.pc)
-        if eb == 1:
-            return s8(core.l1[addr * 32])
-        return struct.unpack_from("<i", core.l1, addr * 32)[0]
+        return _read_elem_from_l1(core.l1, addr * 32, dtype)
 
     # 1-lane scalar degradation when DST in [0xF000, 0xF0FF]
     if _is_sreg(dst):
@@ -487,7 +1047,7 @@ def _exec_vec_p1(core: PvCoreState, op: PipeMicroOp) -> None:
         a = _read_first_elem(src0)
         b = _read_first_elem(src1)
         res = _vec_alu(mnemonic, a, b, dtype, sat_en)
-        core.write_sreg(dst, res & 0xFFFF_FFFF)
+        core.write_sreg(dst, _sreg_encode_result(res, dtype))
         return
 
     # Vector L1 mode
@@ -499,7 +1059,6 @@ def _exec_vec_p1(core: PvCoreState, op: PipeMicroOp) -> None:
     if rows == 0 or vec_len == 0:
         return
 
-    # #23 P1-3: row_stride_lines == 0 defaults to ceil(vec_len * eb / 32)
     row_lines = (vec_len * eb + 31) // 32
     eff_stride = row_stride_csr if row_stride_csr != 0 else row_lines
 
@@ -517,8 +1076,8 @@ def _exec_vec_p1(core: PvCoreState, op: PipeMicroOp) -> None:
         bcast_lines = (rows * eb + 31) // 32
         _check_l1_lines(core, src1, bcast_lines, op.pc)
 
-    s0_val = (s8(core.read_sreg(src0)) if eb == 1 else s32(core.read_sreg(src0))) if src0_is_sreg else 0
-    s1_val = (s8(core.read_sreg(src1)) if eb == 1 else s32(core.read_sreg(src1))) if src1_is_sreg else 0
+    s0_val = _read_elem_from_sreg(core.read_sreg(src0), dtype) if src0_is_sreg else 0
+    s1_val = _read_elem_from_sreg(core.read_sreg(src1), dtype) if src1_is_sreg else 0
     l1 = core.l1
 
     # Compute row-by-row into temporary buffer to be safe for in-place dst==src0/src1
@@ -527,41 +1086,311 @@ def _exec_vec_p1(core: PvCoreState, op: PipeMicroOp) -> None:
         s0_base = (src0 + r * eff_stride) * 32
         s1_base = (src1 + r * eff_stride) * 32
         if (not src1_is_sreg) and (row_bcast_en == 1):
-            # #23 P1-4: packed 1D SRC1[r] at byte offset src1 * 32 + r * eb
-            b_off = src1 * 32 + r * eb
-            b_row_val = s8(l1[b_off]) if eb == 1 else struct.unpack_from("<i", l1, b_off)[0]
+            b_row_val = _read_elem_from_l1(l1, src1 * 32 + r * eb, dtype)
         else:
             b_row_val = s1_val
 
         row_out = bytearray(vec_len * eb)
         for c in range(vec_len):
-            if src0_is_sreg:
-                a = s0_val
-            elif eb == 1:
-                a = s8(l1[s0_base + c])
-            else:
-                a = struct.unpack_from("<i", l1, s0_base + c * 4)[0]
-
-            if src1_is_sreg or row_bcast_en == 1:
-                b = b_row_val
-            elif eb == 1:
-                b = s8(l1[s1_base + c])
-            else:
-                b = struct.unpack_from("<i", l1, s1_base + c * 4)[0]
-
+            a = s0_val if src0_is_sreg else _read_elem_from_l1(l1, s0_base + c * eb, dtype)
+            b = (
+                b_row_val
+                if (src1_is_sreg or row_bcast_en == 1)
+                else _read_elem_from_l1(l1, s1_base + c * eb, dtype)
+            )
             res = _vec_alu(mnemonic, a, b, dtype, sat_en)
-            if eb == 1:
-                row_out[c] = res & 0xFF
-            else:
-                struct.pack_into("<i", row_out, c * 4, res)
+            _pack_elem_into_buf(row_out, c * eb, res, dtype)
 
         l1[dst_base : dst_base + vec_len * eb] = row_out
+
+
+def _fma_finalize(val: int, dtype: int, sat_en: int) -> int:
+    if dtype == int(DType.INT8):
+        return sat_i8(val) if sat_en else wrap_i8(val)
+    if dtype == int(DType.UINT8):
+        return sat_u8(val) if sat_en else wrap_u8(val)
+    if dtype == int(DType.INT16):
+        return sat_i16(val) if sat_en else wrap_i16(val)
+    return sat_i32(val) if sat_en else wrap_i32(val)
+
+
+def _exec_vec_fma(core: PvCoreState, op: PipeMicroOp) -> None:
+    """Bit-exact VEC_FMA: DST = SRC0 * SRC1 + DST with overflow-free wide fusion (LLD §4.2.8)."""
+    flags = op.insn.flags
+    dtype = flags & 0xF
+    src1_scalar = (flags >> 4) & 1
+    sat_en = (flags >> 5) & 1
+
+    dst = op.resolved_dst
+    src0 = op.resolved_src0
+    src1 = op.resolved_src1
+
+    for operand in (dst, src0, src1):
+        if operand > SCALAR_END:
+            raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"VEC_FMA operand {operand:#x} > 0xF0FF")
+    if src1_scalar == 1 and not _is_sreg(src1):
+        raise PvFault(
+            IRQ_ILLEGAL_INSN,
+            op.pc,
+            f"VEC_FMA src1_scalar=1 requires SRC1 in [0xF000,0xF0FF], got {src1:#x}",
+        )
+
+    eb = _dtype_elem_bytes(dtype)
+
+    def _read_first_elem(addr: int) -> int:
+        if _is_sreg(addr):
+            return _read_elem_from_sreg(core.read_sreg(addr), dtype)
+        _check_l1_lines(core, addr, 1, op.pc)
+        return _read_elem_from_l1(core.l1, addr * 32, dtype)
+
+    # 1-lane scalar mode
+    if _is_sreg(dst):
+        if dst < 0xF004:
+            raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"VEC_FMA illegal write to RO {dst:#x}")
+        a = _read_first_elem(src0)
+        b = _read_first_elem(src1)
+        c_acc = _read_elem_from_sreg(core.read_sreg(dst), dtype)
+        res = _fma_finalize(a * b + c_acc, dtype, sat_en)
+        core.write_sreg(dst, _sreg_encode_result(res, dtype))
+        return
+
+    vec_shape = op.csr_snap[int(CsrId.CSR_VEC_SHAPE)]
+    row_bcast_en = (vec_shape >> 47) & 1
+    rows = (vec_shape >> 32) & 0x7FFF
+    vec_len = (vec_shape >> 16) & 0xFFFF
+    row_stride_csr = vec_shape & 0xFFFF
+    if rows == 0 or vec_len == 0:
+        return
+
+    row_lines = (vec_len * eb + 31) // 32
+    eff_stride = row_stride_csr if row_stride_csr != 0 else row_lines
+
+    src0_is_sreg = _is_sreg(src0)
+    src1_is_sreg = (src1_scalar == 1) or _is_sreg(src1)
+
+    for r in range(rows):
+        _check_l1_lines(core, dst + r * eff_stride, row_lines, op.pc)
+        if not src0_is_sreg:
+            _check_l1_lines(core, src0 + r * eff_stride, row_lines, op.pc)
+        if (not src1_is_sreg) and (row_bcast_en == 0):
+            _check_l1_lines(core, src1 + r * eff_stride, row_lines, op.pc)
+    if (not src1_is_sreg) and (row_bcast_en == 1):
+        bcast_lines = (rows * eb + 31) // 32
+        _check_l1_lines(core, src1, bcast_lines, op.pc)
+
+    s0_val = _read_elem_from_sreg(core.read_sreg(src0), dtype) if src0_is_sreg else 0
+    s1_val = _read_elem_from_sreg(core.read_sreg(src1), dtype) if src1_is_sreg else 0
+    l1 = core.l1
+
+    for r in range(rows):
+        dst_base = (dst + r * eff_stride) * 32
+        s0_base = (src0 + r * eff_stride) * 32
+        s1_base = (src1 + r * eff_stride) * 32
+        if (not src1_is_sreg) and (row_bcast_en == 1):
+            b_row_val = _read_elem_from_l1(l1, src1 * 32 + r * eb, dtype)
+        else:
+            b_row_val = s1_val
+
+        row_out = bytearray(vec_len * eb)
+        for c in range(vec_len):
+            a = s0_val if src0_is_sreg else _read_elem_from_l1(l1, s0_base + c * eb, dtype)
+            b = (
+                b_row_val
+                if (src1_is_sreg or row_bcast_en == 1)
+                else _read_elem_from_l1(l1, s1_base + c * eb, dtype)
+            )
+            c_acc = _read_elem_from_l1(l1, dst_base + c * eb, dtype)
+            res = _fma_finalize(a * b + c_acc, dtype, sat_en)
+            _pack_elem_into_buf(row_out, c * eb, res, dtype)
+
+        l1[dst_base : dst_base + vec_len * eb] = row_out
+
+
+def _cast_elem(val: int, src_dtype: int, dst_dtype: int, round_mode: int, sat_en: int) -> int:
+    """Bit-exact 5x5 cast across {INT8, UINT8, INT16, INT32, FP16}."""
+    fp16 = int(DType.FP16)
+    if src_dtype == fp16 and dst_dtype == fp16:
+        return val & 0xFFFF
+    if src_dtype == fp16:
+        return fp16_to_int(val, dst_dtype, round_mode, sat_en)
+    if dst_dtype == fp16:
+        return int_to_fp16_bits(val, round_mode, sat_en)
+    # Integer -> Integer
+    return _fma_finalize(val, dst_dtype, sat_en)
+
+
+def _exec_vec_cast(core: PvCoreState, op: PipeMicroOp) -> None:
+    """Bit-exact VEC_CAST 5x5 matrix + scalar FP16 zero-extension (ISA §5.34 / LLD §4.2.8)."""
+    flags = op.insn.flags
+    dst_dtype = flags & 0xF
+    round_mode = (flags >> 4) & 0x3
+    src_dtype = op.insn.src1 & 0xF
+    sat_en = (op.insn.src1 >> 4) & 1
+
+    dst = op.resolved_dst
+    src0 = op.resolved_src0
+
+    for operand in (dst, src0):
+        if operand > SCALAR_END:
+            raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"VEC_CAST operand {operand:#x} > 0xF0FF")
+
+    vec_shape = op.csr_snap[int(CsrId.CSR_VEC_SHAPE)]
+    row_bcast_en = (vec_shape >> 47) & 1
+    if row_bcast_en != 0:
+        raise PvFault(IRQ_ILLEGAL_INSN, op.pc, "VEC_CAST forbids CSR_VEC_SHAPE.row_bcast_en=1")
+
+    src_eb = _dtype_elem_bytes(src_dtype)
+    dst_eb = _dtype_elem_bytes(dst_dtype)
+
+    # 1-lane scalar mode
+    if _is_sreg(dst):
+        if dst < 0xF004:
+            raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"VEC_CAST illegal write to RO {dst:#x}")
+        if _is_sreg(src0):
+            s_val = _read_elem_from_sreg(core.read_sreg(src0), src_dtype)
+        else:
+            _check_l1_lines(core, src0, 1, op.pc)
+            s_val = _read_elem_from_l1(core.l1, src0 * 32, src_dtype)
+        res = _cast_elem(s_val, src_dtype, dst_dtype, round_mode, sat_en)
+        core.write_sreg(dst, _sreg_encode_result(res, dst_dtype))
+        return
+
+    rows = (vec_shape >> 32) & 0x7FFF
+    vec_len = (vec_shape >> 16) & 0xFFFF
+    row_stride_csr = vec_shape & 0xFFFF
+    if rows == 0 or vec_len == 0:
+        return
+
+    src_lines = (vec_len * src_eb + 31) // 32
+    dst_lines = (vec_len * dst_eb + 31) // 32
+    if row_stride_csr != 0:
+        if row_stride_csr < max(src_lines, dst_lines):
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                op.pc,
+                f"VEC_CAST row_stride_lines({row_stride_csr}) < max(S_src={src_lines}, S_dst={dst_lines})",
+            )
+        src_stride = row_stride_csr
+        dst_stride = row_stride_csr
+    else:
+        src_stride = src_lines
+        dst_stride = dst_lines
+
+    src0_is_sreg = _is_sreg(src0)
+    for r in range(rows):
+        _check_l1_lines(core, dst + r * dst_stride, dst_lines, op.pc)
+        if not src0_is_sreg:
+            _check_l1_lines(core, src0 + r * src_stride, src_lines, op.pc)
+
+    # Unequal-width transforms forbid L1 src/dst overlap (ISA §5.34)
+    if (not src0_is_sreg) and (src_eb != dst_eb):
+        src_span = (rows - 1) * src_stride + src_lines
+        dst_span = (rows - 1) * dst_stride + dst_lines
+        if src0 < (dst + dst_span) and dst < (src0 + src_span):
+            raise PvFault(
+                IRQ_ILLEGAL_INSN,
+                op.pc,
+                f"VEC_CAST unequal-width L1 overlap: src=[{src0:#x},+{src_span}) dst=[{dst:#x},+{dst_span})",
+            )
+
+    l1 = core.l1
+    s0_val = _read_elem_from_sreg(core.read_sreg(src0), src_dtype) if src0_is_sreg else 0
+    staged_rows: List[bytearray] = []
+    for r in range(rows):
+        s0_base = (src0 + r * src_stride) * 32
+        row_out = bytearray(vec_len * dst_eb)
+        for c in range(vec_len):
+            v = s0_val if src0_is_sreg else _read_elem_from_l1(l1, s0_base + c * src_eb, src_dtype)
+            res = _cast_elem(v, src_dtype, dst_dtype, round_mode, sat_en)
+            _pack_elem_into_buf(row_out, c * dst_eb, res, dst_dtype)
+        staged_rows.append(row_out)
+
+    for r, row_out in enumerate(staged_rows):
+        dst_base = (dst + r * dst_stride) * 32
+        l1[dst_base : dst_base + vec_len * dst_eb] = row_out
+
+
+def _exec_vec_sfu(core: PvCoreState, op: PipeMicroOp) -> None:
+    """Bit-exact VEC_SFU (INT8/UINT8, sfu_func_id=8..15) raw 8-bit LUT_SRAM lookup (LLD §4.2.7)."""
+    flags = op.insn.flags
+    dtype = flags & 0xF
+    sfu_func_id = op.insn.src1 & 0xF
+
+    if dtype not in (int(DType.INT8), int(DType.UINT8)) or sfu_func_id < 8:
+        raise PvFault(
+            IRQ_ILLEGAL_INSN,
+            op.pc,
+            f"VEC_SFU requires INT8/UINT8 & sfu_func_id in 8..15, got dtype={dtype:#x}, id={sfu_func_id}",
+        )
+
+    dst = op.resolved_dst
+    src0 = op.resolved_src0
+    for operand in (dst, src0):
+        if operand > SCALAR_END:
+            raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"VEC_SFU operand {operand:#x} > 0xF0FF")
+
+    vec_shape = op.csr_snap[int(CsrId.CSR_VEC_SHAPE)]
+    row_bcast_en = (vec_shape >> 47) & 1
+    if row_bcast_en != 0:
+        raise PvFault(IRQ_ILLEGAL_INSN, op.pc, "VEC_SFU forbids CSR_VEC_SHAPE.row_bcast_en=1")
+
+    bank = sfu_func_id - 8  # 0..7
+    bank_base_byte = bank * 16 * 32  # 512 B per bank; low 256 B (8 lines) holds INT8/UINT8 LUT
+    lut = core.lut_sram
+
+    # 1-lane scalar mode
+    if _is_sreg(dst):
+        if dst < 0xF004:
+            raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"VEC_SFU illegal write to RO {dst:#x}")
+        if _is_sreg(src0):
+            idx = core.read_sreg(src0) & 0xFF
+        else:
+            _check_l1_lines(core, src0, 1, op.pc)
+            idx = core.l1[src0 * 32] & 0xFF
+        # Raw 8-bit bit-pattern index (ZERO +128 offset!)
+        out_u8 = lut[bank_base_byte + idx]
+        out_val = s8(out_u8) if dtype == int(DType.INT8) else out_u8
+        core.write_sreg(dst, _sreg_encode_result(out_val, dtype))
+        return
+
+    rows = (vec_shape >> 32) & 0x7FFF
+    vec_len = (vec_shape >> 16) & 0xFFFF
+    row_stride_csr = vec_shape & 0xFFFF
+    if rows == 0 or vec_len == 0:
+        return
+
+    row_lines = (vec_len + 31) // 32
+    eff_stride = row_stride_csr if row_stride_csr != 0 else row_lines
+
+    src0_is_sreg = _is_sreg(src0)
+    for r in range(rows):
+        _check_l1_lines(core, dst + r * eff_stride, row_lines, op.pc)
+        if not src0_is_sreg:
+            _check_l1_lines(core, src0 + r * eff_stride, row_lines, op.pc)
+
+    l1 = core.l1
+    s0_out_u8 = lut[bank_base_byte + (core.read_sreg(src0) & 0xFF)] if src0_is_sreg else 0
+    for r in range(rows):
+        dst_base = (dst + r * eff_stride) * 32
+        s0_base = (src0 + r * eff_stride) * 32
+        row_out = bytearray(vec_len)
+        if src0_is_sreg:
+            row_out[:] = bytes([s0_out_u8]) * vec_len
+        else:
+            for c in range(vec_len):
+                idx = l1[s0_base + c] & 0xFF
+                row_out[c] = lut[bank_base_byte + idx]
+        l1[dst_base : dst_base + vec_len] = row_out
 
 
 def _exec_pipe_op(core: PvCoreState, ddr: PvMemoryModel, op: PipeMicroOp) -> None:
     m = op.insn.mnemonic
     if m == "TMA_LOAD_2D":
         _exec_tma_load_2d(core, ddr, op)
+    elif m == "TMA_LOAD_IM2COL":
+        _exec_tma_load_im2col(core, ddr, op)
+    elif m == "TMA_RESIZE":
+        _exec_tma_resize(core, op)
     elif m == "TMA_STORE_2D":
         _exec_tma_store_2d(core, ddr, op)
     elif m == "TMA_COPY_L1":
@@ -572,6 +1401,12 @@ def _exec_pipe_op(core: PvCoreState, ddr: PvMemoryModel, op: PipeMicroOp) -> Non
         _exec_ppu_store(core, op)
     elif m in ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_MAX"):
         _exec_vec_p1(core, op)
+    elif m == "VEC_FMA":
+        _exec_vec_fma(core, op)
+    elif m == "VEC_CAST":
+        _exec_vec_cast(core, op)
+    elif m == "VEC_SFU":
+        _exec_vec_sfu(core, op)
     else:
         raise PvFault(IRQ_ILLEGAL_INSN, op.pc, f"Unsupported pipe op {m}")
 
@@ -966,12 +1801,30 @@ class PVModel:
                 c.pc += 1
             return None
 
-        # Data-plane pipe instructions: resolve @AGU & snapshot CSRs at Issue stage
+        # Data-plane pipe instructions: resolve @AGU & snapshot CSRs (and TMA_RESIZE SRC1 scalar) at Issue stage
+        sreg_snap: Dict[int, int] = {}
         if m == "TMA_LOAD_2D":
             use_agu_ext = (insn.flags >> 3) & 1
             rdst = _resolve_agu(c, insn.dst)
             rsrc0 = _resolve_agu(c, insn.src0) if use_agu_ext else insn.src0
             rsrc1 = insn.src1
+            pid = int(PipeId.TMA_LD)
+        elif m == "TMA_LOAD_IM2COL":
+            rdst = _resolve_agu(c, insn.dst)
+            rsrc0 = _resolve_agu(c, insn.src0)
+            rsrc1 = _resolve_agu(c, insn.src1)
+            pid = int(PipeId.TMA_LD)
+        elif m == "TMA_RESIZE":
+            rdst = _resolve_agu(c, insn.dst)
+            rsrc0 = _resolve_agu(c, insn.src0)
+            rsrc1 = insn.src1
+            if not _is_sreg(rsrc1):
+                raise PvFault(
+                    IRQ_ILLEGAL_INSN,
+                    cur_pc,
+                    f"TMA_RESIZE SRC1 must be scalar S0..S255, got {rsrc1:#x}",
+                )
+            sreg_snap[rsrc1] = c.read_sreg(rsrc1)
             pid = int(PipeId.TMA_LD)
         elif m == "TMA_STORE_2D":
             use_agu_ext = (insn.flags >> 3) & 1
@@ -994,16 +1847,21 @@ class PVModel:
             rsrc0 = _resolve_agu(c, insn.src0)
             rsrc1 = _resolve_agu(c, insn.src1)
             pid = int(PipeId.PPU)
-        elif m in ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_MAX"):
+        elif m in ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_MAX", "VEC_FMA"):
             rdst = _resolve_agu(c, insn.dst)
             rsrc0 = _resolve_agu(c, insn.src0)
             rsrc1 = _resolve_agu(c, insn.src1)
+            pid = int(PipeId.VEC)
+        elif m in ("VEC_CAST", "VEC_SFU"):
+            rdst = _resolve_agu(c, insn.dst)
+            rsrc0 = _resolve_agu(c, insn.src0)
+            rsrc1 = insn.src1
             pid = int(PipeId.VEC)
         else:
             raise PvFault(IRQ_ILLEGAL_INSN, cur_pc, f"Unhandled mnemonic {m}")
 
         snap = _snapshot_csrs(c, m)
-        pipe_q[pid].append(PipeMicroOp(cur_pc, insn, rdst, rsrc0, rsrc1, snap))
+        pipe_q[pid].append(PipeMicroOp(cur_pc, insn, rdst, rsrc0, rsrc1, snap, sreg_snap))
         c.pc += 1
         return None
 

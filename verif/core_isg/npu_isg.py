@@ -1,15 +1,17 @@
 """Multi-Template Deterministic State-Ledger L2 Instruction Stream Generator (ISG).
 
 Design-Doc: verif/docs/4.1_hw_dv_lld.md
-Sections: §1.3, §4.1, §4.2, §4.3, §5.2
+Sections: §1.3, §4.1, §4.2, §4.3, §5.2, §7.2, §7.4
 Contracts: arch/configs/npu_isa_v1.jsonc, arch/configs/npu_sku_params.jsonc
 
-Provides 4 independent randomized templates achieving 100% RTL hit rate across all
-19 Iter-1 active P1 ISA instructions:
+Provides 5 independent randomized templates achieving 100% RTL hit rate across all
+24 Phase 2A-2 active P1/Vision ISA instructions:
   Template A: GEMM + PPU + single-level K-loop (non-aligned tails, Bias/ReLU/CLAMP/RELU6/Residual)
   Template B: True concurrent multi-pipe Ping-Pong overlap (L1 pp_xor + RAW/WAR dual events)
   Template C: 2-4 level nested HW loops (reset_on_exit=1, static & dynamic cnt==0 skip, neg step)
   Template D: Full 4 VEC ops (ADD/SUB/MUL/MAX, row_bcast, INT8/INT32, scalar) + TMA_COPY_L1 + MXU/PPU
+  Template E: Phase 2A-2 Vision CNN concurrent pipeline (TMA_LOAD_IM2COL 0/1, MXU, PPU INT8/UINT8/FP16,
+              LUT_SRAM dynamic reload + VEC_SFU, TMA_RESIZE || TMA_ST Port M1 RR, VEC_CAST + VEC_FMA)
 
 Plus full 6-fault directed generator (ILLEGAL_INSN, L1_OOB, AXI_BUS_ERR, EVENT_OVF,
 LOOP_STACK_ERR, WDT_TIMEOUT) runnable on BOTH PVModel and Verilator RTL.
@@ -29,7 +31,7 @@ from sw.compiler.ir.npu_isa_v1 import (
     ONCHIP_ADDR_MAP,
     PipeId,
 )
-from verif.pv_model.isa_decode import ITER1_P1_MNEMONICS, decode_u64
+from verif.pv_model.isa_decode import ITER1_P1_MNEMONICS, PHASE2A2_VISION_MNEMONICS, decode_u64
 from verif.pv_model.npu_pv_model import AXI_RESP_SLVERR, PvConfig, PvMemoryModel
 
 
@@ -97,7 +99,7 @@ def count_executed_mnemonics(tc: IsgTestCase) -> Dict[str, int]:
         int.from_bytes(tc.cmd_bytes[i : i + 8], "little")
         for i in range(0, len(tc.cmd_bytes), 8)
     ]
-    cfg = PvConfig(iter1_p1_profile=True)
+    cfg = PvConfig()  # Phase 2A-2 default profile (24 active vision/core mnemonics)
     counts: Dict[str, int] = {}
     sreg = [0] * 256
     sreg[2] = 1
@@ -183,6 +185,8 @@ class NpuIsg:
             return self.generate_nested_loop_program(high_48b_addr=high_48b_addr)
         if t == "D":
             return self.generate_vec_copy_mixed_program(high_48b_addr=high_48b_addr)
+        if t == "E":
+            return self.generate_vision_cnn_program(high_48b_addr=high_48b_addr)
         raise ValueError(f"Unknown template: {template}")
 
     # =========================================================================
@@ -793,6 +797,239 @@ class NpuIsg:
             expected_irq_bit=CSU_IRQ_BITS["ALL_DONE"],
             expected_comp_code=comp_code,
             template="D",
+        )
+
+    # =========================================================================
+    # Template E: Phase 2A-2 Vision CNN Concurrent Pipeline (TC-DV-V10)
+    #   TMA_LOAD_IM2COL (0/1) -> MXU -> PPU (INT8/UINT8/FP16) -> LUT_SRAM reload
+    #   + VEC_SFU -> TMA_RESIZE || TMA_ST (Port M1 RR) -> VEC_CAST + VEC_FMA
+    # =========================================================================
+    def generate_vision_cnn_program(self, *, high_48b_addr: bool = True) -> IsgTestCase:
+        """Template E: randomized Phase 2A-2 Vision CNN multi-pipe concurrent program."""
+        r = self.rng
+        comp_code = r.randint(1, 0xFFFE)
+        base_w, base_in, base_out, cmd_paddr = self._make_bases(high_48b_addr)
+        hi_mask = base_w & ~0xFFFF_FFFF
+        base_fmap = hi_mask | 0x0040_0000
+        base_lut = hi_mask | 0x0050_0000
+
+        # 1) Choose Im2Col geometry feeding 16x(k_tiles*8) directly into MXU_GEMM
+        im2_cfg = r.choice([
+            # (in_h, in_w, in_c, kh, kw, sh, sw, pad_t, pad_l, out_w, ic_b, k_tiles)
+            (6, 6, 4, 2, 2, 1, 1, 1, 1, 6, 4, 2),   # k_eff=16 -> 1 line/row, k_tiles=2
+            (6, 6, 8, 2, 2, 1, 1, 0, 0, 5, 8, 4),   # k_eff=32 -> 1 line/row, k_tiles=4
+            (6, 6, 4, 3, 3, 1, 1, 1, 1, 6, 4, 8),   # k_eff=36 -> 2 lines/row (64B), k_tiles=8
+            (8, 8, 8, 2, 2, 2, 2, 0, 0, 4, 8, 4),   # stride=2, k_eff=32, k_tiles=4
+        ])
+        in_h, in_w, in_c, kh, kw, sh, sw, pad_t, pad_l, out_w, ic_b, k_tiles = im2_cfg
+        ow_start = r.randint(0, out_w - 1)
+        pad_en = r.choice([0, 1])
+        pad_val = r.choice([0x00, 0x80, 0x8B, 0xFE])
+        fmap_off = r.choice([0x0100, 0x0FD5, 0x0FE8])  # includes 4KB-crossing offsets!
+
+        fmap_bytes = bytes(self._rand_i8() & 0xFF for _ in range(in_h * in_w * in_c))
+        b_mat = [[self._rand_i8() for _ in range(16)] for _ in range(k_tiles * 8)]
+        b_frac = _pack_fractal_b(b_mat, k_tiles, 1)
+
+        # PPU output mode balanced across INT8 / UINT8 / FP16 (0x8)
+        ppu_mode = ("INT8", "UINT8", "FP16")[self.seed % 3]
+        acc_bank = r.choice([0, 1])
+        acc_addr = ONCHIP_ADDR_MAP["ACC_BANK0_BASE"] if acc_bank == 0 else ONCHIP_ADDR_MAP["ACC_BANK1_BASE"]
+        res_add_en = r.choice([0, 1])
+        round_mode = r.choice([0, 1])
+        act_type = r.choice([0, 1, 2])
+
+        # Prepare residual lines (16 x 32B) in DDR
+        if ppu_mode == "FP16":
+            fp16_pool = [0x0000, 0x3C00, 0xBC00, 0x3800, 0x4000, 0xC100, 0x0200]
+            res_blob = b"".join(struct.pack("<H", r.choice(fp16_pool)) for _ in range(16 * 16))
+            res_dtype = int(DType.FP16)
+            ppu_out_dtype = int(DType.FP16)
+            ppu_row_bytes = 32
+            scale_fp16 = r.choice([0x3C00, 0x3800, 0x3400, 0x4000])
+            zp_fp16 = r.choice([0x0000, 0x3800, 0xB800])
+            q_val = (1 << 42) | (scale_fp16 << 16) | zp_fp16
+            p_val = (res_add_en << 37) | (round_mode << 35) | (act_type << 32) | (0x7BFF << 16) | 0xFBFF
+        else:
+            res_blob = bytes(r.randint(0, 255) for _ in range(16 * 32))
+            res_dtype = r.choice([int(DType.INT8), int(DType.UINT8)])
+            ppu_out_dtype = int(DType.UINT8) if ppu_mode == "UINT8" else int(DType.INT8)
+            ppu_row_bytes = 16
+            shift_u8 = r.randint(2, 8)
+            scale_u16 = r.randint(1, 32)
+            zp_i16 = r.randint(0, 128) if ppu_mode == "UINT8" else r.randint(-20, 20)
+            q_val = (shift_u8 << 32) | (scale_u16 << 16) | (zp_i16 & 0xFFFF)
+            cmin, cmax = (0, 255) if ppu_mode == "UINT8" else (-128, 127)
+            p_val = (res_add_en << 37) | (round_mode << 35) | (act_type << 32) | ((cmax & 0xFFFF) << 16) | (cmin & 0xFFFF)
+
+        # LUT tables for 2 distinct banks (b0 reloaded dynamically to test write-snoop!)
+        b0 = self.seed % 8
+        b1 = (b0 + 1 + (self.seed % 6)) % 8
+        lut_a = bytes((i * 3 + self.seed * 7) & 0xFF for i in range(256))
+        lut_b = bytes(((255 - i) ^ (self.seed * 13)) & 0xFF for i in range(256))
+        lut_a2 = bytes((i * 5 + self.seed * 11 + 19) & 0xFF for i in range(256))
+
+        # TMA_RESIZE config (4x4 -> 4x4, c_lines=1, reading from 0x0200 [16 lines] -> 0x1200)
+        rsz_mode = r.choice([0, 1])  # 0=Nearest, 1=Bilinear
+        rsz_dtype = r.choice([int(DType.INT8), int(DType.UINT8)])
+        rsz_sc_h = r.choice([0x4000, 0x3800, 0x4200, 0x3E00])  # mix fast m==0 & slow m!=0!
+        rsz_sc_w = r.choice([0x4000, 0x3800, 0x4200, 0x3E00])
+        coord_mode, align_corners = r.choice([(0, 0), (1, 0), (0, 1)])
+
+        # VEC_CAST randomized pair + VEC_FMA dtype + UINT8 ops
+        cast_dst_dt = r.choice([int(DType.INT8), int(DType.UINT8), int(DType.INT16), int(DType.INT32), int(DType.FP16)])
+        cast_src_dt = r.choice([int(DType.INT8), int(DType.UINT8)])
+        cast_rm = r.choice([0, 1])
+        cast_sat = r.choice([0, 1])
+        fma_dt = r.choice([int(DType.INT8), int(DType.UINT8), int(DType.INT16), int(DType.INT32)])
+        sfu_dt = r.choice([int(DType.INT8), int(DType.UINT8)])
+
+        # Seed FMA inputs (3 lines @ bases[4]+0x0400) & 0xEE tail sentinel (4 lines @ bases[4]+0x0500)
+        fma_init = bytes(r.randint(0, 255) for _ in range(3 * 32))
+        ee_sent = bytes([0xEE] * (4 * 32))
+
+        ddr_init: List[Tuple[int, bytes]] = [
+            (base_fmap + fmap_off, fmap_bytes),
+            (base_w + 0x0000, b_frac),
+            (base_in + 0x0000, res_blob),
+            (base_in + 0x0400, fma_init),
+            (base_in + 0x0500, ee_sent),
+            (base_lut + 0x0000, lut_a),
+            (base_lut + 0x0100, lut_b),
+            (base_lut + 0x0200, lut_a2),
+            (base_out + 0x0000, bytes([0xA5] * (0x0C00 + 64))),
+        ]
+
+        csr_fmap = (int(DType.INT8) << 42) | (in_h << 28) | (in_w << 14) | in_c
+        csr_kern = ((kh - 1) << 28) | ((kw - 1) << 24) | ((sh - 1) << 20) | ((sw - 1) << 16) | (pad_t << 12) | (pad_l << 4)
+        csr_tile = (out_w << 37) | (0 << 26) | (ow_start << 15) | (15 << 8) | (ic_b - 1)
+
+        # Flat layout=1 Im2Col: 2x2 taps x 4 pix = 16 lines -> L1 0x0200..0x020F
+        csr_kern_flat = (1 << 28) | (1 << 24) | (1 << 12) | (1 << 4)
+        csr_tile_flat = (in_w << 37) | (0 << 26) | (0 << 15) | (3 << 8) | (min(in_c, 8) - 1)
+
+        prog: List[int] = [
+            _enc("NOP"),
+            # 1) TMA_LOAD_IM2COL (out_layout=0 -> L1 0x0000, 16 rows for MXU A)
+            _enc_cfg(int(CsrId.CSR_TMA_LD_STRIDE), (fmap_off << 16) | 0),
+            _enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), pad_val),
+            _enc_cfg(int(CsrId.CSR_IM2COL_FMAP), csr_fmap),
+            _enc_cfg(int(CsrId.CSR_IM2COL_KERNEL), csr_kern),
+            _enc_cfg(int(CsrId.CSR_IM2COL_TILE), csr_tile),
+            _enc("TMA_LOAD_IM2COL", flags=(0 << 4) | (pad_en << 3) | 1, dst=0x0000, src0=0, src1=0),
+            # 2) TMA_LOAD_IM2COL (out_layout=1 -> L1 0x0200, 16 lines for SFU / RESIZE / CAST)
+            _enc_cfg(int(CsrId.CSR_IM2COL_KERNEL), csr_kern_flat),
+            _enc_cfg(int(CsrId.CSR_IM2COL_TILE), csr_tile_flat),
+            _enc("TMA_LOAD_IM2COL", flags=(1 << 4) | (1 << 3) | 1, dst=0x0200, src0=0, src1=0),
+            # 3) Load fractal B -> 0x0800, residual -> 0x0A00, fma_init -> 0x0B00, LUT_A -> Bank b0
+            _enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (k_tiles << 32) | (128 << 16)),
+            _enc_cfg(int(CsrId.CSR_TMA_LD_STRIDE), (128 << 16) | 4),
+            _enc("TMA_LOAD_2D", flags=0, dst=0x0800, src0=0, src1=0),
+            _enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (16 << 32) | (32 << 16)),
+            _enc_cfg(int(CsrId.CSR_TMA_LD_STRIDE), (32 << 16) | 1),
+            _enc("TMA_LOAD_2D", flags=4, dst=0x0A00, src0=0, src1=0),
+            _enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (3 << 32) | (32 << 16)),
+            _enc("TMA_LOAD_2D", flags=4, dst=0x0B00, src0=0, src1=0x0400),
+            # Prefill partial-line VEC destinations (0x1300, 0x1320..0x1323, 0x1330) with 0xEE sentinels
+            _enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (1 << 32) | (32 << 16)),
+            _enc("TMA_LOAD_2D", flags=4, dst=0x1300, src0=0, src1=0x0500),
+            _enc("TMA_LOAD_2D", flags=4, dst=0x1330, src0=0, src1=0x0500),
+            _enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (4 << 32) | (32 << 16)),
+            _enc("TMA_LOAD_2D", flags=4, dst=0x1320, src0=0, src1=0x0500),
+            _enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (8 << 32) | (32 << 16)),
+            _enc("TMA_LOAD_2D", flags=6, dst=0xE000 + b0 * 0x10, src0=0, src1=0x0000),
+            _enc("SET_EVENT", flags=int(PipeId.TMA_LD), dst=(1 << 0) | (1 << 1)),
+
+            # 4) MXU_GEMM -> PPU_STORE (INT8 / UINT8 / FP16)
+            _enc_cfg(int(CsrId.CSR_MXU_SHAPE), (1 << 28) | (1 << 14) | k_tiles),
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.MXU), dst=1 << 0),
+            _enc("MXU_GEMM", flags=(1 << 5) | int(DType.INT8), dst=acc_addr, src0=0x0000, src1=0x0800),
+            _enc("SET_EVENT", flags=int(PipeId.MXU), dst=1 << 2),
+            _enc_cfg(int(CsrId.CSR_QUANT_0), q_val),
+            _enc_cfg(int(CsrId.CSR_POSTOP_0), p_val),
+            _enc_cfg(int(CsrId.CSR_PPU_ATTR), (0x0A00 << 32) | (0 << 16) | (res_dtype << 12)),
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.PPU), dst=1 << 2),
+            _enc("PPU_STORE", flags=ppu_out_dtype, dst=0x1000, src0=acc_addr, src1=0),
+            _enc("SET_EVENT", flags=int(PipeId.PPU), dst=1 << 3),
+
+            # 5) VEC_SFU on Bank b0 (cold load), then dynamic reload Bank b0 + write Bank b1 -> VEC_SFU both!
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.VEC), dst=1 << 1),
+            _enc_cfg(int(CsrId.CSR_VEC_SHAPE), (4 << 32) | (32 << 16) | 1),
+            _enc("VEC_SFU", flags=sfu_dt, dst=0x1100, src0=0x0200, src1=8 + b0),
+            _enc("SET_EVENT", flags=int(PipeId.VEC), dst=1 << 4),
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.TMA_LD), dst=1 << 4),
+            _enc_cfg(int(CsrId.CSR_TMA_LD_SHAPE), (8 << 32) | (32 << 16)),
+            _enc_cfg(int(CsrId.CSR_TMA_LD_STRIDE), (32 << 16) | 1),
+            _enc("TMA_LOAD_2D", flags=6, dst=0xE000 + b1 * 0x10, src0=0, src1=0x0100),  # cross-bank
+            _enc("TMA_LOAD_2D", flags=6, dst=0xE000 + b0 * 0x10, src0=0, src1=0x0200),  # same-bank snoop invalidate!
+            _enc("SET_EVENT", flags=int(PipeId.TMA_LD), dst=(1 << 5) | (1 << 6)),
+
+            # 6) Concurrent Port M1 RR contention: Pipe 0 TMA_RESIZE (0x0200 -> 0x1200) || Pipe 1 TMA_STORE_2D (ppu_out)!
+            _enc("MOVI", flags=0, dst=0xF004, src0=rsz_sc_h, src1=rsz_sc_w),
+            _enc_cfg(int(CsrId.CSR_RESIZE_SHAPE), (4 << 36) | (4 << 24) | (4 << 12) | 4),
+            _enc_cfg(int(CsrId.CSR_RESIZE_CTRL), (1 << 12) | (coord_mode << 1)),
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.TMA_LD), dst=1 << 6),
+            _enc("TMA_RESIZE", flags=(align_corners << 5) | (rsz_mode << 4) | rsz_dtype, dst=0x1200, src0=0x0200, src1=0xF004),
+            _enc("SET_EVENT", flags=int(PipeId.TMA_LD), dst=1 << 7),
+            # Pipe 1 starts concurrently once PPU done!
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.TMA_ST), dst=1 << 3),
+            _enc_cfg(int(CsrId.CSR_TMA_ST_SHAPE), (16 << 32) | (ppu_row_bytes << 16)),
+            _enc_cfg(int(CsrId.CSR_TMA_ST_STRIDE), (32 << 16) | 1),
+            _enc("TMA_STORE_2D", flags=5, dst=0, src0=0x0000, src1=0x1000),  # base_out + 0x0000 (512B)
+
+            # 7) Pipe 4 VEC: post-reload SFU(b0) & SFU(b1) + VEC_CAST (vec + scalar FP16) + VEC_FMA + UINT8 ops
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.VEC), dst=1 << 5),
+            _enc_cfg(int(CsrId.CSR_VEC_SHAPE), (4 << 32) | (32 << 16) | 1),
+            _enc("VEC_SFU", flags=sfu_dt, dst=0x1110, src0=0x0200, src1=8 + b0),
+            _enc("VEC_SFU", flags=sfu_dt, dst=0x1120, src0=0x0200, src1=8 + b1),
+            _enc_cfg(int(CsrId.CSR_VEC_SHAPE), (1 << 32) | (8 << 16) | 0),
+            _enc("VEC_CAST", flags=(cast_rm << 4) | cast_dst_dt, dst=0x1300, src0=0x0200, src1=(cast_sat << 4) | cast_src_dt),
+            _enc("VEC_FMA", flags=(1 << 5) | fma_dt, dst=0x0B02, src0=0x0B00, src1=0x0B01),
+            _enc_cfg(int(CsrId.CSR_VEC_SHAPE), (1 << 32) | (16 << 16) | 0),
+            _enc("VEC_ADD", flags=(1 << 5) | int(DType.UINT8), dst=0x1320, src0=0x0B00, src1=0x0B01),
+            _enc("VEC_SUB", flags=(1 << 5) | int(DType.UINT8), dst=0x1321, src0=0x0B00, src1=0x0B01),
+            _enc("VEC_MUL", flags=(1 << 5) | int(DType.UINT8), dst=0x1322, src0=0x0B00, src1=0x0B01),
+            _enc("VEC_MAX", flags=int(DType.UINT8), dst=0x1323, src0=0x0B00, src1=0x0B01),
+            # Scalar INT16 -> FP16 zero-extension check
+            _enc("MOVI", flags=0, dst=0xF00C, src0=0xDEAD, src1=0xBEEF),
+            _enc("MOVI", flags=0, dst=0xF00D, src0=0xFFFF, src1=0xFFF9),
+            _enc("VEC_CAST", flags=(0 << 4) | int(DType.FP16), dst=0xF00C, src0=0xF00D, src1=(1 << 4) | int(DType.INT16)),
+            _enc("SET_EVENT", flags=int(PipeId.VEC), dst=1 << 8),
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.ISSUE), dst=1 << 8),
+            _enc_cfg(int(CsrId.CSR_VEC_SHAPE), (1 << 32) | (1 << 16) | 1),
+            _enc("VEC_ADD", flags=(1 << 4) | int(DType.INT32), dst=0x1330, src0=0xF00C, src1=0xF000),
+            _enc("SET_EVENT", flags=int(PipeId.VEC), dst=1 << 9),
+
+            # 8) Store RESIZE (0x1200, 16 lines), SFU (0x1100/1110/1120), CAST/FMA/UINT8/scalar to DDR
+            _enc("WAIT_EVENT", flags=(1 << 3) | int(PipeId.TMA_ST), dst=(1 << 7) | (1 << 9)),
+            _enc_cfg(int(CsrId.CSR_TMA_ST_SHAPE), (16 << 32) | (32 << 16)),
+            _enc_cfg(int(CsrId.CSR_TMA_ST_STRIDE), (32 << 16) | 1),
+            _enc("TMA_STORE_2D", flags=5, dst=0, src0=0x0200, src1=0x1200),  # 512B resize
+            _enc_cfg(int(CsrId.CSR_TMA_ST_SHAPE), (4 << 32) | (32 << 16)),
+            _enc("TMA_STORE_2D", flags=5, dst=0, src0=0x0400, src1=0x1100),  # 128B sfu b0 (table A)
+            _enc("TMA_STORE_2D", flags=5, dst=0, src0=0x0480, src1=0x1110),  # 128B sfu b0 (table A')
+            _enc("TMA_STORE_2D", flags=5, dst=0, src0=0x0500, src1=0x1120),  # 128B sfu b1 (table B)
+            _enc("TMA_STORE_2D", flags=5, dst=0, src0=0x0580, src1=0x1320),  # 128B UINT8 4-op
+            _enc_cfg(int(CsrId.CSR_TMA_ST_SHAPE), (1 << 32) | (32 << 16)),
+            _enc("TMA_STORE_2D", flags=5, dst=0, src0=0x0600, src1=0x1300),  # 32B cast
+            _enc("TMA_STORE_2D", flags=5, dst=0, src0=0x0620, src1=0x0B02),  # 32B fma
+            _enc("TMA_STORE_2D", flags=5, dst=0, src0=0x0640, src1=0x1330),  # 32B scalar fp16
+            _enc("HALT", flags=1, dst=comp_code),
+        ]
+
+        cmd_bytes = b"".join(w.to_bytes(8, "little") for w in prog)
+        return IsgTestCase(
+            seed=self.seed,
+            name=f"tplE_vision_seed{self.seed}_{ppu_mode}_b{b0}b{b1}_rsz{rsz_mode}",
+            cmd_paddr=cmd_paddr,
+            cmd_bytes=cmd_bytes,
+            ext_bases=[base_w, base_fmap, 0, 0, base_in, base_out, base_lut, 0],
+            ddr_init=ddr_init,
+            output_regions=[(base_out, 0x0C00 + 64)],
+            expected_irq_bit=CSU_IRQ_BITS["ALL_DONE"],
+            expected_comp_code=comp_code,
+            template="E",
+            meta={"ppu_mode": ppu_mode, "b0": b0, "b1": b1, "rsz_mode": rsz_mode},
         )
 
     # =========================================================================

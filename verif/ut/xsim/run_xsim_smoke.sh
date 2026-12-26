@@ -24,6 +24,7 @@ SV_SRCS=(
     "${REPO_ROOT}/rtl/mxu/mac_pe.sv"
     "${REPO_ROOT}/rtl/mxu/mxu_top.sv"
     "${REPO_ROOT}/rtl/ppu/ppu_top.sv"
+    "${REPO_ROOT}/rtl/vector/lut_sram_4kb.sv"
     "${REPO_ROOT}/rtl/vector/vector_top.sv"
     "${REPO_ROOT}/rtl/l1_xbar/sp_sram_512x256.sv"
     "${REPO_ROOT}/rtl/l1_xbar/l1_xbar.sv"

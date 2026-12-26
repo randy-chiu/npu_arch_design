@@ -1,7 +1,7 @@
 """Layer-1 SSOT hardware config & Layer-2 microarchitecture timing profiles for CA Model.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §1.2, §1.3, §2.2, 附录 A, 附录 C
+Sections: §1.2, §1.3, §2.2, §4.2.3, §5.2.2, §6.2.3, 附录 A, 附录 C
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
 Zero dependency on verif/pv_model/ or third-party libraries (pure Python stdlib).
@@ -10,19 +10,46 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Dict, Literal, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, Literal, Optional, Tuple
 
 from sw.common.hw_cost_primitives import (
+    IM2COL_INIT_CYC,
+    LUT_CACHE_LOAD_CYC,
     MXU_PIPE_DRAIN_CYC,
+    PPU_FP16_PIPE_DRAIN_CYC,
     PPU_PIPE_DRAIN_CYC,
+    RESIZE_OOB_PRECHECK_CYC,
+    VEC_FMA_CAST_PIPE_DRAIN_CYC,
+    VEC_SFU_LANE_WIDTH,
 )
-from sw.compiler.ir.npu_isa_v1 import PipeId
+from sw.common.shape_key import canonical_op_kind, compute_canonical_jsonc_sha256
+from sw.compiler.ir.npu_isa_v1 import ISA_SHA256, PipeId
 from sw.compiler.ir.npu_sku_params import (
     COMMON_PARAMS,
     DEFAULT_SKU,
     SKU_SHA256,
     SKUS,
 )
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_DEFAULT_SKU_JSONC = _REPO_ROOT / "arch" / "configs" / "npu_sku_params.jsonc"
+_DEFAULT_ISA_JSONC = _REPO_ROOT / "arch" / "configs" / "npu_isa_v1.jsonc"
+
+CaPresetName = Literal["asic", "verilator", "kv260", "rtl_cal"]
+IsaSubsetMode = Literal["iter1_19", "phase2a_24", "p1_full"]
+
+
+def _resolve_canonical_hashes(
+    sku_jsonc_path: Optional[Path] = None,
+    isa_jsonc_path: Optional[Path] = None,
+) -> Tuple[str, str]:
+    """Compute comment-insensitive canonical JSONC SHA-256 digests via sw/common/shape_key.py."""
+    sp = sku_jsonc_path if sku_jsonc_path is not None else _DEFAULT_SKU_JSONC
+    ip = isa_jsonc_path if isa_jsonc_path is not None else _DEFAULT_ISA_JSONC
+    sku_h = compute_canonical_jsonc_sha256(sp) if sp.is_file() else SKU_SHA256
+    isa_h = compute_canonical_jsonc_sha256(ip) if ip.is_file() else ISA_SHA256
+    return sku_h, isa_h
 
 
 # ---------------------------------------------------------------------------
@@ -248,8 +275,9 @@ class SkuHardwareConfig:
 
 @dataclass(frozen=True)
 class MicroarchTimingProfile:
-    """Layer-2 microarchitecture timing parameters aligned with Iter-1 MAS (#14, #24, #30)."""
+    """Layer-2 microarchitecture timing parameters aligned with Phase 2A-2 MAS & LLD."""
     profile_name: str = "iter1_verilator_default"
+    ca_preset: CaPresetName = "verilator"
     # Frontend & Scoreboard
     issue_width: int = 1
     pipe_fifo_depth: int = 8
@@ -263,20 +291,21 @@ class MicroarchTimingProfile:
     # MXU (3-stage pipelined mac_pe AREG/MREG/PREG + 2x1KB PREG/aux_reg + 64 B/cyc 512b ACC SRAM)
     mxu_fill_cycles: int = 4
     mxu_drain_cycles: int = 2
-    mxu_pipe_drain_cycles: int = MXU_PIPE_DRAIN_CYC  # 3-stage mac_pe drain depth D_pipe=3 (Stage2 MREG + Stage3 PREG + s3_done->aux_reg)
+    mxu_pipe_drain_cycles: int = MXU_PIPE_DRAIN_CYC  # 3-stage mac_pe drain depth D_pipe=3
     mxu_acc_flush_cycles: int = 16
     mxu_acc_preload_cycles: int = 16
     mxu_l1_rd_lines_per_cyc: int = 8
     mxu_overlap_l1_compute: bool = True
     mxu_w4_dequant_fill: int = 2
-    mxu_ibuf_a_diag_sram: bool = False         # True: Phase 2A-1 CONTRACT-ECO-21C-04 diagonal 1R1W IBUF_A (slots = sku.ibuf_a_slots, 4 KB = 4 slots)
+    mxu_ibuf_a_diag_sram: bool = False         # True: Phase 2A-1 CONTRACT-ECO-21C-04 diagonal 1R1W IBUF_A (4 KB = 4 slots)
     mxu_ibuf_a_fast_max_stride: int = 0        # 0: ideal unlimited IBUF_A; 4: Iter-1 legacy 2KB IBUF_A fast/slow mode threshold
     mxu_slow_a_block_cycles: int = 18          # Iter-1 legacy slow mode: 16 lines @ 1 line/cyc + 2 FSM cycles per 4-k_t block
     mxu_fast_a_refill_per_mt: bool = False     # True: Iter-1 legacy 4-line/cyc IBUF_A reload on each m_t band
     mxu_serial_acc_preload: bool = False       # False: overlapped target max(T_comp, 32+D_pipe); True: RTL serial MXU_PRELOAD_ACC FSM
-    # PPU (16 elems/cyc, 3-stage pipe, bias preload = 2*N_tiles)
+    # PPU (16 elems/cyc, 3-stage INT8/UINT8 pipe, 4..5-stage FP16=0x8 dequant pipe, bias preload = 2*N_tiles)
     ppu_elems_per_cyc: int = 16
     ppu_pipe_stages: int = PPU_PIPE_DRAIN_CYC
+    ppu_fp16_pipe_stages: int = PPU_FP16_PIPE_DRAIN_CYC  # 5-stage FP32 dequant pipe (configurable 4..5 per §5.2.2)
     ppu_preload_tail_cycles: int = 0           # Phase 2A-1 ppu_top.sv: +1 cyc sync read tail when preload_lines > 0
     ppu_bias_lines_per_cyc: int = 1
     ppu_wr_lines_per_cyc: int = 1
@@ -284,19 +313,22 @@ class MicroarchTimingProfile:
     ppu_cycles_per_row: int = 1                # 1: pipelined 16 elems/cyc target; 4: Iter-1 legacy sequential row FSM
     ppu_res_extra_cycles_per_row: int = 0      # 0: overlapped res read; 2: Iter-1 legacy RES_REQ/RES_RSP states
     ppu_param_cycles_per_line: int = 1         # 1: pipelined preload; 2: Iter-1 legacy REQ/RSP per param line
-    # VEC (16 elems/cyc INT8/FP16, 8 elems/cyc INT32, 2-stage ALU)
+    # VEC (16 elems/cyc INT8/UINT8/INT16/FP16, 8 elems/cyc INT32, 2-stage ALU, 3-stage FMA/CAST, 8-lane SFU + 256B LUT cache)
     vec_alu_pipe_stages: int = 2
     vec_chk_and_fetch_overhead: int = 0        # Phase 2A-1 vector_top.sv: VEC_CHK_BOUNDS + M7 sync fetch fill (4 cyc L1 src1 / 3 cyc scalar)
     vec_single_m7_i32_ii2: bool = False        # True: single Port M7 II=2 for INT32 L1+L1 binary ops (CONTRACT-ECO-21C-02)
-    vec_fma_pipe_stages: int = 3
+    vec_fma_pipe_stages: int = VEC_FMA_CAST_PIPE_DRAIN_CYC
+    vec_fma_cast_stages: int = VEC_FMA_CAST_PIPE_DRAIN_CYC  # 3-stage balanced pipeline for VEC_FMA & VEC_CAST (§5.2.2)
+    vec_cast_lanes_override: Optional[int] = None           # None: min(W_src, W_dst); 8: vector_top.sv unified 8-lane VEC_CAST
     vec_reduce_tree_stages: int = 2
     vec_sfu_pipe_stages: int = 3
-    vec_sfu_lanes: int = 8
+    vec_sfu_lanes: int = VEC_SFU_LANE_WIDTH
+    lut_cache_load_cycles: int = LUT_CACHE_LOAD_CYC  # 8-cyc cold load / write-snoop reload for 256B active LUT cache
     vec_scalar_latency: int = 2
     vec_pack_int8_to_32b: bool = False
     vec_cycles_per_beat: int = 1               # 1: pipelined SIMD target; 6: Iter-1 legacy sequential RD0/RD1/EXEC/WR FSM
     vec_scalar_src1_cycles_per_beat: int = 1   # 1: pipelined; 4: Iter-1 legacy sequential RD0/EXEC/WR when src1 is scalar
-    # TMA & AXI4
+    # TMA & AXI4 (including Phase 2A-2 Im2Col, Resize, LUT_SRAM direct bypass)
     axi_max_burst_beats: int = 16
     axi_4kb_boundary_bytes: int = 4096
     axi_rd_latency_cycles: int = 8
@@ -315,36 +347,38 @@ class MicroarchTimingProfile:
     tma_st_row_overhead_cycles: int = 0        # Iter-1 legacy ST_ROW_CHK overhead per row (1 cyc)
     tma_copy_l1_pipe_stages: int = 2
     tma_copy_l1_cycles_per_line: int = 1       # 1: pipelined target; 3: RTL STM_CP_RD_REQ->RD_RSP->WR_REQ serial copy
-    # L1 Crossbar (block-partitioned BG + Per-Bank RR)
+    im2col_init_cycles: int = IM2COL_INIT_CYC  # L_im2col_init = 3 (1 precheck + 2 addr pipe)
+    im2col_out_pipe_cycles: int = 2            # 2-stage 64B outbound shift drain
+    tma_im2col_rfifo_beat_model: bool = False  # True: tma_top.sv AXI_DATA_W-wide ld_rfifo serializes both valid & pad taps
+    resize_oob_precheck_cycles: int = RESIZE_OOB_PRECHECK_CYC  # L_oob = 2
+    tma_resize_per_pixel_fsm: bool = False     # True: tma_top.sv CHK0..3 + DIV + INIT0..3 + per-pixel PIX_PREP0/1 + RUN FSM
+    lut_sram_wr_setup_cycles: int = 2          # 2-stage shift outbound before 8-cyc 256b direct write (2+8=10)
+    # L1 Crossbar (block-partitioned BG + Per-Bank RR + Port M1 2:1 RR sharing)
     l1_bank_map_mode: Literal["block_bg", "low_interleave"] = "block_bg"
     l1_arb_policy: Literal["round_robin", "fixed_priority"] = "round_robin"
     l1_bg_port_cap: int = 4
     l1_model_atomic_group_contention: bool = False  # True in Phase 2A-1 RTL preset: models M3/M4 4-line atomic BG contention in l1_xbar.sv
+    port_m1_rr_arbitration: bool = True        # True: tma_top 2:1 RR sharing of Port M1 between TMA_RESIZE & TMA_ST/COPY_L1 (§4.2.3)
     # Phase gate & watchdog
-    isa_subset_mode: Literal["iter1_19", "p1_full"] = "iter1_19"
+    isa_subset_mode: IsaSubsetMode = "phase2a_24"
     max_dynamic_insns: int = 10_000_000
     max_sim_cycles: int = 100_000_000
 
 
 PRESET_ITER1_VERILATOR = MicroarchTimingProfile(
     profile_name="iter1_verilator_default",
+    ca_preset="verilator",
     axi_rd_latency_cycles=8,
     axi_wr_bresp_latency_cycles=6,
     axi_ddr_eff_bw_gbps=0.0,
     axi_port_count_override=1,
-    isa_subset_mode="iter1_19",
+    isa_subset_mode="phase2a_24",
 )
 
 PRESET_PHASE2A_RTL_CALIBRATED = MicroarchTimingProfile(
     profile_name="phase2a_rtl_full_pipelined_calibrated",
-    # Derived 100% from white-box RTL pipeline stages in Phase 2A-1 OPT-I2-01..05 + CONTRACT-ECO-21C-04:
-    # - core_frontend.sv: single-port BRAM FE_FETCH_WAIT blocking window + 5 cyc CSU/FE/BRAM startup
-    #   + 2 cyc registered SET_EVENT/WAIT_EVENT FIFO-head handoff
-    # - tma_top.sv (OPT-I2-01/03): 16/8-Outst 3-stage TMA_LD (7 cyc pipe), 16-beat streaming TMA_ST (7 cyc pipe),
-    #   and Verilator npu_sim_bridge.cpp 1-cyc BRESP-head W bubble between bursts
-    # - mxu_top.sv (CONTRACT-ECO-21C-04): 4KB diagonal 8x(32x128b) 1R1W 4-slot IBUF_A (8/16 cyc/slice) + serial ACC preload
-    # - ppu_top.sv (OPT-I2-02): true 3-stage pipeline II=1 cyc/half-line (7 cyc pipe + 1 cyc preload tail)
-    # - vector_top.sv (OPT-I2-05): true 2-stage SIMD II=1 (16 INT8/cyc, 4 cyc CHK+M7 fill overhead; INT32 L1+L1 II=2)
+    ca_preset="rtl_cal",
+    # Derived 100% from white-box RTL pipeline stages in Phase 2A-1/2A-2 OPT-I2-01..05 + CONTRACT-ECO-21C-04:
     ifetch_blocking_window=True,
     ifetch_cold_start_cycles=5,
     pipe_event_handoff_cycles=2,
@@ -364,6 +398,8 @@ PRESET_PHASE2A_RTL_CALIBRATED = MicroarchTimingProfile(
     tma_st_row_overhead_cycles=0,
     tma_copy_l1_pipe_stages=0,
     tma_copy_l1_cycles_per_line=3,
+    tma_im2col_rfifo_beat_model=True,
+    tma_resize_per_pixel_fsm=True,
     mxu_fill_cycles=4,
     mxu_drain_cycles=2,
     mxu_pipe_drain_cycles=3,
@@ -372,6 +408,7 @@ PRESET_PHASE2A_RTL_CALIBRATED = MicroarchTimingProfile(
     mxu_fast_a_refill_per_mt=False,
     mxu_serial_acc_preload=True,
     ppu_pipe_stages=7,
+    ppu_fp16_pipe_stages=11,
     ppu_preload_tail_cycles=1,
     ppu_cycles_per_row=1,
     ppu_res_extra_cycles_per_row=0,
@@ -379,17 +416,20 @@ PRESET_PHASE2A_RTL_CALIBRATED = MicroarchTimingProfile(
     vec_alu_pipe_stages=2,
     vec_chk_and_fetch_overhead=4,
     vec_single_m7_i32_ii2=True,
+    vec_cast_lanes_override=8,
     vec_cycles_per_beat=1,
     vec_scalar_src1_cycles_per_beat=1,
     l1_model_atomic_group_contention=True,
-    isa_subset_mode="iter1_19",
+    port_m1_rr_arbitration=True,
+    isa_subset_mode="phase2a_24",
 )
 
-# Active live RTL calibrated preset tracks current Phase 2A-1 full-pipelined RTL
+# Active live RTL calibrated preset tracks current Phase 2A-2 full-pipelined RTL
 PRESET_ITER1_RTL_CALIBRATED = PRESET_PHASE2A_RTL_CALIBRATED
 
 PRESET_ITER1_RTL_LEGACY = MicroarchTimingProfile(
     profile_name="iter1_rtl_wave2b_legacy",
+    ca_preset="rtl_cal",
     # Historical Iter-1 serial FSM baseline (pre-OPT-I2-01..05) retained for before/after comparison
     ifetch_cold_start_cycles=9,
     axi_rd_latency_cycles=0,
@@ -423,6 +463,7 @@ PRESET_ITER1_RTL_LEGACY = MicroarchTimingProfile(
 
 PRESET_ASIC_GEN1_4T = MicroarchTimingProfile(
     profile_name="asic_gen1_4t_lpddr5",
+    ca_preset="asic",
     axi_rd_latency_cycles=100,
     axi_wr_bresp_latency_cycles=40,
     axi_ddr_eff_bw_gbps=32.0,
@@ -432,12 +473,36 @@ PRESET_ASIC_GEN1_4T = MicroarchTimingProfile(
 
 PRESET_KV260_BOARD = MicroarchTimingProfile(
     profile_name="kv260_iter1_board",
+    ca_preset="kv260",
     axi_rd_latency_cycles=20,
     axi_wr_bresp_latency_cycles=12,
     axi_ddr_eff_bw_gbps=10.0,
     axi_port_count_override=1,
-    isa_subset_mode="iter1_19",
+    isa_subset_mode="phase2a_24",
 )
+
+CA_PRESETS: Dict[str, MicroarchTimingProfile] = {
+    "asic": PRESET_ASIC_GEN1_4T,
+    "verilator": PRESET_ITER1_VERILATOR,
+    "kv260": PRESET_KV260_BOARD,
+    "rtl_cal": PRESET_PHASE2A_RTL_CALIBRATED,
+}
+
+
+def get_timing_profile(ca_preset: str) -> MicroarchTimingProfile:
+    """Resolve orthogonal `ca_preset` string ('asic'|'verilator'|'kv260'|'rtl_cal') to a frozen profile."""
+    key = ca_preset.strip().lower()
+    aliases = {
+        "phase2a_rtl": PRESET_PHASE2A_RTL_CALIBRATED,
+        "iter1_legacy": PRESET_ITER1_RTL_LEGACY,
+    }
+    if key in CA_PRESETS:
+        return CA_PRESETS[key]
+    if key in aliases:
+        return aliases[key]
+    raise ValueError(
+        f"Unknown ca_preset {ca_preset!r}; expected one of {sorted(CA_PRESETS.keys())}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -484,6 +549,7 @@ class L1Metrics:
     total_conflict_stall_cycles: int
     critical_conflict_stall_cycles: int
     conflict_rate: float
+    port_m1_stall_cycles: int = 0
 
 
 @dataclass(frozen=True)
@@ -502,6 +568,49 @@ class AxiMetrics:
     achieved_wr_bw_gbps: float
     achieved_total_bw_gbps: float
     axi_bw_utilization: float
+
+
+@dataclass(frozen=True)
+class CaTelemetrySnapshot:
+    """Frozen OPT-EVAL-AI-LOOP white-box telemetry contract (p1_ca_model_lld.md §6.2.3 & Table A-4)."""
+    sku_name: str
+    ca_preset: str
+    sku_sha256: str
+    isa_sha256: str
+    op_kind: str
+    shape_key: str
+    tactic_id: str
+    ca_cycles: int
+    pipe_cycles: Dict[str, int]
+    l1_conflict_pct: float
+    ddr_read_bytes: int
+    ddr_write_bytes: int
+    ddr_total_bytes: int
+    roofline_cycles: int
+    pct_of_roofline: float
+    est_mfu: float
+    bottleneck_class: str
+
+    def to_dict(self) -> Dict[str, object]:
+        return {
+            "sku_name": self.sku_name,
+            "ca_preset": self.ca_preset,
+            "sku_sha256": self.sku_sha256,
+            "isa_sha256": self.isa_sha256,
+            "op_kind": self.op_kind,
+            "shape_key": self.shape_key,
+            "tactic_id": self.tactic_id,
+            "ca_cycles": int(self.ca_cycles),
+            "pipe_cycles": dict(self.pipe_cycles),
+            "l1_conflict_pct": float(self.l1_conflict_pct),
+            "ddr_read_bytes": int(self.ddr_read_bytes),
+            "ddr_write_bytes": int(self.ddr_write_bytes),
+            "ddr_total_bytes": int(self.ddr_total_bytes),
+            "roofline_cycles": int(self.roofline_cycles),
+            "pct_of_roofline": float(self.pct_of_roofline),
+            "est_mfu": float(self.est_mfu),
+            "bottleneck_class": str(self.bottleneck_class),
+        }
 
 
 @dataclass(frozen=True)
@@ -529,6 +638,83 @@ class CaSimResult:
     dynamic_insn_count: int
     completion_code: int
     trace_events: Tuple[Dict[str, object], ...] = ()
+    ca_preset: str = "verilator"
+    active_lut_valid: bool = False
+    active_lut_bank: int = 0
+
+    @property
+    def pipe_cycles_dict(self) -> Dict[str, int]:
+        return {
+            "tma_ld": int(self.pipe_busy[0]),
+            "tma_st": int(self.pipe_busy[1]),
+            "mxu": int(self.pipe_busy[2]),
+            "ppu": int(self.pipe_busy[3]),
+            "vec": int(self.pipe_busy[4]),
+        }
+
+    @property
+    def l1_conflict_pct(self) -> float:
+        return round(min(100.0, max(0.0, self.l1.conflict_rate * 100.0)), 4)
+
+    def to_eval_telemetry(
+        self,
+        roofline_res: Any = None,
+        op_kind: str = "",
+        shape_key: str = "",
+        *,
+        tactic_id: str = "",
+        sku_jsonc_path: Optional[Path] = None,
+        isa_jsonc_path: Optional[Path] = None,
+    ) -> CaTelemetrySnapshot:
+        """Export frozen OPT-EVAL-AI-LOOP white-box telemetry snapshot (§6.2.3 Table 6-2 & Table A-4)."""
+        sku_sha, isa_sha = _resolve_canonical_hashes(sku_jsonc_path, isa_jsonc_path)
+        norm_op = canonical_op_kind(op_kind) if op_kind else ""
+        ca_cyc = max(1, int(self.total_cycles))
+        ddr_rd = int(self.axi.read_bytes)
+        ddr_wr = int(self.axi.write_bytes)
+        ddr_tot = ddr_rd + ddr_wr
+
+        if roofline_res is not None:
+            if isinstance(roofline_res, dict):
+                rf_cyc_f = float(roofline_res.get("roofline_cycles", 0.0))
+                comp_cyc_f = float(roofline_res.get("compute_bound_cycles", 0.0))
+            else:
+                rf_cyc_f = float(getattr(roofline_res, "roofline_cycles", 0.0))
+                comp_cyc_f = float(getattr(roofline_res, "compute_bound_cycles", 0.0))
+            rf_cyc = int(round(rf_cyc_f))
+            pct_rf = round(min(100.0, max(0.0, (rf_cyc_f / ca_cyc) * 100.0)), 2) if rf_cyc_f > 0.0 else 0.0
+            est_mfu = round(min(1.0, max(0.0, comp_cyc_f / ca_cyc)), 4) if comp_cyc_f > 0.0 else round(
+                min(1.0, max(0.0, self.mfu_effective)), 4
+            )
+            if not shape_key and not isinstance(roofline_res, dict):
+                shape_key = str(getattr(roofline_res, "shape_key", ""))
+            if not norm_op and not isinstance(roofline_res, dict):
+                rf_op = str(getattr(roofline_res, "op_kind", ""))
+                norm_op = canonical_op_kind(rf_op) if rf_op else ""
+        else:
+            rf_cyc = 0
+            pct_rf = 0.0
+            est_mfu = round(min(1.0, max(0.0, self.mfu_effective)), 4)
+
+        return CaTelemetrySnapshot(
+            sku_name=self.sku_name,
+            ca_preset=self.ca_preset,
+            sku_sha256=sku_sha,
+            isa_sha256=isa_sha,
+            op_kind=norm_op,
+            shape_key=shape_key,
+            tactic_id=tactic_id,
+            ca_cycles=ca_cyc,
+            pipe_cycles=self.pipe_cycles_dict,
+            l1_conflict_pct=self.l1_conflict_pct,
+            ddr_read_bytes=ddr_rd,
+            ddr_write_bytes=ddr_wr,
+            ddr_total_bytes=ddr_tot,
+            roofline_cycles=rf_cyc,
+            pct_of_roofline=pct_rf,
+            est_mfu=est_mfu,
+            bottleneck_class=self.bottleneck_class.value,
+        )
 
     def to_dict(self) -> Dict[str, object]:
         raw = asdict(self)

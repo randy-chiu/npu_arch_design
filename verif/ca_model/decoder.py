@@ -1,7 +1,7 @@
-"""Independent 64-bit ISA v1.0 Decoder & Strict Iter-1/P1 Gate Checker for CA Model.
+"""Independent 64-bit ISA v1.0 Decoder & Strict Iter-1 / Phase 2A-2 / P1 Gate Checker for CA Model.
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
-Sections: §1.2, §3.2.2, 附录 A
+Sections: §1.2, §3.2.2, §4.2.3, §5.2.2, 附录 A
 Contracts: arch/configs/npu_sku_params.jsonc, arch/configs/npu_isa_v1.jsonc
 
 Derived directly from frozen SSOT sw/compiler/ir/npu_isa_v1.py & npub_format.py.
@@ -11,18 +11,17 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, List, Literal, Tuple
+from typing import Dict, FrozenSet, List, Tuple
 
 from sw.compiler.ir.npu_isa_v1 import (
     CsrId,
     DType,
     INSTRUCTIONS,
     ONCHIP_ADDR_MAP,
-    PipeId,
 )
 from sw.compiler.ir.npub_format import NpubHeader, unpack_npub
 
-from .sku_config import CaIllegalInsnError, CaNpubFormatError
+from .sku_config import CaIllegalInsnError, CaNpubFormatError, IsaSubsetMode
 
 # Reverse lookup: (class_id, opcode) -> (mnemonic, phase, pipe_name)
 _DECODE_TABLE: Dict[Tuple[int, int], Tuple[str, str, str]] = {
@@ -54,9 +53,23 @@ ITER1_19_MNEMONICS: FrozenSet[str] = frozenset(
     }
 )
 
+# Phase 2A-2 Vision CNN active subset: 19 Iter-1 + 5 Vision instructions = 24 active mnemonics (CAP_IM2COL)
+PHASE2A_24_MNEMONICS: FrozenSet[str] = ITER1_19_MNEMONICS | frozenset(
+    {
+        "TMA_LOAD_IM2COL",
+        "TMA_RESIZE",
+        "VEC_FMA",
+        "VEC_CAST",
+        "VEC_SFU",
+    }
+)
+
 P1_FULL_MNEMONICS: FrozenSet[str] = frozenset(
     mnem for mnem, (_, _, phase, _) in INSTRUCTIONS.items() if phase == "P1"
 )
+
+# Full P1 + Phase 2A-2 vision superset used by `p1_full` (asic preset)
+_P1_PLUS_VISION_MNEMONICS: FrozenSet[str] = P1_FULL_MNEMONICS | PHASE2A_24_MNEMONICS
 
 # Valid P1 CSR IDs (G0 0x00..0x07 are Host-only and forbidden for CFG_SETI)
 VALID_P1_RW_CSRS: FrozenSet[int] = frozenset(
@@ -83,12 +96,33 @@ VALID_P1_RW_CSRS: FrozenSet[int] = frozenset(
     }
 )
 
+# Phase 2A-2 activates CSR_TMA_LD_AUX0..2 (0x1B..0x1D) for Im2Col & Resize
+VALID_PHASE2A_RW_CSRS: FrozenSet[int] = VALID_P1_RW_CSRS | frozenset(
+    {
+        int(CsrId.CSR_TMA_LD_AUX0),
+        int(CsrId.CSR_TMA_LD_AUX1),
+        int(CsrId.CSR_TMA_LD_AUX2),
+    }
+)
+
 _SCALAR_BASE = ONCHIP_ADDR_MAP["SCALAR_BASE"]  # 0xF000
 _SCALAR_END = ONCHIP_ADDR_MAP["SCALAR_END"]    # 0xF0FF
 _AGU_BASE = ONCHIP_ADDR_MAP["AGU_ALIAS_BASE"]  # 0xEF00
 _AGU_END = ONCHIP_ADDR_MAP["AGU_ALIAS_END"]    # 0xEF07
 
 _VALID_DTYPE_VALUES: FrozenSet[int] = frozenset(int(dt) for dt in DType)
+_PHASE2A_PPU_DTYPES: FrozenSet[int] = frozenset(
+    {int(DType.INT8), int(DType.UINT8), int(DType.FP16)}
+)
+_PHASE2A_VEC_ALU_DTYPES: FrozenSet[int] = frozenset(
+    {int(DType.INT8), int(DType.UINT8), int(DType.INT32)}
+)
+_PHASE2A_VEC_FMA_DTYPES: FrozenSet[int] = frozenset(
+    {int(DType.INT8), int(DType.UINT8), int(DType.INT16), int(DType.INT32)}
+)
+_PHASE2A_VEC_CAST_DTYPES: FrozenSet[int] = frozenset(
+    {int(DType.INT8), int(DType.UINT8), int(DType.INT16), int(DType.INT32), int(DType.FP16)}
+)
 
 _ELEM_BYTES_MAP: Dict[int, float] = {
     int(DType.INT8): 1.0,
@@ -140,13 +174,14 @@ def validate_cfg_seti_imm48(
     imm48: int,
     pc: int,
     raw_u64: int,
-    isa_subset_mode: Literal["iter1_19", "p1_full"],
+    isa_subset_mode: IsaSubsetMode,
 ) -> None:
-    """Validate CSR write permissions, reserved bits, and Iter-1 P0-4 feature gates at decode time."""
+    """Validate CSR write permissions, reserved bits, and Iter-1 / Phase 2A-2 feature gates at decode time."""
     if 0x00 <= csr_id <= 0x07:
         raise CaIllegalInsnError(pc, raw_u64, f"CFG_SETI cannot write Host-only G0 CSR 0x{csr_id:02x}")
-    if csr_id not in VALID_P1_RW_CSRS:
-        raise CaIllegalInsnError(pc, raw_u64, f"CFG_SETI writes undefined/non-P1 CSR 0x{csr_id:02x}")
+    valid_csrs = VALID_P1_RW_CSRS if isa_subset_mode == "iter1_19" else VALID_PHASE2A_RW_CSRS
+    if csr_id not in valid_csrs:
+        raise CaIllegalInsnError(pc, raw_u64, f"CFG_SETI writes undefined/disabled CSR 0x{csr_id:02x}")
 
     if 0x08 <= csr_id <= 0x0B:  # CSR_QUANT_0..3
         if (imm48 >> 43) != 0:
@@ -161,6 +196,11 @@ def validate_cfg_seti_imm48(
                 raise CaIllegalInsnError(pc, raw_u64, f"Iter-1 forbids CSR_QUANT.gran={gran}")
             if shift_amt > 47:
                 raise CaIllegalInsnError(pc, raw_u64, f"Iter-1 forbids CSR_QUANT.shift_amt={shift_amt} > 47")
+        elif isa_subset_mode == "phase2a_24":
+            if gran >= 2:
+                raise CaIllegalInsnError(pc, raw_u64, f"Phase 2A-2 forbids CSR_QUANT.gran={gran}")
+            if shift_amt > 47:
+                raise CaIllegalInsnError(pc, raw_u64, f"Phase 2A-2 forbids CSR_QUANT.shift_amt={shift_amt} > 47")
     elif 0x0C <= csr_id <= 0x0F:  # CSR_POSTOP_0..3
         if (imm48 >> 38) != 0:
             raise CaIllegalInsnError(pc, raw_u64, "CSR_POSTOP rsvd[47:38] != 0")
@@ -168,8 +208,8 @@ def validate_cfg_seti_imm48(
         act_type = (imm48 >> 32) & 0x7
         if act_type >= 4:
             raise CaIllegalInsnError(pc, raw_u64, f"CSR_POSTOP reserved act_type={act_type}")
-        if isa_subset_mode == "iter1_19" and round_mode >= 2:
-            raise CaIllegalInsnError(pc, raw_u64, f"Iter-1 forbids CSR_POSTOP.round_mode={round_mode}")
+        if isa_subset_mode in ("iter1_19", "phase2a_24") and round_mode >= 2:
+            raise CaIllegalInsnError(pc, raw_u64, f"{isa_subset_mode} forbids CSR_POSTOP.round_mode={round_mode}")
     elif csr_id == int(CsrId.CSR_EXT_AXI_ATTR):
         if (imm48 >> 24) != 0:
             raise CaIllegalInsnError(pc, raw_u64, "CSR_EXT_AXI_ATTR rsvd[47:24] != 0")
@@ -180,19 +220,19 @@ def validate_cfg_seti_imm48(
         if (imm48 >> 5) != 0:
             raise CaIllegalInsnError(pc, raw_u64, "CSR_TMA_LD_ATTR rsvd[47:5] != 0")
         sparse_24 = (imm48 >> 4) & 0x1
-        if isa_subset_mode == "iter1_19" and sparse_24 != 0:
-            raise CaIllegalInsnError(pc, raw_u64, "Iter-1 forbids CSR_TMA_LD_ATTR.sparse_24_en=1")
+        if isa_subset_mode in ("iter1_19", "phase2a_24") and sparse_24 != 0:
+            raise CaIllegalInsnError(pc, raw_u64, f"{isa_subset_mode} forbids CSR_TMA_LD_ATTR.sparse_24_en=1")
     elif csr_id == int(CsrId.CSR_TMA_ST_ATTR):
         if (imm48 >> 4) != 0:
             raise CaIllegalInsnError(pc, raw_u64, "CSR_TMA_ST_ATTR rsvd[47:4] != 0")
     elif csr_id == int(CsrId.CSR_MXU_SHAPE):
         sparse = (imm48 >> 47) & 0x1
         gemv_fold = (imm48 >> 46) & 0x1
-        if isa_subset_mode == "iter1_19":
+        if isa_subset_mode in ("iter1_19", "phase2a_24"):
             if sparse != 0:
-                raise CaIllegalInsnError(pc, raw_u64, "Iter-1 forbids CSR_MXU_SHAPE.sparse=1")
+                raise CaIllegalInsnError(pc, raw_u64, f"{isa_subset_mode} forbids CSR_MXU_SHAPE.sparse=1")
             if gemv_fold != 0:
-                raise CaIllegalInsnError(pc, raw_u64, "Iter-1 forbids CSR_MXU_SHAPE.gemv_fold=1")
+                raise CaIllegalInsnError(pc, raw_u64, f"{isa_subset_mode} forbids CSR_MXU_SHAPE.gemv_fold=1")
     elif csr_id == int(CsrId.CSR_PPU_ATTR):
         if ((imm48 >> 4) & 0xFF) != 0:
             raise CaIllegalInsnError(pc, raw_u64, "CSR_PPU_ATTR rsvd[11:4] != 0")
@@ -201,9 +241,9 @@ def validate_cfg_seti_imm48(
 def decode_u64(
     word: int,
     pc: int,
-    isa_subset_mode: Literal["iter1_19", "p1_full"] = "iter1_19",
+    isa_subset_mode: IsaSubsetMode = "phase2a_24",
 ) -> DecodedInsn:
-    """Decode one 64-bit ISA v1.0 word with strict rsvd(0) and Iter-1 P0-4 checks."""
+    """Decode one 64-bit ISA v1.0 word with strict rsvd(0) and phase feature gate checks."""
     word &= 0xFFFF_FFFF_FFFF_FFFF
     class_id = (word >> 60) & 0xF
     opcode = (word >> 54) & 0x3F
@@ -220,7 +260,12 @@ def decode_u64(
         )
     mnemonic, phase, pipe_name = entry
 
-    allowed = ITER1_19_MNEMONICS if isa_subset_mode == "iter1_19" else P1_FULL_MNEMONICS
+    if isa_subset_mode == "iter1_19":
+        allowed = ITER1_19_MNEMONICS
+    elif isa_subset_mode == "phase2a_24":
+        allowed = PHASE2A_24_MNEMONICS
+    else:
+        allowed = _P1_PLUS_VISION_MNEMONICS
     if mnemonic not in allowed:
         raise CaIllegalInsnError(
             pc,
@@ -228,7 +273,7 @@ def decode_u64(
             f"Instruction {mnemonic} (phase={phase}) disabled in isa_subset_mode={isa_subset_mode!r}",
         )
 
-    # Strict per-instruction rsvd(0) & field legality checks (aligned with p1_mas_pinlist.md §2.1)
+    # Strict per-instruction rsvd(0) & field legality checks (aligned with p1_mas_pinlist.md §2.1 & npu_isa_v1.md §5)
     if mnemonic == "NOP":
         if (word & 0x003F_FFFF_FFFF_FFFF) != 0:
             raise CaIllegalInsnError(pc, word, "NOP low 54 bits must be 0")
@@ -277,8 +322,24 @@ def decode_u64(
         bcast_en = (flags >> 4) & 0x1
         if use_agu == 1 and src1 != 0:
             raise CaIllegalInsnError(pc, word, "TMA_LOAD_2D(use_agu=1) requires SRC1 == 0")
-        if isa_subset_mode == "iter1_19" and bcast_en != 0:
-            raise CaIllegalInsnError(pc, word, "Iter-1 forbids TMA_LOAD_2D.bcast_en=1")
+        if isa_subset_mode in ("iter1_19", "phase2a_24") and bcast_en != 0:
+            raise CaIllegalInsnError(pc, word, f"{isa_subset_mode} forbids TMA_LOAD_2D.bcast_en=1")
+    elif mnemonic == "TMA_LOAD_IM2COL":
+        if (flags >> 5) != 0:
+            raise CaIllegalInsnError(pc, word, "TMA_LOAD_IM2COL FLAGS[5] != 0")
+    elif mnemonic == "TMA_RESIZE":
+        dtype = flags & 0xF
+        mode = (flags >> 4) & 0x1
+        if dtype not in _VALID_DTYPE_VALUES:
+            raise CaIllegalInsnError(pc, word, f"TMA_RESIZE invalid dtype={dtype}")
+        if not is_sreg_addr(src1):
+            raise CaIllegalInsnError(
+                pc, word, f"TMA_RESIZE SRC1=0x{src1:04x} must be scalar S0..S255"
+            )
+        if isa_subset_mode == "phase2a_24" and mode == 1 and dtype not in (int(DType.INT8), int(DType.UINT8)):
+            raise CaIllegalInsnError(
+                pc, word, f"Phase 2A-2 TMA_RESIZE(Bilinear) only supports INT8/UINT8, got {dtype}"
+            )
     elif mnemonic == "TMA_STORE_2D":
         use_agu = (flags >> 3) & 0x1
         if (flags >> 5) != 0:
@@ -292,8 +353,8 @@ def decode_u64(
         act_dtype = flags & 0xF
         if act_dtype not in _VALID_DTYPE_VALUES:
             raise CaIllegalInsnError(pc, word, f"MXU_GEMM invalid act_dtype={act_dtype}")
-        if isa_subset_mode == "iter1_19" and act_dtype != int(DType.INT8):
-            raise CaIllegalInsnError(pc, word, f"Iter-1 MXU_GEMM requires INT8, got {act_dtype}")
+        if isa_subset_mode in ("iter1_19", "phase2a_24") and act_dtype != int(DType.INT8):
+            raise CaIllegalInsnError(pc, word, f"{isa_subset_mode} MXU_GEMM requires INT8, got {act_dtype}")
     elif mnemonic == "PPU_STORE":
         out_dtype = flags & 0xF
         acc_fp32 = (flags >> 5) & 0x1
@@ -306,7 +367,14 @@ def decode_u64(
                 raise CaIllegalInsnError(
                     pc, word, f"Iter-1 PPU_STORE requires out_dtype=INT8(0), got {out_dtype}"
                 )
-    elif mnemonic in ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_FMA", "VEC_MAX"):
+        elif isa_subset_mode == "phase2a_24":
+            if acc_fp32 != 0:
+                raise CaIllegalInsnError(pc, word, "Phase 2A-2 PPU_STORE forbids acc_is_fp32=1")
+            if out_dtype not in _PHASE2A_PPU_DTYPES:
+                raise CaIllegalInsnError(
+                    pc, word, f"Phase 2A-2 PPU_STORE supports INT8/UINT8/FP16(0x8), got 0x{out_dtype:x}"
+                )
+    elif mnemonic in ("VEC_ADD", "VEC_SUB", "VEC_MUL", "VEC_MAX"):
         dtype = flags & 0xF
         if dtype not in _VALID_DTYPE_VALUES:
             raise CaIllegalInsnError(pc, word, f"{mnemonic} invalid dtype={dtype}")
@@ -316,11 +384,33 @@ def decode_u64(
             raise CaIllegalInsnError(
                 pc, word, f"Iter-1 {mnemonic} only supports INT8/INT32, got {dtype}"
             )
+        if isa_subset_mode == "phase2a_24" and dtype not in _PHASE2A_VEC_ALU_DTYPES:
+            raise CaIllegalInsnError(
+                pc, word, f"Phase 2A-2 {mnemonic} only supports INT8/UINT8/INT32, got {dtype}"
+            )
+    elif mnemonic == "VEC_FMA":
+        dtype = flags & 0xF
+        if dtype not in _VALID_DTYPE_VALUES:
+            raise CaIllegalInsnError(pc, word, f"VEC_FMA invalid dtype={dtype}")
+        if isa_subset_mode == "phase2a_24" and dtype not in _PHASE2A_VEC_FMA_DTYPES:
+            raise CaIllegalInsnError(
+                pc, word, f"Phase 2A-2 VEC_FMA only supports INT8/UINT8/INT16/INT32, got {dtype}"
+            )
     elif mnemonic == "VEC_CAST":
         dst_dt = flags & 0xF
+        round_mode = (flags >> 4) & 0x3
         src_dt = src1 & 0xF
         if (src1 >> 5) != 0 or dst_dt not in _VALID_DTYPE_VALUES or src_dt not in _VALID_DTYPE_VALUES:
             raise CaIllegalInsnError(pc, word, "VEC_CAST invalid dtype or reserved bits")
+        if isa_subset_mode == "phase2a_24":
+            if round_mode not in (0, 1):
+                raise CaIllegalInsnError(pc, word, f"Phase 2A-2 VEC_CAST forbids round_mode={round_mode}")
+            if dst_dt not in _PHASE2A_VEC_CAST_DTYPES or src_dt not in _PHASE2A_VEC_CAST_DTYPES:
+                raise CaIllegalInsnError(
+                    pc,
+                    word,
+                    f"Phase 2A-2 VEC_CAST only supports 5x5 {{INT8,UINT8,INT16,INT32,FP16}}, got {src_dt:#x}->{dst_dt:#x}",
+                )
     elif mnemonic == "VEC_REDUCE":
         dtype = flags & 0xF
         red_func = src1 & 0xF
@@ -328,8 +418,17 @@ def decode_u64(
             raise CaIllegalInsnError(pc, word, "VEC_REDUCE invalid flags/func/rsvd")
     elif mnemonic == "VEC_SFU":
         dtype = flags & 0xF
+        sfu_func_id = src1 & 0xF
         if (flags >> 4) != 0 or (src1 >> 4) != 0 or dtype not in _VALID_DTYPE_VALUES:
             raise CaIllegalInsnError(pc, word, "VEC_SFU invalid flags/func/rsvd")
+        if dtype in (int(DType.INT8), int(DType.UINT8)) and sfu_func_id < 8:
+            raise CaIllegalInsnError(
+                pc, word, f"VEC_SFU INT8/UINT8 LUT mode requires sfu_func_id in [8..15], got {sfu_func_id}"
+            )
+        if isa_subset_mode == "phase2a_24" and dtype not in (int(DType.INT8), int(DType.UINT8)):
+            raise CaIllegalInsnError(
+                pc, word, f"Phase 2A-2 VEC_SFU only supports INT8/UINT8 LUT mode, got dtype={dtype:#x}"
+            )
 
     return DecodedInsn(
         pc=pc,
@@ -348,7 +447,7 @@ def decode_u64(
 
 def decode_cmd_bytes(
     cmd_bytes: bytes,
-    isa_subset_mode: Literal["iter1_19", "p1_full"] = "iter1_19",
+    isa_subset_mode: IsaSubsetMode = "phase2a_24",
 ) -> List[DecodedInsn]:
     """Decode little-endian 64-bit instruction stream bytes."""
     if len(cmd_bytes) % 8 != 0:
