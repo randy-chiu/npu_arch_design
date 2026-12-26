@@ -226,6 +226,21 @@ NVIDIA 开源加速器 NVDLA 中 Host CPU 用于写入硬件模块 Ping-Pong 配
 ### <a id="term-rtl"></a>RTL（Register-Transfer Level，寄存器传输级代码）
 用 Verilog/SystemVerilog 编写的可综合硬件电路描述，精确刻画每个时钟周期内寄存器间的数据传输与组合逻辑运算。
 
+### <a id="term-dff"></a>DFF / Flip-Flop（触发器 / 同步寄存器）
+数字电路中最基本的同步存储单元，**仅在时钟上升沿（类似软件的固定帧率 tick）采样一次输入并锁存到下一个时钟周期**。时序行为完全确定，是构建硬件流水线、状态机和片上寄存器的标准积木。
+
+### <a id="term-dlatch"></a>Latch / `$_DLATCH`（锁存器 · 综合门禁红线 `0 $_DLATCH`）
+与只在时钟沿采样的 DFF 不同，**Latch（锁存器）只要使能电平为高就会持续透明透传输入**。在手写 RTL 时，绝大多数 Latch 都是组合逻辑 `if / case` 分支漏写 `else` 或 `default`（类比软件中未初始化局部变量）而**意外综合出来的电路 Bug**，会导致毛刺传播、时序分析失效与芯片功能不稳定。`$_DLATCH` 是开源综合工具 Yosys 内部的锁存器原语名称，因此 **`0 $_DLATCH`（零锁存器）** 是硬件可综合签核的硬红线。
+
+### <a id="term-mem-v2"></a>`$mem_v2`（Yosys 同步存储宏原语）
+开源综合工具 Yosys 识别出“标准同步读写、无异步复位”的片上存储阵列后保留的抽象存储原语。保留为 `$mem_v2` 意味着流片时可直接映射为高密度 Foundry SRAM 宏（FPGA 上映射为 BRAM / URAM / RAM32M）；反之，若因代码写法不规范（如给大数组加异步复位或异步组合读）导致综合器将其打散成成千上万颗普通触发器（日志出现 `Replacing memory`），就叫“**SRAM 退化为 FF**”，会导致面积暴涨数倍。
+
+### <a id="term-bram-ram32m"></a>BRAM36 / URAM / RAM32M（Xilinx FPGA 片上存储资源）
+KV260（Xilinx UltraScale+ FPGA）上三种不同粒度的片上存储硬核：**`URAM`**（单块 36 KB，大容量，用来映射 256 KB L1）、**`BRAM36`**（单块 4.5 KB / 36 Kb，中容量，用来映射 32 KB ACC 等，全芯片数量有限需省着用）、**`RAM32M`**（用普通逻辑查找表 LUT 实现的 32 深度超小分布式 RAM，非常适合映射 4 KB `IBUF_A` 这种 32 深小缓冲，不消耗一颗宝贵的 BRAM36）。
+
+### <a id="term-wns"></a>WNS（Worst Negative Slack，最差负时序裕量）
+芯片/FPGA 静态时序分析（STA）的核心达标指标，定义为“目标时钟周期 − 最长组合路径实际延迟”。**`WNS >= 0`** 表示电路在目标主频（如 KV260 200 MHz）下全部路径都能按时稳定算完、时序收敛；`WNS < 0` 表示主频跑不上去（违例），必须拆拍或降频。
+
 ### <a id="term-dut"></a>DUT（Device Under Test，待测硬件设计）
 在 RTL 仿真或 FPGA 验证中被测试的目标硬件电路（如单个模块、单颗 `NPU Core` 或完整的 `Global CSU + 4× NPU Core` 芯片顶层）。
 
