@@ -1,0 +1,292 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 690" width="1320" height="690">
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .bg { fill: #ffffff; }
+      .hdr-box { fill: #f1f5f9; stroke: #cbd5e1; stroke-width: 1; }
+      .hdr-done { fill: #ecfdf5; stroke: #10b981; stroke-width: 1.3; }
+      .done-tint { fill: #f0fdf4; opacity: 0.48; }
+      .lane-even { fill: #ffffff; }
+      .lane-odd { fill: #f8fafc; }
+      .grid-line { stroke: #e2e8f0; stroke-width: 1; }
+      .now-line { stroke: #dc2626; stroke-width: 2.2; stroke-dasharray: 6 3; }
+      .gate-done-line { stroke: #10b981; stroke-width: 1.2; stroke-dasharray: 4 4; }
+      .gate-line { stroke: #94a3b8; stroke-width: 1.1; stroke-dasharray: 4 4; }
+
+      /* Planned mainline bars */
+      .bar-plan-done { fill: #dbeafe; stroke: #2563eb; stroke-width: 1.3; }
+      .bar-plan-next { fill: #eff6ff; stroke: #3b82f6; stroke-width: 1.2; }
+      .bar-plan-cluster { fill: #f3e8ff; stroke: #7c3aed; stroke-width: 1.2; }
+
+      /* Unplanned ECO branch bars */
+      .bar-eco { fill: #fff7ed; stroke: #ea580c; stroke-width: 1.7; stroke-dasharray: 5 3; }
+      .eco-badge { fill: #ea580c; }
+      .plan-badge { fill: #2563eb; }
+      .flag-pill { fill: #dc2626; stroke: #991b1b; stroke-width: 1.2; }
+      .gate-pill-done { fill: #dcfce7; stroke: #15803d; stroke-width: 1.3; }
+      .gate-pill-next { fill: #eff6ff; stroke: #2563eb; stroke-width: 1.2; }
+    </style>
+    <marker id="eco-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#ea580c"/>
+    </marker>
+  </defs>
+
+  <!-- Layer 1: Background & Swimlane Grid -->
+  <g id="layer-bg">
+    <rect class="bg" x="0" y="0" width="1320" height="690" rx="8"/>
+
+    <!-- Swimlanes (5 lanes: y=144..594, height=90 each) -->
+    <rect class="lane-even" x="20" y="144" width="1280" height="90"/>
+    <rect class="lane-odd"  x="20" y="234" width="1280" height="90"/>
+    <rect class="lane-even" x="20" y="324" width="1280" height="106"/>
+    <rect class="lane-odd"  x="20" y="430" width="1280" height="84"/>
+    <rect class="lane-even" x="20" y="514" width="1280" height="80"/>
+
+    <!-- Completed Zone Shading: Iter-1 + Phase 2A-1 (x=172..640) -->
+    <rect class="done-tint" x="172" y="144" width="468" height="450"/>
+
+    <!-- Column Headers (y=96..144) -->
+    <!-- Col 0: Subsystem (20..172, w=152) -->
+    <!-- Col 1: Iter-1 (172..392, w=220) -->
+    <!-- Col 2: Phase 2A-1 (392..640, w=248) -->
+    <!-- Col 3: Phase 2A-2 (640..846, w=206) -->
+    <!-- Col 4: Iter-2B (846..1082, w=236) -->
+    <!-- Col 5: Iter-3A/3B (1082..1300, w=218) -->
+    <rect class="hdr-box"  x="20"   y="96" width="152" height="48"/>
+    <rect class="hdr-done" x="172"  y="96" width="220" height="48"/>
+    <rect class="hdr-done" x="392"  y="96" width="248" height="48"/>
+    <rect class="hdr-box"  x="640"  y="96" width="206" height="48"/>
+    <rect class="hdr-box"  x="846"  y="96" width="236" height="48"/>
+    <rect class="hdr-box"  x="1082" y="96" width="218" height="48"/>
+
+    <!-- Grid borders -->
+    <rect fill="none" stroke="#cbd5e1" stroke-width="1" x="20" y="144" width="1280" height="450"/>
+    <line class="grid-line" x1="20" y1="234" x2="1300" y2="234"/>
+    <line class="grid-line" x1="20" y1="324" x2="1300" y2="324"/>
+    <line class="grid-line" x1="20" y1="430" x2="1300" y2="430"/>
+    <line class="grid-line" x1="20" y1="514" x2="1300" y2="514"/>
+    <line class="grid-line" x1="172" y1="144" x2="172" y2="594"/>
+
+    <!-- Column separators -->
+    <line class="gate-done-line" x1="392"  y1="144" x2="392"  y2="612"/>
+    <line class="now-line"       x1="640"  y1="62"  x2="640"  y2="612"/>
+    <line class="gate-line"      x1="846"  y1="144" x2="846"  y2="612"/>
+    <line class="gate-line"      x1="1082" y1="144" x2="1082" y2="612"/>
+  </g>
+
+  <!-- Layer 2: Evolution Bars, ECO Branch Arrows, Flag & Pills -->
+  <g id="layer-bars">
+    <!-- Current Progress Pennant at x=640 -->
+    <line x1="640" y1="56" x2="640" y2="96" stroke="#991b1b" stroke-width="2.4"/>
+    <polygon points="640,56 664,64 640,72" fill="#dc2626" stroke="#991b1b" stroke-width="1"/>
+    <rect class="flag-pill" x="668" y="56" width="318" height="24" rx="12"/>
+
+    <!-- Lane 1: Frontend & Global CSU (y=144..234) -->
+    <rect class="bar-plan-done" x="180" y="152" width="110" height="34" rx="5"/>
+    <rect class="bar-eco"       x="180" y="192" width="204" height="34" rx="5"/>
+    <path d="M 290 169 L 306 169 L 306 190" fill="none" stroke="#ea580c" stroke-width="1.6" stroke-dasharray="3 2" marker-end="url(#eco-arrow)"/>
+    <rect class="bar-plan-done" x="400" y="160" width="232" height="58" rx="6"/>
+    <rect class="bar-plan-next" x="854" y="160" width="220" height="58" rx="6"/>
+    <rect class="bar-plan-cluster" x="1090" y="160" width="202" height="58" rx="6"/>
+
+    <!-- Lane 2: TMA & L1 Crossbar (y=234..324) -->
+    <rect class="bar-plan-done" x="180" y="242" width="204" height="34" rx="5"/>
+    <rect class="bar-eco"       x="180" y="282" width="204" height="34" rx="5"/>
+    <rect class="bar-plan-done" x="400" y="244" width="232" height="70" rx="6"/>
+    <rect class="bar-plan-next" x="648" y="244" width="190" height="70" rx="6"/>
+    <rect class="bar-plan-next" x="854" y="244" width="220" height="70" rx="6"/>
+    <rect class="bar-plan-cluster" x="1090" y="244" width="202" height="70" rx="6"/>
+
+    <!-- Lane 3: MXU, IBUF_A/B & ACC (y=324..430) -->
+    <rect class="bar-plan-done" x="180" y="332" width="204" height="40" rx="5"/>
+    <rect class="bar-eco"       x="180" y="378" width="204" height="44" rx="5"/>
+    <rect class="bar-plan-done" x="400" y="332" width="232" height="38" rx="5"/>
+    <rect class="bar-eco"       x="400" y="378" width="232" height="44" rx="5"/>
+    <path d="M 516 370 L 516 377" fill="none" stroke="#ea580c" stroke-width="1.8" marker-end="url(#eco-arrow)"/>
+    <rect class="bar-plan-next" x="854" y="338" width="220" height="78" rx="6"/>
+    <rect class="bar-plan-cluster" x="1090" y="338" width="202" height="78" rx="6"/>
+
+    <!-- Lane 4: PPU, Vector ALU & SFU (y=430..514) -->
+    <rect class="bar-plan-done" x="180" y="440" width="204" height="64" rx="6"/>
+    <rect class="bar-plan-done" x="400" y="440" width="232" height="64" rx="6"/>
+    <rect class="bar-plan-next" x="648" y="440" width="190" height="64" rx="6"/>
+    <rect class="bar-plan-next" x="854" y="440" width="220" height="64" rx="6"/>
+    <rect class="bar-plan-cluster" x="1090" y="440" width="202" height="64" rx="6"/>
+
+    <!-- Lane 5: SoC, FPGA & Multi-Core Cluster (y=514..594) -->
+    <rect class="bar-plan-done" x="180" y="524" width="204" height="60" rx="6"/>
+    <rect class="bar-plan-done" x="400" y="524" width="232" height="60" rx="6"/>
+    <rect class="bar-plan-next" x="648" y="524" width="190" height="60" rx="6"/>
+    <rect class="bar-plan-next" x="854" y="524" width="220" height="60" rx="6"/>
+    <rect class="bar-plan-cluster" x="1090" y="524" width="202" height="60" rx="6"/>
+
+    <!-- Milestone Gate Pills (y=608..632) -->
+    <rect class="gate-pill-done" x="282" y="608" width="198" height="24" rx="12"/>
+    <rect class="gate-pill-done" x="524" y="608" width="228" height="24" rx="12"/>
+    <rect class="gate-pill-next" x="772" y="608" width="148" height="24" rx="12"/>
+    <rect class="gate-pill-next" x="974" y="608" width="196" height="24" rx="12"/>
+
+    <!-- Legend Swatches (y=654..668) -->
+    <rect class="bar-plan-done"    x="24"  y="654" width="18" height="12" rx="2"/>
+    <rect class="bar-eco"          x="212" y="654" width="18" height="12" rx="2"/>
+    <rect class="bar-plan-next"    x="460" y="654" width="18" height="12" rx="2"/>
+    <rect class="bar-plan-cluster" x="668" y="654" width="18" height="12" rx="2"/>
+    <polygon points="884,654 898,660 884,666" fill="#dc2626" stroke="#991b1b" stroke-width="1"/>
+  </g>
+
+  <!-- Layer 3: All Text Labels -->
+  <g id="layer-text">
+    <!-- Title & Subtitle -->
+    <text x="660" y="28" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">Edge-AI NPU 微架构跨迭代演进路线图（计划主线 vs. 预期外 ECO 分支）</text>
+    <text x="660" y="47" text-anchor="middle" font-size="11.5" fill="#475569">实线色块 = 初期规划演进主线 ｜ 橙色虚线块 = 开发/验证实测暴露后发起的预期外 ECO 分支（含面积、ltp 与周期量化跃迁）</text>
+
+    <!-- Flag Text -->
+    <text x="827" y="72" text-anchor="middle" font-size="11" font-weight="700" fill="#ffffff">当前进度：Phase 2A-1 闭环 (6,346c / 1,618.9 kGE)</text>
+
+    <!-- Column Headers -->
+    <text x="96"   y="124" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a">核内子系统泳道</text>
+    <text x="282"  y="116" text-anchor="middle" font-size="12"   font-weight="700" fill="#065f46">Iter-1（已完成）</text>
+    <text x="282"  y="134" text-anchor="middle" font-size="10.2" fill="#047857">P1 19 ISA 功能闭环 + 时序清零</text>
+    <text x="516"  y="116" text-anchor="middle" font-size="12"   font-weight="700" fill="#065f46">Phase 2A-1（已完成）</text>
+    <text x="516"  y="134" text-anchor="middle" font-size="10.2" fill="#047857">全引擎流水化 + ECO-21C-04</text>
+    <text x="743"  y="116" text-anchor="middle" font-size="12"   font-weight="700" fill="#1e3a8a">Phase 2A-2（下一阶段）</text>
+    <text x="743"  y="134" text-anchor="middle" font-size="10.2" fill="#475569">视觉 CNN 通路 + 自动寻优</text>
+    <text x="964"  y="116" text-anchor="middle" font-size="12"   font-weight="700" fill="#1e3a8a">Iter-2B（规划中）</text>
+    <text x="964"  y="134" text-anchor="middle" font-size="10.2" fill="#475569">LLM 混合精度 + SFU + KV</text>
+    <text x="1191" y="116" text-anchor="middle" font-size="12"   font-weight="700" fill="#5b21b6">Iter-3A / 3B（规划中）</text>
+    <text x="1191" y="134" text-anchor="middle" font-size="10.2" fill="#6d28d9">KV260 K4 实板 + 20T 四核</text>
+
+    <!-- Swimlane Titles (x=96) -->
+    <text x="96" y="182" text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">1. Frontend</text>
+    <text x="96" y="200" text-anchor="middle" font-size="10.5" fill="#475569">&amp; Global CSU</text>
+
+    <text x="96" y="272" text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">2. TMA &amp;</text>
+    <text x="96" y="290" text-anchor="middle" font-size="10.5" fill="#475569">L1 Crossbar</text>
+
+    <text x="96" y="370" text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">3. MXU / IBUF</text>
+    <text x="96" y="388" text-anchor="middle" font-size="10.5" fill="#475569">&amp; 双体 ACC</text>
+
+    <text x="96" y="466" text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">4. PPU / VEC</text>
+    <text x="96" y="484" text-anchor="middle" font-size="10.5" fill="#475569">&amp; SFU 引擎</text>
+
+    <text x="96" y="548" text-anchor="middle" font-size="12" font-weight="700" fill="#1e293b">5. SoC / PPA</text>
+    <text x="96" y="566" text-anchor="middle" font-size="10.5" fill="#475569">&amp; 跨代集群</text>
+
+    <!-- Lane 1 Content -->
+    <text x="235" y="167" text-anchor="middle" font-size="10" font-weight="700" fill="#1e40af">无 SU 轻前端</text>
+    <text x="235" y="181" text-anchor="middle" font-size="9.2" fill="#334155">4 级循环 + @AGU</text>
+    <text x="282" y="207" text-anchor="middle" font-size="9.8" font-weight="700" fill="#c2410c">[意外 ECO] inst_mem 改同步 BRAM</text>
+    <text x="282" y="221" text-anchor="middle" font-size="9" fill="#9a3412">消 32K FF 展开 · 前端面积 -73.1%</text>
+
+    <text x="516" y="182" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1e40af">SW-ECO-01/02/03 契约闭环</text>
+    <text x="516" y="198" text-anchor="middle" font-size="9.4" fill="#334155">全 16 槽事件着色 + 6 组跨 BG pp_xor</text>
+    <text x="516" y="212" text-anchor="middle" font-size="9.2" fill="#475569">core_frontend ltp 稳守 120</text>
+
+    <text x="964" y="183" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1d4ed8">LLM 动态页表与谓词支持</text>
+    <text x="964" y="199" text-anchor="middle" font-size="9.4" fill="#334155">Paged KV-Cache + 512 B V_MASK</text>
+    <text x="964" y="213" text-anchor="middle" font-size="9.2" fill="#475569">支持 Causal Mask 无分支选择</text>
+
+    <text x="1191" y="183" text-anchor="middle" font-size="10.2" font-weight="700" fill="#6d28d9">多核 Global CSU 协同</text>
+    <text x="1191" y="199" text-anchor="middle" font-size="9.4" fill="#334155">4× NPU Core 流分发 + BARRIER</text>
+    <text x="1191" y="213" text-anchor="middle" font-size="9.2" fill="#475569">全局事件同步零死锁</text>
+
+    <!-- Lane 2 Content -->
+    <text x="282" y="257" text-anchor="middle" font-size="10" font-weight="700" fill="#1e40af">单在途串行 TMA + 256 KB L1</text>
+    <text x="282" y="271" text-anchor="middle" font-size="9.2" fill="#334155">2.13 cyc/beat · ltp=248 (待消债)</text>
+    <text x="282" y="297" text-anchor="middle" font-size="9.8" font-weight="700" fill="#c2410c">[意外 ECO] BUG-RTL-01/02 排空</text>
+    <text x="282" y="311" text-anchor="middle" font-size="9" fill="#9a3412">补 drain_req 与多拍 SLVERR 抽干</text>
+
+    <text x="516" y="264" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1e40af">OPT-I2-01/03：深流水 + 长突发</text>
+    <text x="516" y="280" text-anchor="middle" font-size="9.3" fill="#334155">LD 16-Outstanding (~1.05 cyc/beat)</text>
+    <text x="516" y="295" text-anchor="middle" font-size="9.3" fill="#334155">ST INCR16 写回 (4.65×) + 17b 防回绕</text>
+    <text x="516" y="309" text-anchor="middle" font-size="9.1" fill="#047857">tma ltp 248→82 · xbar ltp 128→79</text>
+
+    <text x="743" y="266" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1d4ed8">视觉 2D 访存与片上搬运</text>
+    <text x="743" y="282" text-anchor="middle" font-size="9.3" fill="#334155">激活 TMA_LOAD_IM2COL (零除法)</text>
+    <text x="743" y="297" text-anchor="middle" font-size="9.3" fill="#334155">激活 TMA_RESIZE / COPY_L1</text>
+    <text x="743" y="310" text-anchor="middle" font-size="9.1" fill="#475569">叠加 OPT-I2-06 跨 BG 降冲突</text>
+
+    <text x="964" y="268" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1d4ed8">KV_APPEND 分页写回</text>
+    <text x="964" y="285" text-anchor="middle" font-size="9.3" fill="#334155">支持 LLM 长上下文动态追加</text>
+    <text x="964" y="301" text-anchor="middle" font-size="9.1" fill="#475569">零 CPU 搬运干预</text>
+
+    <text x="1191" y="268" text-anchor="middle" font-size="10.2" font-weight="700" fill="#6d28d9">L1 512 KB + 2–4 MB L2</text>
+    <text x="1191" y="285" text-anchor="middle" font-size="9.3" fill="#334155">Broadcast NoC 广播读合并</text>
+    <text x="1191" y="301" text-anchor="middle" font-size="9.1" fill="#475569">KV260 双 128b 口 (6.4 GB/s)</text>
+
+    <!-- Lane 3 Content -->
+    <text x="282" y="349" text-anchor="middle" font-size="10" font-weight="700" fill="#1e40af">16×8×16 分形 + 32 KB ACC</text>
+    <text x="282" y="364" text-anchor="middle" font-size="9.2" fill="#334155">IBUF_A 2 KB FF · K_t&gt;128 慢 5.5×</text>
+    <text x="282" y="395" text-anchor="middle" font-size="9.8" font-weight="700" fill="#c2410c">[意外 ECO] 抽出 3 级 mac_pe</text>
+    <text x="282" y="411" text-anchor="middle" font-size="9" fill="#9a3412">无异步复位吸 DSP48E2 · ltp 119→57</text>
+
+    <text x="516" y="348" text-anchor="middle" font-size="10" font-weight="700" fill="#1e40af">OPT-I2-04 初版：2 KB 8 宏斜向</text>
+    <text x="516" y="362" text-anchor="middle" font-size="9.1" fill="#334155">K=192 触发 3-切片驱逐 (mlp=8,021c)</text>
+    <text x="516" y="395" text-anchor="middle" font-size="9.8" font-weight="700" fill="#c2410c">[意外 ECO-21C-04] IBUF_A 2→4 KB</text>
+    <text x="516" y="411" text-anchor="middle" font-size="9" fill="#9a3412">8×32×128b 覆盖 K≤256 · mlp 降至 6,346c</text>
+
+    <text x="964" y="360" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1d4ed8">W4A8 + gemv_fold + FP16</text>
+    <text x="964" y="376" text-anchor="middle" font-size="9.3" fill="#334155">IBUF_B 2×1 KB 同步宏 + 随路反量化</text>
+    <text x="964" y="392" text-anchor="middle" font-size="9.3" fill="#334155">Decode M=1 折成 1×128×16 (16×)</text>
+    <text x="964" y="407" text-anchor="middle" font-size="9.1" fill="#475569">ACC_RESCALE 支撑 FlashAttention</text>
+
+    <text x="1191" y="364" text-anchor="middle" font-size="10.2" font-weight="700" fill="#6d28d9">核内零重构 4× 复制</text>
+    <text x="1191" y="381" text-anchor="middle" font-size="9.3" fill="#334155">Gen-2 IBUF_A/B 升级各 4 KB</text>
+    <text x="1191" y="397" text-anchor="middle" font-size="9.1" fill="#475569">KV260 K4 升至 1,024 MAC</text>
+
+    <!-- Lane 4 Content -->
+    <text x="282" y="462" text-anchor="middle" font-size="10" font-weight="700" fill="#1e40af">串行 PPU / VEC 基线</text>
+    <text x="282" y="478" text-anchor="middle" font-size="9.2" fill="#334155">PPU 4–6 cyc/半行 · ltp=174</text>
+    <text x="282" y="493" text-anchor="middle" font-size="9.2" fill="#334155">VEC 串行逐元素 · ltp=168</text>
+
+    <text x="516" y="462" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1e40af">OPT-I2-02/05：全流水升级</text>
+    <text x="516" y="478" text-anchor="middle" font-size="9.3" fill="#334155">PPU 3 级真流水 II=1 (5.71×, ltp=90)</text>
+    <text x="516" y="493" text-anchor="middle" font-size="9.3" fill="#047857">VEC 2 级 16 elems/cyc (ltp=113)</text>
+
+    <text x="743" y="464" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1d4ed8">视觉向量算子激活</text>
+    <text x="743" y="480" text-anchor="middle" font-size="9.3" fill="#334155">VEC_FMA (DWConv) + VEC_CAST</text>
+    <text x="743" y="495" text-anchor="middle" font-size="9.1" fill="#475569">免除专用卷积阵列死硅</text>
+
+    <text x="964" y="464" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1d4ed8">8-Lane SFU + OPT-01 裁决</text>
+    <text x="964" y="480" text-anchor="middle" font-size="9.3" fill="#334155">4 KB LUT_SRAM (exp/rsqrt/silu)</text>
+    <text x="964" y="495" text-anchor="middle" font-size="9.1" fill="#475569">按 CA 实测裁决 PPU→VEC 旁路</text>
+
+    <text x="1191" y="464" text-anchor="middle" font-size="10.2" font-weight="700" fill="#6d28d9">Vector 32-Lane 扩展</text>
+    <text x="1191" y="480" text-anchor="middle" font-size="9.3" fill="#334155">匹配 Gen-2 20T 吞吐比例</text>
+    <text x="1191" y="495" text-anchor="middle" font-size="9.1" fill="#475569">按需评估对角 DW 旁路</text>
+
+    <!-- Lane 5 Content -->
+    <text x="282" y="544" text-anchor="middle" font-size="10" font-weight="700" fill="#1e40af">4T Yosys 基线核销</text>
+    <text x="282" y="560" text-anchor="middle" font-size="9.2" fill="#334155">~1,821 kGE (71.8%) · 20×$mem_v2</text>
+    <text x="282" y="574" text-anchor="middle" font-size="9.2" fill="#334155">npu_top ltp=254 · CA MAE 3.08%</text>
+
+    <text x="516" y="544" text-anchor="middle" font-size="10.2" font-weight="700" fill="#047857">4T PPA 全面收敛（已签核）</text>
+    <text x="516" y="560" text-anchor="middle" font-size="9.3" fill="#065f46">~1,618.9 kGE (-11.1%) · 28×$mem_v2</text>
+    <text x="516" y="574" text-anchor="middle" font-size="9.3" fill="#065f46">ltp=120 · CA MAE 0.60% · 243/243</text>
+
+    <text x="743" y="546" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1d4ed8">YOLOv8s + 寻优闭环</text>
+    <text x="743" y="562" text-anchor="middle" font-size="9.3" fill="#334155">eval_kernel --write-cache 回灌</text>
+    <text x="743" y="576" text-anchor="middle" font-size="9.1" fill="#475569">目标 MFU ≥ 55% · mAP 掉点 &lt; 1%</text>
+
+    <text x="964" y="546" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1d4ed8">G3-RTL 闭环 + Track B 闸门</text>
+    <text x="964" y="562" text-anchor="middle" font-size="9.3" fill="#334155">跑通 Qwen2.5-0.5B/3B 拿一手瓶颈</text>
+    <text x="964" y="576" text-anchor="middle" font-size="9.1" fill="#475569">实测闭环后解锁 Track B 前瞻寻优</text>
+
+    <text x="1191" y="546" text-anchor="middle" font-size="10.2" font-weight="700" fill="#6d28d9">G4 实板 + Gen-2 20T</text>
+    <text x="1191" y="562" text-anchor="middle" font-size="9.3" fill="#334155">KV260 150–200 MHz WNS ≥ 0</text>
+    <text x="1191" y="576" text-anchor="middle" font-size="9.1" fill="#475569">20.48 TOPS · 10B TP4 / 4 路 DP4</text>
+
+    <!-- Gate Pill Labels -->
+    <text x="381" y="624" text-anchor="middle" font-size="10.2" font-weight="700" fill="#166534">G2-Sim PASS (232/232 · 21,056c)</text>
+    <text x="638" y="624" text-anchor="middle" font-size="10.2" font-weight="700" fill="#166534">2A-1 PASS (243/243 · 6,346c &lt; 6,500)</text>
+    <text x="846" y="624" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1d4ed8">2A-2：YOLOv8s MFU≥55%</text>
+    <text x="1072" y="624" text-anchor="middle" font-size="10.2" font-weight="700" fill="#1d4ed8">G3-RTL：0.5B/3B + 解锁 Track B</text>
+
+    <!-- Legend Labels -->
+    <text x="48"  y="664" font-size="10.8" fill="#1e293b">计划内演进（已完成）</text>
+    <text x="236" y="664" font-size="10.8" font-weight="700" fill="#c2410c">预期外 ECO 分支（开发/验证触发）</text>
+    <text x="484" y="664" font-size="10.8" fill="#1e293b">计划内演进（Gen-1 后续）</text>
+    <text x="692" y="664" font-size="10.8" fill="#5b21b6">Gen-2 20T 集群演进</text>
+    <text x="904" y="664" font-size="10.8" font-weight="700" fill="#991b1b">当前已完成边界（Phase 2A-1 签核）</text>
+  </g>
+</svg>

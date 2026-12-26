@@ -43,8 +43,8 @@ Back to: [1. 顶层架构设计](architecture_rationale_4t_20t.md) · [2. 芯片
 ### <a id="term-l1"></a>L1 / Scratchpad（统一多 Bank 片上高速暂存器）
 位于每个 `NPU Core` 内部的软件显式管理片上 SRAM（单核 256–512 KB，16 Banks / 4 Bank Groups，按 32B/Line 寻址），无硬件 Cache Tag 与一致性协议。借鉴高通 VTCM 思想合并了激活、权重与向量暂存，由编译器通过静态 Arena 分配器统一规划并支持 `pp_xor` 双缓冲乒乓。
 
-### <a id="term-ibuf"></a>IBUF_A / IBUF_B（矩阵输入错拍与解包 FIFO）
-紧贴 `MXU` 输入口的 2 组轻量级缓冲（各 2–4 KB，128–256 bit 喂料），仅用于吸收 16 拍脉动错拍延迟与随路 W4A8 解包弹性，避免额外设立大容量局部 SRAM。
+### <a id="term-ibuf"></a>IBUF_A / IBUF_B（矩阵输入缓冲）
+紧贴 `MXU` 输入口的硬件透明片上局部缓冲（不占 ISA 地址空间）。在 `Gen-1 4T` 中采用非对称配置：**`IBUF_A = 4 KB`**（8 块 `32×128b` `1R1W` 斜向交错同步宏，驻留 4 个 `64 B` K-切片覆盖 `K_t <= 256` 跨列零驱逐复用）与 **`IBUF_B = 2 KB`**（`2×1 KB` 双槽乒乓同步宏，承接 6D 分形连续权重与 `Iter-2B` 入口随路 `W4A8` 解包）。
 
 ### <a id="term-acc"></a>ACC（双 Bank 矩阵累加器缓冲）
 紧贴 `MXU` 阵列输出与 `PPU` 输入的专用高精度（INT32/FP32）双 Bank 累加器 SRAM（默认 `32 KB = 2×16 KB`，物理地址槽 `0xC000` / `0xC800`，512-bit 读写位宽）。双 Bank 设计允许 `MXU` 向 Bank 0 累加当前 Tile 的同时，`PPU` 并行将 Bank 1 中上一 Tile 的结果后处理写回 `L1`。
@@ -117,6 +117,12 @@ NPU 峰值算力标称单位。1 个 MAC（乘加单元）每拍执行 1 次乘�
 ### <a id="term-kge-mge"></a>kGE / MGE（千门等效 / 百万门等效，Gate Equivalent）
 独立于具体工艺节点尺寸的逻辑与 SRAM 面积通用衡量单位，1 GE 通常定义为当前工艺库中一个标准 2 输入与非门（NAND2）的面积。`1 MGE = 1,000 kGE`。
 
+### <a id="term-ltp"></a>ltp / ltp -noff（Longest Topological Path，最长组合逻辑路径深度）
+Yosys 综合器输出的组合逻辑级数指标（`-noff` 表示仅统计触发器之间纯组合逻辑门级数，不跨时钟沿）。用于硅前早期评估主频收敛风险：本项目 `Gen-1 4T @ 1.0 GHz` 设定全片门禁 `ltp <= 120`、核心算术数据通路内控 `<= 90`。
+
+### <a id="term-ii"></a>II（Initiation Interval，流水线发射间隔）
+衡量硬件流水线或软件循环稳态吞吐的核心指标，定义为**连续两次新任务/新元素进入流水线之间间隔的时钟周期数**。`II = 1` 表示流水线每个时钟周期都能吞吐 1 笔满宽数据（无气泡满速）；`II = 4` 表示每 4 拍才能推进 1 笔。
+
 ---
 
 ## 五、 多核互联、总线与系统架构
@@ -129,6 +135,18 @@ Gen-2（20T 四核）的两大核心并行模式：**TP4（张量并行）**用�
 
 ### <a id="term-axi"></a>AXI / AXI4 / AXI-Lite（高级可扩展接口总线）
 ARM AMBA 标准片上互联协议。本芯片中 **AXI-Lite** 用于 Host CPU 访问 `Global CSU` 的低速控制面 MMIO 寄存器；**AXI4** 用于 `NPU Core` `TMA` 与 DDR/L2 之间的高带宽突发数据面传输。
+
+### <a id="term-burst"></a>Burst / INCR16（AXI4 突发传输 / 16 拍递增突发）
+AXI4 协议中主设备发出**一次**起始地址命令（`AR` 读请求或 `AW` 写请求），随后连续传输多笔地址递增数据的机制，用于摊薄地址通道握手与总线仲裁开销。`INCR16` 表示一次递增突发连续传输 16 个 `beat`（4T 256-bit 总线上单次 `INCR16` 搬运 `16 × 32 B = 512 B`）。
+
+### <a id="term-beat"></a>Beat（AXI4 单拍数据握手传输）
+一次 AXI4 `burst` 内部，在**单个时钟周期**内经数据通道（`R` 或 `W`）完成的一次满总线位宽有效握手（`VALID && READY`）。在 `Gen-1 4T` 的 256-bit 总线上 `1 beat = 32 B`，在 KV260 128-bit 总线上 `1 beat = 16 B`。
+
+### <a id="term-outstanding"></a>Outstanding（总线在途事务深度，如 16-Outstanding）
+主设备在尚未收到前序请求的返回数据（`RLAST`）或写应答（`BRESP`）之前，允许预先连续发出的最大未完成 AXI4 事务总数。提升 `Outstanding` 深度（如 `TMA_LD` 升至 `16-Outstanding`）可把外部 DDR 数十拍的往返访问延迟完全隐藏在流水线中，避免总线空等。
+
+### <a id="term-cyc-per-beat"></a>cyc/beat（每数据节拍平均周期数）
+衡量总线实际有效利用率的吞吐指标，即完成每 1 个 `beat`（满位宽单拍数据）平均消耗的时钟周期数。理想总线满速为 **`1.00 cyc/beat`**（100% 带宽利用率）；`2.13 cyc/beat` 表示超一半时间总线在空等；`~1.05 cyc/beat` 表示带宽利用率已逼近 `95%`。
 
 ### <a id="term-bresp"></a>BRESP（AXI Write Response，写响应信号）
 AXI4 协议中从设备（DDR/L2 控制器）返回给主设备（`TMA_ST`）的写事务落盘确认信号。本芯片的 `BARRIER` 指令必须等待所有在途 `TMA_ST` 事务收齐 `BRESP` 后才放行，确保多核间数据全局可见。
@@ -240,7 +258,7 @@ NVIDIA 开源加速器 NVDLA 中 Host CPU 用于写入硬件模块 Ping-Pong 配
 ## 九、 性能建模、软件契约与项目治理术语
 
 ### <a id="term-ca-model"></a>CA Model（Cycle-Accurate Model，周期精确性能模型）
-由架构 `1.4` 席位维护的独立周期级性能模拟器（`verif/ca_model/`）。它按芯片微架构规范解码 `.npub` 指令流，仿真 5 条异步管道并发、L1 16-Bank 冲突仲裁、AXI4 4KB 拆包与 3 级 `mac_pe` 流水拍数（**不计算真实张量数值**），并通过与底层 Verilator 真实 RTL 的硬件 PMU（`CSU_PERF_CYCLE / PIPE_BUSY[0..4]`）盲测校准（Iter-1 误差均值 `3.08%`），在毫秒级支撑编译器寻优、AI 自动微核搜索与 PPA 预研。
+由架构 `1.4` 席位维护的独立周期级性能模拟器（`verif/ca_model/`）。它按芯片微架构规范解码 `.npub` 指令流，仿真 5 条异步管道并发、L1 16-Bank 冲突仲裁、AXI4 4KB 拆包与全引擎流水拍数（**不计算真实张量数值**），并通过与底层 Verilator 真实 RTL 的硬件 PMU（`CSU_PERF_CYCLE / PIPE_BUSY[0..4]`）盲测校准（`Iter-1` 均值 `3.08%`，`Phase 2A-1` 实测均值 `0.60%` / 最大 `3.73%`），在毫秒级支撑编译器寻优、AI 自动微核搜索与 PPA 预研。
 
 ### <a id="term-roofline"></a>Roofline（屋顶性能上限模型）
 衡量芯片算子性能的物理天花板模型：以芯片峰值算力（Compute-Bound，水平屋顶）与有效片外内存带宽（Memory-Bound，斜坡屋顶）的较小值定义任意算子形状的理论最短耗时 $T_{\text{roofline}} = \max(T_{\text{comp}}, T_{\text{mem}})$，并输出实测达成率 `% of Roofline`，用于判断算子当前是受算力还是受带宽限制。
@@ -256,6 +274,12 @@ NVIDIA 开源加速器 NVDLA 中 Host CPU 用于写入硬件模块 Ping-Pong 配
 
 ### <a id="term-tactic-pool"></a>TacticPool（两档算子策略池）
 `3.1` 算子库对外暴露的可插拔策略注册池，分为 **Tier-1（通用任意 Shape 保底策略，确保永不报错）** 与 **Tier-2（针对热点 Shape 的极致特化策略池）**。未来 AI Agent 可通过 `@register_tactic` 零侵入向 Tier-2 注册自动生成的高性能微核，由编译器与 `TacticCostCache` 自动择优。
+
+### <a id="term-tactic-cost-cache"></a>TacticCostCache（二级实测代价缓存）
+连接白盒评测工具（`scripts/eval_kernel.py`）与编译器调度器（`3.2b`）的持久化实测周期缓存。调度器择优时优先查询 `TacticCostCache` 中经 `PVModel / CA Model` 验证通过的实测周期（二级实测代价），仅在缓存未命中时回退至解析公式（一级估算代价），形成可闭环的自动算子寻优底座。
+
+### <a id="term-eco"></a>ECO（Engineering Change Order，工程变更单）
+针对已冻结设计规格或跨栈契约发起的正式变更流程。在本项目中分为两类：**`[CONTRACT-ECO]`**（跨模块/跨栈接口或 SSOT 规格升级，如 `[CONTRACT-ECO-21C-04]` 将 `IBUF_A` 从 `2 KB` 扩至 `4 KB`）与 **`[DESIGN-ECO]`**（实现期发现物理硬边界或设计疏漏后，先修订重冻设计文档再改代码的单向回溯机制）。
 
 ### <a id="term-tensor-binding"></a>TensorBinding（统一片上张量驻留绑定）
 替代早期分散布尔开关（如 `a_in_l1 / out_to_ddr`）的声明式张量位置抽象，统一描述每个算子输入/输出当前驻留在 `L1` 还是 `DDR`、是否已由上游预载（`already_loaded`）及算完是否留驻片上供下游消费（`keep_in_l1`），驱动跨层条带级联与多消费者共享 L1。
