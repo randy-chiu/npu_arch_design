@@ -93,7 +93,8 @@ class _AxiChannelState:
         self.last_done_cycle: float = 0.0
 
     def _evict_completed(self, now: float) -> None:
-        while self.inflight_done and self.inflight_done[0] <= now + 1e-9:
+        eps = max(1e-9, abs(now) * 1e-12)
+        while self.inflight_done and self.inflight_done[0] <= now + eps:
             heapq.heappop(self.inflight_done)
 
     def schedule_bursts(

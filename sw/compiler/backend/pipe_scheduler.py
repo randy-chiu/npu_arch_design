@@ -505,7 +505,7 @@ def _estimate_intra_channel_wmax(tile_ops: Sequence[KernelOp], local_slot: int) 
     loop_start = [0] * 4
     loop_rem = [0] * 4
     steps = 0
-    max_steps = 4096
+    max_steps = max(4096, n * 16)
     while pc < n and steps < max_steps:
         steps += 1
         op = tile_ops[pc]

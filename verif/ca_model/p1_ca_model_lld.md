@@ -847,7 +847,7 @@ flowchart LR
 
 ### 6.4 承接系统验证维度的六大模块边界风险面
 
-承接 [测试总设计](../../docs/test_design_master.md) 的双层隔离验证框架，本模块在第一层白盒回归中覆盖七大可证伪风险面（全量 26 项单测 1:1 双向映射表见附录 B）：
+承接 [测试总设计](../../docs/test_design_master.md) 的双层隔离验证框架，本模块在第一层白盒回归中覆盖七大可证伪风险面（全量 27 项单测 1:1 双向映射表见附录 B）：
 
 1. **物理隔离不变量**：对包内全部源码执行语法树静态导入扫描，零容忍拦截任何对功能真值模型的依赖。
 2. **真源派生与硬件异常等价注入**：校验 4 款 SKU 派生参数与 64 位哈希；覆盖全部 23 条首期指令译码，并对 13 类非法变体、5 级循环溢出、连续 16 次事件溢出、无生产者死锁及片上/累加器越界实施精确异常注入。
@@ -1087,6 +1087,7 @@ python3 -m verif.ca_model.roofline --sku GEN1_4T --op conv2d --shape 1x80x80x128
 | **`TC-CA-UT-22`** | `test_tc_ca_ut_22_eval_telemetry_and_7enum_bottleneck_tree` | 穷举验证 §6.2.3 7 枚举 `bottleneck_class` 判别树与 `CaSimResult.to_eval_telemetry()` 机读契约及规范化 JSONC SHA-256 | 7 枚举判别 100% 匹配；遥测 `ca_cycles` 严格 `int > 0`、`pipe_cycles` 5 键齐备、`ddr_total_bytes` 剔除取指、哈希对齐 `shape_key.py` |
 | **`TC-CA-UT-23`** | `test_tc_ca_ut_23_vision_roofline_yolov8s_and_shape_key_reexport` | 核验 `hw_cost_primitives.py` 薄重导出与视觉原语、`roofline.py` 五大视觉 CNN 算子（含短别名）及 `YOLOv8s INT8` 4T 解析投影与 CLI | `Conv2D(1x80x80x128)` 下界精确 `460,800` 拍 / `1,786,880 B`；五算子与 `YOLOv8s` 投影 `MFU 58%–68%` 全过且 CLI 返回 `0` |
 | **`TC-PERF-CAL-07..12`** | `test_tc_perf_cal_phase2a2_vision_rtl_calibration` | 锁定 `Phase 2A-2` 6 类新增视觉指令（`Im2Col`、`Resize + Port M1 RR`、`LUT_SRAM + VEC_SFU`、`VEC_FMA`、`VEC_CAST`、`PPU UINT8/FP16`）× 双配置（`K0=8/2`）共 22 点真实 Verilator RTL 快照 | 全 22 点单点误差 `<= 10%` 且均值 `<= 5%`（实测全局 **`MAE = 0.56%`**、**`Max = 4.08%`**，15/22 点 `+0.00%` 零拍误差） |
+| **`TC-CA-UT-24`** | `test_tc_ca_ut_24_high_cycle_sub_ulp_no_zeno_loop` | 构造高周期偏移（`t_now > 2^24`，`20,000,000` 拍起跳）叠加多管道 L1 存储体冲突（分数进度率 `rho < 1.0`）与 `YOLOv8s-320` 复现点 `sub-ULP` 残差 | 毫秒级安全收敛零 Zeno 死循环；高/低周期偏移下总周期差精确等于 `20,000,000` 拍且 5 管道忙碌拍数完全一致 |
 
 ---
 

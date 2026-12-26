@@ -56,6 +56,16 @@ _CSR_POSTOP_RESET_VAL = 0x0000_007F_FF80       # clamp_max=+127 (0x007F), clamp_
 _EPS = 1e-9
 
 
+def _time_eps(t_now: float) -> float:
+    """Scale time tolerance with |t_now| to avoid IEEE-754 float64 sub-ULP Zeno stalls.
+
+    At t_now <= 1e3 cycles, returns _EPS (1e-9) identically for zero regression on short tests.
+    At large cycle counts (t_now > 2^24, where 0.5*ulp(t_now) > 1e-9), scales as |t_now| * 1e-12
+    (thousands of ULPs above float64 rounding noise while keeping cycle drift < 1e-4 at 1e8 cycles).
+    """
+    return max(_EPS, abs(t_now) * 1e-12)
+
+
 # ---------------------------------------------------------------------------
 # Internal Core Control & Pipeline State
 # ---------------------------------------------------------------------------
@@ -121,8 +131,9 @@ class ActiveCmd:
     atomic_group_bgs: int = 0
     port_m1_rd_rate: float = 0.0
 
-    def is_complete(self, now: float) -> bool:
-        return self.rem_work <= _EPS and now >= self.axi_min_end_cycle - _EPS
+    def is_complete(self, now: float, eps: Optional[float] = None) -> bool:
+        tol = _time_eps(now) if eps is None else eps
+        return self.rem_work <= tol and (self.axi_min_end_cycle - now) <= tol
 
 
 class CoreTimingState:
@@ -1778,6 +1789,8 @@ def run_simulation(
     pipe_names = ("TMA_LD", "TMA_ST", "MXU", "PPU", "VEC")
 
     while True:
+        eps_t = _time_eps(t_now)
+
         # ── Step A: Fixed-point zero-delay state transitions at t_now ──
         progressed = True
         while progressed:
@@ -1786,7 +1799,11 @@ def run_simulation(
             # A1. Retire completed active commands (including LUT_SRAM same-bank write-snoop invalidation)
             for p in range(5):
                 act = state.active[p]
-                if act is not None and act.is_complete(t_now):
+                if act is None:
+                    continue
+                if act.rem_work <= eps_t:
+                    act.rem_work = 0.0
+                if act.is_complete(t_now, eps_t):
                     state.retired_cmds[p] += 1
                     # §4.2.3: TMA_LOAD_2D -> LUT_SRAM same-bank write snoop invalidates active LUT cache
                     if act.item.lut_wr_bank_mask != 0 and state.active_lut_valid:
@@ -1811,10 +1828,10 @@ def run_simulation(
             for p in range(5):
                 if state.active[p] is not None:
                     continue
-                if t_now < state.pipe_ready_cycle[p] - _EPS:
+                if (state.pipe_ready_cycle[p] - t_now) > eps_t:
                     continue
                 while state.fifos[p]:
-                    if t_now < state.pipe_ready_cycle[p] - _EPS:
+                    if (state.pipe_ready_cycle[p] - t_now) > eps_t:
                         break
                     head = state.fifos[p][0]
                     if head.kind == "SET_EVENT":
@@ -1862,7 +1879,7 @@ def run_simulation(
                         break
 
             # A3. Frontend wakeup (WAIT_EVENT(PIPE_ISSUE)) & in-order 1-insn/cyc issue
-            if not state.halted and t_now >= state.frontend_next_cycle - _EPS:
+            if not state.halted and (state.frontend_next_cycle - t_now) <= eps_t:
                 if state.issue_wait_mask != 0:
                     bits = _iter_mask_bits(state.issue_wait_mask)
                     if all(state.evt_cnt[i] > 0 for i in bits):
@@ -1889,56 +1906,70 @@ def run_simulation(
         all_pipes_idle = all(
             state.active[p] is None and len(state.fifos[p]) == 0 for p in range(5)
         )
-        if state.halted and all_pipes_idle and t_now >= state.axi.all_drained_cycle - _EPS:
-            final_cycles = max(1, math.ceil(t_now - _EPS) + prof.halt_drain_overhead)
+        if state.halted and all_pipes_idle and (state.axi.all_drained_cycle - t_now) <= eps_t:
+            final_cycles = max(1, math.ceil(t_now - eps_t) + prof.halt_drain_overhead)
             return _build_result(state, final_cycles)
 
         # ── Step C: Compute piecewise-constant L1 + Port M1 arbitration rates rho[0..4] ──
-        rho, rho_bank = compute_l1_arb_rates_detailed(state.active, sku, prof)
+        rho, rho_bank = compute_l1_arb_rates_detailed(state.active, sku, prof, work_eps=eps_t)
 
-        # ── Step D: Find earliest next event timestamp t_next ──
-        candidates: List[float] = []
+        # ── Step D: Compute earliest next time increment dt directly (avoids large-t_now cancellation) ──
+        dt_candidates: List[float] = []
         if (not state.halted) and (state.issue_wait_mask == 0) and (state.fifo_stall_since is None):
-            if state.frontend_next_cycle > t_now + _EPS:
-                candidates.append(state.frontend_next_cycle)
+            fe_dt = state.frontend_next_cycle - t_now
+            if fe_dt > eps_t:
+                dt_candidates.append(fe_dt)
 
         for p in range(5):
             act = state.active[p]
             if act is None:
-                if state.fifos[p] and state.pipe_ready_cycle[p] > t_now + _EPS:
-                    candidates.append(state.pipe_ready_cycle[p])
+                if state.fifos[p]:
+                    rd_dt = state.pipe_ready_cycle[p] - t_now
+                    if rd_dt > eps_t:
+                        dt_candidates.append(rd_dt)
                 continue
-            if act.rem_work > _EPS:
+            if act.rem_work > eps_t:
                 if rho[p] > 0.0:
-                    candidates.append(t_now + (act.rem_work / rho[p]))
-            if act.axi_min_end_cycle > t_now + _EPS:
-                candidates.append(act.axi_min_end_cycle)
+                    dt_candidates.append(act.rem_work / rho[p])
+            axi_dt = act.axi_min_end_cycle - t_now
+            if axi_dt > eps_t:
+                dt_candidates.append(axi_dt)
 
-        if state.halted and all_pipes_idle and state.axi.all_drained_cycle > t_now + _EPS:
-            candidates.append(state.axi.all_drained_cycle)
+        if state.halted and all_pipes_idle:
+            drain_dt = state.axi.all_drained_cycle - t_now
+            if drain_dt > eps_t:
+                dt_candidates.append(drain_dt)
 
-        if not candidates:
+        if not dt_candidates:
             blocked = tuple(
                 p for p in range(5) if state.blocked_wait_since[p] is not None
             ) + ((int(PipeId.ISSUE),) if state.issue_wait_mask != 0 else ())
             raise CaDeadlockError(int(t_now), blocked, tuple(state.evt_cnt))
 
-        t_next = min(candidates)
+        dt = min(dt_candidates)
+        t_next = t_now + dt
+        if t_next <= t_now:
+            t_next = math.nextafter(t_now, math.inf)
+            dt = t_next - t_now
+
         if t_next > prof.max_sim_cycles:
             raise CaWatchdogTimeoutError(
                 int(t_next), state.pc, prof.max_sim_cycles, "Exceeded max_sim_cycles watchdog"
             )
 
         # ── Step E: Advance active pipes across [t_now, t_next) ──
-        dt = t_next - t_now
+        eps_next = _time_eps(t_next)
         for p in range(5):
             act = state.active[p]
             if act is None:
                 continue
             state.pipe_busy[p] += dt
-            if act.rem_work > _EPS:
-                work_done = min(act.rem_work, rho[p] * dt)
-                act.rem_work = max(0.0, act.rem_work - work_done)
+            if act.rem_work > eps_t:
+                work_done = rho[p] * dt
+                if act.rem_work <= work_done + eps_next:
+                    act.rem_work = 0.0
+                else:
+                    act.rem_work = max(0.0, act.rem_work - work_done)
                 if rho[p] < 1.0 - _EPS:
                     state.l1_conflict_stall[p] += (1.0 - rho[p]) * dt
                 if rho[p] < rho_bank[p] - _EPS:

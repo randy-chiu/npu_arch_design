@@ -452,12 +452,19 @@ def verify_static_gates(
     ext_io_max: Dict[int, int] = {s: 0 for s in _EXT_IO_FENCE_SLOTS}
     pc = 0
     dyn_steps = 0
-    max_dyn_steps = 200_000
+    # Scale simulation step budget with static program size so legitimate large-resolution
+    # models (e.g. YOLOv8n/s-640 with 575K~1M+ ops and K-loops) never false-positive while
+    # short/nested runaway loops still trip E_CG_LOOP_ERR promptly.
+    max_dyn_steps = max(200_000, len(ops) * 16)
 
     while pc < len(ops):
         dyn_steps += 1
         if dyn_steps > max_dyn_steps:
-            raise CompilerError("E_CG_LOOP_ERR", "codegen", "Static simulation exceeded max_dyn_steps (infinite loop?)")
+            raise CompilerError(
+                "E_CG_LOOP_ERR",
+                "codegen",
+                f"Static simulation exceeded max_dyn_steps={max_dyn_steps} (infinite/runaway loop?)",
+            )
         op = ops[pc]
         m = op.mnemonic
 

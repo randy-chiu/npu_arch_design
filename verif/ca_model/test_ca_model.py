@@ -1,4 +1,4 @@
-"""Comprehensive Pure-Stdlib Unit Test Suite for CA Model (TC-CA-UT-01 .. TC-CA-UT-23).
+"""Comprehensive Pure-Stdlib Unit Test Suite for CA Model (TC-CA-UT-01 .. TC-CA-UT-24).
 
 Design-Doc: verif/ca_model/p1_ca_model_lld.md
 Sections: §4.2.3, §5.2.2, §5.2.3, §5.2.4, §6.2, §6.2.3, §6.4, 附录 A, 附录 B, 附录 C
@@ -1714,6 +1714,69 @@ class TestCaModelP1(unittest.TestCase):
             _enc("HALT", flags=1, dst=0),
         ]
         self.assertEqual(m_k8.simulate_insns(prog_vmax_m7).pipe_busy[int(PipeId.VEC)], 6 + 16 * 2)
+
+    def test_tc_ca_ut_24_high_cycle_sub_ulp_no_zeno_loop(self) -> None:
+        """TC-CA-UT-24: High cycle count (t_now > 2^24) + L1 contention must not hit float64 sub-ULP Zeno loop."""
+        import math
+        from verif.ca_model.engine import ActiveCmd, FifoItem, _time_eps
+
+        # 1. Exact YOLOv8s-320 failure point check: t_now = 16,957,021.81860107 > 2^24,
+        # where 0.5 * ulp(t_now) ~= 1.86e-9 > 1e-9.
+        t_fail = 16_957_021.81860107
+        self.assertEqual(_time_eps(500.0), 1e-9)
+        self.assertGreater(_time_eps(t_fail), math.ulp(t_fail) * 1000.0)
+        tiny_act = ActiveCmd(
+            item=FifoItem(kind="EXEC_CMD", pc=0, mnemonic="MXU_GEMM"),
+            start_cycle=t_fail - 10.0,
+            rem_work=1.5e-9,
+            axi_min_end_cycle=t_fail,
+            bank_rate=None,
+        )
+        self.assertTrue(tiny_act.is_complete(t_fail))
+
+        # 2. Full discrete-event simulation starting above 2^24 (20M cycles) with heavy
+        #    non-dyadic L1 bank & Port M1 contention (rho < 1.0) across multiple loops.
+        high_offset = 20_000_000
+        prof_low = replace(
+            PRESET_ASIC_GEN1_4T,
+            model_ifetch_axi=True,
+            ifetch_cold_start_cycles=0,
+            max_sim_cycles=50_000_000,
+        )
+        prof_high = replace(
+            PRESET_ASIC_GEN1_4T,
+            model_ifetch_axi=True,
+            ifetch_cold_start_cycles=high_offset,
+            max_sim_cycles=50_000_000,
+        )
+        prog_contention = [
+            _cfg(CsrId.CSR_TMA_LD_SHAPE, _tma_shape(3, 256)),
+            _cfg(CsrId.CSR_TMA_LD_STRIDE, _tma_stride(256, 8)),
+            _cfg(CsrId.CSR_TMA_ST_SHAPE, _tma_shape(3, 256)),
+            _cfg(CsrId.CSR_TMA_ST_STRIDE, _tma_stride(256, 8)),
+            _cfg(CsrId.CSR_MXU_SHAPE, _mxu_shape(2, 3, 2)),
+            _cfg(CsrId.CSR_VEC_SHAPE, _vec_shape(7, 48)),
+            _enc("LOOP_BEGIN", flags=0, dst=12, src0=6),
+            _enc("TMA_LOAD_2D", flags=0, dst=0x0000, src0=0, src1=0),
+            _enc("TMA_STORE_2D", flags=5, dst=0, src0=0, src1=0x0004),
+            _enc("MXU_GEMM", flags=int(DType.INT8), dst=0xC000, src0=0x0000, src1=0x0008),
+            _enc("VEC_ADD", flags=int(DType.INT8), dst=0x0010, src0=0x0000, src1=0x0004),
+            _enc("LOOP_END", flags=0, dst=0, src0=0, src1=0),
+            _enc("HALT", flags=1, dst=0),
+        ]
+        m_low = CaModel.from_sku("GEN1_4T", profile=prof_low)
+        m_high = CaModel.from_sku("GEN1_4T", profile=prof_high)
+
+        t0 = time.perf_counter()
+        res_low = m_low.simulate_insns(prog_contention)
+        res_high = m_high.simulate_insns(prog_contention)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+        self.assertLess(elapsed_ms, 500.0, f"High-cycle simulation too slow ({elapsed_ms:.1f} ms)")
+        self.assertGreater(res_high.total_cycles, high_offset)
+        self.assertGreater(res_high.l1.total_conflict_stall_cycles, 0)
+        self.assertEqual(res_high.total_cycles - res_low.total_cycles, high_offset)
+        self.assertEqual(res_high.pipe_busy, res_low.pipe_busy)
 
 
 if __name__ == "__main__":

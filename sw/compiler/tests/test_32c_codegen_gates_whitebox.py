@@ -2583,6 +2583,36 @@ class Test32cPhase2A2VisionLutAndCostCacheWhitebox(unittest.TestCase):
         self.assertTrue(_has_pipe_edge(spliced_fallback, PipeId.TMA_ST, PipeId.MXU))
         self.assertTrue(_has_pipe_edge(spliced_fallback, PipeId.MXU, PipeId.TMA_ST))
 
+    def test_phase2a2_static_gate_large_program_over_200k_ops_and_runaway_loop_rejection(self) -> None:
+        """Regression for YOLOv8n-640 (>200K valid ops) vs. runaway nested loop E_CG_LOOP_ERR."""
+        # 1) Legitimate >200,000-op program (210,000 NOPs + small 4x hardware loop + HALT) MUST pass
+        nop = KernelOp("NOP")
+        long_ops: List[KernelOp] = [nop] * 210_000 + [
+            loop_begin(0, 4, end_pc_off=2),
+            nop,
+            loop_end(0, 0),
+            halt_op(),
+        ]
+        rep_long = verify_static_gates(long_ops, self.isa)
+        self.assertTrue(rep_long.passed)
+        self.assertEqual(rep_long.total_insns, len(long_ops))
+        self.assertEqual(rep_long.max_loop_depth, 1)
+
+        # 2) Short program with genuine runaway nested loop (1000 x 1000 = 1,000,000 > 200,000)
+        #    MUST still be caught cleanly as E_CG_LOOP_ERR
+        runaway_ops: List[KernelOp] = [
+            loop_begin(0, 1000, end_pc_off=4),
+            loop_begin(1, 1000, end_pc_off=2),
+            nop,
+            loop_end(1, 0),
+            loop_end(0, 0),
+            halt_op(),
+        ]
+        with self.assertRaises(CompilerError) as c_run:
+            verify_static_gates(runaway_ops, self.isa)
+        self.assertEqual(c_run.exception.code, "E_CG_LOOP_ERR")
+        self.assertIn("max_dyn_steps", str(c_run.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

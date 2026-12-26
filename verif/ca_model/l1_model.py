@@ -233,6 +233,8 @@ def compute_l1_arb_rates_detailed(
     active: Sequence[Optional[ActiveCmdView]],
     sku: SkuHardwareConfig,
     prof: MicroarchTimingProfile,
+    *,
+    work_eps: float = 1e-9,
 ) -> Tuple[List[float], List[float]]:
     """Compute `(rho_eff[0..4], rho_bank[0..4])` combining 16-Bank L1 arbitration and Port M1 2:1 RR.
 
@@ -254,7 +256,7 @@ def compute_l1_arb_rates_detailed(
     bg_excl_demand = [0.0] * num_bgs
 
     for act in active:
-        if act is None or act.bank_rate is None or act.rem_work <= 1e-9:
+        if act is None or act.bank_rate is None or act.rem_work <= work_eps:
             continue
         br = act.bank_rate
         ag_mask = getattr(act, "atomic_group_bgs", 0)
@@ -275,7 +277,7 @@ def compute_l1_arb_rates_detailed(
 
     if prof.l1_arb_policy == "round_robin":
         for p, act in enumerate(active):
-            if act is None or act.bank_rate is None or act.rem_work <= 1e-9:
+            if act is None or act.bank_rate is None or act.rem_work <= work_eps:
                 continue
             br = act.bank_rate
             rate = min(1.0, float(getattr(act, "rho_self", 1.0)))
@@ -308,7 +310,7 @@ def compute_l1_arb_rates_detailed(
         rem_bg_excl = [1.0] * num_bgs
         for p in (2, 3, 0, 1, 4):
             act = active[p]
-            if act is None or act.bank_rate is None or act.rem_work <= 1e-9:
+            if act is None or act.bank_rate is None or act.rem_work <= work_eps:
                 continue
             br = act.bank_rate
             ag_mask = getattr(act, "atomic_group_bgs", 0)
@@ -363,12 +365,12 @@ def compute_l1_arb_rates_detailed(
     if prof.port_m1_rr_arbitration:
         r_m1_0 = (
             float(getattr(active[0], "port_m1_rd_rate", 0.0))
-            if (active[0] is not None and active[0].rem_work > 1e-9)
+            if (active[0] is not None and active[0].rem_work > work_eps)
             else 0.0
         )
         r_m1_1 = (
             float(getattr(active[1], "port_m1_rd_rate", 0.0))
-            if (active[1] is not None and active[1].rem_work > 1e-9)
+            if (active[1] is not None and active[1].rem_work > work_eps)
             else 0.0
         )
         r_m1_tot = r_m1_0 + r_m1_1
@@ -386,7 +388,9 @@ def compute_l1_arb_rates(
     active: Sequence[Optional[ActiveCmdView]],
     sku: SkuHardwareConfig,
     prof: MicroarchTimingProfile,
+    *,
+    work_eps: float = 1e-9,
 ) -> List[float]:
     """Compute effective progress rate rho[p] in (0, 1] for each of the 5 pipes."""
-    rho_eff, _ = compute_l1_arb_rates_detailed(active, sku, prof)
+    rho_eff, _ = compute_l1_arb_rates_detailed(active, sku, prof, work_eps=work_eps)
     return rho_eff
