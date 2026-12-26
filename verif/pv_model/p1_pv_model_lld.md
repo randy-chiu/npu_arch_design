@@ -14,7 +14,7 @@
 
 **目标**：本模块是一套零外部依赖的位精确指令集功能黄金真值引擎（Programmer's View Model），仅依据冻结指令集规范与机器配置真源独立构建，不翻阅或复用任何 RTL 与编译器实现代码。它负责裁决任意已编译镜像或裸指令流的逐比特数值结果、片上越界行为、6 类硬件异常终态与外部内存写记录，并支持主机 C 运行时跨平台零拷贝调用。
 
-**结论**：我们采用“纯 Python 3 标准库 + 零容忍保留位译码 + 发射期按值快照 + 5 管道异步执行队列 + `16×4-bit` 对称事件计分板 + 双终态排空模型”的核心架构，并以“单一后备文件内存映射池 + Little-Endian 定长二进制帧”实现跨进程零拷贝通信。该方案以单一逻辑真值同时覆盖 `PHYS_K0 ∈ {8, 4, 2}` 三档折叠硬件，单次两层多层感知机（MLP）耗时约 `3 ms`，均摊跨进程开销低于 `0.8 ms/job`。
+**结论**：我们采用“纯 Python 3 标准库 + 零容忍保留位译码 + 发射期按值快照 + 5 管道异步执行队列 + `16×4-bit` 对称事件计分板 + 双终态排空模型”的核心架构，并以“单一后备文件内存映射池 + Little-Endian 定长二进制帧”实现跨进程零拷贝通信。该方案以单一逻辑真值同时覆盖 `PHYS_K0 ∈ {8, 4, 2}` 三档折叠硬件，单次两层多层感知机（MLP）耗时约 `3 ms`，均摊跨进程开销低于 `0.8 ms/job`；当前面向视觉卷积通路扩展至 `24` 条活性指令（`CSU_CAP_MASK_LO = 32'h0000_0021`，激活 `CAP_IM2COL`、`4 KB LUT_SRAM` 与 `PPU_STORE UINT8 / FP16` 出站）。
 
 ```mermaid
 flowchart LR
@@ -99,6 +99,10 @@ flowchart LR
 | **`epoch_write_log`** | 退休写记录表 | 每次 `TMA_STORE_2D` 退休时按序记录的 `(epoch_id, paddr48, bytes)` 黄金写记录，供记分牌逐字节核销 |
 | **双终态排空模型** | 故障冻结态 vs 复位归零态 | 核内异常停在 `ST_FAULT` 保留现场供宿主采集；宿主显式软复位后退回 `ST_IDLE` 归零核内状态 |
 | **物理折叠度（`PHYS_K0`）** | 矩阵阵列单拍内积并行度 | `PHYS_K0 ∈ {8, 4, 2}` 决定物理阵列宽窄，逻辑指令仍固定按 `16×8×16` 编码实现零重编通用 |
+| **`LUT_SRAM`** | 片上自定义查找表静态存储 | 位于 `0xE000..0xE07F` 的 `4 KB` 存储窗（8 Bank × 16 Lines × 32 B），仅 `TMA_LOAD_2D` 写、`VEC_SFU` 读 |
+| **`Q16.16`** | 32-bit 定点小数格式 | 高 16 位表示整数部分、低 16 位表示分数部分（步长单位 $2^{-16}$），用于 `TMA_RESIZE` 无漂移坐标映射 |
+| **`Subnormal`** | IEEE-754 次正规浮点编码 | 指数域全零且尾数非零的渐进下溢浮点表示，用于衔接最小正规数与零值之间的平滑舍入 |
+| **`CAP_IM2COL`** | 视觉通路硬件能力位 | `CSU_CAP_MASK_LO[5]` 能力标志，与 `bit 0 CAP_INT8` 共同构成 `32'h0000_0021`，标识 24 条活性视觉通路就绪 |
 
 ---
 
@@ -191,10 +195,10 @@ flowchart LR
 
 1. **地址生成槽即时解引用**：凡目标或源操作数落入硬件别名窗口 `0xEF00..0xEF07`（即高 13 位 `addr[15:3] == 13'h1DE0`），当拍以 `slot = addr[2:0]` 计算有效地址并固化进快照。
 2. **按管道依赖深拷贝影子配置**：仅快照该执行管道所消费的 Shadow CSR 槽位字典：
-   - `TMA_LD` 快照 `G3`（`0x18..0x1A`）搬运步长、形状与填充属性；
+   - `TMA_LD` 快照 `G3`（`0x18..0x1D`，含 `CSR_TMA_LD_STRIDE / SHAPE / ATTR` 与复用槽 `CSR_TMA_LD_AUX0..2`）及 `TMA_RESIZE` 消费的标量 `SRC1` 值 `{scale_h(FP16), scale_w(FP16)}`；
    - `MXU` 快照 `CSR_MXU_SHAPE` 与 `CSR_WGT_DEQUANT`；
    - `PPU` 依据 `CSR_PPU_ATTR` 中的 `quant_id` 与 `postop_id` 精确锁存对应 `CSR_QUANT_k` 与 `CSR_POSTOP_m`；
-   - `VEC` 快照 `CSR_VEC_SHAPE` 与标量源值。
+   - `VEC` 快照 `CSR_VEC_SHAPE`、`is_vec_ext`、`round_mode` 与标量源值。
 
 此后即便前端在紧邻的下一条指令用 `CFG_SETI` 覆写全局配置，或通过 `LOOP_END` 推进 `@AGU`，已入队的微操作副本均不受任何写后读（WAR）串扰。
 
@@ -220,7 +224,7 @@ $$(a \oplus b) < (\text{pp\_xor} \mathbin{\&} (-\text{pp\_xor}))$$
 
 2. **循环末尾先累加再翻相**：当 `LOOP_END` 的 `agu_update_mask` 命中某槽时，先执行线性步进 `base_acc = (base_acc + steps[lvl]) & 0xFFFF`，再在 `pp_lvl_mask[lvl] == 1` 时翻转 `pp_phase ^= 1`，消除奇数轮次退出时的相位漂移。
 3. **指令顺序解耦、零次跳过与退栈复位**：`AGU_STEP` 仅写 `steps[lvl]` 而不清基址，`AGU_INIT` 仅写初值与掩码而不覆写既有步长；`LOOP_BEGIN` 解析迭代数 `cnt == 0`（静态立即数 0 或动态标量 `S[idx] == 0`）时不压栈而直接跳转至 `PC + 1 + end_pc_off`；`cnt > 0` 激活 `lvl` 时，对配置了 `reset_on_exit == 1 && reset_lvl == lvl` 的槽位快照 `init_saved = base_acc`，待该层退出归零时自动恢复 `base_acc = init_saved` 并清零 `pp_phase`，再叠加外层步长。
-4. **门铃发车作业级自动清零**：对齐 [ISA v1.0 规范](../../arch/specs/npu_isa_v1.md) 与 [前端与全局控制单元详设](../../rtl/docs/2.1a_frontend_csu_lld.md)，每次启动作业自动清零 `EVT[0..15]`、`loops[0..3].active`、`agu[0..7]`、`V_MASK` 与 `comp_code`，将 `G1..G6` Shadow CSR 复位为初值——其中 **`CSR_POSTOP_0..3` 必须复位为 `48'h0000_007F_FF80`**（默认 `clamp_min = -128`、`clamp_max = +127`），其余 `G1..G6` 清 0，同时完整保留 `G0: CSR_EXT_BASE_0..7`。
+4. **门铃发车作业级自动清零**：对齐 [ISA v1.0 规范](../../arch/specs/npu_isa_v1.md) 与 [前端与全局控制单元详设](../../rtl/docs/2.1a_frontend_csu_lld.md)，每次启动作业自动清零 `EVT[0..15]`、`loops[0..3].active`、`agu[0..7]`、`V_MASK` 与 `comp_code`，将 `G1..G6` Shadow CSR 复位为初值（含新增激活的 `CSR_TMA_LD_AUX0..2 (0x1B..0x1D)` 归 `0`）——其中 **`CSR_POSTOP_0..3` 必须复位为 `48'h0000_007F_FF80`**（默认 `clamp_min = -128`、`clamp_max = +127`），其余 `G1..G6` 清 0，同时完整保留 `G0: CSR_EXT_BASE_0..7`。
 
 #### 3.2.3 主循环异步推进、全 16 槽对称记分板与环路死锁判定
 
@@ -256,9 +260,9 @@ while steps < core.cfg.max_steps:
 硬件译码器严禁把未定义编码或非零保留位当作空操作静默放行。模型在 `strict_rsvd_zero = True` 下对每条 64-bit 指令字执行取指拍硬拦截，任一违例均当拍上报 `IRQ_ILLEGAL_INSN`（`bit 1`）并冻结故障指令字偏移 `fault_pc`：
 
 1. **指令流对齐与边界**：`cmd_paddr` 未 64 B 对齐、`cmd_len_bytes` 为 0 或非 8 B 倍数，或未遇 `HALT` 顺序跑出指令流末端。
-2. **分阶段指令白名单**：未定义 `(CLASS, OPCODE)` 或超出 `PvConfig` 当前激活集（随能力掩码按 `19 → 23 → 35 → 39` 四档解锁）。
+2. **分阶段指令白名单与能力位协同**：未定义 `(CLASS, OPCODE)` 或超出 `PvConfig` 当前激活集（随能力掩码按 `19 → 24 → 35 → 39` 四档解锁）。其中视觉通路配置激活 **`24` 条**指令（在 19 条基础上增量激活 `TMA_LOAD_IM2COL`、`TMA_RESIZE`、`VEC_FMA`、`VEC_CAST`、`VEC_SFU [INT8/UINT8 LUT 8..15]`，并扩展 `TMA_LOAD_2D → LUT_SRAM` 与 `PPU_STORE [UINT8=0x1 / FP16=0x8]`），对外身份字 **`CSU_CAP_MASK_LO = 32'h0000_0021`**（置位 `bit 0 CAP_INT8` 与 **`bit 5 CAP_IM2COL`**，`bit 1 CAP_FP16` 维持 `0` 留待全链路浮点矩阵阶段置位）。
 3. **全字段 `rsvd(0)` 零容忍**：任意规范标注为 `rsvd(0)` 的位段非零即拦截，无一例外。
-4. **特权域、只读标量与非法 CSR 位域**：禁止核内 `CFG_SETI` 写入 `G0 (0x00..0x07)` 或未定义槽位；禁止修改硬连线只读标量 `S0..S3` 或越出 `0xF0FF`；严查 `shift_amt > 47`、`gran >= 2`、`round_mode >= 2`、`act_type >= 4` 及未开放特性位。
+4. **特权域、只读标量与非法 CSR 位域**：禁止核内 `CFG_SETI` 写入 `G0 (0x00..0x07)` 或未定义槽位；禁止修改硬连线只读标量 `S0..S3` 或越出 `0xF0FF`；严查 `shift_amt > 47`、`gran >= 2`、`round_mode >= 2`、`act_type >= 4`、`CSR_TMA_LD_AUX0..2` 对应指令保留位、以及 `scale_is_fp16 == 1` 与 `PPU_STORE (FP16=0x8, shift_amt == 0)` 的双向强绑定。
 
 全部五类译码硬拦截明细与四档演进对照全表收录于附录 A 表 A-3。
 
@@ -301,11 +305,12 @@ while steps < core.cfg.max_steps:
 
 - **片上 L1（`0x0000..0x1FFF`）**：8,192 行 × 32 B = 256 KB；
 - **双体累加器（`ACC_BANK0: 0xC000..0xC1FF`、`ACC_BANK1: 0xC800..0xC9FF`）**：每体 512 行（16 KB），双体乒乓恒为 `XOR 0x0800`；
-- **未实现与保留窗口**：`L2_WIN (0xD000..0xDFFF)` 及当前未启用配置下的 `LUT_SRAM (0xE000..0xEEFF)` 均属非法访问区间。
+- **非线性查找表存储（`LUT_SRAM: 0xE000..0xE07F`）**：`4 KB` 物理区间（8 Bank × 16 Lines × 32 B，其中每 Bank 低 8 行即 `256 B` 服务 `INT8 / UINT8` 查表），仅允许 `TMA_LOAD_2D` 写入、`VEC_SFU` 只读；访问 `0xE080..0xEEFF` 或非法管道访问均零脏写触发 `IRQ_L1_OOB`；
+- **未实现与保留窗口**：`L2_WIN (0xD000..0xDFFF)` 及 `L1` 物理上界外区间（`0x2000..0xBFFF`）均属非法访问区间。
 
 围绕该地址空间，模型固化三条与硬件访存通路完全一致的边界护栏：
 
-1. **17-bit 无回绕扩位越界预检**：所有指令的起始行号 `addr` 与末端上界 `addr + span` 均在无限精度整数域（等效硬件 17-bit 无符号扩展）判断，阻断 16-bit 加法截断回绕逃逸（例如 `0xFFFF + 2` 在 16-bit 下会回绕为 `0x0001`，在 17-bit 扩位下为 `0x1_0001 >= 0x2000` 被当场拦截）。凡越出 L1/ACC 合法上界或落入未实现窗口，均在写入前零脏写阻断并触发 `IRQ_L1_OOB`（`bit 2`）。
+1. **17-bit 无回绕扩位越界预检**：所有指令的起始行号 `addr` 与末端上界 `addr + span` 均在无限精度整数域（等效硬件 17-bit 无符号扩展）判断，阻断 16-bit 加法截断回绕逃逸（例如 `0xFFFF + 2` 在 16-bit 下会回绕为 `0x0001`，在 17-bit 扩位下为 `0x1_0001 >= 0x2000` 被当场拦截；`TMA_LOAD_2D` 写 `LUT_SRAM` 时同理检查 `l1_dst > 0xE07F` 或 `l1_dst + L_tot > 0x0E080`）。凡越出 L1 / ACC / LUT 合法上界或落入未实现窗口，均在写入前零脏写阻断并触发 `IRQ_L1_OOB`（`bit 2`）。
 2. **`0x0000` 合法首址防呆铁律**：`0x0000` 是片上 L1 第 0 行的合法物理地址。读取逐通道零点地址 `CSR_QUANT.l1_zp_addr` 或残差地址 `CSR_PPU_ATTR.res_l1_addr` 时，严禁将 `0x0000` 误判为空指针跳过。
 3. **零维度空操作安全吞单**：搬运 `rows == 0 || row_bytes == 0`、片内拷贝 `line_cnt == 0`、矩阵乘 `m_tiles / k_tiles / n_tiles` 任一为 0、后处理 `m_tiles / n_tiles` 任一为 0、向量片上模式 `rows == 0 || vec_len == 0`，均按合法空操作无副作用退休。
 
@@ -353,7 +358,7 @@ $$\begin{aligned}
 - `p`：极端情况下 $|v| \le 2^{32}$ 且 $\text{scale\_u16}[n] \le 65535$，乘积最宽 49-bit 有符号，在 `INT64` 内零截断；
 - `s`：右移位宽 `shift_amt ∈ [0, 47]`；当 `s == 0` 时无损直通返回 `p`；
 - `act_op`：`NONE` 保持原值，`RELU` 取 $\max(q, \text{zp\_i16}[n])$，`CLAMP / RELU6` 钳位至 `[c_min, c_max]`；
-- `res_term`：`res_add_en == 1` 时从 `CSR_PPU_ATTR.res_l1_addr` 读取对应 `INT8` 残差并扩为 `int64`，否则为 `0`；激活严格先于残差加，确保负激活经 `RELU` 归零后叠加负残差仍保留真实负值。
+- `res_term`：当 `res_add_en == 1` 且 `scale_is_fp16 == 0` 时，不论 `out_dtype` 为 `INT8 (0x0)` 还是 `UINT8 (0x1)`，从 `CSR_PPU_ATTR.res_l1_addr` 读取残差后的位宽扩展**严格且唯一由 `CSR_PPU_ATTR.res_dtype` 决定**（`INT8 (0x0)` 执行符号扩展 `sext64`，`UINT8 (0x1)` 执行零扩展 `zext64`，其余非法类型报 `IRQ_ILLEGAL_INSN`），彻底消除 `out_dtype = INT8 + res_dtype = UINT8` 组合的 `256 ULP` 分歧；未开残差时为 `0`。激活严格先于残差加，确保负激活经 `RELU` 归零后叠加负残差仍保留真实负值。
 
 当移位量 `s > 0` 时，Stage 3 中的 `shift_round(p, s, round_mode)` 按对称幅值分解并依据舍入模式计算输出 `r`：
 
@@ -376,11 +381,118 @@ $$r = \begin{cases}
 
 `VEC_ADD / SUB / MUL / MAX` 共用一套地址路由与尾字节保护契约：
 
-- **标量与片上双模路由**：当 `DST` 解引用后落入 `[0xF004, 0xF0FF]` 时，自动退化为 1-Lane 32-bit 标量运算并写回标量寄存器堆；落入片上 L1 时按 `CSR_VEC_SHAPE` 的 `(rows, vec_len, row_stride_lines, row_bcast_en)` 执行 `INT8 / INT32` 逐元素运算。
-- **饱和与回绕控制**：对加、减、乘指令，`FLAGS[5] = sat_en == 1` 时在高位宽下按有符号范围饱和（`INT8` 为 `[-128, +127]`，`INT32` 为 `[-2^31, 2^31 - 1]`），`sat_en == 0` 时按二进制补码低位截断回绕；`VEC_MAX` 无饱和模式，`FLAGS[5]` 必须为 `0`。
+- **标量与片上双模路由**：当 `DST` 解引用后落入 `[0xF004, 0xF0FF]` 时，自动退化为 1-Lane 32-bit 标量运算并写回标量寄存器堆（`INT8` 符号扩展、`UINT8` 零扩展至 32-bit）；落入片上 L1 时按 `CSR_VEC_SHAPE` 的 `(rows, vec_len, row_stride_lines, row_bcast_en)` 执行 `INT8 (0x0) / UINT8 (0x1) / INT32 (0x3)` 逐元素运算。
+- **饱和、回绕与 `UINT8 (0x1)` 无符号算术规则**：对加、减、乘指令，`FLAGS[5] = sat_en == 1` 时在高位宽下按类型范围饱和（`INT8` 为 `[-128, +127]`、`UINT8` 为 `[0, 255]`、`INT32` 为 `[-2^31, 2^31 - 1]`），`sat_en == 0` 时按低位补码/无符号截断回绕；`VEC_MAX` 无饱和模式，`FLAGS[5]` 必须为 `0`。对 **`UINT8 (0x1)`**：
+  1. **16-bit 无溢出中间算术与 `[0, 255]` 饱和**：两操作数按无符号 `[0, 255]` 零扩展至 16-bit 中间位宽计算（`ADD: [0, 510]`、`SUB: [-255, +255]`、`MUL: [0, 65025]`）；开启 `sat_en == 1` 时钳位至 `[0, 255]`，尤其 **`VEC_SUB` 负向减法下溢（`a < b`）精确饱和为 `0`**；
+  2. **`VEC_MAX` 无符号比较与标量零扩展**：`VEC_MAX(UINT8)` 按无符号整数大小比较（例如 `max(0xFF = 255, 0x01 = 1) = 255`，严禁按有符号补码误判为 `1`）；1-Lane 标量模式写回 `S4..S255` 时高 24 位强制零扩展（`[31:8] = 24'h0`）。
 - **默认步长、行广播与尾字节保护**：`row_stride_lines == 0` 时按 $\max(1, \lceil \text{vec\_len} \cdot \text{elem\_B} / 32 \rceil)$ 自动步进；`row_bcast_en == 1` 时将 `SRC1` 第 `r` 个元素广播至第 `r` 行全部通道；每行末尾不足 32 B 的右侧片上字节严格保持原值不覆写。
 
-### 4.3 逐步数值推演：非对齐尾块填充与 `PPU` 关键边界通道核算
+#### 4.2.5 `TMA_LOAD_IM2COL` 逐 bit 精确黄金语义
+
+**本节要解决的问题**：如何在 `PVModel` 中零歧义建模硬件在线卷积滑窗展开（输入：发射期快照的 `CSR_IM2COL_FMAP / KERNEL / TILE`、`CSR_TMA_LD_STRIDE / SHAPE`、`oh_off`、`ic_tile_off` 与 48-bit 外部特征图；输出：片上 L1 中 `out_layout = 0/1` 对齐矩阵块或零脏写异常），确保与 [ISA v1.0 §5.14](../../arch/specs/npu_isa_v1.md#514-tma_load_im2col) 及硬件零除法器状态机逐字节一致？
+
+若直接套用通用 `divmod(p, out_w)` 模拟展开而忽视 `oh_start + SRC0` 叠加、`fmap_ext_off32` 偏移与行尾强制填充规则，在非对齐尾块或跨行边界会与硬件产生静默偏差。`PVModel` 严格按照无除法滚动语义与两类布局公式建模：
+
+1. **48-bit 特征图基址与无除法滚动坐标**：入口初始化 `(oh, ow) = (oh_start + SRC0, ow_start)`，像素序号 $p = 0 \dots \text{out\_pix\_cnt} - 1$ 每步仅用单比较器滚动（若 $ow + 1 = \text{out\_w}$ 则置 $ow \leftarrow 0,\; oh \leftarrow oh + 1$，否则 $ow \leftarrow ow + 1$）。对每个核抽头 $(r, s) \in [0, k_h - 1] \times [0, k_w - 1]$，输入坐标与外部字节地址唯一锁定为：
+
+$$ih = oh \cdot s_h - p_{\text{top}} + r \cdot d_h, \qquad iw = ow \cdot s_w - p_{\text{left}} + s \cdot d_w$$
+
+$$\text{ext\_addr}(ih, iw) = \text{EXT\_BASE}[\text{base\_id}] + \text{fmap\_ext\_off32} + (ih \cdot W_{\text{in}} + iw) \cdot (C_{\text{in}} \cdot B_{\text{elem}}) + \text{ic\_tile\_off}$$
+
+上述两式中关键符号定义如下：
+
+- `fmap_ext_off32`：取自 `CSR_TMA_LD_STRIDE[47:16]` 的无符号 32-bit 相对偏移，用于定位共享激活区域内任意特征图首址；
+- $B_{\text{elem}}$：单元素字节数，`INT8 (0x0)` 与 `UINT8 (0x1)` 下固定为 `1`；
+- `(ih, iw)` 越界判定：当 $ih < 0 \lor ih \ge H_{\text{in}} \lor iw < 0 \lor iw \ge W_{\text{in}}$ 时**不执行外部内存读**（即使对应越界地址落入总线错误区间也不误报 `IRQ_AXI_BUS_ERR`），直接填入 `ic_tile_bytes` 字节 `pad_byte`。
+
+2. **越界与行尾填充值契约（`act_zp` vs. `q_min`）**：记 `pad_byte = CSR_TMA_LD_SHAPE.pad_val[7:0]`（当 `pad_en == 1`）或 `0x00`（当 `pad_en == 0`）。依据 [算法与架构优化 §4.4.2](../../docs/algo_to_arch_optimization.md#442-tma_load_im2col-非对称-pad_val-act_zp-边界防退化契约)，卷积类算子（`Conv2D / DWConv`）在 `pad_val[7:0]` 装载输入激活零点 `act_zp` 以保证越界反量化实数为 `0.0`，最大池化（`MaxPool2d`）则装载类型下界 `q_min`（`INT8: 0x80` / `UINT8: 0x00`）以防零点压过负特征。
+
+3. **双布局写回公式与零脏写入口预检**：
+   - **`out_layout = 0`（MXU 行主序）**：有效行宽 $K_{\text{eff}} = k_h \cdot k_w \cdot \text{ic\_tile\_bytes}$，最小步长 $S_{\min} = \lceil K_{\text{eff}} / 32 \rceil$，有效行步长 $S_{\text{line}} = (\text{l1\_stride\_lines} \neq 0) \ ? \ \text{l1\_stride\_lines} : S_{\min}$。字节偏移 $\text{off} = (r \cdot k_w + s) \cdot \text{ic\_tile\_bytes} + c$ 写入行 $\text{l1\_dst} + p \cdot S_{\text{line}} + \lfloor \text{off} / 32 \rfloor$、字节 $\text{off} \bmod 32$；每行尾字节 $[K_{\text{eff}}, 32 S_{\min} - 1]$ 强制填 `pad_byte`，总行数 $L_{\text{tot}} = (\text{out\_pix\_cnt} - 1) S_{\text{line}} + S_{\min}$。
+   - **`out_layout = 1`（Flat 逐抽头平铺）**：单行最小步长 $S_{\text{fmin}} = \lceil \text{ic\_tile\_bytes} / 32 \rceil$，有效步长 $S_{\text{flat}} = (\text{l1\_stride\_lines} \neq 0) \ ? \ \text{l1\_stride\_lines} : S_{\text{fmin}}$，单抽头步长 $S_{\text{tap}} = \text{out\_pix\_cnt} \cdot S_{\text{flat}}$。按抽头 $t = r \cdot k_w + s$ 写至行 $\text{l1\_dst} + t \cdot S_{\text{tap}} + p \cdot S_{\text{flat}} + \lfloor c / 32 \rfloor$、字节 $c \bmod 32$；每行尾字节 $[\text{ic\_tile\_bytes}, 32 S_{\text{fmin}} - 1]$ 强制填 `pad_byte`，总行数 $L_{\text{tot}} = (k_h k_w \cdot \text{out\_pix\_cnt} - 1) S_{\text{flat}} + S_{\text{fmin}}$。
+   - **零脏写入口预检**：在读写前校验保留位、`layout == 0`、`dtype ∈ {INT8, UINT8}`、`deconv_zero_ins == 0`、`in_h/w/c > 0`、`out_w > 0`、`ow_start < out_w`、`ic_tile_off + ic_tile_bytes <= in_c * B_elem` 及显式 `l1_stride_lines >= S_min / S_fmin`（违者报 `IRQ_ILLEGAL_INSN`）；17-bit 校验 `l1_dst + L_tot <= L1_MAX_LINES`（违者报 `IRQ_L1_OOB`）。
+
+**本节结论**：`TMA_LOAD_IM2COL` 黄金模型以无除法坐标、越界零 AXI 读、双布局强制尾填及入口零脏写预检，1:1 锁定卷积与池化展开语义。
+
+#### 4.2.6 `TMA_RESIZE` 精确 `Q16.16` 整数除法、定点插值与重叠/越界预检
+
+**本节要解决的问题**：如何在 `PVModel` 中用纯整数算术精确还原 [ISA v1.0 §5.15](../../arch/specs/npu_isa_v1.md#515-tma_resize) 的 `FP16 → Q16.16` 倒数步长、`Nearest / Bilinear` 定点 `RNE` 插值，并拦截片上 `l1_src / l1_dst` 重叠与越界风险（输入：`CSR_RESIZE_SHAPE / CTRL`、快照标量 `{scale_h, scale_w}` 与片上源特征图；输出：片上缩放目标图或零脏写异常）？
+
+若在 Python 行为模型中直接用 `float` 浮点计算 `1.0 / scale` 或双线性加权，在非二次幂比例（如 `scale = 3.0`）的边界像素及半值舍入点会出现与硬件迭代除法器不同的 `1-pixel` 或 `1-ULP` 漂移。因此 `PVModel` 严禁使用宿主浮点除法，强制采用纯整数精确闭式公式：
+
+1. **`FP16 → Q16.16` 精确整数向上取整除法**：解析快照 16-bit `scale` 的 IEEE-754 字段 `(s, e, m)`，拦截非正（`s == 1` 或 `e == 0 && m == 0`）、`NaN / Inf`（`e == 31`）或溢出 32-bit `Q16.16`（`e == 0 && m <= 256`，即 `scale <= 2^-16`）触发 `IRQ_ILLEGAL_INSN`。在合法区间内用无限精度整数向上取整计算 32-bit 无符号 `step_q16`（与硬件迭代恢复除法器及 `m == 0` 单拍快路径逐比特恒等）：
+
+$$\text{step\_q16}(e, m) = \begin{cases} \left\lceil \dfrac{2^{41 - e}}{1024 + m} \right\rceil, & 1 \le e \le 30 \\[6pt] \left\lceil \dfrac{2^{40}}{m} \right\rceil, & e = 0,\; 257 \le m \le 1023 \end{cases}$$
+
+2. **`Nearest` 与 `Bilinear` 逐 bit 定点坐标与 `RNE` 舍入**：对全局输出坐标 $(y_g, x_g) = (y_{\text{off}} + y_{\text{loc}},\; x_{\text{off}} + x_{\text{loc}})$，有符号 `Q16.16` 坐标按模式计算：`asymmetric` 或 `align_corners = 1` 取 $u_y = y_g \cdot \text{step}_y$（`align_corners = 1` 且输入维为 `1` 时钳位 `0`）；`half_pixel`（`align_corners = 0, coord_mode = 1`）取 $u_y = y_g \cdot \text{step}_y + (\text{step}_y \gg 1) - 32768$（$u_x$ 同理）。
+   - **`mode = 0 (Nearest)`**：算术右移 16 位并钳位 $iy_c = \text{clamp}(u_y \ggg 16,\; 0,\; H_{\text{in}} - 1)$、$ix_c = \text{clamp}(u_x \ggg 16,\; 0,\; W_{\text{in}} - 1)$，按 `32 B` 整行逐字节透明拷贝全部 `c_lines` 条行。
+   - **`mode = 1 (Bilinear, INT8 / UINT8)`**：先钳位 $u'_y = \text{clamp}(u_y,\; 0,\; (H_{\text{in}} - 1) \ll 16)$、$u'_x = \text{clamp}(u_x,\; 0,\; (W_{\text{in}} - 1) \ll 16)$，取四邻域索引 $(y_0, y_1, x_0, x_1)$；低 16 位小数经无符号 `RNE` 右移 8 位得 `Q0.8` 权重 $w_y, w_x \in [0, 256]$，四权重 $w_{00} = (256 - w_y)(256 - w_x)$、$w_{01} = (256 - w_y) w_x$、$w_{10} = w_y(256 - w_x)$、$w_{11} = w_y w_x$ 之和恒为 `65536`。在 `INT32` 中精确加权求和并复用与 `PPU_STORE` 相同的对称 `RNE` 右移 16 位后钳位至 `[-128, 127]` 或 `[0, 255]`：
+
+$$S = w_{00} p_{00} + w_{01} p_{01} + w_{10} p_{10} + w_{11} p_{11}, \qquad y_{\text{out}} = \text{clamp}\!\big(\text{shift\_round}(S,\; 16,\; \text{RNE}),\; q_{\min},\; q_{\max}\big)$$
+
+3. **L1 `src/dst` 重叠检测与越界 OOB 预检**：入口在无限精度整数域算出 `src_lines = in_h * in_w * c_lines`、`dst_lines = out_h * out_w * c_lines`，先执行 17-bit 无回绕越界检查——任一起址 `>= L1_MAX_LINES` 或末端 `> L1_MAX_LINES` 立即零脏写上报 `IRQ_L1_OOB`；随后校验非重叠契约（与 `2.1b` `tma_top` 硬件入口两颗 17-bit 比较器 1:1 闭合：当区间 `[l1_src, l1_src + src_lines)` 与 `[l1_dst, l1_dst + dst_lines)` 存在交集即 `l1_src < l1_dst + dst_lines && l1_dst < l1_src + src_lines` 时，当拍零脏写拦截并上报 `IRQ_ILLEGAL_INSN`）。同时拦截零维度、`SRC1` 非标量槽、`CSR_RESIZE_CTRL[11:2] != 0`、`layout != 0`、`align_corners == 1 && coord_mode == 1` 及 `mode == 1` 下不支持的数据类型。
+
+**本节结论**：`TMA_RESIZE` 黄金模型完全摆脱宿主浮点舍入误差，以纯整数 `Q16.16` 向上取整、对称 `RNE` 定点插值与入口重叠/越界零脏写预检锁定逐比特真值。
+
+#### 4.2.7 `LUT_SRAM (0xE000..0xE07F)` 与 `VEC_SFU (INT8/UINT8, sfu_func_id=8..15)` 黄金语义
+
+**本节要解决的问题**：如何在 `PVModel` 中建模 `TMA_LOAD_2D` 直写 `4 KB LUT_SRAM` 与 `VEC_SFU` 256-entry 零加法直查表，并校验动态重载 Bank 后新表即刻生效（输入：`TMA_LOAD_2D` 目标窗 `0xE000..0xE07F` 写流与 `VEC_SFU` 快照；输出：逐比特精确的 `INT8 / UINT8` 非线性输出或零脏写异常）？
+
+对齐 [ISA v1.0 §5.39](../../arch/specs/npu_isa_v1.md#539-vec_sfu) 与 [算法与架构优化 §4.3](../../docs/algo_to_arch_optimization.md#43-int8-uint8-256-entry-lut-精确量化语义与路线权衡)，模型锁定三项不可偏离的存储与索引语义：
+
+1. **`4 KB LUT_SRAM`（`0xE000..0xE07F`）直写建模**：`PVModel` 在片上存储镜像中维护独立的 `128 × 32 B = 4,096 B` 数组 `lut_sram`（逻辑划为 8 Bank × 16 Lines × 32 B，其中每 Bank 低 8 行即 `256 B` 承载 `INT8 / UINT8` 查表，高 8 行保留兼容后续浮点多项式）。当 `TMA_LOAD_2D` 目的起址落于 `0xE000..0xEEFF` 时自动路由至 `lut_sram`，先做 17-bit 预检 `l1_dst <= 0xE07F && l1_dst + L_tot <= 0x0E080`（违者零脏写报 `IRQ_L1_OOB`），按行写入 `lut_sram[target_line - 0xE000]`（非 32 B 对齐行尾按 `pad_val[7:0]` 补齐整行写盘）。
+2. **原始 8-bit 位模式零加法直查公式**：当 `VEC_SFU`（`CLASS=0x9, OPCODE=0x08`）以 `dtype ∈ {INT8 (0x0), UINT8 (0x1)}` 且 `sfu_func_id ∈ [8..15]` 执行时，直接以每个输入元素原始 8-bit 位模式作为无符号下标，**严禁做 `+128` 偏置加法**：
+
+$$b = \text{sfu\_func\_id} - 8 \in [0, 7], \qquad \text{idx} = \text{in}[i][7:0] \in [0, 255]$$
+
+$$\text{lut\_line} = \text{0xE000} + b \cdot 16 + (\text{idx} \gg 5), \qquad \text{byte\_in\_line} = \text{idx} \mathbin{\&} \text{5'h1F}$$
+
+$$\text{out}[i] = \text{lut\_sram}[\text{lut\_line} - \text{0xE000}][\text{byte\_in\_line}]$$
+
+对 `INT8`，补码 `0x00..0x7F`（`0..+127`）查表项 `0..127`、补码 `0x80..0xFF`（`-128..-1`）查表项 `128..255`；对 `UINT8` 直接查表项 `0..255`。片上模式保留非对齐尾行未涉及字节；1-Lane 标量模式取 `SRC0[7:0]` 查表后，`INT8` 符号扩展、`UINT8` 零扩展写回 `S4..S255`。
+3. **动态重载 Bank 一致性与异常拦截**：遵循异步管道事件顺序，当 `TMA_LOAD_2D` 覆写某 Bank `b` 并退休 `SET_EVENT(TMA_LD)`、后续 `VEC` 管道经 `WAIT_EVENT(VEC, consume=1)` 放行 `VEC_SFU(sfu_func_id = 8 + b)` 时，模型直接读取 `lut_sram` 中已更新的 Bank `b` 内容（与硬件同体写监听清除 `active_lut_valid_q` 后触发 8 拍冷载新表保持逐比特等价），且覆写异体 Bank $b' \ne b$ 绝不污染 Bank `b`。非法 `sfu_func_id < 8`、未激活浮点 `dtype`、`row_bcast_en != 0` 或非零保留位均报 `IRQ_ILLEGAL_INSN`。
+
+**本节结论**：`LUT_SRAM` 与 `VEC_SFU` 建模严格守住 `0xE000..0xE07F` 物理边界、原始位模式零加法查表与动态重载即刻生效语义，与硬件写监听机制 1:1 闭合。
+
+#### 4.2.8 `VEC_FMA (INT32→INT64)`、`VEC_CAST (5×5 + 标量 FP16)` 与 `PPU_STORE (UINT8=0x1 / FP16=0x8)` 黄金语义
+
+**本节要解决的问题**：如何精确定义深度可分离卷积所需的 `VEC_FMA` 无溢出累加、`VEC_CAST` `5×5` 类型互转与标量 `FP16` 零扩展，以及 `PPU_STORE` 的 `UINT8 (0x1)` 与 `FP16 (0x8)` 出站反量化（输入：各管道快照与源数据；输出：逐比特精确的片上或标量写回结果）？
+
+对齐 [ISA v1.0 §5.23](../../arch/specs/npu_isa_v1.md#523-ppu_store)、[§5.28](../../arch/specs/npu_isa_v1.md#528-vec_fma)、[§5.34](../../arch/specs/npu_isa_v1.md#534-vec_cast) 与 [计算通路详设](../../rtl/docs/2.1c_mxu_ppu_vec_lld.md)，三类指令的位精确数学契约如下：
+
+1. **`VEC_FMA`（`DST[i] = SRC0[i] * SRC1[i] + DST[i]`）无溢出融合位宽**：
+   - 先在无限精度整数域（等效硬件无溢出宽化位宽：`INT8 / UINT8 → INT32`、`INT16 / INT32 → INT64`）计算 $t = a \cdot b + c$，**严禁先对乘积 $a \cdot b$ 截断或饱和再加 $c$**；
+   - 重点锁定 **`INT32 (0x3)` → `INT64`（`sat_en = 1`）**：对任意 $a, b, c \in [-2^{31}, 2^{31} - 1]$，精确融合值落于 $[-2^{62}, 2^{62} + 2^{31} - 1] \subset [-2^{63}, 2^{63} - 1]$ 零溢出；`sat_en = 1` 时饱和钳位至 `[-2^31, 2^31 - 1]`，`sat_en = 0` 时取低 32 位补码截断；
+   - `INT8 / UINT8 / INT16` 同理仅在写回前按 `sat_en` 饱和或截断；1-Lane 标量写回 `S4..S255` 时 `UINT8` 零扩展、`INT8 / INT16` 符号扩展至 32-bit。
+2. **`VEC_CAST`（`{INT8, UINT8, INT16, INT32, FP16(0x8)}` 全 `5×5` 互转与标量 `FP16` 零扩展）**：
+   - **整数 ↔ 整数**：先按源类型解释为精确整数（`UINT8` 零扩展、其余符号扩展），再按 `sat_en = 1` 饱和钳位或 `sat_en = 0` 补码截断；
+   - **整数 → `FP16 (0x8)`**：`INT8 / UINT8` 全值域无损；`INT16 / INT32` 按 `round_mode ∈ {RNE(00), RTZ(01)}` 舍入至 IEEE-754 `FP16`（零恒为 `+0.0 = 0x0000`）。`RNE` 拐点为 $|v| \ge 65520$（`sat_en = 1` 钳 `±65504 = 0x7BFF / 0xFBFF`，`sat_en = 0` 输 `±Inf = 0x7C00 / 0xFC00`）；`RTZ` 下任意 $|v| > 65504$ 不论 `sat_en` 均向零截断至 `±65504`；
+   - **`FP16 (0x8)` → 整数**：锁定 **`±0.0 → 0`**、**`NaN → 0`**（安全零，零异常）、**`+Inf → dst_max`**、**`-Inf → dst_min`**、`Subnormal → 0`；有限值先按 `RNE / RTZ` 舍入为精确整数，再按 `sat_en` 钳位或截断；`FP16 → FP16` 逐比特透传；
+   - **跨位宽步长与标量 `FP16`**：强制 `row_bcast_en == 0`；`row_stride_lines == 0` 时源与目的各自推导紧凑步长 $S_{\text{src}} = \lceil \text{vec\_len} \cdot B_{\text{src}} / 32 \rceil$ 与 $S_{\text{dst}} = \lceil \text{vec\_len} \cdot B_{\text{dst}} / 32 \rceil$；显式 `row_stride_lines != 0` 须满足 `>= max(S_src, S_dst)`；**1-Lane 标量模式下 `FP16` 占 `S[idx][15:0]` 且高 16 位强制零扩展（`[31:16] = 16'h0000`）**。
+3. **`PPU_STORE`（`UINT8 = 0x1` 与 `FP16 = 0x8`，永久锁定 Option A 级序）**：
+   - **不可颠倒级序铁律**：不论 `INT8`、`UINT8` 还是 `FP16`，**Stage 4 `Act` 永远严格先于 Stage 5 `ResAdd`**。
+   - **`INT8 (0x0)` 与 `UINT8 (0x1)`（`scale_is_fp16 == 0`）统一残差扩展规则**：复用第 4.2.3 节 64-bit 六级定点通路；当 `res_add_en == 1` 时，不论 `out_dtype` 为 `INT8 (0x0)` 还是 `UINT8 (0x1)`，Stage 5 残差扩展均**严格且唯一由 `CSR_PPU_ATTR.res_dtype` 决定**（`INT8 (0x0) → sext64`、`UINT8 (0x1) → zext64`，消除 `out_dtype = INT8 + res_dtype = UINT8` 的 `256 ULP` 分歧）；Stage 6 按 `out_dtype` 分别饱和至 `[-128, +127]` 或 **`[0, 255]`**。
+   - **`FP16 (0x8)`（`scale_is_fp16 == 1`；编码 `0x4` 为 `Q15` 严禁混用）**：双向强校验 `scale_is_fp16 == 1`、`out_dtype == FP16 (0x8)`、`shift_amt == 0` 及开启残差时 `res_dtype == FP16 (0x8)`（违者报 `IRQ_ILLEGAL_INSN`）。按以下五步非融合标准 IEEE-754 `FP32 RNE` 运算保证与硬件五级流水 `0-ULP` 等价：
+
+$$v_0 = \text{sext}_{33}(\text{acc}_{i32}) + (\text{bias\_en} \ ? \ \text{sext}_{33}(\text{bias}_{i32}) : 0), \qquad f_0 = \text{int33\_to\_fp32\_rne}(v_0)$$
+
+$$f_1 = \text{fp32\_add\_rne}\!\big(\text{fp32\_mul\_rne}(f_0,\; \text{fp16\_to\_fp32}(s_{16})),\; \text{fp16\_to\_fp32}(z_{16})\big)$$
+
+$$f_2 = \text{act}_{\text{fp32}}(f_1), \qquad f_3 = \text{res\_add\_en} \ ? \ \text{fp32\_add\_rne}(f_2,\; \text{fp16\_to\_fp32}(\text{res}_{16})) : f_2$$
+
+$$y_{\text{fp16}} = \text{fp32\_to\_fp16}(f_3,\; \text{round\_mode})$$
+
+   - **`FP32 → FP16` 全部 IEEE-754 边界规则**：
+     - **`int33_to_fp32_rne` 等价性**：`acc_i32 + bias_i32` 严格落于 33-bit 有符号区间 $[-2^{32}, 2^{32} - 2]$，`int33_to_fp32_rne` 与 `int64_to_fp32_rne` 逐比特 `0-ULP` 一致；
+     - **`Subnormal` 渐进下溢与晋升**：当 `FP32` 无偏指数落于 `[-24, -15]` 时右移 $d = -14 - e_{\text{unbiased}} \in [1, 10]$ 位合并粘滞位按 `RNE / RTZ` 舍入；`RNE` 尾数进位至 `11'h400` 时自动晋升为最小正规数 **`0x0400`（保留原符号）**；指数 `< -24` 时 `RNE` 仅在严格大于 $2^{-25}$ 时进位至最小次正规数 `0x0001`，其余下溢为带符号零；
+     - **上溢与特殊值**：`RNE (0)` 下 $|f_3| \ge 65520.0$ 输出 **`±Inf (0x7C00 / 0xFC00)`**，`RTZ (1)` 下有限 $|f_3| > 65504.0$ 截断至 **`±65504.0 (0x7BFF / 0xFBFF)`**；任意 `NaN` 规范化为 **`0x7E00`**；`±0.0` 保留符号位；
+     - **32 B 整行写回**：每 16 通道占 1 条完整 32 B Line，有效行步长 `eff_stride = (dst_stride != 0) ? dst_stride : N_tiles`。
+
+**本节结论**：`VEC_FMA`、`VEC_CAST` 与 `PPU_STORE (UINT8 / FP16=0x8)` 的全部位宽、舍入拐点、标量零扩展及 Option A 级序均以零歧义数学公式锁定，完整承接视觉与混合精度验证真值。
+
+### 4.3 逐步数值推演：定点尾块与视觉混合精度关键边界核算
+
+#### 4.3.1 算例一：非对齐尾块填充与 `PPU` 定点关键边界通道核算
 
 - **目的**：在 $M = 16, K = 10, N = 16$（按 `K0 = 8` 补齐为 $K_{\text{pad}} = 16$、拆为两段 8 列）的小规模闭合算例上，逐项核验输入激活零点尾填充以及后处理 4 类高危数值边界（大规模负载下仅扩展块数与循环轮次，微观算术完全一致）。
 - **计算**：
@@ -398,12 +510,22 @@ $$r = \begin{cases}
      `RNE` 精确进位输出 **`64`**（若采用 32-bit 乘法会直接回绕出错）。
 - **结论**：非对齐激活零点填充将尾块偏置精确归零，后处理六级方程在 `0x0000` 首址、正负半值平局、Option A 激活序与 49-bit 极限乘积四类边界上全部逐比特闭合。
 
+#### 4.3.2 算例二：`Phase 2A-2` 视觉指令关键边界闭合核算
+
+- **目的**：串联 `TMA_LOAD_IM2COL` 越界零点/下界填充、`TMA_RESIZE` 非二次幂 `Q16.16` 整数除法与双线性 `RNE`、`VEC_SFU` 原始字节下标查表，以及 `PPU_STORE FP16 (0x8)` 四类 IEEE-754 极值边界，核验纯整数与非融合浮点黄金算术完全闭合。
+- **计算**：
+  1. **`TMA_LOAD_IM2COL` 越界填充对照**：对 `3×3×4` 特征图在 `2×2` 窗口取 `(ih, iw) = (-1, 1)` 越界抽头，`Conv2D` 配 `pad_en = 1, pad_val = 0x8B (-117, act_zp)` 写入 `4 B` `0x8B` 且不触发外部内存读；同一越界坐标用于 `MaxPool2d` 时改配 `pad_val = 0x80 (-128, INT8 q_min)`，使后续 `VEC_MAX` 池化全负窗口 `[-50, -30, -128, -128]` 精确输出 `-30` 而非被零点抬高。
+  2. **`TMA_RESIZE` 非二次幂整数除法与 `Bilinear RNE`**：取 `scale = 3.0`（`FP16 = 0x4200`, `e = 16, m = 512`），精确整数上取整得 $\text{step\_q16} = \lceil 2^{25} / 1536 \rceil = \mathbf{21{,}846}$（满足 `21,846 × 3 = 65,538 ≥ 65,536`，全坐标域零 `1-pixel` 偏移）。取 `2× Bilinear + half_pixel` 邻域 `INT8 (-10, 2, 6, 14)`、权重 `(w_y, w_x) = (64, 64)`，加权和 $S = -212{,}992$，对称 `RNE >> 16`（$|S| = 3 \times 65536 + 16384$，余数小于半值 `32768`）输出 **`-3`**。
+  3. **`VEC_SFU` 原始位模式零加法查表**：设 `SiLU` 非对称表驻留 Bank `0`（`0xE000..0xE007`），输入 `INT8` 元素 `-26`（补码 `0xE6`）。硬件与模型直接取无符号下标 `idx = 0xE6 = 230`，定位至行 `0xE000 + (230 >> 5) = 0xE007`、行内字节 `230 & 0x1F = 6`，直读表字节 `0x80 (-128)` 输出，零加法且 `0-ULP` 命中。
+  4. **`PPU_STORE FP16 (0x8)` 四类 IEEE-754 边界**：设 `scale_is_fp16 = 1, shift_amt = 0`：① `f_3 = +65520.0`：`RNE` 上溢输出 **`0x7C00 (+Inf)`**，`RTZ` 截断输出 **`0x7BFF (+65504.0)`**；② `f_3 = 2^{-15}`（`0x3800_0000`, `e_unbiased = -15`）：右移 `1` 位得次正规数 **`0x0200`**；③ `f_3 = 2^{-14} - 2^{-25}`（最大 `Subnormal` 上沿中点）：`RNE` 进位至 `11'h400` 晋升为最小正规数 **`0x0400`**；④ `f_3 = 0x7FC1_2345 (NaN)`：规范化输出 **`0x7E00`**。
+- **结论**：上述四项视觉与浮点边界在 `PVModel` 中均以纯确定性位级规则闭合，可直接作为 RTL 与第三方高精度数学参考的双端基准。
+
 ### 4.4 结论
 
-- 片上越界检查统一采用 17-bit 无回绕整数扩展，零脏写阻断越界并严格把 `0x0000` 视为合法首址。
-- `TMA` 行尾以 `pad_val[7:0]` 填入输入激活零点，消除非对称量化尾块偏置；`MXU` 模 $2^{32}$ 乘加满足结合律，使单一逻辑模型天然等价于 `PHYS_K0 ∈ {8, 4, 2}` 三档网表。
-- `PPU` 固化“64-bit 加偏置 → 49-bit 缩放 → 对称幅值 `RNE/RTZ` 加零点 → 激活 → 残差加 → `INT8` 饱和”六级不可颠倒计算序。
-- `VEC` 统一覆盖 1-Lane 标量与片上多行广播运算，并严格保护非对齐行尾字节不被覆写。
+- 片上越界检查统一采用 17-bit 无回绕整数扩展，零脏写阻断 L1 / ACC / `LUT_SRAM (0xE000..0xE07F)` 越界，并严格把 `0x0000` 视为合法首址。
+- `TMA` 行尾以 `pad_val[7:0]` 区分卷积 `act_zp` 与池化 `q_min`；`TMA_LOAD_IM2COL` 锁定无除法滚动与双布局写回；`TMA_RESIZE` 锁定纯整数 `Q16.16` 除法、定点 `RNE` 与片上 `src/dst` 重叠拦截。
+- `LUT_SRAM` 建模 `4 KB`（8 Bank × 16 Lines × 32 B）并支持动态重载即刻生效，`VEC_SFU` 按原始 8-bit 位模式零加法查表；`VEC_FMA` 锁定 `INT32 → INT64` 防溢出融合，`VEC_CAST` 锁定 `5×5` 互转与标量 `FP16` 高 16 位零扩展。
+- `PPU` 永久固化 Option A 级序（`Stage 4 Act` 先于 `Stage 5 ResAdd`），在 64-bit `INT8 / UINT8` 定点通路之上扩展 `int33_to_fp32_rne` 与 `FP32 → FP16` 全边界出站反量化，并与 `CSU_CAP_MASK_LO = 32'h0000_0021` 精确绑定。
 
 ---
 
@@ -440,8 +562,8 @@ $$r = \begin{cases}
 
 | 异常中断位 | 掩码 | 精确触发场景（功能模型与 RTL 双端 1:1 一致） | `PvRunResult.status` | `fault_pc` 冻结语义 |
 | :--- | :---: | :--- | :---: | :--- |
-| **`IRQ_ILLEGAL_INSN`** | `0x02` (`bit 1`) | 门铃未对齐或长度为 0；非法编码或未激活指令；任意 `rsvd(0)!=0`；越权写 `G0` / 未定义槽 / 非法位；写只读 `S0..S3` 或越出 `0xF0FF`；未遇 `HALT` 跑出 `cmd_len` | `NPU_ERR_HW_FAULT (-4)` | 门铃错为 `0`；其余为触发非法指令字偏移 `PC` |
-| **`IRQ_L1_OOB`** | `0x04` (`bit 2`) | `TMA / MXU / PPU / VEC` 任一 L1 访问 `>= 0x2000`、`ACC` 越出合法 512 行范围、17-bit 高址越界（如 `0xFFFF`）或访问未实现 `L2_WIN / LUT_SRAM` | `NPU_ERR_HW_FAULT (-4)` | 触发越界微操作的发射 `PC` |
+| **`IRQ_ILLEGAL_INSN`** | `0x02` (`bit 1`) | 1. 门铃未对齐或长度为 0；非法编码、未激活指令或任意 `rsvd(0)!=0`<br>2. 越权写 `G0` / 未定义槽 / `S0..S3` 或 `> 0xF0FF`<br>3. `IM2COL / RESIZE` 零维度、非法 `scale`、`align_corners && half_pixel` 或 `L1 src/dst` 重叠<br>4. `VEC_CAST / SFU` 非法 `dtype / round_mode / row_bcast / sfu_func_id<8` 或 `PPU FP16` 双向绑定违例 | `NPU_ERR_HW_FAULT (-4)` | 门铃错为 `0`；其余为触发非法指令字偏移 `PC` |
+| **`IRQ_L1_OOB`** | `0x04` (`bit 2`) | 1. `TMA / MXU / PPU / VEC` 任一 L1 访问 `>= 0x2000`、`ACC` 越出合法 512 行或 17-bit 高址越界（如 `0xFFFF`）<br>2. `TMA_LOAD_2D` 写 `LUT_SRAM` 越过 `0xE07F`、非允许管道访问 `LUT_SRAM` 或访问未实现 `L2_WIN` | `NPU_ERR_HW_FAULT (-4)` | 触发越界微操作的发射 `PC` |
 | **`IRQ_AXI_BUS_ERR`** | `0x08` (`bit 3`) | `IFETCH`、`TMA_LOAD_2D` 或 `TMA_STORE_2D` 命中 `PvMemoryModel` 故障区间或非法未映射 `shm` 地址 | `NPU_ERR_HW_FAULT (-4)` | 触发总线错指令的 `PC` |
 | **`IRQ_EVENT_OVF`** | `0x10` (`bit 4`) | `SET_EVENT` 退休时对应事件槽计数值已为 `15`，再加 1 溢出 | `NPU_ERR_HW_FAULT (-4)` | 触发溢出的 `SET_EVENT` `PC` |
 | **`IRQ_LOOP_STACK_ERR`** | `0x20` (`bit 5`) | `LOOP_BEGIN` 激活已 `active == 1` 的同层 `lvl`，或孤立 `LOOP_END` 命中 `active == 0` | `NPU_ERR_HW_FAULT (-4)` | 触发违例循环指令的精确 `PC` |
@@ -509,7 +631,7 @@ sequenceDiagram
 
 对照图 6-1 左半区，完整交互周期分为四个阶段（全字段 Little-Endian 字节布局与 `struct` 格式完整定义见附录 A 表 A-4，与 [主机运行时与 HAL 详设](../../sw/runtime/docs/p1_runtime_hal_lld.md) `npu_pv_ipc.h` 逐字节锁定）：
 
-1. **阶段 1（建池与能力自发现）**：C 侧创建并映射单一后备文件，拉起常驻 `pv_worker.py`，发送空载荷 `MSG_QUERY_CAPS (0x0001)` 校验 32 B 响应中的 `isa_ver = 0x0101_0000`、`cap_mask = 0x1` 与 `sku_geom = 0x1040_0448`。
+1. **阶段 1（建池与能力自发现）**：C 侧创建并映射单一后备文件，拉起常驻 `pv_worker.py`，发送空载荷 `MSG_QUERY_CAPS (0x0001)` 校验 32 B 响应中的 `isa_ver = 0x0101_0000`、`cap_mask = 0x0000_0021`（`Phase 2A-2` 视觉配置；`Iter-1` 兼容模式为 `0x0000_0001`）与 `sku_geom = 0x1040_0448`。
 2. **阶段 2（DMA 零拷贝装填与区间表下发）**：C 侧直接向映射页写入指令流、分形权重与输入激活，经管道发送 `88 + 24 × N` 字节的 `MSG_SUBMIT_JOB (0x0002)` 请求帧。
 3. **阶段 3（原地零拷贝执行）**：`pv_worker.py` 构造 `ShmMappedMemoryModel` 映射共享视图，`PVModel` 原地读取输入并将输出写回共享页，零张量拷贝。
 4. **阶段 4（回包、软复位与退出）**：Worker 回传 44 B 响应帧（含 `status`、`total_cycles`、`pipe_busy[5]`、`comp_code`、`irq_status`、`fault_pc`），C 侧零拷贝直读结果，并按需发送 `MSG_SOFT_RESET (0x0003)` 或 `MSG_SHUTDOWN (0x0004)` 干净退出。
@@ -616,7 +738,7 @@ python3 -m unittest discover -s verif/pv_model -p "test_*.py" -v
 | **覆盖源码边界** | `verif/pv_model/`（纯 Python 3 标准库实现，零第三方依赖、**严禁翻看或复用任何 `rtl/*.sv` 或编译器内部实现代码**）：`PVModel`、`PvConfig`、`AguState`、`PipeMicroOp`、`PvMemoryModel`、`ShmMappedMemoryModel`、`pv_worker.py` 与 `test_pv_model.py` |
 | **上游冻结真源（SSOT）** | [`arch/configs/npu_isa_v1.jsonc`](../../arch/configs/npu_isa_v1.jsonc) · [`arch/configs/npu_sku_params.jsonc`](../../arch/configs/npu_sku_params.jsonc) · [`arch/specs/npu_isa_v1.md`](../../arch/specs/npu_isa_v1.md) · [`rtl/docs/p1_mas_pinlist.md`](../../rtl/docs/p1_mas_pinlist.md) · [`rtl/docs/2.1a_frontend_csu_lld.md`](../../rtl/docs/2.1a_frontend_csu_lld.md) · [`docs/test_design_master.md`](../../docs/test_design_master.md) |
 | **核心建模粒度** | **5 管道异步按值快照位精确 ISA 功能引擎**（`TMA_LD / TMA_ST / MXU / PPU / VEC` + `16×4b` 对称事件计分板 + 4 级硬件循环 + 8 槽 `@AGU0..7` + `64×48b` Shadow CSR + `256×32b` Scalar RF）；**不建模微架构周期**（周期归 [`1.4 CA Model`](../ca_model/p1_ca_model_lld.md)） |
-| **跨栈硬契约与能力门控** | `rsvd(0)` 零容忍译码 + `19 → 23 → 35 → 39` 分期能力门控；**`SW-ECO-01`** 全 16 槽对称无标签计分板；**`SW-ECO-02`** `@AGU` 纯 XOR 满足 `(a^b) < (pp_xor & -pp_xor)` 原生支持 6 组跨 BG 乒乓；**`SW-ECO-03`** 行尾 `pad_val[7:0]=act_zp` 解耦填充；`PPU` 64-bit `RNE/RTZ` 与 `l1_zp=0x0000` 合法首址；`6/6` 异常对齐 `Global CSU` 双终态模型 |
+| **跨栈硬契约与能力门控** | 1. `rsvd(0)` 零容忍译码 + `19 → 24 → 35 → 39` 分期能力门控（`Phase 2A-2`: `CSU_CAP_MASK_LO = 32'h0000_0021`, `CAP_IM2COL`）<br>2. `SW-ECO-01` 全 16 槽对称计分板、`SW-ECO-02` `@AGU` 纯 XOR 跨 BG 乒乓、`SW-ECO-03` 行尾 `act_zp / q_min` 解耦填充<br>3. `4 KB LUT_SRAM`（`0xE000..0xE07F`）原始位模式直查、`Q16.16` 整数 `Resize` 与重叠拦截、`PPU Option A`（`INT8/UINT8/FP16=0x8`）及 `6/6` 异常双终态 |
 | **跨进程与全栈消费者** | ① 经 **`pv_worker.py`（POSIX `mmap` 零拷贝 + Little-Endian 定长帧 IPC）** 与 `inproc=1` 回调供 [`3.3 Host Runtime PVBackend`](../../sw/runtime/docs/p1_runtime_hal_lld.md) 调用；② 输出 `epoch_write_log` 与预期 `irq_status / fault_pc` 供 [`4.1 HW DV`](../docs/4.1_hw_dv_lld.md)、[`4.2 算子 QA`](../docs/4.2_kernel_qa_lld.md)、[`4.3 编译器 QA`](../docs/4.3_compiler_qa_lld.md) 与 [`4.4 E2E QA`](../docs/4.4_sys_e2e_qa_lld.md) 执行 `0-ULP` 逐字节校验 |
 | **矩阵维度记法统一** | 全篇矩阵乘维度严格统一为 **`(M, K, N)`**（对齐硬件原子分形 **`M0×K0×N0 = 16×8×16`**：$A[M, K] \times B[K, N] = C[M, N]$） |
 
@@ -628,7 +750,7 @@ python3 -m unittest discover -s verif/pv_model -p "test_*.py" -v
 
 | 数据结构 | 所属职责 | 核心字段组成 | 冻结不变量约束 |
 | :--- | :--- | :--- | :--- |
-| **`PvConfig`** | 能力与门控配置 | `strict_rsvd_zero(True)`, `iter1_p1_profile(True)`, `cap_mask(u64)`, `l1_kb(256)`, `max_steps` | `iter1_p1_profile=True` 强制锁定 `19` 条活性 P1 指令与 `CAP_INT8`；非零 `rsvd(0)` 零容忍 |
+| **`PvConfig`** | 能力与门控配置 | `strict_rsvd_zero(True)`, `iter1_p1_profile(bool)`, `phase2a2_vision_profile(bool)`, `strict_resize_non_overlap(True)`, `cap_mask(u64)`, `l1_kb(256)`, `max_steps` | 1. `iter1_p1_profile=True` 锁定 `19` 条 P1 指令与 `0x1`<br>2. `phase2a2_vision_profile=True` 锁定 `24` 条视觉通路指令、`4 KB LUT_SRAM` 与 `0x21`（`CAP_INT8 \| CAP_IM2COL`）<br>3. 非零 `rsvd(0)` 零容忍 |
 | **`AguState`** | 8 槽硬件指针状态 | `mode(0=EXT_32B, 1=L1_16B)`, `base_acc`, `init_saved`, `pp_xor`, `pp_phase(0/1)`, `pp_lvl_mask(4b)`, `reset_on_exit`, `reset_lvl`, `steps[4]` | L1 模式有效地址恒为 `(base_acc ^ (pp_xor if pp_phase else 0)) & 0xFFFF`，**`pp_xor` 绝不污染 `base_acc`** |
 | **`PipeMicroOp`** | 发射期不可变快照 | `pc`, `insn(DecodedInsn)`, `resolved_dst`, `resolved_src0`, `resolved_src1`, `csr_snap(dict[int, int])` | 前端 Issue 拍一次性解引用 `@AGU0..7`（`0xEF00..0xEF07`）并深拷贝目标管道所需 Shadow CSR，消除 WAR 串扰 |
 | **`PvMemoryModel` / `ShmMappedMemoryModel`** | 48-bit 外部内存视图 | `read_bytes(paddr48, n)`, `write_bytes(paddr48, data)`, `fault_ranges` / `add_fault_range()`, `regions[(dma_paddr, size, shm_off)]` | 支持 `> 4 GB` 48-bit 寻址；命中 `fault_ranges`（由 `add_fault_range()` 注入）或非法未映射区时抛总线错误触发 `IRQ_AXI_BUS_ERR` |
@@ -643,10 +765,10 @@ python3 -m unittest discover -s verif/pv_model -p "test_*.py" -v
 | 检查维度 | 精确拦截规则（任一命中即当拍报 `IRQ_ILLEGAL_INSN (bit1)` 并冻结 `fault_pc`） | 分阶段放开演进（`PvConfig` 门控） |
 | :--- | :--- | :--- |
 | **指令流边界与对齐** | `cmd_paddr[5:0] != 0`（非 64 B 对齐）、`cmd_len_bytes == 0`、`cmd_len_bytes[2:0] != 0`（非 8 B 倍数），或顺序取指未遇 `HALT` 跑出 `cmd_len_bytes` | 全代际永久强制 |
-| **`(CLASS, OPCODE)` 与分期白名单** | 未定义编码，或超出当前阶段活性白名单（如 `Iter-1` 放行 `19` 条活性 P1 指令，硬拦截 `VEC_FMA/CAST/REDUCE/SFU` 4 条未激活 P1 指令、全部 12 条 P2 及 4 条 P3 含 `BARRIER`） | `Iter-1 (19)` → `P1 完整 (23)` → `Iter-2B / Gen-1 (35)` → `Iter-3B / Gen-2 (39)` |
-| **全字段 `rsvd(0)` 保留位** | 指令字中任何规范标注 `rsvd(0)` 的位段非零（如 `NOP[53:0] != 0`、`SET/WAIT_EVENT[31:0] != 0`、`VEC_MAX[53] != 0`、`MOVI(fp16_low=1)` 时 `SRC0 != 0`、`TMA_LOAD/STORE(use_agu=1)` 时偏移字非零或源非 `@AGU0..7`） | 全代际永久强制（`strict_rsvd_zero=True`） |
-| **特权域与只读标量保护** | `CFG_SETI` 试图写 `G0 (0x00..0x07)` 或未定义 `CSR_ID`；`MOVI` / `VEC_*` 试图写只读硬连线标量 `S0..S3 (0xF000..0xF003)` 或访问 `> 0xF0FF`；`VEC_* (src1_scalar=1)` 解引用后 `SRC1` 落出 `[0xF000, 0xF0FF]` | 全代际永久强制 |
-| **CSR 非法位域与特性门控** | `CSR_QUANT`: `[47:43]!=0`、`shift_amt > 47`、`gran >= 2`、`scale_is_fp16 == 1` (`Iter-1`)；`CSR_POSTOP`: `[47:38]!=0`、`round_mode >= 2`、`act_type >= 4`；`CSR_MXU_SHAPE`: `sparse==1` 或 `gemv_fold==1` (`Iter-1`)；`TMA_LOAD_2D`: `bcast==1` (`Iter-1`)；`MXU / PPU / VEC` 传入未激活 `dtype`（如 `Iter-1` 拒 `UINT8 / FP16 / W4A8`） | 随 `CAP_MASK`（`FP16 / BF16 / W4A8 / MULTI_CORE / SPARSE_2_4`）按阶段解锁 |
+| **`(CLASS, OPCODE)` 与分期白名单** | 未定义编码，或超出当前阶段活性白名单（`Iter-1`: 19 条；`Phase 2A-2`: 24 条，增量开放 `TMA_LOAD_IM2COL / TMA_RESIZE / VEC_FMA / VEC_CAST / VEC_SFU [INT8/UINT8 LUT 8..15]`，仍硬拦截未激活浮点与 P2/P3 指令） | `Iter-1 (19)` → `Phase 2A-2 (24)` → `Iter-2B / Gen-1 (35)` → `Iter-3B / Gen-2 (39)` |
+| **全字段 `rsvd(0)` 保留位** | 指令字中任何规范标注 `rsvd(0)` 的位段非零（含 `IM2COL FLAGS[5]`、`VEC_CAST SRC1[15:5]`、`VEC_SFU FLAGS[5:4] / SRC1[15:4]` 及 `CSR_TMA_LD_AUX0..1` 对应保留位） | 全代际永久强制（`strict_rsvd_zero=True`） |
+| **特权域与只读标量保护** | `CFG_SETI` 试图写 `G0 (0x00..0x07)` 或未定义 `CSR_ID`；`MOVI` / `VEC_*` 试图写只读硬连线标量 `S0..S3 (0xF000..0xF003)` 或访问 `> 0xF0FF`；`TMA_RESIZE SRC1` 或 `VEC_* (src1_scalar=1)` 落出 `[0xF000, 0xF0FF]` | 全代际永久强制 |
+| **CSR 非法位域与特性门控** | 1. `CSR_QUANT`: `[47:43]!=0`、`shift_amt > 47`、`gran >= 2`；`Phase 2A-2` 放行 `scale_is_fp16 == 1` 但强绑定 `shift_amt == 0 && out_dtype == FP16(0x8)`（开残差时 `res_dtype == FP16(0x8)`）<br>2. `CSR_POSTOP`: `[47:38]!=0`、`round_mode >= 2`、`act_type >= 4`<br>3. `CSR_TMA_LD_AUX0..2`: `IM2COL / RESIZE` 零维度、`ow_start >= out_w`、非法 `scale`、`align_corners && half_pixel` 或 L1 `src/dst` 重叠<br>4. `VEC_CAST / SFU`: `row_bcast_en != 0`、`sfu_func_id < 8`、未激活浮点或 `row_stride_lines < max(S_src, S_dst)` | 随 `CSU_CAP_MASK_LO`（`0x1 → 0x21 → Gen-1 → Gen-2`）按阶段解锁 |
 
 ### A.4 `pv_worker.py` Little-Endian 定长二进制帧协议字节布局全表
 
@@ -678,8 +800,20 @@ python3 -m unittest discover -s verif/pv_model -p "test_*.py" -v
 | **`TC-PV-04`** | `test_end_to_end_gemm_bias_relu_res_gt4gb` | 端到端 `16×64×16`（`M=16, K=64, N=16`）`INT8` `TMA_LOAD_2D → MXU_GEMM → PPU_STORE → TMA_STORE_2D`：4 组 `> 4 GB` 48-bit 基址、Per-Channel（`gran=1, shift=10`）且非零 `ZP` 表刻意置于 L1 首行 `0x0000`、叠加 `INT32` 偏置、`RELU` 与残差加 | `status == NPU_OK`、`comp_code == 0x42`、`irq_status == 1 << ALL_DONE`、退场 `evt == [0]*16`；`256 B` 输出与独立参考 **`0-ULP`** 全等 |
 | **`TC-PV-05`** | `test_nested_loop_agu_reset_on_exit_and_step_order` | 先发 `AGU_STEP` 再发 `AGU_INIT`；构建 2 级嵌套循环（外层 `lvl=1, cnt=2, step=+4`；内层 `lvl=0, cnt=3, step=+1` 且 `reset_on_exit=1`，由内层 `LOOP_BEGIN` 快照 `init_saved`），循环体内执行 `TMA_COPY_L1(@AGU1, @AGU0)` 并写回 DDR | `status == NPU_OK`；写回 6 行首字节精确等于 `[0, 1, 2, 4, 5, 6]`，证明内层退栈准确复位基址后再按外层步长 `+4` 推进 |
 | **`TC-PV-06`** | `test_tma_copy_l1_2d_tail_masking_and_vec_p1_ops` | 目的缓冲预填 `0xA5` 哨兵；执行 2D `TMA_COPY_L1`（`2 行 × 13 B` 非 32 B 对齐尾裁剪），紧接 `VEC_ADD(INT8, sat_en=1, row_bcast_en=1, rows=2, vec_len=13, row_stride_lines=0)` 验证默认行步长 `1` 与行广播 `+10 / +20` | `status == NPU_OK`；两行前 `13 B` 精确等于 `[11..23]` 与 `[53..65]`，两行尾部 `[13..31]` 共 `19 B` 保持 `0xA5` 零覆写 |
-| **`TC-PV-07`** | `test_all_fault_irqs_and_doorbell_csr_reset` | 注入 9 项译码期 `ILLEGAL_INSN`（越权写 `G0`、`shift=48`、`scale_is_fp16=1`、`gemv_fold=1`、`bcast_en=1`、`PPU UINT8`、`NOP rsvd!=0`、`MOVI` 写只读 `S0`、`VEC_ADD` 标量越界）、其余 5 类异常（`L1_OOB`、`AXI_BUS_ERR`、16 连发 `SET_EVENT` `EVENT_OVF`、孤立 `LOOP_END` `LOOP_STACK_ERR`、`WAIT_EVENT` 死锁 `WDT_TIMEOUT`）及 Doorbell Shadow CSR 自动复位 | 9 项译码错误均报 `NPU_ERR_HW_FAULT`、`ILLEGAL_INSN(0x02)` 且 `fault_pc == 0`；其余 5 类精确命中对应中断位（死锁报 `NPU_ERR_TIMEOUT`）；新作业启动后 `CSR_POSTOP_0 == 0x0000_007F_FF80` 且 `CSR_MXU_SHAPE == 0` |
+| **`TC-PV-07`** | `test_all_fault_irqs_and_doorbell_csr_reset` | 注入 9 项译码期 `ILLEGAL_INSN`（越权写 `G0`、`shift=48`、`scale_is_fp16=1`、`gemv_fold=1`、`bcast_en=1`、`PPU_STORE out_dtype = 0x4 (Q15)`、`NOP rsvd!=0`、`MOVI` 写只读 `S0`、`VEC_ADD` 标量越界）、其余 5 类异常（`L1_OOB`、`AXI_BUS_ERR`、16 连发 `SET_EVENT` `EVENT_OVF`、孤立 `LOOP_END` `LOOP_STACK_ERR`、`WAIT_EVENT` 死锁 `WDT_TIMEOUT`）及 Doorbell Shadow CSR 自动复位 | 9 项译码错误均报 `NPU_ERR_HW_FAULT`、`ILLEGAL_INSN(0x02)` 且 `fault_pc == 0`；其余 5 类精确命中对应中断位（死锁报 `NPU_ERR_TIMEOUT`）；新作业启动后 `CSR_POSTOP_0 == 0x0000_007F_FF80` 且 `CSR_MXU_SHAPE == 0` |
 | **`TC-PV-08`** | `test_pv_worker_ipc_roundtrip` | 拉起 `pv_worker.py --shm <tmp> --shm-size 65536 --iter1-p1` 常驻子进程，顺序完成 `MSG_QUERY_CAPS`、`> 4 GB` 地址（`0x0001_0000_0000`）`mmap` 零拷贝 `MSG_SUBMIT_JOB`（`NOP + HALT(0x77)`）、`MSG_SOFT_RESET(0x8000_0000)` 与 `MSG_SHUTDOWN` 全协议往返 | 全部响应帧头匹配 `msg_type \| 0x8000_0000`；`QUERY_CAPS` 返回合法身份证与 `(1 core, 256 KB L1, 0 KB L2)`；`SUBMIT_JOB` 返回 `NPU_OK`、`total_cycles > 0`、`comp_code == 0x77`、`irq_status == 1`；`SHUTDOWN` 后子进程以退出码 `0` 干净退出 |
+
+下表登记 `Phase 2A-2` Wave 4 增量落盘的白盒验证规格（目标态计划项，待 Wave 4 编码落盘后并入 `test_pv_model.py` 与 `--check-tc-tables` 锁表）：
+
+**表 B-2：`Phase 2A-2` `PVModel` 新增视觉与混合精度白盒验证规划表（Wave 4 目标态）**
+
+| 规划编号 | 目标验证模块与语义边界 | 关键激励构造 | 量化通过判据 |
+| :--- | :--- | :--- | :--- |
+| **`PV-V01`** | `TMA_LOAD_IM2COL` 地址、双布局与填充 | 1. 构造 `fmap_ext_off32 != 0` 与跨 `out_w` 无除法换行<br>2. 对照 `out_layout = 0 / 1` 与 `pad_val = act_zp` vs. `q_min` | 越界抽头零 AXI 读且填充精确；两布局全字节与尾填 `0-ULP`；非法参数与 `OOB` 零脏写拦截 |
+| **`PV-V02`** | `TMA_RESIZE` `Q16.16`、插值与重叠检测 | 1. 覆盖 `scale = 2.0 / 3.0 / (e=0, m=257)` 精确整数除法<br>2. 对比 `Nearest` 与 `Bilinear (asymmetric / half_pixel / align_corners)`<br>3. 注入 L1 `src/dst` 重叠、非法 `scale` 与 17-bit OOB | `step_q16` 逐比特等于向上取整闭式；`Bilinear RNE` `0-ULP`；重叠报 `IRQ_ILLEGAL_INSN`，越界报 `IRQ_L1_OOB` |
+| **`PV-V03`** | `LUT_SRAM` 直写与 `VEC_SFU` 动态重载 | 1. `TMA_LOAD_2D` 写 `0xE000..0xE07F` 全 8 Bank 及越过 `0xE07F` OOB<br>2. `VEC_SFU (INT8 / UINT8, id=8..15)` 全 256 码字零加法查表<br>3. 覆写同 Bank 后重调 `VEC_SFU` 验证新表即刻生效 | 全部 256 码字与原始位模式下标 `0-ULP`；重载后即刻输出新表且不污染异 Bank；越界 `0xE080` 报 `IRQ_L1_OOB` |
+| **`PV-V04`** | `VEC_ADD/SUB/MUL/MAX (UINT8)`、`VEC_FMA (INT32→INT64)` 与 `VEC_CAST (5×5 + 标量 FP16)` | 1. `VEC_ADD/SUB/MUL/MAX` 覆盖 `UINT8 (0x1)` 16-bit 算术、`[0, 255]` 饱和、`VEC_SUB` 下溢饱和 `0`、`VEC_MAX(0xFF, 0x01) = 255` 及标量零扩展<br>2. `VEC_FMA` 注入 `INT32` 极值防中间溢出与 `sat_en = 1 / 0`<br>3. `VEC_CAST` 全 25 组合 + `±65520 / NaN / ±Inf / Subnormal` + 1-Lane 标量 `FP16` | `UINT8` 全算子与 `INT64` 融合无溢出 `0-ULP`；标量 `UINT8 / FP16` 高位精确零扩展；非法步长与 `row_bcast` 拦截 |
+| **`PV-V05`** | `PPU_STORE`（`INT8/UINT8` 跨 `res_dtype` 与 `FP16=0x8`）及 `CAP_IM2COL` | 1. `scale_is_fp16 == 0` 下覆盖 `out_dtype ∈ {INT8, UINT8} × res_dtype ∈ {INT8, UINT8}` 全 4 组合（含 `out_dtype = INT8 + res_dtype = UINT8`）与 Option A 级序<br>2. `FP16 (0x8)` 测 `int33_to_fp32_rne`、`Subnormal / 0x0400 / 65520 / NaN→0x7E00` 及 `0x4 (Q15)` 拒斥<br>3. 核验 `CSU_CAP_MASK_LO == 32'h0000_0021` | Stage 5 残差严格按 `res_dtype` 执行 `sext64 / zext64`（零 256 ULP 分歧）；`FP16` 全边界 `0-ULP`；`scale_is_fp16` 绑定违例与 `0x4` 均报 `IRQ_ILLEGAL_INSN`；`cap_mask == 0x21` |
 
 ---
 
@@ -695,7 +829,7 @@ python3 -m unittest discover -s verif/pv_model -p "test_*.py" -v
 
 | 演进维度 | 当前基线实现态（`Iter-1`） | `Wave 4` 目标态（单向核验同步） | `Iter-2A / 2B / 3B` 增量演进 |
 | :--- | :--- | :--- | :--- |
-| **指令白名单与能力门控** | `iter1_p1_profile=True` 锁定 `19` 条活性 P1 指令与 `CAP_INT8`；硬拦截 4 条未激活 P1、12 条 P2 与 4 条 P3 | 保持 `19` 条活性门控与 `strict_rsvd_zero=True` 不变，核验源码头注释与文档节号同步 | `Iter-2A` 激活 `CAP_IM2COL / CAP_FP16`（`TMA_LOAD_IM2COL`、`TMA_RESIZE`、`PPU UINT8/FP16`、`VEC_FMA/CAST`）；`Iter-2B` 开放全 35 条 Gen-1 指令（`W4A8`、`gemv_fold=1`、`BF16/FP32`、`ACC_RESCALE`、`CFG_SET`、`TMA_KV_APPEND/TRANSPOSE`、`VEC_REDUCE/SFU/QUANT/PERM/CMP/SEL` 与 `4 KB LUT_SRAM`）；`Iter-3B` 开放 39 条全量含 4 核 `PVCluster`、`2 MB Shared L2`、`bcast` 多播与 `BARRIER` |
+| **指令白名单与能力门控** | `iter1_p1_profile=True` 锁定 `19` 条活性 P1 指令与 `CAP_INT8 (0x1)`；硬拦截未激活指令 | `phase2a2_vision_profile=True` 开放 **`24` 条**活性指令与 **`CSU_CAP_MASK_LO = 32'h0000_0021`（`CAP_INT8 \| CAP_IM2COL`）**：新增 `TMA_LOAD_IM2COL`、`TMA_RESIZE`、`VEC_FMA`、`VEC_CAST`、`VEC_SFU (INT8/UINT8 LUT 8..15)`、`4 KB LUT_SRAM (0xE000..0xE07F)` 及 `PPU_STORE (UINT8=0x1 / FP16=0x8)` | `Iter-2B` 开放全 35 条 Gen-1 指令（`CAP_FP16 / W4A8 / gemv_fold=1 / BF16 / FP32 / ACC_RESCALE / CFG_SET / TMA_KV_APPEND / TRANSPOSE / VEC_REDUCE / 浮点 SFU / QUANT / PERM / CMP / SEL`）；`Iter-3B` 开放 39 条全量含 4 核 `PVCluster`、`2 MB Shared L2`、`bcast` 多播与 `BARRIER` |
 | **事件记分板（`SW-ECO-01`）** | 已原生实现全 16 槽对称无标签 `EVT[0..15]` 与满 15 溢出拦截 | 保持零变更，与编译器新着色器联调校验 | `Iter-3B` 在核外层增补跨核 `BARRIER` 屏障状态 |
 | **跨 BG `@AGU` 乒乓（`SW-ECO-02`）** | 硬件语义已采用纯输出端 `XOR`，天然支持单比特与多比特掩码 | 在白盒单测补充跨 BG 6 组异岛乒乓与 `0xFFFF` 17-bit 防回绕回归用例 | `Gen-2 (512 KB L1)` 按 `l1_kb` 自动缩放至 `16,384` 行 |
 | **行尾激活零点（`SW-ECO-03`）** | 已支持 `CSR_TMA_LD_SHAPE.pad_val[7:0]` 尾块填充与 `zero_pad_en=0` 原值保留 | 配合编译器端 `act_zp` 分离传播完成全链路非对称 INT8 回归校验 | `Iter-2A` 扩展至 `TMA_LOAD_IM2COL` 四向边缘 `act_zp` 自动填充 |
@@ -734,8 +868,8 @@ python3 -m unittest discover -s verif/pv_model -p "test_*.py" -v
 
 | 目标文件 | 待单向同步项 | 对应章节 |
 | :--- | :--- | :--- |
-| `verif/pv_model/{npu_pv_model,pv_worker,test_pv_model}.py` | 核验源码文件头 `# Sections:` 追溯注释与表 C-5 新节号 1:1 对齐；确认 17-bit 无回绕越界检查覆盖 `0xFFFF` 高址 | 第 3–6 章、附录 C.5 |
-| `verif/pv_model/test_pv_model.py` | 保持既有 `TC-PV-01..08` 全绿且逐项不退化；在 Wave 4 增补跨 BG 6 组 `pp_xor`、`0xFFFF` 高址越界与 `act_zp` 非对称尾填充白盒断言 | 第 3.2.2 / 4.2.1 / 4.2.2 节、附录 B |
+| `verif/pv_model/{npu_pv_model,pv_worker,test_pv_model}.py` | 1. 核验源码文件头 `# Sections:` 与新节号对齐，落实 `CSU_CAP_MASK_LO = 32'h0000_0021` 与 `phase2a2_vision_profile`<br>2. 实现 `TMA_LOAD_IM2COL`、`TMA_RESIZE`（`Q16.16` 整数除法、插值与重叠检测）、`4 KB LUT_SRAM` 与 `VEC_SFU (INT8/UINT8)`、`VEC_FMA`、`VEC_CAST` 及 `PPU_STORE (UINT8 / FP16=0x8)` 逐 bit 语义 | 第 3–6 章、附录 A / C.5 |
+| `verif/pv_model/test_pv_model.py` | 1. 保持既有 `TC-PV-01..08` 全绿零退化<br>2. 增补表 B-2 规划的 `PV-V01..V05` 视觉与混合精度白盒单测，以及跨 BG 6 组 `pp_xor` 与 `0xFFFF` 高址越界断言 | 第 3.2.2 / 4.2.5–4.2.8 节、附录 B |
 
 ### C.5 新旧节号映射与外部待同步项清单
 

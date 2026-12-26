@@ -5,7 +5,7 @@
 | 属性项 | 冻结契约值 / 规范引用 |
 | :--- | :--- |
 | **模块与席位** | `3.3 Host CPU Runtime & HAL`（Wave 3 L3 详设，零固件薄 C Runtime） |
-| **上游真源** | [Global CSU 2.1a](../../../rtl/docs/2.1a_frontend_csu_lld.md)、[P1 引脚清单](../../../rtl/docs/p1_mas_pinlist.md)、[NPU ISA v1](../../../arch/specs/npu_isa_v1.md)、[编译器总览 3.2](../../compiler/docs/3.2_compiler_overview_lld.md)、[.npub 详设 3.2c](../../compiler/docs/3.2c_codegen_npub_lld.md) |
+| **上游真源** | [软件设计总纲 §4.4](../../../docs/software_design_master.md#44-phase-2a-2-视觉-cnn-与-256-entry-lut-跨阶段协同契约)、[Global CSU 2.1a](../../../rtl/docs/2.1a_frontend_csu_lld.md)、[P1 引脚清单](../../../rtl/docs/p1_mas_pinlist.md)、[NPU ISA v1](../../../arch/specs/npu_isa_v1.md)、[编译器总览 3.2](../../compiler/docs/3.2_compiler_overview_lld.md)、[.npub 详设 3.2c](../../compiler/docs/3.2c_codegen_npub_lld.md) |
 | **冻结公开头** | `sw/runtime/include/npu_hal.h`（6 个公开 C API + 8 原语 `npu_hal_ops_t`） |
 | **内部头文件** | `sw/runtime/core/npub_loader.h`（`128 B` 双 CRC32 + `SW-ECO-03`）、`sw/runtime/hal/npu_pv_ipc.h`、`sw/runtime/hal/npu_sim_bridge.h` |
 | **控制/数据面** | `Global CSU` MMIO `0xA000_0000`（`64 KB`，`/dev/uio0`）；48-bit DMA 8 槽（`EXT_BASE[0..7]`） |
@@ -76,10 +76,39 @@ C 侧 `.npub` 解析头位于 **`sw/runtime/core/npub_loader.h`**（`NPUB_HEADER
 | **Slot 3** | `CtrlSlot` | `64 B` | `0x0008_0000_2640`, `64 B` | `size=32 B`（小于结构体） |
 | **Slot 4** | `Input0` | `ext_io_min_bytes[0]` | `0x0008_0000_2680`, `1,024 B` | `size=512 B`（低于 `1,024 B`） |
 | **Slot 5** | `Output` | `ext_io_min_bytes[1]` | `0x0008_0000_2A80`, `1,024 B` | `0xFFFF_FFFF_FC00`, `1,024 B`（48b 回绕） |
-| **Slot 6** | `Const` | `hdr.const_size` | 未用清 `0` | `0x0008_0000_1020`（低 6 位非零） |
+| **Slot 6** | `Const / LUT` | `hdr.const_size` | 未用清 `0`（视觉 `256 B` LUT 按需绑定） | `0x0008_0000_1020`（低 6 位非零） |
 | **Slot 7** | `Ext/L2` | `ext_io_min_bytes[2]` | Gen-1 `L2=0` 未用清 `0` | `size=0xFFFF_FFFF_FFFF_FFF0`（回绕） |
 
 Gen-1 单输入模型下 `Slot 7` 的 `ext_io_min_bytes[2] == 0`，`EXT_BASE[7]` 强制写 `0`；若未来多模态双输入 `.npub` 声明 `ext_io_min_bytes[2] > 0` 而未通过扩展绑定接口提供 `Slot 7` 缓冲，`npu_session_run()` 直接返回 `NPU_ERR_INVALID_ARG` 拒执，不破坏既有 6 个 C API 的二进制兼容性。
+
+### 2.3 `CAP_IM2COL (0x20)` 能力掩码零脏写拦截契约
+
+**目标**：`Phase 2A-2` 视觉 CNN 全通路增量激活了 `TMA_LOAD_IM2COL`、`TMA_RESIZE`、`VEC_FMA`、`VEC_CAST`、`VEC_SFU`（`INT8/UINT8` 256-entry LUT）与 `PPU_STORE` `FP16 (0x8)` 出站，并由 [软件设计总纲 §4.4](../../../docs/software_design_master.md#44-phase-2a-2-视觉-cnn-与-256-entry-lut-跨阶段协同契约) 与 [P1 引脚清单 §2.1.1](../../../rtl/docs/p1_mas_pinlist.md#211-phase-2a-2-增量激活指令5-条累计-24-条与能力位契约) 冻结能力位 `CAP_IM2COL`（`bit 5 = 0x20`，对应硬件 `CSU_CAP_MASK_LO = 32'h0000_0021`）。本节明确当 `.npub` 请求 `CAP_IM2COL` 而底层硬件或仿真器缺失该位时，Runtime 如何在零脏写、零中断悬挂的前提下前置拦截。
+
+**方案对比**：在异构驱动中处理特性位不匹配通常有三种时机选择，其资源消耗与故障副作用差异如下。
+
+**表 2-3：`CAP_IM2COL` 能力不匹配拦截时机方案对比**
+
+| 备选方案 | 拦截时机 | 主要代价与风险 | 结论 |
+| :--- | :--- | :--- | :--- |
+| **方案 A：交由硬件译码报错** | 敲响 `DOORBELL` 后触发 `IRQ_ILLEGAL_INSN` | 1. 已向 `EXT_BASE` / `CMD_BASE` / `DOORBELL` 写入脏状态<br>2. 触发异常中断与两阶段排空复位，污染 PMU 计数<br>3. 旧版仿真器或固件若缺对应分支可能引发挂死 | 否决 |
+| **方案 B：仅在提交作业前拦截** | `npu_session_run()` 写门铃前 | 1. `npu_model_load()` 已完成 CMA 分配与权重拷贝，浪费内存<br>2. 兼容性错误延迟至首次推理才暴露 | 否决 |
+| **方案 C：加载期主拦截 + 提交前兜底** | `npu_model_load()` Step 2 主校验，`submit_and_wait()` 前断言复核 | 1. 零 DMA 分配，绝不写入任何 MMIO、Doorbell 或 Ring Buffer<br>2. 立即返回 `NPU_ERR_CAP_MISMATCH (-3)`，零中断悬挂<br>3. 兼顾底层直接调 HAL 的防御性兜底 | **采纳** |
+
+**规格结论**：
+
+1. **能力位编码与双阶隔离**：`Phase 2A-2` 硬件与仿真器在 `CSU_CAP_MASK_LO (0x0004)` 返回 **`32'h0000_0021`**（`bit[0] CAP_INT8 = 0x01` 与 `bit[5] CAP_IM2COL = 0x20`）。`bit[1] CAP_FP16 (0x02)` 保持 `0` 直至 `Iter-2B` 全链路浮点通路就绪，避免 Runtime 误判全链路 `FP16` 矩阵与超越函数能力；视觉模型使用 `PPU_STORE` `FP16 (0x8)` 出站时由编译器置位 `CAP_IM2COL (0x20)`（组合 `req_cap_mask = 0x21`）。
+2. **零脏写拦截判据**：`npu_model_load()` 在 Step 2 三轴协商阶段（早于任何 `alloc_dma`、`EXT_BASE` 编程、`DOORBELL` 或 Ring Buffer 写入）执行按位检查 `(hdr.req_cap_mask & ~hw_caps.cap_mask) != 0`。当 `.npub` 头部置位 `CAP_IM2COL`（如 `0x21`）而目标硬件/仿真器 `CSU_CAP_MASK_LO` 缺少该位（如旧版 `0x01`，缺失掩码 `0x20`）时，必须立即中止并返回 **`NPU_ERR_CAP_MISMATCH (-3)`**。
+3. **洁净态与零悬挂不变量**：拦截路径严禁触碰任何控制面寄存器、Ring Buffer 或中断使能位，不触发 `IRQ_ILLEGAL_INSN` 或软复位，上下文维持 `READY` 洁净态，调用方可随即装载兼容 `0x01` 的模型继续推理。
+
+**表 2-4：`CAP_IM2COL` 能力握手典型正反例矩阵**
+
+| 场景 | `.npub` `req_cap_mask` | 硬件 `CSU_CAP_MASK_LO` | 缺失位 `req & ~hw` | Runtime 行为与返回码 |
+| :--- | :---: | :---: | :---: | :--- |
+| **旧模型跑旧/新硬件** | `0x0000_0001` | `0x0000_0001` 或 `0x0000_0021` | `0x0000_0000` | 放行加载，正常执行（`NPU_OK`） |
+| **视觉 CNN 跑 `Phase 2A-2` 硬件** | `0x0000_0021` | `0x0000_0021` | `0x0000_0000` | 放行加载，正常执行（`NPU_OK`） |
+| **视觉 CNN 跑旧版 `Iter-1` 硬件** | `0x0000_0021` | `0x0000_0001` | **`0x0000_0020`** | 写 Doorbell/Ring 前拦截，零脏写零中断，返 `NPU_ERR_CAP_MISMATCH` |
+| **未就绪 `Iter-2B` 浮点模型** | `0x0000_0003` | `0x0000_0021` | **`0x0000_0002`** | 拦截 `CAP_FP16` 缺失，零脏写零中断，返 `NPU_ERR_CAP_MISMATCH` |
 
 ---
 
@@ -175,7 +204,7 @@ uint32_t npu_sim_get_axi_violations(void *h);
 | 偏移 | 寄存器 | 属性 | 关键位域与用途 |
 | :--- | :--- | :--- | :--- |
 | **`0x0000`** | `CSU_ISA_VER` | RO | `0x0101_0000`（`FAMILY=1, MAJOR=1, MINOR=0, REV=0`） |
-| **`0x0004/08`** | `CSU_CAP_MASK_LO/HI` | RO | 64-bit 能力掩码 |
+| **`0x0004/08`** | `CSU_CAP_MASK_LO/HI` | RO | 64-bit 能力掩码（`Phase 2A-2` 为 `32'h0000_0021`：`CAP_INT8 \| CAP_IM2COL`） |
 | **`0x000C`** | `CSU_SKU_GEOM` | RO | `0x1040_0448`（恒报逻辑 `16×8×16`） |
 | **`0x0010`** | `CSU_IRQ_STATUS` | RW1C | `[0]ALL_DONE,[1]ILLEGAL,[2]L1_OOB,[3]AXI_ERR,[4]EV_OVF,[5]LOOP_ERR,[6]WDT` |
 | **`0x0014`** | `CSU_IRQ_ENABLE` | RW | 默认 `0x7F` 使能全部 7 类中断 |
@@ -230,6 +259,40 @@ ARM64 EL0 下严禁执行特权指令 `DC IVAC`（触发 `SIGILL` 且在非 `64 
 | **A-2 核复位排空并归位** | 写 `CSU_SOFT_RESET(0x0018)=0x1`（保 `EXT_BASE`），硬件入 **`ST_RESET_DRAIN`** 后发 `core_soft_rst_req` | `RUN(2'b01)` → `IDLE(2'b00)` | 确认 `IDLE` 后写 `IRQ_STATUS=0x8` RW1C 回 `READY` |
 | **B-0 Host 超时与快照** | 无 IRQ（如事件死锁未达 `2^28` 拍 WDT 或从端挂死）触发 `timeout_ms`；先只读快照现场 | `STATE=RUN(2'b01)`、`cur_pc`、`PIPE_BUSY[0..4]` | 严禁跳过快照直接复位 |
 | **B-1 强制排空或隔离** | 写 `0x0018=0x1` 驱动硬件自 `ST_RUN` 切 **`ST_RESET_DRAIN`**，带超时轮询 `STATUS[31:30]` | 收敛则归 `IDLE(2'b00)`；超时仍卡 `RUN(2'b01)` | 超时标 **`POISONED`**，**严禁调 `free_dma()`** 防 UAF |
+
+### 5.3 `YOLOv8s INT8` Detect Head `FP16 (0x8)` 输出与 Host CPU `DFL/NMS` 交接边界
+
+**目标**：面向 `Phase 2A-2` 目标检测网络 `YOLOv8s INT8`，明确 NPU 与 Host CPU 之间的运行时切分界线、输出同步屏障与张量视图格式，确保全网络主干在 NPU 侧无中间回退执行，并安全交接给 Host 侧完成最终解框。本节涉及术语：`SPPF`（Spatial Pyramid Pooling - Fast，快速空间金字塔池化）、`PAN-FPN`（Path Aggregation Network - Feature Pyramid Network，路径聚合特征金字塔）、`DFL`（Distribution Focal Loss，分布焦点损失 16-bin 边界框回归解码）、`NMS`（Non-Maximum Suppression，非极大值抑制）。
+
+**方案对比**：针对 `YOLOv8s INT8` 的异构切分边界，对比三种运行时协作形态如下。
+
+**表 5-4：`YOLOv8s INT8` 异构执行与 Detect Head 交接方案对比**
+
+| 备选方案 | NPU / Host 切分方式 | 握手与系统代价 | 结论 |
+| :--- | :--- | :--- | :--- |
+| **方案 A：中间算子切碎回退 CPU** | 仅常规 `Conv2D` 跑 NPU，`SPPF` / `Upsample` / `SiLU` 切回 Host | 1. 单帧触发十余次 MMIO+IRQ 握手与反复 Cache 刷洗<br>2. 破坏片上 `L1` 驻留，难以达成整网 `MFU >= 55%` 门禁 | 否决 |
+| **方案 B：全图含 `DFL/NMS` 下沉 NPU** | 强行在 No-SU NPU 内实现动态候选框排序与过滤 | 1. `DFL/NMS` 候选框数随图像动态变化，违背静态编排前提<br>2. 算力占比低于 `0.5%`，额外硬件与编译复杂度收益极低 | 否决 |
+| **方案 C：全主干单一/连续 `.npub` + 末端 `DFL/NMS` 交接** | Backbone + `SPPF` + `PAN-FPN` + Detect Head `Conv2D (bbox/cls)` 全在 NPU 执行，末端交 Host | 1. 零中间 CPU 回退，单帧仅 1 次 Host-NPU 握手<br>2. 经 `PPU_STORE` 直出 `FP16 (0x8)` / `INT8` 特征图，完成 `dma_sync_for_cpu` 后交 Host 做 `DFL Softmax + Decode + NMS`<br>3. 兼顾高 `MFU` 与轻量 Runtime 边界 | **采纳** |
+
+```mermaid
+flowchart LR
+    A["NPU .npub 执行\nBackbone+SPPF+PAN-FPN+Conv2D"]
+    B["IRQ ALL_DONE\nRW1C 清中断并采样 PMU"]
+    C["dma_sync_for_cpu\nDC CIVAC + dsb sy"]
+    D["64 B 对齐输出视图\nEXT_BASE[5] FP16 (0x8)/INT8"]
+    E["Host CPU 后处理\nDFL Softmax + Decode + NMS"]
+
+    A --> B --> C --> D --> E
+```
+
+**图 5-2：`YOLOv8s INT8` 单一/连续 `.npub` 全图执行与 Host CPU `DFL/NMS` 交接闭环。**
+
+**规格结论**：
+
+1. **全主干 NPU 零中间回退**：`YOLOv8s INT8` 的全部 Backbone、`SPPF`、`PAN-FPN` 与 Detect Head `Conv2D (bbox/cls)`（覆盖 P3 / P4 / P5 三个特征尺度）打包为单一或连续 `.npub` 在 NPU 侧连续运行，中间零 CPU 回退；离线去重的 `256 B` `SiLU` 查表常量经 `EXT_BASE[6]`（`ConstBlob`）统一绑定，不引入额外运行时控制流。
+2. **作业完成与 `dma_sync_for_cpu` 强制屏障**：Runtime 严禁在 `CSU_IRQ_STATUS.ALL_DONE` 置位并完成 `RW1C` 清中断前向应用层暴露输出缓冲；中断确认后，后端必须通过 `sync_cache(output_buf, NPU_CACHE_CLEAN_INVAL)` 执行 `dma_sync_for_cpu`（ARM64 EL0 实作 `DC CIVAC + dsb sy`，仿真与黄金模型后端对应同步内存视图），确保 DDR 中 NPU 最新写回的 Detect Head 输出对 Host CPU 一致可见。
+3. **`64 B` 对齐 `FP16 (0x8)` / `INT8` 张量视图契约**：Detect Head 末端输出经 `EXT_BASE[5]` 零拷贝落盘，总缓冲基址与长度受 `ext_io_min_bytes[1]` 与 `64 B` 对齐围栏守护；P3 / P4 / P5 各分支 `bbox` 与 `cls` 张量在输出池内按标准 `NHWC` 连续排布且各自起始地址保持 `64 B` 对齐，支持 `PPU_STORE` 直出 **`FP16 (0x8)`**（`2 B/elem`，Host 可免反量化直接参与 `DFL Softmax`）或 **`INT8 (0x0)`**（`1 B/elem`，配合离线量化参数反量化）。
+4. **Host CPU 后处理无锁解耦**：`npu_session_run()` 在完成 `dma_sync_for_cpu` 并释放 `hw_lock` 后，将末端 `64 B` 对齐的 `FP16 (0x8)` / `INT8` 张量只读视图交由 Host CPU 执行 `DFL Softmax + Decode + NMS`，允许 Host 后处理与下一帧 NPU 推理在时间轴上自然流水重叠。
 
 ---
 
@@ -299,7 +362,7 @@ npu_status_t npu_session_run(npu_model_t *model, const npu_dma_buf_t *input_buf,
 | 错误码 | 常见根因 | 处置与排查入口 |
 | :--- | :--- | :--- |
 | `NPU_ERR_INVALID_ARG` | 双 CRC 失败、越界、`Slot 7` 缺失或非 64B 对齐 | 校验 SHA256、`SW-ECO-03` 偏移 `0x58–0x6F` 与缓冲长度 |
-| `NPU_ERR_CAP_MISMATCH` | `ISA_VER` 或 `CAP_MASK` 不匹配 | 核对 `0x0000/0x0004/0x000C` 实读值与镜像目标 SKU |
+| `NPU_ERR_CAP_MISMATCH` | `ISA_VER` 或 `CAP_MASK` 不匹配（如 `req_cap_mask=0x21` 置位 `CAP_IM2COL` 而硬件实报 `0x01`） | 核对 `0x0000/0x0004/0x000C` 实读值（`Phase 2A-2` 应为 `32'h0000_0021`）与镜像目标 SKU |
 | `NPU_ERR_HW_FAULT` | `ILLEGAL_INSN / L1_OOB / AXI_BUS_ERR` | 结合 `fault_pc` 与反汇编定位越界指令 |
 | `NPU_ERR_TIMEOUT` | 排空超时进入 `POISONED` | 禁调 `free_dma()`，查 FST 或 HP0 时钟复位 |
 | `NPU_ERR_IO` | `/dev/uio0` 权限或设备树缺失 | 查 `/proc/iomem`、`dmesg` 与 [KV260 详设](../../../fpga/kv260/kv260_bringup_lld.md) |
@@ -310,7 +373,7 @@ npu_status_t npu_session_run(npu_model_t *model, const npu_dma_buf_t *input_buf,
 
 ### 8.1 核心验证不变量与故障注入构造
 
-Runtime 验证围绕 5 条核心不变量展开，无需修改 RTL 或业务核心代码即可通过单元测试与 `npu_sim_bridge.h` 故障注入钩子构造边界场景。
+Runtime 验证围绕 7 条核心不变量展开，无需修改 RTL 或业务核心代码即可通过单元测试与 `npu_sim_bridge.h` 故障注入钩子构造边界场景。
 
 **表 8-1：Runtime 验证不变量与故障注入构造方法**
 
@@ -321,6 +384,8 @@ Runtime 验证围绕 5 条核心不变量展开，无需修改 RTL 或业务核�
 | **INV-3** | `SW-ECO-03` 全 8 槽围栏 | 逐槽传小缓冲/未对齐；旧包置 `0` | 非法槽拦截；旧包回退扫描；未用槽读 `0` |
 | **INV-4** | EL0 Cache 屏障无 `SIGILL` | KV260 连跑 `1,000` 次随机输入 | `0` 次 `SIGILL`，`1,000/1,000` `0-ULP` |
 | **INV-5** | 两阶段排空与 `POISONED` | `set_axi_profile(fault_addr)` 或 `ddr_read/write_fn` 返 `SLVERR/DECERR` | 拍到 `fault_pc`；排空超时后 `free_dma` 调用为 `0` |
+| **INV-6** | `CAP_IM2COL (0x20)` 零脏写拦截 | 加载 `req_cap_mask=0x21` 至 `CSU_CAP_MASK_LO=0x01` 后端 | 写 Doorbell/Ring 前返 `CAP_MISMATCH`，MMIO 写计数与挂起 IRQ 均为 `0` |
+| **INV-7** | Detect Head `FP16 (0x8)` 交接一致性 | 单 `.npub` 跑完检测卷积后校验 `dma_sync_for_cpu` 与 `64 B` 对齐视图 | 中断确认后完成 `DC CIVAC + dsb sy`，视图基址 `64 B` 对齐且 `0-ULP` 交付 `DFL/NMS` |
 
 ### 8.2 双层验证分工（单元/仿真层 vs 系统/实板层）
 

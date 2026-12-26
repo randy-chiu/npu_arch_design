@@ -436,7 +436,7 @@ flowchart TB
 
 ## 5. 可综合性、存储宏映射与跨端等价工程准出契约
 
-任何提交合入的芯片 RTL 代码均须在全参数组合网表下同时通过静态 Lint、零锁存器综合、20 块大容量存储宏推断以及跨折叠度 `0-ULP` 双端等价校验。各迭代实测覆盖率、测试通过流水与历史缺陷复盘统一归档于 [`docs/engineering_ledger.md`](../../docs/engineering_ledger.md) 及 [`docs/test_design_master.md`](../../docs/test_design_master.md)，长期冻结的四维工程准出标准汇总如下表。
+任何提交合入的芯片 RTL 代码均须在全参数组合网表下同时通过静态 Lint、零锁存器综合、`28` 块（`Phase 2A-1` 实测：`297 KB`）→ `36` 块（`Phase 2A-2` 目标态：`301 KB`）→ `38` 块（`Iter-2B` 目标态：`303 KB`）大容量存储宏推断以及跨折叠度 `0-ULP` 双端等价校验。各迭代实测覆盖率、测试通过流水与历史缺陷复盘统一归档于 [`docs/engineering_ledger.md`](../../docs/engineering_ledger.md) 及 [`docs/test_design_master.md`](../../docs/test_design_master.md)，长期冻结的四维工程准出标准汇总如下表。
 
 **表 5-1：芯片 RTL 可综合性、存储宏映射与跨端等价工程准出契约表**
 

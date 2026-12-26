@@ -24,7 +24,7 @@
 
 ### 1.2 Core Frontend 轻控制面
 
-1. **痛点与反例（精确 I/O）**：输入为 `InstBuf` 预取的 64-bit 指令流与 `Global CSU` 注入的动态标量（如 `seq_pos`）；输出为向 5 条异步执行管道发射的 `118b–244b` 按值快照命令与 `16×4b` 同步令牌。
+1. **痛点与反例（精确 I/O）**：输入为 `InstBuf` 预取的 64-bit 指令流与 `Global CSU` 注入的动态标量（如 `seq_pos`）；输出为向 5 条异步执行管道发射的 `118b–401b` 按值快照命令（`Phase 2A-1` 基线 `118b–244b`）与 `16×4b` 同步令牌。
    - **反例 A（纯静态展开撞上 Code Size 与动态 `seq_pos` 墙）**：若无核内循环机制，32 层 Transformer 约 6.4 万个 Tile 全部静态展开后指令体积膨胀至 **3.8–7.7 MB**，且每生成一个 Decode Token 都要重拼指令流。
    - **反例 B（每核内嵌标量 CPU 撞上 4T 面积与验证墙）**：每核塞一颗 RV32IM + 私有 I-Cache + Scalar Buffer，不仅多花 `13–26 KB` 私有控制 SRAM，更带来独立 C/LLVM 标量工具链与 4 核自治 CPU 并发保序验证泥潭。
    - **反例 C（跨管道共享 CSR 引发 WAR 冒险）**：5 条异步管道延迟各异，若前端改写全局 CSR 时前一条长延迟 `MXU` 指令尚未读走配置，会立刻发生写后读（WAR）错乱。
@@ -56,7 +56,7 @@
 **图 2-3：`Global CSU` 与 `Core Frontend` 内部微架构图（控制面寄存器、前端缓存容量与 5 管道快照总线位宽）**
 
 - **4 级硬件循环栈（`32 B`）+ `@AGU0..7`（`217 B`）+ `Scalar RF S0..S255`（`1 KB`）**：支持 `LOOP_BEGIN/LOOP_END` 零气泡嵌套、循环次数绑定动态标量（`count == 0` 硬件整段跳过）与 `@AGU` 单拍步进/`pp_xor` 乒乓翻转。32 层 Transformer 单层指令压至 `~1–2 KB`（轻松装入 `4 KB InstBuf`），Host 仅注入 1 次 `seq_pos` 即脱离 CPU 独立跑完（算子内切 CPU 严格为 `0`）。
-- **6-bit 分组 48-bit Shadow CSR（`102 B`）+ 按值快照 FIFO（`5×8 = 875 B`）+ `16×4b` 计分板（`8 B`）**：前端发射拍将依赖的 Shadow CSR 与解引用 `@AGU` 地址打包为不可变快照压入管道 FIFO（彻底根绝跨管道 WAR）；5 条异步管道靠 `SET_EVENT / WAIT_EVENT`（单事件最多 15 个在途令牌）显式保序。
+- **6-bit 分组 48-bit Shadow CSR（`102 B`）+ 按值快照 FIFO（`5×8 = 1,095 B`，`Phase 2A-1` 基线 `875 B`）+ `16×4b` 计分板（`8 B`）**：前端发射拍将依赖的 Shadow CSR 与解引用 `@AGU` 地址打包为不可变快照压入管道 FIFO（彻底根绝跨管道 WAR）；5 条异步管道靠 `SET_EVENT / WAIT_EVENT`（单事件最多 15 个在途令牌）显式保序。
 - **控制面代价与架构拐点（Flip Condition）**：
 
 **表 2-2：无核内 SU 方案的系统代价、工程缓解手段与架构拐点阈值**
@@ -77,7 +77,7 @@
 
 以双缓冲主循环 `CFG_SETI → AGU_INIT(@AGU0/1, pp_xor=0x0400, init_l1) → LOOP_BEGIN(lvl=0, cnt=K-2) → WAIT_EVENT / TMA_LOAD_2D(dst=@AGU0) / SET_EVENT / MXU_GEMM(src0=@AGU1) / LOOP_END(agu_update_mask)` 为例（指令位域见 [1.3 ISA §5.6–§5.10](../arch/specs/npu_isa_v1.md#56-loop_begin)），前端硬件执行路径分三层咬合推进：
 
-- **取指、单拍译码与按值快照打包**：`InstBuf`（`4 KB = 512×64b` BRAM，经 AXI `ARID=0` 预取）以 `pc_next` 零气泡顺序供指；`CFG_SETI` 单拍改写前端 48-bit `G1..G6` Shadow CSR；执行指令到达 Issue 级当拍，`@AGU0..7` 实时计算 `eff_addr = base_acc ^ (pp_phase ? pp_xor : 0)` 并将依赖的 Shadow CSR 与解引用物理地址打包成 `118b–244b` 不可变命令包，以 **1.0 IPC 非阻塞** 压入 `5×8` Pipe Command FIFO（合计 `875 B`），从电路根源消除跨管道 WAR 冒险。
+- **取指、单拍译码与按值快照打包**：`InstBuf`（`4 KB = 512×64b` BRAM，经 AXI `ARID=0` 预取）以 `pc_next` 零气泡顺序供指；`CFG_SETI` 单拍改写前端 48-bit `G1..G6` Shadow CSR；执行指令到达 Issue 级当拍，`@AGU0..7` 实时计算 `eff_addr = base_acc ^ (pp_phase ? pp_xor : 0)` 并将依赖的 Shadow CSR 与解引用物理地址打包成 `118b–401b` 不可变命令包（`Phase 2A-1` 基线 `118b–244b`），以 **1.0 IPC 非阻塞** 压入 `5×8` Pipe Command FIFO（合计 `1,095 B`，`Phase 2A-1` 基线 `875 B`），从电路根源消除跨管道 WAR 冒险。
 - **下沉同步与零气泡回跳**：`WAIT_EVENT(dst_pipe=0..4)` 随命令流下沉至目标管道本地 FIFO 队头再核对 `16×4b` Scoreboard（单槽上限 `15`，`SET_EVENT` 退休点 `+1`、`WAIT_EVENT` 放行拍原子 `-1`），绝不在前端阻塞无关管道派单；仅当 `WAIT_EVENT(PIPE_ISSUE=7)` 等待 `VEC_REDUCE` 写回 `S4..S255` 时才在译码级暂停取指。`LOOP_END` 在同一时钟沿完成计数递减、`start_pc` 零气泡回跳、`base_acc + signed_step` 累加及 `pp_phase` 异或翻转。
 - **阶段演进对比**：`Iter-1` MVP 先跑通 5 管道基本派单与单步事件握手；`Phase 2A-1` 完整激活 1.0 IPC 非阻塞派发、48-bit 全快照 FIFO 与零气泡硬件循环回跳，使多块稳态控制开销完全藏入数据通路周期之内。
 
@@ -127,7 +127,7 @@
 - `TMA_LD` 与 `TMA_ST` 完全独立全双工并发，各自配备 `64 B`（2 Lines）移位拼接缓冲与硬件 4KB 边界拆包器，支持 1B 非对齐地址与随路 `Im2Col / Resize / KV_APPEND`。
 - **`Phase 2A-2` 视觉搬运与 `LUT_SRAM` 写通路边界**：
   - **`TMA_LOAD_IM2COL`**：内置无除法 `(oh, ow)` 滚动坐标机（从 `oh_start + SRC0` 与 `ow_start` 步进，遇 `ow + 1 == out_w` 折行进位），复用 `CSR_TMA_LD_STRIDE[47:16]` 作为输入特征图相对 `EXT_BASE` 的 32-bit 偏移 `fmap_ext_off32`；越界坐标按 `pad_en = 1` 填 `pad_val`（覆盖非对称 `act_zp` 与 `MaxPool2d -128`），输出端支持 `out_layout = 0`（MXU 行主序 32 B 对齐零转置直喂）与 `out_layout = 1`（Flat 逐核抽头平铺 `[kh*kw, out_pix_cnt, ic_tile_bytes]` 直喂 `DWConv / MaxPool2d`），非法参数与 `L1 OOB` 在发起任何 AXI/L1 事务前拦截并保持零脏写（精确位域见 [1.3 ISA §5.14](../arch/specs/npu_isa_v1.md#514-tma_load_im2col)）。
-  - **`TMA_RESIZE`**：挂接于 `TMA_LD`（`Pipe 0`）与 `TMA_ST` DDR 写回并发执行片上 `L1 → L1` 插值，其 L1 读口在 **`tma_top` 内与 `TMA_ST` 共享现有 `Port M1`（2:1 轮询仲裁，零改动 `l1_xbar` 9 口拓扑）**、写口复用 `Port M0`，且要求 `l1_src` 与 `l1_dst` 区间互不重叠。每块入口由**多拍迭代恢复除法器（`16–32` 拍，`m == 0` 二次幂单拍直出，严禁组合除法器）**计算 `Q16.16` 倒数步长 $\text{step\_q16} = \lceil 2^{16}/\text{scale} \rceil$，`mode = 0 (Nearest)` 以 `32 B Line` 透明搬运覆盖 `YOLOv8s` 2× 上采样，`mode = 1 (Bilinear)` 以 `Q0.8` 权重加权并复用对称 `RNE` 右移 16 位；非法 `scale` 或越界当拍拦截零脏写（见 [1.3 ISA §5.15](../arch/specs/npu_isa_v1.md#515-tma_resize)）。
+  - **`TMA_RESIZE`**：挂接于 `TMA_LD`（`Pipe 0`）与 `TMA_ST` DDR 写回并发执行片上 `L1 → L1` 插值，其 L1 读口在 **`tma_top` 内与 `TMA_ST` 共享现有 `Port M1`（2:1 轮询仲裁，零改动 `l1_xbar` 9 口拓扑）**、写口复用 `Port M0`，且硬件入口用两颗 17-bit 比较器拦截 `l1_src / l1_dst` 区间重叠报 `IRQ_ILLEGAL_INSN`。每块入口由**多拍迭代恢复除法器（`16–32` 拍，`m == 0` 二次幂单拍直出，严禁组合除法器）**计算 `Q16.16` 倒数步长 $\text{step\_q16} = \lceil 2^{16}/\text{scale} \rceil$ 并以 `signed [47:0]`（`Q31.16`）滚动坐标，`mode = 0 (Nearest)` 以 `32 B Line` 透明搬运覆盖 `YOLOv8s` 2× 上采样，`mode = 1 (Bilinear)` 以 `Q0.8` 权重加权并复用对称 `RNE` 右移 16 位；非法 `scale` 或越界当拍拦截零脏写（见 [1.3 ISA §5.15](../arch/specs/npu_isa_v1.md#515-tma_resize)）。
   - **`TMA_LOAD_2D → LUT_SRAM` 直写通路**：当 `DST` 落于 `0xE000–0xE07F`（`4 KB` = `8 Banks × 16 Lines`）时，`TMA_LD` 经独立 `256b/cyc` 直写口装入 `LUT_SRAM`（旁路 L1 Crossbar，越过 `0xE07F` 触发 `IRQ_L1_OOB`），写入命中活跃 Bank 时同步置位 `VEC_SFU` 256 B 暂存缓冲失效标记，软件侧以 `TMA_LD → SET_EVENT → WAIT_EVENT(VEC) → VEC_SFU` 严格保序。
 - `L1 Crossbar` 将 `256 KB` 分为 4 个 `64 KB` Bank Group（`BG0..BG3`），每 BG 并发供给 `1024b (4×32B Line, 128 B/cyc)`，配合编译器 Bank 分区规划，实现 `MXU` 双边满速读取、`TMA` 预取/写回与 `PPU/VEC` 零冲突并行。
 - **关联专项规范**：AXI4 位宽/Burst/`Outstanding=16` 的 Little's Law 推导见 [1.2 §2.2](chip_parameterized_spec.md#22-axi4-位宽与队列深度推导)；隐式 `Im2Col` 与 `KV_APPEND` 决策见 [1.1 OPT-03 / OPT-07](algo_to_arch_optimization.md#2-架构优化决策总表)；AXI4 4KB 拆包与 4-BG 冲突建模见 [1.4 CA Model](../verif/ca_model/p1_ca_model_lld.md)。
@@ -254,7 +254,7 @@
 **图 4-4：`PPU` 64-bit 融合后处理流水线与 `Vector ALU / SFU` 内部微架构图（数据流位宽、参数缓冲与 `LUT_SRAM` 容量）**
 
 - **3 级 64-bit 融合流水（`PPU_STORE`）**：结合 `2 KB` 256-Ch 参数缓冲（常驻 Bias / Per-Channel Scale / Zero-Point），单遍完成 `BiasAdd → INT64 Mul/Shift + RNE/RTZ 舍入 → 激活（ReLU/ReLU6/Clamp）→ 残差融合`，按半行 `128b + 32b WSTRB` 精确写回 L1，杜绝非对齐尾块踩脏相邻通道（超越函数如 `SiLU / GELU / HardSwish` 归属 `VEC_SFU` `4 KB LUT_SRAM`）。
-- **`Phase 2A-2` `UINT8` 与 `FP16` 出站扩展边界**：`out_dtype = UINT8 (0x1)` 复用同一定点五级流水，仅按 `CSR_PPU_ATTR.res_dtype` 对 `UINT8` 残差做零扩展并将输出饱和区间切至 **`[0, 255]`**；`scale_is_fp16 = 1 → out_dtype = FP16 (0x8)` 走 `INT64` 偏置和 → 非融合 IEEE-754 `FP32` 乘加/激活/残差 → `FP16 (RNE/RTZ)` 出站直出反量化，通过 `Port M6` 以 **`32 B` 整行（`WSTRB = 32'hFFFF_FFFF`，`II = 1`）** 写回 L1（精确位域与公式见 [1.3 ISA §5.23](../arch/specs/npu_isa_v1.md#523-ppu_store)）。
+- **`Phase 2A-2` `UINT8` 与 `FP16` 出站扩展边界**：定点出站（`scale_is_fp16 = 0`，`out_dtype ∈ {INT8, UINT8}`）复用同一定点五级流水，Stage 5 残差扩展严格且仅由 `CSR_PPU_ATTR.res_dtype` 决定（`0x0 → sext64`、`0x1 → zext64`），`UINT8 (0x1)` 饱和区间为 **`[0, 255]`**；`scale_is_fp16 = 1 → out_dtype = FP16 (0x8)` 走 `INT64` 偏置和 → 非融合 IEEE-754 `FP32` 乘加/激活/残差 → `FP16 (RNE/RTZ)` 出站直出反量化，通过 `Port M6` 以 **`32 B` 整行（`WSTRB = 32'hFFFF_FFFF`，`II = 1`）** 写回 L1（精确位域与公式见 [1.3 ISA §5.23](../arch/specs/npu_isa_v1.md#523-ppu_store)）。
 - **原地重缩放（`ACC_RESCALE`）**：支持在不把累加结果倒回 L1 的前提下，直接对 `ACC` 内历史块做 `exp(m_old - m_new)` 原地缩放，打通 FlashAttention 零回退闭环。
 - **关联专项规范**：为什么不建 `PPU → Vector` 硬连线旁路见 [1.1 OPT-01](algo_to_arch_optimization.md#opt-01flashattention-旁路取舍)；PPU 3 级流水线深度见 [1.2 §2.4](chip_parameterized_spec.md#24-ibufacc-与流水级数推导)。
 
@@ -278,10 +278,11 @@
 2. **业界对比与我方权衡**：拒绝 Arm Ethos-U85 的封闭纯整数宏算子，也拒绝 Intel NPU4（SHAVE）与高通（HVX）的独立 VLIW DSP 工具链——在共享同一套 64-bit ISA 的前提下，将 Vector 内部拆为 **`Vector ALU`（`CLASS 0x8`）** 与 **`Vector Reduce/SFU`（`CLASS 0x9`）** 双子单元。
 3. **我方方案与精确定量核算**（结构见 `图 4-4` 下半部）：
    - **双子单元解耦**：前端仅凭高 4-bit `CLASS` 1 拍直分“无跨 Lane 依赖、定拍极简的 `Vector ALU`（Add/Sub/Mul/FMA/Cmp/Sel/Cast/Quant/Perm）”与“复杂跨 Lane `Reduce/TopK/SFU`（FP32 树形归约 + 分段多项式/直查超越函数）”；同时 DWConv 直接映射 `VEC_FMA`（`0%` 额外硬件面积）。
-   - **`Phase 2A-2` `VEC_FMA / VEC_CAST / VEC_SFU` 256-entry LUT 微架构边界**：
+   - **`Phase 2A-2` `VEC_ADD/SUB/MUL/MAX (UINT8)`、`VEC_FMA / VEC_CAST` 与 `VEC_SFU` 256-entry LUT 微架构边界**：
+     - **`VEC_ADD / SUB / MUL / MAX` 增开 `UINT8 (0x1)`**：服务 `MaxPool2d` 与 `ResNet-18` Option A 残差拆分，采用 16-bit 中间算术、`[0, 255]` 饱和钳位（`VEC_SUB` 下溢饱和为 `0`）、`VEC_MAX` 无符号比较及标量写回零扩展至 32-bit（见 [1.3 ISA §5.25–§5.29](../arch/specs/npu_isa_v1.md#525-vec_add)）。
      - **`VEC_FMA`（原地 `DST = SRC0 * SRC1 + DST`）**：在严格无溢出中间位宽完成融合计算（`INT8/UINT8` 宽化至 `INT32`、`INT16/INT32` 宽化至有符号 `INT64`，数学上 `INT32` 极值严格落于 `[-2^{62}, 2^{62}+2^{31}-1]` 零溢出），末级按 `sat_en` 饱和或截断；因 `3×3` `INT8` DWConv 累加极值达 `±147,456`（远超 `INT16` 上限 `32,767`），架构强制 `DWConv` 经 `VEC_CAST` 扩至 `INT32` 后再以 `VEC_FMA(INT32, sat_en=1)` 累加（详设见 [1.3 ISA §5.28](../arch/specs/npu_isa_v1.md#528-vec_fma)）。
      - **`VEC_CAST`**：`Phase 2A-2` 锁定 `{INT8, UINT8, INT16, INT32, FP16}` 全 `5×5` 互转矩阵、IEEE-754 特殊值规范映射（`±0.0 / NaN → 0`、`±Inf → [dst_min, dst_max]`）及跨位宽自动紧凑行步长推导（详设见 [1.3 ISA §5.34](../arch/specs/npu_isa_v1.md#534-vec_cast)）。
-     - **`VEC_SFU` 256-entry `INT8 / UINT8` 直查与 `LUT_SRAM` 零返工定型**：`Phase 2A-2` 一次例化全量 **`4 KB` `LUT_SRAM`（`0xE000..0xE07F`，`128×256b`，ASIC 推断 `$mem_v2` 宏约 `15–20 kGE` 且已含于 `303 KB` 预算；KV260 走 `(* ram_style = "distributed" *)` 约 `600 LUTM` 兑现 `0 BRAM36`）**，并锁定 **`8-Lane` `256 B` 活跃体暂存缓冲（8 路 `256:1` 选通 + 缓存约 `~20–35 kGE`，规避 16-lane `60–80 kGE` 选通税）**。查表消费 Bank `b` 前 8 Line（切体 8 拍冷载、同体 0 拍命中），稳态 **`8 elems/cyc`**（`YOLOv8s` ~12M 次 `SiLU` 仅 `~1.5M` 拍完全隐藏于 `MXU` `7.0M` 拍内）；`Iter-2B` 直接复用同块 `4 KB` SRAM 全 16 Lines/Bank 承接 `64×8 B` 浮点多项式，零返工（见 [1.3 ISA §5.39](../arch/specs/npu_isa_v1.md#539-vec_sfu)）。
+     - **`VEC_SFU` 256-entry `INT8 / UINT8` 直查与 `LUT_SRAM` 零返工定型**：`Phase 2A-2` 一次例化全量 **`4 KB` `LUT_SRAM`（`0xE000..0xE07F`，`128×256b`，ASIC 推断 `$mem_v2` 宏约 `15–20 kGE`，全核 `36` 块 `301 KB`，`Iter-2B` 补 `2 KB IBUF_B` 达 `38` 块 `303 KB`；KV260 走 `(* ram_style = "distributed" *)` 约 `600 LUTM` 兑现 `0 BRAM36`）**，并锁定 **`8-Lane` `256 B` 活跃体暂存缓冲（8 路 `256:1` 选通 + 缓存约 `~20–35 kGE`，规避 16-lane `60–80 kGE` 选通税）**。查表消费 Bank `b` 前 8 Line（切体 8 拍冷载、同体 0 拍命中），稳态 **`8 elems/cyc`**（`YOLOv8s` ~12M 次 `SiLU` 仅 `~1.5M` 拍完全隐藏于 `MXU` `7.0M` 拍内）；`Iter-2B` 直接复用同块 `4 KB` SRAM 全 16 Lines/Bank 承接 `64×8 B` 浮点多项式，零返工（见 [1.3 ISA §5.39](../arch/specs/npu_isa_v1.md#539-vec_sfu)）。
    - **宽度与 `LUT_SRAM` 定量核算**：默认 **`16-Lane` FP16/INT16**（`32 B/cyc`），恰好 `1:1` 严丝合缝对齐 L1 单行 `32B/Line` 带宽（零跨行对齐开销）；**`LUT_SRAM = 4 KB`（`8 组 × 512 B`）** 兼承 `Phase 2A-2` 8 组 256-entry `INT8/UINT8` 直查表与 `Iter-2B` 8 组 64 段浮点二次多项式表，整网推理零换表开销。
    - **关联专项规范**：`VEC_SIMD_LANES` 与 Reduction/SFU 流水级数推导见 [1.2 §2.4 & 表 3-1](chip_parameterized_spec.md#24-ibufacc-与流水级数推导)；`CLASS 0x8/0x9` 完整指令编码见 [1.3 ISA §4](../arch/specs/npu_isa_v1.md#4-全量-39-条指令速查总表)。
 

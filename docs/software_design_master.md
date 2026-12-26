@@ -180,9 +180,9 @@ flowchart LR
 | :---: | :--- | :--- |
 | **`1.3`** | 冻结 `TacticCostCache v1.0` JSON Schema、`eval_kernel.py` 输出与 `actionable_hints` 契约、`--cost-cache` 确定性消费语义 | 完整 L2 接口与算例见 [3.2 编译器总设 §4.6](../sw/compiler/docs/3.2_compiler_overview_lld.md) |
 | **`1.4`** | 维护 Level-1 `hw_cost_primitives.py`、周期真源 `CA Model` 与 `Roofline` 引擎（`Iter-1 WP-18` MAE `3.08%`，`Phase 2A-1` 实测收敛至 **MAE `0.60%` / Max `3.73%`**） | 向 `eval_kernel.py` 提供统一 `ca_cycles / pipe_cycles / l1_conflict / pct_of_roofline` |
-| **`3.1`** | 维护 `TacticPool`（Tier-1 保底 + Tier-2 `@register_tactic` 插件）与持久化 `TacticCostCache` 磁盘加载/校验/降级器 | 校验 `type(ca_cycles) is int and ca_cycles > 0`；命中 `"ca_cache"` 强制覆盖 Level-1 `"analytical"`；损坏或版本不匹配告警回退不崩溃 |
-| **`3.2b / 3.2c`** | `3.2b` 经 `npuc compile --cost-cache` 加载并核验 `sku_sha256 / isa_sha256` 后择优；`3.2c` 执行离线静态并发/越界门禁 | 排序键严禁依赖时间戳，保障相同输入与相同缓存产出 `.npub` SHA-256 100% 恒等 |
-| **`4.2`（协同 `4.1`）** | 维护单命令评测器 `scripts/eval_kernel.py`（插件淘汰赛、外部 `.npub` 评测、`--backend pv\|rtl\|both`）、`FP64 / Fraction` 真值、`0xDE` 哨兵与 `--write-cache` 强制准入闸门 | 仅当 `static_gate_pass && tail_sentinel_0xde_ok && (backend in {"pv","both"} => pv_pass) && (backend in {"rtl","both"} => rtl_pass)` 全满足才允许写盘（`--npub` 模式禁与 `--write-cache` 联用） |
+| **`3.1`** | 维护 `TacticPool`（Tier-1 保底 + Tier-2 `@register_tactic` 插件）与持久化 `TacticCostCache` 磁盘加载/校验/降级器 | 校验 `type(ca_cycles) is int and ca_cycles > 0` 并向上返回 `stale_hash_count`（不刷屏 `stderr`）；写盘遇既有损坏/非法文件拒写保持原文件不变；读盘命中覆盖 Level-1，损坏优雅降级 |
+| **`3.2b / 3.2c`** | `3.2b` 经 `npuc compile --cost-cache` 核验 `sku_sha256 / isa_sha256` 后择优；`3.2c` 执行静态门禁并将 `stale_hash_count` 汇总为单条 `CACHE_ENTRY_STALE_HASH` 写入 `cost_cache_summary.warnings` | 排序键严禁依赖时间戳，保障相同输入与相同缓存产出 `.npub` SHA-256 100% 恒等 |
+| **`4.2`（协同 `4.1`）** | 维护单命令评测器 `scripts/eval_kernel.py`（插件淘汰赛、外部 `.npub` 评测、`--backend pv\|rtl\|both`）、`FP64 / Fraction` 真值、`0xDE` 哨兵与 `--write-cache` 强制准入闸门 | 仅当 `static_gate_pass && tail_sentinel_0xde_ok && (backend in {"pv","both"} => pv_pass) && (backend in {"rtl","both"} => rtl_pass)` 全满足且既有缓存文件未损坏时才允许写盘（损坏文件拒写且返退出码 `1`，`--npub` 模式禁写） |
 
 **结论**：`OPT-EVAL-AI-LOOP` 将“候选探索”与“编译器主干”物理隔离，以 7 元防陈旧复合键与全闸门硬准入阻断错误或陈旧代价污染，以确定性白盒 `actionable_hints` 驱动人工与 AI Agent 闭环逼近理论 `Roofline`（完整 JSON Schema、规则表与数值算例冻结于 [3.2 编译器总设 §4.6](../sw/compiler/docs/3.2_compiler_overview_lld.md)）。
 
