@@ -427,6 +427,34 @@ function activeModel() {
   return MODELS.find((m) => m.id === activeModelId) || MODELS[0];
 }
 
+function clearResultDisplays(badgeText = "待运行", { clearRtl = false } = {}) {
+  lastResult = null;
+  $("npu-badge").textContent = badgeText;
+  $("fp32-badge").textContent = badgeText;
+  $("npu-det-list").innerHTML = "";
+  $("fp32-det-list").innerHTML = "";
+  $("npu-topk").innerHTML = "";
+  $("fp32-topk").innerHTML = "";
+
+  const sub = badgeText === "待运行" ? "等待当前模型推理" : "正在编译 / 执行中...";
+  $("m-chain").textContent = "—";
+  $("m-sg").textContent = sub;
+  $("m-npub").textContent = "—";
+  $("m-insns").textContent = sub;
+  $("m-acc").textContent = "—";
+  $("m-sqnr").textContent = sub;
+  $("m-fps").textContent = "—";
+  $("m-cycles").textContent = sub;
+  $("m-mfu").textContent = "—";
+  $("m-host-time").textContent = sub;
+
+  if (clearRtl) {
+    $("rtl-box").classList.remove("show");
+    $("rtl-pre").textContent = "";
+    $("rtl-status-tag").textContent = "待验真";
+  }
+}
+
 function renderModels() {
   const box = $("model-grid");
   box.innerHTML = "";
@@ -441,10 +469,15 @@ function renderModels() {
       <div class="m-sub">${m.subtitle}</div>
     `;
     btn.onclick = () => {
+      const changed = activeModelId !== m.id;
       activeModelId = m.id;
       renderModels();
       $("yolo-controls").style.display = m.task === "detect" ? "block" : "none";
-      if (currentImg) drawInputPreview();
+      if (changed) {
+        clearResultDisplays("待运行", { clearRtl: true });
+        if (currentImg) drawInputPreview();
+        setStatus(`已切换模型：${m.title}，点击「运行真实 NPU 推理」开始`, "ok");
+      }
     };
     box.appendChild(btn);
   }
@@ -470,6 +503,7 @@ function loadImageUrl(url, name) {
   img.onload = () => {
     currentImg = img;
     currentImgName = name;
+    clearResultDisplays("待运行", { clearRtl: false });
     drawInputPreview();
     setStatus(`已加载图片：${name} (${img.naturalWidth}×${img.naturalHeight})，点击「运行真实 NPU 推理」开始`, "ok");
   };
@@ -607,6 +641,8 @@ async function runInference() {
   const m = activeModel();
   $("btn-run").disabled = true;
   $("btn-rtl").disabled = true;
+  clearResultDisplays("编译/推理中...", { clearRtl: false });
+  drawInputPreview();
   setStatus(`正在通过真实 npuc / Host C Runtime (PVBackend) 执行 ${m.title}...（首次编译约需 5–20 秒）`, "busy");
 
   try {
@@ -695,6 +731,9 @@ async function runRtlVerify() {
   const m = activeModel();
   $("btn-run").disabled = true;
   $("btn-rtl").disabled = true;
+  $("rtl-box").classList.add("show");
+  $("rtl-status-tag").textContent = "验真中...";
+  $("rtl-pre").textContent = `正在为 ${m.title} 编译预训练首层并运行 Verilator RTL (PHYS_K0=8 & PHYS_K0=2)...`;
   setStatus(`正在通过 Host C Runtime (libnpu_runtime_mac.a) 启动真实 Verilator RTL (PHYS_K0=8 & K0=2) 0-ULP 验真...`, "busy");
 
   try {
