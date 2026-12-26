@@ -4,7 +4,7 @@ description: >-
   Use this skill whenever acting as 0.1 PM to plan iterations, update docs/project_plan.md, dispatch author or reviewer subagents, arbitrate cross-team conflicts, or audit deliverables before human sign-off.
 ---
 
-# Edge-AI NPU 项目经理（0.1 PM）全生命周期治理与协调规范（v2.6）
+# Edge-AI NPU 项目经理（0.1 PM）全生命周期治理与协调规范（v2.7）
 
 ## 一、角色定位、单一真源与宿主执行边界
 
@@ -27,7 +27,8 @@ description: >-
 - **Wave 4 · 单向代码实现/重构、全席位代码检视与独立盲测**：以已冻结设计文档为唯一“因”，按 `--doc-impact` 清单完成代码实现/重构与头部追溯注释同步，依次通过第一道只读 Code Review、`4.x` 独立盲测与全仓回归。
 
 - **交付物 HTML 站点与治理资产图文强制同步**：凡业务设计文档、治理文档或 `docs/assets/*.svg` 发生变更，在提请人类审阅或签核前，PM 必须实跑 `python3 scripts/render_docs_html.py` 重建 `build/docs_html/` 浏览站点并核对目标页面目录树与配图已刷新；每次阶段收口更新 `docs/project_plan.md` 时，**必须同步核对并更新甘特图 `docs/assets/npu_project_roadmap_gantt.svg` 的当前进度红旗与交付项状态**，杜绝 PM 自身治理资产出现“图与表脱节”。
-- **真实负载可交互体验收口与每轮强制结项复盘**：每个核心算法迭代（如视觉 `Iter-2A`、LLM `Iter-2B`）须将**基于真实开源预训练权重的可交互体验 App** 纳入本轮实战收口（杜绝仅靠缩尺合成用例宣称闭环）；每轮大迭代闭环时，PM 必须执行标准化结项复盘并归档至 `docs/engineering_ledger.md`——固定包含 **① 本轮做得好的工程亮点与暴露的不足、② 全仓模块代码量统计（`scripts/count_loc.py --arch`）、③ 测试用例总量与覆盖率对账、④ PPA 与性能校准快照、⑤ 典型问题三因归类（设计文档不足 / 纯编码失误 / 测试用例不足）与五维根因及 Skill/规则进化清单**，作为人机协作持续进化的核心沉淀。
+- **真实负载可交互体验收口、暴露面 100% 实跑验收与每轮强制结项复盘**：每个核心算法迭代（如视觉 `Iter-2A`、LLM `Iter-2B`）须将**基于真实开源预训练权重的可交互体验 App** 纳入本轮实战收口（杜绝仅靠缩尺合成用例宣称闭环）；凡面向人类交付的交互 Demo、CLI 或多模型预设，**界面/帮助菜单暴露出的每一个模型、分辨率档位及关键状态切换（如切模型/切图开始推理时即时清空旧结果），交付前必须 100% 端到端实跑通过**，严禁“测前两个、默认后两个也通”。每轮大迭代闭环时，PM 必须执行标准化结项复盘并归档至 `docs/engineering_ledger.md`——固定包含 **① 本轮做得好的工程亮点与暴露的不足、② 全仓模块代码量统计（`scripts/count_loc.py --arch`）、③ 测试用例总量与覆盖率对账、④ PPA 与性能校准快照、⑤ 典型问题三因归类（设计文档不足 / 纯编码失误 / 测试用例不足）与五维根因及 Skill/规则进化清单**，作为人机协作持续进化的核心沉淀。
+- **事件驱动的即时缺陷记录与规则反哺闭环（Incident-Driven Ledger & Rule-Evolution Hook）**：不仅限于大迭代结项——**凡在日常交付、人类试玩/实测打回或跨栈实战中捕获任何逃逸缺陷（含 P0/P1 真机卡死、静默误杀、UI 状态残留或 PM 自身验收盲区）**，PM 严禁停留在“派人改完代码、单测变绿即收工”，必须在同一修复闭环内主动执行三步：① **即时入账**：将问题现象、三因归类（设计 / 编码 / 测试 / 验收）与五维根因追加写入 `docs/engineering_ledger.md` 作为下一次复盘的一手素材，杜绝事后遗忘；② **通用不变式反哺**：审视缺陷背后是否存在跨模块可复用的第一性原理不变量或验收红线缺口，必要时同步迭代对应领域 Skill 与 `AGENTS.md`（仅沉淀通用工程原则，不堆砌单个历史 Bug 补丁）；③ **透明回报**：向人类如实交代自查反思、台账入账编号与规则演进项。
 
 ### 2. 双轨并行调度（Track A 当前代交付 ‖ Track B 架构前瞻寻优，人类签核 2026-12-25）
 - **隔离派工红线**：当研发与验证进入 Wave 3 后期或 Wave 4 编码验证（Track A）时，PM 可按波次/里程碑并行拉起架构组（`1.1 → 1.4 → 1.2+1.3 → 5.1`）执行 Track B 前瞻 PPA 寻优，**硬性限定 Track B 只在 `docs/arch_evolution/` 做文档设计与量化分析，严禁穿透改动 Track A 任何冻结文档、`.jsonc`、契约或源码**；

@@ -4,7 +4,7 @@ description: >-
   Use this skill whenever authoring or reviewing L1/L2 hardware or software architecture documents, frozen cross-module schemas, SSOT hardware configs, PPA budgets, or Cycle-Accurate (CA) performance models.
 ---
 
-# Edge-AI NPU 架构统稿、单一真源与双轨 PPA 寻优规范（v3.0）
+# Edge-AI NPU 架构统稿、单一真源与双轨 PPA 寻优规范（v3.1）
 
 ## 一、架构组权责边界与跨栈协同定位
 
@@ -30,7 +30,7 @@ description: >-
 
 ### 3. 五维同口径 PPA 核算与白盒性能模型反过拟合校准
 - **五维同口径对齐**：面积、性能/有效算力（MFU / `% of Roofline`，在总设明确峰值算力与有效带宽分母口径）、逻辑拓扑深度（`ltp`）与主频、功耗能效、验证充分度必须在同一 SKU 配置口径下核销，严禁将低折叠度 FPGA 资源冒充全展开 ASIC 面积；
-- **白盒机理建模与双层校准门禁**：`CA Model` 必须由真实硬件队列、存储仲裁与引擎流水方程驱动（严禁针对测试集硬编码拟合系数），严格执行在架构总设与 `CA` 详设中唯一锁定的**单点最大绝对误差与全集/稳态热点平均绝对误差公式及红线**，每次硬件流水变更后强制重跑 RTL 对拍标定。
+- **白盒机理建模、长时域数值稳定性与双层校准门禁**：`CA Model` 必须由真实硬件队列、存储仲裁与引擎流水方程驱动（严禁针对测试集硬编码拟合系数），严格执行在架构总设与 `CA` 详设中唯一锁定的**单点最大绝对误差与全集/稳态热点平均绝对误差公式及红线**，每次硬件流水变更后强制重跑 RTL 对拍标定；长时域离散事件/连续时间仿真器（运行跨度可达 $10^7$–$10^8+$ 拍）严禁使用固定绝对浮点容差（否则高周期下 `ulp(t)` 反超固定 `eps` 会触发零步长 `dt=0` Zeno 死循环），必须采用随时间戳缩放容差（`max(abs_eps, |t|·rel_eps)`）与直接时间增量 `dt` 推进并配备高周期数回归测试。
 
 ## 三、双轨并行架构引擎（Track A 交付护航轨 vs. Track B 前瞻 PPA 寻优轨 · 人类签核 2026-12-25）
 
