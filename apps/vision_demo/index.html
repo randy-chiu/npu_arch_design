@@ -368,6 +368,30 @@
   .cmp-table .num { font-variant-numeric: tabular-nums; }
   .cmp-table .hot-txt { color: #fbbf24; font-weight: 700; }
   .cmp-table .ok-txt { color: #4ade80; font-weight: 700; }
+  .section-hdr-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin: 14px 0 8px;
+  }
+  .section-hdr-row .section-title {
+    margin: 0;
+  }
+  .mini-toggle-btn {
+    background: #0f172a;
+    border: 1px solid var(--border);
+    color: var(--accent);
+    padding: 4px 10px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mini-toggle-btn:hover {
+    border-color: var(--accent);
+    background: rgba(56, 189, 248, 0.08);
+  }
   .rtl-note {
     font-size: 11.5px;
     color: #cbd5e1;
@@ -498,15 +522,19 @@
       <div class="metric"><div class="k">4T 算力利用率 (MFU)</div><div class="v" id="m-mfu">—</div><div class="s" id="m-host-time">—</div></div>
     </div>
 
-    <div class="section-title">整网 CA Model 五管道剖析与多模型性能瓶颈对比（GEN1_4T ASIC @ 1 GHz · 32 GB/s LPDDR5）</div>
+    <div class="section-hdr-row">
+      <div class="section-title" id="cmp-title">本会话实跑推理与整网 CA 瓶颈对比（推一个、实时加一行 · GEN1_4T ASIC @ 1 GHz）</div>
+      <button id="btn-toggle-cmp" class="mini-toggle-btn" type="button">📊 对比全部已缓存模型 (CA 静态)</button>
+    </div>
     <div id="ca-analysis-card" class="analysis-card">
-      <div id="ca-diag-banner" class="diag-banner">点击「运行真实 NPU 推理」查看当前模型的五管道耗时拆解；下方表格实时汇总全部已缓存模型的整网 CA 周期与瓶颈对比。</div>
+      <div id="ca-diag-banner" class="diag-banner">点击「运行真实 NPU 推理」后，此处展示当前模型的五管道耗时拆解，下方表格实时追加本次实跑精度与整网 CA 瓶颈数据。</div>
       <div id="pipe-bars" class="pipe-bars" style="display:none;"></div>
       <div class="tbl-wrap">
         <table class="cmp-table">
           <thead>
             <tr>
-              <th>模型（整网 CA 仿真）</th>
+              <th>模型（当前会话实跑）</th>
+              <th>实测图片 / 精度</th>
               <th>整网周期 / 延迟</th>
               <th>预测 FPS</th>
               <th>整网 MFU</th>
@@ -519,7 +547,7 @@
             </tr>
           </thead>
           <tbody id="cmp-tbody">
-            <tr><td colspan="10" style="color:var(--muted);text-align:center;">正在加载已缓存模型的 CA 性能对比表...</td></tr>
+            <tr><td colspan="11" style="color:var(--muted);text-align:center;">尚未运行推理 —— 点击左侧「▶ 运行真实 NPU 推理」，每跑一个模型自动在此追加一行对比记录。</td></tr>
           </tbody>
         </table>
       </div>
@@ -563,7 +591,9 @@ const PALETTE = [
 
 let MODELS = [];
 let SAMPLES = [];
-let COMPARISON_ROWS = [];
+let CACHED_CMP_ROWS = [];
+let SESSION_CMP_ROWS = [];
+let showAllCachedCmp = false;
 let activeModelId = "yolov8n_320";
 let currentImg = null;
 let currentImgName = "bus.jpg";
@@ -608,9 +638,9 @@ function clearResultDisplays(badgeText = "待运行", { clearRtl = false } = {})
   $("ca-diag-banner").className = "diag-banner";
   $("ca-diag-banner").textContent =
     badgeText === "待运行"
-      ? "等待当前模型运行以显示五管道拆解；下方表格已汇总全部已缓存模型的整网 CA 周期与瓶颈对比。"
+      ? "等待当前模型运行以显示五管道拆解；下方表格仅展示本会话已实跑模型（可点右上角按钮对比全部已缓存模型）。"
       : "正在编译 / 推理当前模型，完成后刷新五管道剖析与对比高亮...";
-  renderComparisonTable(COMPARISON_ROWS);
+  renderComparisonTable();
 
   if (clearRtl) {
     $("rtl-box").classList.remove("show");
@@ -622,11 +652,29 @@ function clearResultDisplays(badgeText = "待运行", { clearRtl = false } = {})
   }
 }
 
-function renderComparisonTable(rows) {
+function renderComparisonTable() {
   const tbody = $("cmp-tbody");
+  const titleEl = $("cmp-title");
+  const btnEl = $("btn-toggle-cmp");
   if (!tbody) return;
+
+  const rows = showAllCachedCmp ? CACHED_CMP_ROWS : SESSION_CMP_ROWS;
+  if (titleEl) {
+    titleEl.textContent = showAllCachedCmp
+      ? `全部已缓存模型 CA 静态性能对比（共 ${CACHED_CMP_ROWS.length} 个 · 周期仅由 .npub 决定，与图片无关）`
+      : `本会话实跑推理与整网 CA 瓶颈对比（已实跑 ${SESSION_CMP_ROWS.length} 个 · 推一个加一行）`;
+  }
+  if (btnEl) {
+    btnEl.textContent = showAllCachedCmp
+      ? `🔄 切回本会话实跑 (${SESSION_CMP_ROWS.length})`
+      : `📊 对比全部已缓存模型 (${CACHED_CMP_ROWS.length})`;
+  }
+
   if (!rows || !rows.length) {
-    tbody.innerHTML = `<tr><td colspan="10" style="color:var(--muted);text-align:center;">暂无已缓存模型的 CA 性能明细，运行任意模型后自动填充。</td></tr>`;
+    const emptyMsg = showAllCachedCmp
+      ? "磁盘暂无已缓存模型的 CA 性能明细，运行任意模型后自动填充。"
+      : "尚未运行推理 —— 点击左侧「▶ 运行真实 NPU 推理」，每跑一个模型自动在此追加一行对比记录（也可点右上角查看全部已缓存模型）。";
+    tbody.innerHTML = `<tr><td colspan="11" style="color:var(--muted);text-align:center;">${emptyMsg}</td></tr>`;
     return;
   }
   tbody.innerHTML = "";
@@ -634,8 +682,10 @@ function renderComparisonTable(rows) {
     const tr = document.createElement("tr");
     if (r.model_id === activeModelId) tr.className = "active-row";
     const burstStr = `${r.read_mb.toFixed(1)} MB / ${(r.read_bursts / 1e4).toFixed(1)}万次`;
+    const runInfo = r.live_summary || "仅 CA 静态缓存（未在本次运行）";
     tr.innerHTML = `
       <td>${r.title}${r.model_id === activeModelId ? " ◀" : ""}</td>
+      <td class="num" style="color:${r.live_summary ? "#cbd5e1" : "var(--muted)"};">${runInfo}</td>
       <td class="num"><strong>${r.cycles_m.toFixed(2)}M</strong> (${r.latency_ms.toFixed(2)} ms)</td>
       <td class="num">${r.fps.toFixed(1)}</td>
       <td class="num ${r.mfu_pct < 20 ? "hot-txt" : "ok-txt"}">${r.mfu_pct.toFixed(1)}%</td>
@@ -933,8 +983,21 @@ async function runInference() {
 
     if (t.ca_detail) renderCaDetail(t.ca_detail);
     if (data.comparison_rows) {
-      COMPARISON_ROWS = data.comparison_rows;
-      renderComparisonTable(COMPARISON_ROWS);
+      CACHED_CMP_ROWS = data.comparison_rows;
+      const matched = CACHED_CMP_ROWS.find((x) => x.model_id === m.id);
+      if (matched) {
+        const liveSum = data.accuracy
+          ? `${currentImgName} · Cos ${data.accuracy.cosine} / ${t.host_infer_s}s`
+          : `${currentImgName} · ${t.host_infer_s}s`;
+        const enriched = { ...matched, live_summary: liveSum };
+        const idx = SESSION_CMP_ROWS.findIndex((x) => x.model_id === m.id);
+        if (idx >= 0) SESSION_CMP_ROWS[idx] = enriched;
+        else SESSION_CMP_ROWS.push(enriched);
+        // Also attach live_summary to cached view if user toggles
+        const cidx = CACHED_CMP_ROWS.findIndex((x) => x.model_id === m.id);
+        if (cidx >= 0) CACHED_CMP_ROWS[cidx] = enriched;
+      }
+      renderComparisonTable();
     }
 
     setStatus(
@@ -1004,6 +1067,10 @@ $("conf-slider").oninput = () => { $("conf-val").textContent = parseFloat($("con
 $("iou-slider").oninput = () => { $("iou-val").textContent = parseFloat($("iou-slider").value).toFixed(2); };
 $("btn-run").onclick = runInference;
 $("btn-rtl").onclick = runRtlVerify;
+$("btn-toggle-cmp").onclick = () => {
+  showAllCachedCmp = !showAllCachedCmp;
+  renderComparisonTable();
+};
 
 const dz = $("dropzone");
 dz.onclick = () => $("file-input").click();
@@ -1031,10 +1098,10 @@ async function init() {
     const data = await resp.json();
     MODELS = data.models;
     SAMPLES = data.samples;
-    COMPARISON_ROWS = data.comparison_rows || [];
+    CACHED_CMP_ROWS = data.comparison_rows || [];
     renderModels();
     renderSamples();
-    renderComparisonTable(COMPARISON_ROWS);
+    renderComparisonTable();
     if (SAMPLES.length > 0) {
       loadImageUrl(`/api/sample/${encodeURIComponent(SAMPLES[0].filename)}`, SAMPLES[0].filename);
     }
