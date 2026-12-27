@@ -1,8 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 660" width="1320" height="660" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
   <defs>
-    <filter id="sh" x="-2%" y="-2%" width="104%" height="104%">
-      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.06"/>
-    </filter>
     <marker id="arr-b" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="6.5" markerUnits="userSpaceOnUse" orient="auto-start-reverse">
       <path d="M 0 0.5 L 10 4 L 0 7.5 z" fill="#0284C7"/>
     </marker>

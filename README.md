@@ -1,23 +1,30 @@
 # Edge-AI NPU: Open Full-Stack Silicon, Static ONNX Compiler & Verification (`4 TOPS → 20 TOPS`)
 
-**简体中文** | **[English](README_EN.md)** · License: **[Apache-2.0](LICENSE)** · **Zero Commercial EDA** (`Verilator + Yosys + Python 3 + C11/C++17`)
+[![Live White-Box Docs](https://img.shields.io/badge/Live_Docs-GitHub_Pages_(64_Docs_·_87_SVGs)-0284C7?logo=readthedocs&logoColor=white)](https://randy-chiu.github.io/npu_arch_design/)
+[![Docs & Static Gates](https://github.com/randy-chiu/npu_arch_design/actions/workflows/pages.yml/badge.svg)](https://github.com/randy-chiu/npu_arch_design/actions/workflows/pages.yml)
+[![Tests](https://img.shields.io/badge/Tests-368%2F368_PASS_(0_Skip)-16A34A)](#12-命令行编译反汇编离线全仓回归与文档站浏览)
+[![4T Yosys PPA](https://img.shields.io/badge/4T_Yosys_PPA-1%2C760.5_kGE_·_301_KB_SRAM_·_0_Latch-4F46E5)](docs/chip_design_master.md)
+[![Zero Commercial EDA](https://img.shields.io/badge/EDA-Zero_Commercial_(Verilator_%2B_Yosys)-0F172A)](#1-30-秒本地开玩真实照片--零商业-eda)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+
+**简体中文** | **[English](README_EN.md)** · **[在线交互式白盒文档站 (GitHub Pages)](https://randy-chiu.github.io/npu_arch_design/)**
 
 **从零开源的现代端侧 NPU 全栈芯片工程：原生可综合 SystemVerilog RTL · 静态零死锁 ONNX 编译器 · C11 运行时 · 真模型本地交互体验工坊**
 
-> **一句话看亮点（`Iter-2A` 视觉全栈已闭环）**：无需购买 FPGA 开发板或商业 EDA 许可，clone 仓库后 2 条命令即可在浏览器拖入任意真实照片，走完 **真实官方预训练 `YOLOv8n / ResNet-18` `.onnx` → `npuc` 静态零死锁编译 `.npub`（单 NPU 子图、0 中途 CPU 回退）→ C11 Runtime → 0-ULP 仿真执行**，并一键触发 **真实 Verilator RTL（`PHYS_K0=8` ASIC & `PHYS_K0=2` FPGA 双折叠）逐字节 `0-ULP` 验真**。
+> **一句话看亮点（`Iter-2A` 视觉全栈已闭环）**：无需购买 FPGA 开发板或商业 EDA 许可，clone 仓库后 2 条命令即可在浏览器拖入任意真实照片，走完 **4 个真实官方预训练视觉模型（`YOLOv8n-320` / `ResNet-18-224` / `YOLOv8s-320` / `YOLOv8n-640` `.onnx`）→ `npuc` 静态零死锁编译 `.npub`（单 NPU 子图、0 中途 CPU 回退）→ C11 Runtime → 0-ULP 仿真执行**，实时查看 **5 管道 CA 瓶颈分解与跨模型实测对比表**，并一键触发 **真实 Verilator RTL（`PHYS_K0=8` ASIC & `PHYS_K0=2` FPGA 双折叠）逐字节 `0-ULP` 验真**。
 >
-> **English Summary** — An end-to-end, zero-commercial-EDA open-source Edge-AI NPU stack (**`96,516 LOC`** across **SystemVerilog**, **Python 3**, and **C11/C++17**; **[Read English README →](README_EN.md)**). Compiles real pretrained **`YOLOv8n` / `ResNet-18`** ONNX models into a single pure-NPU 64-bit ISA binary (`.npub`) with static vector-clock deadlock proof, runs bit-exact (`0-ULP`) inference via a C11 HAL Runtime (`YOLOv8n Cos = 0.9994–0.9997`, `5/5` detections matching FP32), passes **366/366** automated tests (`0 FAIL / 0 SKIP`), and synthesizes a full 4-TOPS core in Yosys at **`~1,760.5 kGE` (`301 KB` SRAM macros, `0` latches, all 9 modules `ltp ≤ 120`)** with **`0.56%`** mean Cycle-Accurate (`CA`) error vs. RTL.
+> **English Summary** — An end-to-end, zero-commercial-EDA open-source Edge-AI NPU stack (**`96,516 LOC`** across **SystemVerilog**, **Python 3**, and **C11/C++17**; **[Read English README →](README_EN.md)** · **[Browse Interactive Docs →](https://randy-chiu.github.io/npu_arch_design/)**). Compiles 4 real pretrained vision ONNX models (**`YOLOv8n-320`**, **`ResNet-18-224`**, **`YOLOv8s-320`**, **`YOLOv8n-640`**) into a single pure-NPU 64-bit ISA binary (`.npub`) with static vector-clock deadlock proof, runs bit-exact (`0-ULP`) inference via a C11 HAL Runtime (`YOLOv8n Cos = 0.9994–0.9997`, `5/5` detections matching FP32), passes **368/368** automated tests (`0 FAIL / 0 SKIP`), and synthesizes a full 4-TOPS core in Yosys at **`~1,760.5 kGE` (`301 KB` SRAM macros, `0` latches, all 9 modules `ltp ≤ 120`)** with **`0.56%`** mean Cycle-Accurate (`CA`) error vs. RTL.
 
 ![Edge-AI NPU Phase 2A 交互式视觉体验工坊：真实 YOLOv8n 检测框对照 + 4T 遥测 + Verilator RTL 0-ULP 验真](docs/assets/vision_demo_hero.png)
 
 | 核心实测指标（`Iter-2A` 闭环基线） | 实测数据与验证状态（本地 `run_all_tests.py` 100% 可复现） |
 | :--- | :--- |
-| **真模型端到端实战（`apps/vision_demo/`）** | 真实官方 `YOLOv8n (320×320)` 全 152 层 `0-ULP`（`bus.jpg` `Cos 0.9994`、`5/5` 框全吻合 FP32；`zidane.jpg` `Cos 0.9997 / 31.5 dB`）；真实 `ResNet-18 (224×224)` Top-5 `5/5` 全吻合；均为 **1 个单 NPU 子图、0 中途 CPU 回退** |
+| **真模型端到端实战（`apps/vision_demo/`）** | 4 个真实官方模型全量跑通：`YOLOv8n (320 / 640)` 全 152 层 `0-ULP`（`bus.jpg` `Cos 0.9994`、`5/5` 框全吻合 FP32；`zidane.jpg` `Cos 0.9997 / 31.5 dB`）、`YOLOv8s (320×320)`（`Cos 0.99943`、`4/4` 框全吻合）、`ResNet-18 (224×224)` Top-5 `5/5` 全吻合；均为 **1 个单 NPU 子图、0 中途 CPU 回退** |
 | **指令集与跨档位零重编通用** | `64-bit` 定长 **39 条正交 `ISA v1.0`**（当前 `24` 条活性，含 `Im2Col / Resize / 4 KB LUT_SRAM / PPU FP16`）· 同一份 `.npub` 零修改跨 `GEN1_4T (K0=8)` 与 `KV260 FPGA (K0=2/4)` 硬件自动时分折叠（**`0-ULP` 逐字节一致**） |
 | **4T 完整 Yosys ASIC 综合 PPA** | 逻辑面积 **`~1,760.5 kGE`**（占 `2,535 kGE` 预算 **69.4%**，为 2B LLM 留出 `774.5 kGE`）· **`36 × $mem_v2 = 301 KB`** 精确闭合 · **`0 $_DLATCH`** · 全片 9/9 模块逻辑深度 **`ltp ≤ 120`** |
 | **端到端加速与周期模型校准** | `OPT-I2-01..06` 四引擎全流水化 + `4 KB` 斜交 SRAM `IBUF_A` 使 2 层 MLP 提速 **`3.32×`**；22 点真实 Verilator RTL 周期校准 **`MAE = 0.56% / Max = 4.08%`**（15/22 点 `0.00%`）；单层 GEMM / `1×1` 热点 4T `MFU 58.1%–72.9%`（真实整网 CNN 当前 `5.2%–9.3%`，已由 CA 精准归因于 `Im2Col` 碎读延迟墙并列为 Track B `ADR-001` 首要优化项） |
-| **自动算子寻优与全仓回归门禁** | `eval_kernel.py` + `TacticCostCache` + `npuc --cost-cache` 实测真 RTL 提速 **`~16%`**（`SPPF` 提速 `3.87×`）· 全仓 **`366 / 366` 自动化测试 PASS**（`346 pytest + 12 C++ ASan/UBSan + 8 Verilator L1/KV260/CDC/X-Prop UT`，`0 FAIL / 0 SKIP`） |
-| **代码规模与白盒文档资产** | **176 个源码/验证文件 · `96,516` 有效 LOC** · **64+ 篇第一性原理白盒设计文档 · 85 张几何防遮挡审计 SVG**（支持 GitHub Pages / 本地 HTML 交互直览） |
+| **自动算子寻优与全仓回归门禁** | `eval_kernel.py` + `TacticCostCache` + `npuc --cost-cache` 实测真 RTL 提速 **`~16%`**（`SPPF` 提速 `3.87×`）· 全仓 **`368 / 368` 自动化测试 PASS**（`348 pytest + 12 C++ ASan/UBSan + 8 Verilator L1/KV260/CDC/X-Prop UT`，`0 FAIL / 0 SKIP`） |
+| **代码规模与白盒文档资产** | **176 个源码/验证文件 · `96,516` 有效 LOC** · **64+ 篇第一性原理白盒设计文档 · 87 张几何防遮挡审计 SVG**（支持 [GitHub Pages 在线直览](https://randy-chiu.github.io/npu_arch_design/) 与本地 HTML 交互浏览） |
 
 ---
 
@@ -40,7 +47,7 @@ python3 apps/vision_demo/server.py --port 8765
 
 ### 1.2 命令行编译、反汇编、离线全仓回归与文档站浏览
 
-除了浏览器端交互体验外，开发者还可以通过命令行直接调用 `npuc` 静态编译器、检查 `.npub` 二进制包结构并运行零联网全仓自动化回归。首次使用可执行 `--help` 查看全部可用参数与量化开关，下述四条命令分别覆盖编译反汇编、全仓 366 项离线验收与离线 HTML 文档站构建：
+除了浏览器端交互体验外，开发者还可以通过命令行直接调用 `npuc` 静态编译器、检查 `.npub` 二进制包结构并运行零联网全仓自动化回归。首次使用可执行 `--help` 查看全部可用参数与量化开关，下述四条命令分别覆盖编译反汇编、全仓 368 项离线验收与离线 HTML 文档站构建：
 
 ```bash
 # 0. 查看编译器 CLI 完整子命令与量化参数说明
@@ -51,10 +58,10 @@ PYTHONPATH=. python3 -m sw.compiler.cli compile verif/e2e/fixtures/mlp2_16x64x64
 PYTHONPATH=. python3 -m sw.compiler.cli inspect build/mlp2_gen1.npub
 PYTHONPATH=. python3 -m sw.compiler.cli disasm build/mlp2_gen1.npub
 
-# 2. 一键运行全仓 366 项离线自动化回归（0 联网依赖：SVG/HTML/工作流/Yosys 深度/C++ Runtime/Verilator RTL/346 pytest）
+# 2. 一键运行全仓 368 项离线自动化回归（0 联网依赖：SVG/HTML/工作流/Yosys 深度/C++ Runtime/Verilator RTL/348 pytest）
 python3 scripts/run_all_tests.py
 
-# 3. 本地构建并打开 64 篇交互式离线架构文档站（双维目录、KaTeX 公式、85 张矢量图与术语悬停释义）
+# 3. 本地构建并打开 64 篇交互式离线架构文档站（双维目录、KaTeX 公式、87 张矢量图与术语悬停释义）
 python3 scripts/render_docs_html.py --open
 ```
 
@@ -76,7 +83,7 @@ python3 scripts/render_docs_html.py --open
 | **核内控制与并发** | Host 逐层写 Ping-Pong 寄存器 | RISC-V RoCC 紧耦合派发 | 顺序 FSM 或全局阻塞 | **`1× Global CSU` + 无核内标量 CPU**（4 级循环 + `@AGU pp_xor` + 5 管道 16 槽事件并发） |
 | **编译器与安全证明** | 早期封闭 C++ 栈 | C 宏模板 / 实验性 MLIR | 简单线性分配或手写汇编 | **解耦三段式静态编译器 `npuc`**（Joint DP + **向量时钟离线零死锁证明** + 自动寻优缓存） |
 | **跨硬件二进制兼容** | 换配置需重编软件 | 绑定阵列生成参数 | 单一固定尺寸 | **`.npub` 零重编跨 SKU 通用**（硬件按 `PHYS_K0=8/4/2` 自动时分折叠，`0-ULP` 一致） |
-| **文档与实战透明度** | 接口手册为主，缺推导 | 论文 + 使用手册 | 入门图文 | **64+ 篇第一性原理白盒文档 + 85 张审计 SVG + 真模型可玩 Web App + 34 项真实缺陷复盘** |
+| **文档与实战透明度** | 接口手册为主，缺推导 | 论文 + 使用手册 | 入门图文 | **64+ 篇第一性原理白盒文档 + 87 张审计 SVG + 真模型可玩 Web App + 38 项真实缺陷复盘** |
 
 ![4T 到 20T 可扩展端侧 NPU 顶层架构与多核演进全景](docs/assets/npu_4t_20t_cluster_arch.svg)
 
@@ -107,7 +114,7 @@ python3 scripts/render_docs_html.py --open
 除了 NPU 软硬件本身，本仓库也是一份完全开放的**复杂系统人机协同工程样本**：全仓按 **20 个物理隔离席位**（`0.1 PM` + 架构 `1.1–1.4` + 芯片 `2.1a-c/2.2/2.3` + 软件 `3.1/3.2a-c/3.3` + 独立盲测 `4.1–4.4` + 独立只读红队 `5.1`）与 **6 大领域 Skill（`.agents/skills/`）** 协同演进，严格执行：
 1. **设计文档为因、代码为果**：全仓四波次正向推进，编码前先通过零语境第一性原理冷读与 `5.1` 红队 Step 0 零源码盲读；
 2. **三道独立防线 + 机械门禁**：全席位只读 Code Review → PM 自动化门禁 → `5.1` 独立对抗终审；
-3. **如实归档每轮复盘**：在 [工程历史复盘档案（docs/engineering_ledger.md）](docs/engineering_ledger.md) 中完整公开了 `Iter-1`（24 项）与 `Iter-2A`（10 类含 5 项真模型实战挖出的隐蔽缺陷）的根因分析、代码量演进与规则进化轨迹。
+3. **如实归档每轮复盘**：在 [工程历史复盘档案（docs/engineering_ledger.md）](docs/engineering_ledger.md) 中完整公开了 `Iter-1`（24 项）与 `Iter-2A`（14 项含真模型实战挖出的隐蔽缺陷与 MFU 归因）的根因分析、代码量演进与规则进化轨迹。
 
 ---
 
@@ -120,7 +127,7 @@ python3 scripts/render_docs_html.py --open
 | 迭代阶段 | 当前状态 | 已验证能力 / 下一阶段重点 |
 | :--- | :---: | :--- |
 | **`Iter-1` 全栈仿真基线 (`G2-Sim`)** | **已闭环 (`232/232 PASS`)** | 39 条 `ISA v1.0` SSOT 冻结；3 级 `mac_pe` RTL；真磁盘 `.onnx → npuc → C11 Runtime → PV == RTL (K0=8/2)` `0-ULP` |
-| **`Iter-2A` 深流水 + 视觉 CNN + 寻优 + App** | **已闭环 (`366/366 PASS`)** | `OPT-I2-01..06` 四引擎全流水化（`3.32×` 提速）；24 条视觉 ISA + `4 KB LUT_SRAM`（`1,760.5 kGE / 301 KB / 9/9 ltp≤120 / 0 Latch`）；CA 校准 `0.56%`；**真 `YOLOv8n / ResNet-18` 本地 Web App + 一键 Verilator RTL `0-ULP`** |
+| **`Iter-2A` 深流水 + 视觉 CNN + 寻优 + App** | **已闭环 (`368/368 PASS`)** | `OPT-I2-01..06` 四引擎全流水化（`3.32×` 提速）；24 条视觉 ISA + `4 KB LUT_SRAM`（`1,760.5 kGE / 301 KB / 9/9 ltp≤120 / 0 Latch`）；CA 校准 `0.56%`；**4 款真视觉模型本地 Web App + 5 管道瓶颈分析 + 一键 Verilator RTL `0-ULP`** |
 | **`Iter-2B` 端侧 LLM (`Qwen2.5-0.5B → 3B`)** | **下一活跃阶段** | 激活 Gen-1 全量 35 条 ISA（随路 `W4A8`、`FP16/BF16`、多项式 `SFU`、`ACC_RESCALE` FlashAttention-2、`KV_APPEND`）+ **本地交互对话 LLM Demo App** |
 | **Kria KV260 实板 (`G2-Board`) & `Gen-2 20T`** | **硬件壳已备妥 · 排期演进** | KV260 `PHYS_K0=2/4` 实体板卡上板验机；4 核同构集群 + Shared L2 (2–4 MB) + Broadcast NoC (`TP4/DP4`) |
 
@@ -138,9 +145,9 @@ npu_arch_design/
 ├── sw/                            # 完整软件栈（cost primitives / kernels 算子库 / compiler 三段式 npuc / C11 Runtime & HAL）
 ├── verif/                         # 物理隔离独立验证（Bit-Exact PV / CA Model / Verilator L1 & ISG / Kernel, Compiler & E2E QA）
 ├── fpga/kv260/ & ppa/             # AMD Kria KV260 Vivado 工程脚本与 Yosys 4T ASIC 综合面积/深度报告
-├── docs/                          # 64+ 篇第一性原理分层白盒文档、项目管理看板、复盘档案与 85 张审计 SVG
+├── docs/                          # 64+ 篇第一性原理分层白盒文档、项目管理看板、复盘档案与 87 张审计 SVG
 ├── AGENTS.md · .agents/ · agents/ # 多 Agent 工程宪章、6 大领域 Skill 与 18 份岗位级角色手册
-└── scripts/                       # 一键 366 项回归、微核自动评测 eval_kernel.py、SVG 审计、HTML 渲染与工作流门禁
+└── scripts/                       # 一键 368 项回归、微核自动评测 eval_kernel.py、SVG 审计、HTML 渲染与工作流门禁
 ```
 
 | 推荐阅读路径 | 核心内容 |
@@ -150,4 +157,4 @@ npu_arch_design/
 | **[顶层架构总览 (`4T → 20T`)](docs/architecture_rationale_4t_20t.md)** · **[核心微架构详设](docs/microarchitecture_core_detail.md)** | 7 大 NPU 竞品拆解、Roofline 推导、核内引擎逐拍走查与第 5 章跨迭代演进轨迹 |
 | **[64-bit ISA v1.0 规范](arch/specs/npu_isa_v1.md)** · **[芯片硬件总设](docs/chip_design_master.md)** | 39 条指令逐比特编码、301 KB SRAM 闭合与 4T Yosys `1,760.5 kGE` PPA 详账 |
 | **[软件与编译器总设](docs/software_design_master.md)** · **[编译器 `npuc` 总览](sw/compiler/docs/3.2_compiler_overview_lld.md)** | 5 项白盒契约解耦、A/B 切分与 L1 子体交织、自动寻优缓存与 `npuc` CLI 手册 |
-| **[全栈测试总设](docs/test_design_master.md)** · **[工程复盘档案 (`Iter-1 & Iter-2A`)](docs/engineering_ledger.md)** | 打破缩尺合成舒适区的四大实战盲区、96.5K LOC 统计与 34 项真实缺陷五维复盘 |
+| **[全栈测试总设](docs/test_design_master.md)** · **[工程复盘档案 (`Iter-1 & Iter-2A`)](docs/engineering_ledger.md)** | 五维正交第一性原理验证、96.5K LOC 统计与 38 项真实缺陷五维复盘 |
