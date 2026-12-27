@@ -31,8 +31,9 @@ L1_L2_ARCHITECT_OWNERS: dict[str, tuple[str, ...]] = {
 # Seat-level directory allowlists for automated Worktree boundary enforcement (G1)
 # 0.1 PM is strictly restricted to governance, planning, ledger, index, glossary, shared top-level SVG assets, and scripts.
 SEAT_ALLOWLISTS: dict[str, tuple[str, ...]] = {
-    "0.1": ("AGENTS.md", "README.md", "agents/", ".agents/", "docs/project_plan.md", "docs/engineering_ledger.md",
-            "docs/README.md", "docs/glossary.md", "docs/arch_evolution/README.md", "docs/assets/", "scripts/"),
+    "0.1": ("AGENTS.md", "README.md", "README_EN.md", "LICENSE", ".github/", "agents/", ".agents/",
+            "docs/project_plan.md", "docs/engineering_ledger.md", "docs/README.md", "docs/glossary.md",
+            "docs/arch_evolution/README.md", "docs/assets/", "scripts/"),
     "1.1": ("docs/algo_to_arch_optimization.md", "docs/arch_evolution/", "docs/assets/"),
     "1.2": ("arch/", "docs/architecture_rationale_4t_20t.md", "docs/microarchitecture_core_detail.md",
             "docs/chip_parameterized_spec.md", "docs/arch_evolution/", "rtl/include/", "docs/assets/"),
@@ -853,7 +854,7 @@ def _collect_markdown_anchors(md_path: Path, cache: dict[Path, set[str]]) -> set
 
 def _all_active_doc_markdown_paths() -> set[str]:
     """Collect active governance, architecture, playbook, skill, and L1/L2/L3 Markdown files."""
-    out = {"README.md", "AGENTS.md"}
+    out = {"README.md", "README_EN.md", "AGENTS.md"}
     scan_dirs = (
         "docs",
         "arch/specs",

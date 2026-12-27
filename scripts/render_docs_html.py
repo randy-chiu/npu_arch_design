@@ -49,6 +49,7 @@ SCAN_DIRS = [
 ]
 EXTRA_FILES = [
     REPO_ROOT / "README.md",
+    REPO_ROOT / "README_EN.md",
     REPO_ROOT / "AGENTS.md",
 ]
 
